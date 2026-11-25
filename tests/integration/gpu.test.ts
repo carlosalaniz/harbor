@@ -156,7 +156,8 @@ describe('the gpu permission (decision 179)', () => {
     expect(web.deploy).toBeUndefined();
     const d = await detail(app.id);
     expect(d.gpu).toEqual({ kind: 'dri', detail: 'Intel graphics', inUse: true });
-    expect(JSON.stringify(d)).not.toContain('992'); // group ids stay out of DTOs
+    // group ids stay out of DTOs: 992 as its own token, not inside a random UUID or port (70992ed0-… failed CI once)
+    expect(JSON.stringify(d)).not.toMatch(/(^|[^0-9a-f])992([^0-9a-f]|$)/i);
     expect(JSON.stringify(d)).not.toContain('renderD128'); // and device paths
   });
 
