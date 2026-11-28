@@ -579,7 +579,7 @@ export class Observer {
     } catch {
       return;
     }
-    if (!st || st.backendState !== 'Running' || !st.dnsName) return;
+    if (!st?.ready) return;
     let entries;
     try {
       entries = await this.ctx.tailscale.serveEntries();

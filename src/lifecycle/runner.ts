@@ -758,7 +758,7 @@ export class OperationRunner {
         if (!alloc) throw new Error(`endpoint ${x.endpointId} no longer exists`);
         let port = x.port;
         if (x.via === 'tailnet') {
-          tailnetUp ??= await this.ctx.tailscale.status().then((st) => Boolean(st && st.backendState === 'Running' && st.dnsName), () => false);
+          tailnetUp ??= await this.ctx.tailscale.status().then((st) => st?.ready === true, () => false);
           if (!tailnetUp) throw new Error('Tailscale is not connected');
           port = await this.ctx.service.tailnetPort([alloc.hostPort]);
         }

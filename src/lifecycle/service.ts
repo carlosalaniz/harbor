@@ -955,7 +955,7 @@ export class ApplicationService {
     let tailnet: AddressOptionsDto['tailnet'] = null;
     try {
       const st = await this.ctx.tailscale.status();
-      if (st && st.backendState === 'Running' && st.dnsName && st.httpsEnabled) tailnet = { hostname: st.dnsName };
+      if (st?.ready && st.httpsEnabled) tailnet = { hostname: st.dnsName };
     } catch {
       tailnet = null;
     }
@@ -2813,7 +2813,7 @@ export class ApplicationService {
     }
     if (via === 'tailnet') {
       const st = await this.ctx.tailscale.status();
-      if (!st || st.backendState !== 'Running' || !st.dnsName) throw new HarborError('UNSUPPORTED_CAPABILITY', 'Tailscale is not set up on this host', { nextAction: 'Re-run bootstrap with --with-tailscale and complete the login; see the Tailscale tool card.' });
+      if (!st?.ready) throw new HarborError('UNSUPPORTED_CAPABILITY', 'Tailscale is not set up on this host', { nextAction: 'Re-run bootstrap with --with-tailscale and complete the login; see the Tailscale tool card.' });
       if (!st.httpsEnabled) throw new HarborError('UNSUPPORTED_CAPABILITY', 'HTTPS certificates are not enabled for this tailnet', { nextAction: 'Enable MagicDNS and HTTPS certificates in the Tailscale admin console (DNS settings), then retry.' });
       if (req.hostname && req.hostname !== st.dnsName) throw new HarborError('INVALID_REQUEST', `tailnet exposures use the node name ${st.dnsName}; a custom hostname is not possible`);
       hostname = st.dnsName;
