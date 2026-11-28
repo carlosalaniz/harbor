@@ -1118,13 +1118,20 @@ always needs its signature, and a signature that is there but wrong is always re
 update the console starts. While a new release is still being uploaded (its signature comes last), Settings
 says "Harbor x.y.z is still being published" and offers the update a few minutes later.
 
-If the new release fails to start, Harbor puts the previous one back by itself: the running
-release is snapshotted before the update, the console is polled after the restart, and on
-failure the snapshot is restored and the console comes back on the previous version (your
-apps keep running throughout — they belong to Docker, not to the daemon). The Overview card
-then says the update was rolled back. Manual downgrade, if you ever need it:
-`sudo /opt/harbor/bin/harbor self-update apply --to <previous-version> --allow-downgrade` (plus `--allow-unsigned` below 0.32.0; state is kept;
-migrations only add tables/columns, so the older release opens the newer database).
+If the new release fails to install or start, Harbor puts the previous one back by itself: before the
+update it snapshots the running release (`/root/harbor-updates/previous/`), stops the daemon and copies
+the state database (`harbor.db` with its `-wal`/`-shm`, to `/root/harbor-updates/previous-state/`); the
+console is polled after the restart, and on any failure (an install step that fails or runs out of
+time, a console that never answers) both are restored and the console comes back on the previous
+version with the database as it was just before the update. The database copy matters because a new
+release may upgrade the database, and an older release refuses a database newer than itself. Your apps
+keep running throughout (they belong to Docker, not to the daemon). The Overview card then says the
+update was rolled back. A successful update deletes the database copy. The update needs free space for
+two copies of `harbor.db` (it says so and changes nothing when there is not), and the whole run,
+rollback included, is bounded to stay inside its unit's time limit. Manual downgrade, if you ever need it:
+`sudo /opt/harbor/bin/harbor self-update apply --to <previous-version> --allow-downgrade` (plus `--allow-unsigned` below 0.32.0;
+state is kept as long as the older release has the same database version; across a database upgrade the
+older release refuses the database, so that downgrade fails and rolls back to the release you had).
 
 ## 5. Service operations
 
