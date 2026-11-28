@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
-import { ComposeError, type ComposeInvocation, type ComposeResult, type ComposeRunner, type ContainerInfo, type ContainerResources, type ContainerStats, type DockerAdapter, type DockerDiskUsage, type EngineInfo, type ExecResult, type NetworkInfo, type VolumeInfo } from './adapter.js';
+import { ComposeError, DockerError, type ComposeInvocation, type ComposeResult, type ComposeRunner, type ContainerInfo, type ContainerResources, type ContainerStats, type DockerAdapter, type DockerDiskUsage, type EngineInfo, type ExecResult, type NetworkInfo, type VolumeInfo } from './adapter.js';
 import type { Clock } from '../util.js';
 import { rfc3339 } from '../util.js';
 import { subnetsOverlap } from '../planner/subnets.js';
@@ -43,6 +43,8 @@ export interface FakeBehaviour {
   // decision 183 (dev/e2e only, set from src/dev.ts): `pull` for a project with these images resolves when this does
   // (a test holds a pull and releases it; unset = instant)
   pullWait?: (images: string[]) => Promise<void>;
+  // issue #12 (tests): these calls never answer, like a wedged dockerd (the real adapter bounds them; the fake does not)
+  hang?: ('ping' | 'stopContainer')[];
 }
 
 // Decision 183 (dev/e2e only; src/dev.ts wires it to HARBOR_DEV_FAKE_CONTROL): hold a fake pull of these images
@@ -78,7 +80,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   // decision 191: a subnet Harbor chose, refused like Docker does when another network has it already
   private chosenSubnet(subnet: string, name: string): { gateway: string; subnet: string } {
     const clash = [...this.networks.values()].find((n) => (n.subnets ?? []).some((s) => subnetsOverlap(s, subnet)));
-    if (clash) throw Object.assign(new Error(`invalid pool request: Pool overlaps with other one on this address space (${name} vs ${clash.name})`), { statusCode: 403 });
+    if (clash) throw new DockerError('unknown', `invalid pool request: Pool overlaps with other one on this address space (${name} vs ${clash.name})`, { statusCode: 403 });
     return { gateway: subnet.replace(/\.0\/24$/, '.1'), subnet };
   }
   readonly listeners = new Map<string, Server[]>(); // container id -> one server per published TCP port
@@ -94,11 +96,16 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   }
 
   private assertUp(): void {
-    if (this.behaviour.engineDown) throw new Error('connect ENOENT /var/run/docker.sock (fake engine down)');
+    if (this.behaviour.engineDown) throw new DockerError('unavailable', 'Docker Engine is not reachable (ENOENT): connect ENOENT /var/run/docker.sock (fake engine down)', { code: 'ENOENT' });
   }
 
   // --- DockerAdapter
+  private async hangIf(call: 'ping' | 'stopContainer'): Promise<void> {
+    if (this.behaviour.hang?.includes(call)) await new Promise<never>(() => undefined);
+  }
+
   async ping(): Promise<EngineInfo> {
+    await this.hangIf('ping');
     if (this.behaviour.engineDown) return { available: false, version: null, apiVersion: null, error: 'fake engine down' };
     return { available: true, version: 'fake-29.0', apiVersion: '1.51', error: null };
   }
@@ -119,7 +126,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   async updateResources(id: string, r: { cpuShares?: number; nanoCpus?: number; memoryBytes?: number }): Promise<void> {
     this.assertUp();
     const c = this.containers.get(id);
-    if (!c) throw Object.assign(new Error('no such container'), { statusCode: 404 });
+    if (!c) throw new DockerError('not_found', 'no such container', { statusCode: 404 });
     if (r.memoryBytes !== undefined && r.memoryBytes <= 0) throw new Error('Invalid memory: a limit cannot be removed with docker update');
     this.updates.push({ id, ...r });
     const cur = c.resources ?? { cpuShares: 0, nanoCpus: 0, memoryBytes: 0 };
@@ -130,7 +137,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   async startContainer(id: string): Promise<void> {
     this.assertUp();
     const c = this.containers.get(id);
-    if (!c) throw Object.assign(new Error('no such container'), { statusCode: 404 });
+    if (!c) throw new DockerError('not_found', 'no such container', { statusCode: 404 });
     if (c.state !== 'running') {
       c.state = 'running';
       c.startedAt = rfc3339(this.clock.now());
@@ -140,8 +147,9 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   }
   async stopContainer(id: string, _timeoutSeconds: number): Promise<void> {
     this.assertUp();
+    await this.hangIf('stopContainer');
     const c = this.containers.get(id);
-    if (!c) throw Object.assign(new Error('no such container'), { statusCode: 404 });
+    if (!c) throw new DockerError('not_found', 'no such container', { statusCode: 404 });
     c.state = 'exited';
     await this.unlisten(c.id);
     this.log.push(`stop ${c.name}`);
@@ -150,7 +158,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     this.assertUp();
     const c = this.containers.get(id);
     if (!c) return;
-    if (c.state === 'running') throw Object.assign(new Error('cannot remove a running container'), { statusCode: 409 });
+    if (c.state === 'running') throw new DockerError('conflict', 'cannot remove a running container', { statusCode: 409 });
     await this.unlisten(c.id);
     this.containers.delete(id);
     for (const n of this.networks.values()) n.containerIds = n.containerIds.filter((x) => x !== id);
@@ -195,7 +203,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     this.assertUp();
     const n = this.networks.get(id) ?? [...this.networks.values()].find((x) => x.name === id);
     if (!n) return;
-    if (n.containerIds.length) throw Object.assign(new Error('network has active endpoints'), { statusCode: 403 });
+    if (n.containerIds.length) throw new DockerError('unknown', 'network has active endpoints', { statusCode: 403 });
     this.networks.delete(n.id);
     this.internal.delete(n.id);
     this.log.push(`network rm ${n.name}`);
@@ -203,7 +211,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   readonly internal = new Set<string>(); // network ids created with internal: true
   async createNetwork(name: string, labels: Record<string, string>, opts: { internal: boolean; subnet?: string }): Promise<NetworkInfo> {
     this.assertUp();
-    if ([...this.networks.values()].some((n) => n.name === name)) throw Object.assign(new Error(`network with name ${name} already exists`), { statusCode: 409 });
+    if ([...this.networks.values()].some((n) => n.name === name)) throw new DockerError('conflict', `network with name ${name} already exists`, { statusCode: 409 });
     const ipam = opts.subnet ? this.chosenSubnet(opts.subnet, name) : this.nextSubnet('172.29');
     const net: NetworkInfo = { id: this.id('n'), name, labels: { ...labels }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet] };
     this.networks.set(net.id, net);
@@ -215,8 +223,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     this.assertUp();
     const n = this.networks.get(networkId);
     const c = this.containers.get(containerId);
-    if (!n) throw Object.assign(new Error(`network ${networkId} not found`), { statusCode: 404 });
-    if (!c) throw Object.assign(new Error(`container ${containerId} not found`), { statusCode: 404 });
+    if (!n) throw new DockerError('not_found', `network ${networkId} not found`, { statusCode: 404 });
+    if (!c) throw new DockerError('not_found', `container ${containerId} not found`, { statusCode: 404 });
     if (!n.containerIds.includes(c.id)) n.containerIds.push(c.id);
     if (!c.networkIds.includes(n.id)) c.networkIds.push(n.id);
     (c.aliases ??= {})[n.id] = [...aliases];
@@ -448,7 +456,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   async exec(id: string, opts: { cmd: string[]; user?: string; env?: Record<string, string>; timeoutMs: number }): Promise<ExecResult> {
     this.assertUp();
     const c = this.containers.get(id);
-    if (!c || c.state !== 'running') throw Object.assign(new Error(`container ${id} is not running`), { statusCode: 409 });
+    if (!c || c.state !== 'running') throw new DockerError('conflict', `container ${id} is not running`, { statusCode: 409 });
     this.execs.push({ id, cmd: [...opts.cmd], ...(opts.user ? { user: opts.user } : {}), env: { ...(opts.env ?? {}) } });
     this.log.push(`exec ${c.name} ${opts.cmd[0] ?? ''}`);
     if (this.behaviour.failExec) return { exitCode: 1, output: this.behaviour.failExec, timedOut: false };

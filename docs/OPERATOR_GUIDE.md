@@ -353,6 +353,13 @@ Then, per app:
   stay available. A failed start removes the containers it half-created (never started, or left with no
   network), and a container with no network is never shown as running.
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
+- Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
+  (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation
+  that stops waiting on Docker this way ends in `needs_action` (Docker may have done it anyway). As a last
+  resort an operation that runs far past what its kind needs (about 36 min for a start or stop, about 96 min
+  for an install or update, 24 h for a backup, restore, move or encryption) also ends in `needs_action`
+  and the queue moves on to the next item; background checks that hang longer than 10 min start over on
+  the next pass. Check `systemctl status docker`, then inspect the app.
 
 ## 4g. Backups of your apps (encrypted, incremental, to several places)
 

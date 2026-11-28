@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { createHash } from 'node:crypto';
 import type { Ctx } from './context.js';
 import { HarborError, needsReview, type ErrorCode } from '../errors.js';
-import { ComposeError, type ContainerInfo } from '../docker/adapter.js';
+import { ComposeError, DockerError, type ContainerInfo } from '../docker/adapter.js';
 import { LABELS } from '../naming.js';
 import { renderedDns } from '../egress/rules.js';
 import { defaultNetworkName, identityFor, ownedVolumeName, volumeLabels, type InstanceIdentity } from '../planner/identity.js';
@@ -133,14 +133,68 @@ export class OperationRunner {
       const op = this.ctx.repo.claimHead();
       if (!op) return;
       if (op.planId === null) {
-        const planned = await this.planQueued(op);
-        if (planned) await this.execute(planned);
+        await this.watched(op, async () => {
+          const planned = await this.planQueued(op);
+          if (planned) await this.execute(planned);
+        });
         this.ctx.advertise?.sync(); // decision 200: announce or withdraw right after the app changed
         continue;
       }
-      await this.execute(op);
+      await this.watched(op, () => this.execute(op));
       this.ctx.advertise?.sync();
     }
+  }
+
+  // Issue #12: the per-operation watchdog. Every Docker call is bounded in the adapter, Compose and the root handoffs
+  // have their own timeouts; this is the backstop so nothing stuck holds the serial queue for good. Past its kind's
+  // deadline the operation ends in needs_action (as after a restart: its effects are unknown, nothing is replayed),
+  // its app is marked needs_action, and the queue moves on. The abandoned run is fenced: its next event or phase
+  // throws, and it writes no outcome of its own.
+  deadlineFor: (kind: OperationRow['kind']) => number = (kind) => operationDeadlineMs(kind, this.ctx.config);
+  private readonly abandoned = new Set<string>();
+
+  private async watched(op: OperationRow, run: () => Promise<void>): Promise<void> {
+    const ms = this.deadlineFor(op.kind);
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), ms);
+      timer.unref();
+    });
+    const late = await Promise.race([run().then(() => false), expired]);
+    clearTimeout(timer);
+    if (late) this.abandon(op, ms);
+  }
+
+  private abandon(op: OperationRow, ms: number): void {
+    const { repo } = this.ctx;
+    this.abandoned.add(op.id);
+    const cur = repo.operation(op.id);
+    if (!cur || (cur.state !== 'queued' && cur.state !== 'applying' && cur.state !== 'verifying')) return;
+    const minutes = Math.max(1, Math.round(ms / 60_000));
+    if (cur.state === 'queued') {
+      // still being planned: nothing ran
+      this.ctx.service.cancelNeverRun(cur, { message: `Harbor stopped waiting for this after ${minutes} min; nothing was changed.`, nextAction: 'Check Docker Engine, then queue it again.', event: `planning did not finish within ${minutes} min; nothing was changed`, picked: true, wake: false });
+      return;
+    }
+    const inst = repo.instance(op.instanceId);
+    const message = `${op.kind} did not finish within ${minutes} min (stuck in ${cur.phase}); Harbor stopped waiting for it and its effects are unknown`;
+    const nextAction = 'Check Docker Engine (systemctl status docker), then inspect the app; use stop/remove after confirming ownership. Restart Harbor if Docker stays stuck.';
+    this.ctx.log.warn(message, { operationId: op.id, instanceId: op.instanceId });
+    repo.transaction(() => {
+      repo.finishOperation(op.id, 'needs_action', { errorCode: 'OPERATION_FAILED', errorMessage: message, nextAction });
+      repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message });
+      if (inst) {
+        const keep = op.kind === 'expose' || op.kind === 'unexpose' || op.kind === 'reconfigure';
+        repo.updateInstance(inst.id, { lastOperationId: op.id, installState: keep ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
+        repo.bumpGeneration(inst.id);
+        repo.syncActiveOperation(inst.id);
+      }
+    });
+    if (inst) this.ctx.notifier.notify({ kind: 'operation-failed', severity: 'error', title: `${op.kind} of ${inst.name} needs attention`, body: `${message}. Next: ${nextAction}`, instanceId: inst.id, dedupeKey: `operation-failed:${op.id}` });
+  }
+
+  private fence(op: OperationRow): void {
+    if (this.abandoned.has(op.id)) throw new InterruptedError();
   }
 
   // Decision 183: a queued action is planned now, against the app as it is after everything ahead of it, and accepted
@@ -151,6 +205,7 @@ export class OperationRunner {
     try {
       return await this.ctx.service.planQueuedAction(op);
     } catch (e) {
+      if (this.abandoned.has(op.id)) return null; // issue #12: the watchdog already ended it
       const inst = repo.instance(op.instanceId);
       const label = inst ? (inst.displayName ?? inst.name) : op.instanceId;
       const verb = op.kind.charAt(0).toUpperCase() + op.kind.slice(1);
@@ -177,17 +232,20 @@ export class OperationRunner {
   }
 
   private event(op: OperationRow, phase: string, message: string): void {
+    this.fence(op);
     this.ctx.repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase, message });
     this.ctx.log.info(message, { operationId: op.id, instanceId: op.instanceId, phase });
   }
 
   private phase(op: OperationRow, state: 'applying' | 'verifying', phase: string, message: string): void {
+    this.fence(op);
     this.ctx.repo.setOperationPhase(op.id, state, phase);
     this.event(op, phase, message);
   }
 
   private async execute(op: OperationRow): Promise<void> {
     const { repo } = this.ctx;
+    if (this.abandoned.has(op.id)) return; // issue #12: planned after the watchdog ended it
     const plan = op.planId ? repo.plan(op.planId) : null;
     const inst = repo.instance(op.instanceId);
     if (!plan || !inst) {
@@ -251,6 +309,7 @@ export class OperationRunner {
         case 'relink': await this.relink(op, inst, secretValues); break;
         case 'space': await this.spaceSync(op, inst); break;
       }
+      this.fence(op); // issue #12: an abandoned run records no outcome of its own
       if (this.freshLogins.length) this.opResult = { ...(this.opResult ?? {}), shownOnce: [...((this.opResult?.['shownOnce'] as unknown[] | undefined) ?? []), ...this.freshLogins] };
       this.freshLogins = [];
       const { stored: result, memory } = splitOneTime({ instanceId: inst.id, name: inst.name, ...(this.opResult ?? {}) });
@@ -271,6 +330,7 @@ export class OperationRunner {
         this.ctx.notifier.notify({ kind: 'app-updated', severity: 'info', title: `${label} was updated automatically`, body: `${label} now runs ${what}.${u.releaseNotes ? ` ${u.releaseNotes}` : ''} Its data, addresses and ports stayed.`, instanceId: inst.id, dedupeKey: `app-updated:${op.id}` });
       }
     } catch (e) {
+      if (this.abandoned.delete(op.id)) return; // issue #12: the watchdog already ended it in needs_action
       if (e instanceof InterruptedError) {
         this.ctx.log.warn(`${op.kind} interrupted by shutdown; left in state ${repo.operation(op.id)?.state} for recovery`, { operationId: op.id });
         return;
@@ -2788,6 +2848,17 @@ function shownOnce(pkg: LoadedPackage, values: Record<string, string>): { id: st
   return (pkg.manifest.secrets ?? []).filter((s) => s.showOnce && s.source !== 'operator' && values[s.id] !== undefined).map((s) => ({ id: s.id, label: s.showOnce!, value: values[s.id]! }));
 }
 
+// Issue #12: how long one operation may run before the watchdog stops waiting (proportionate to what its kind does).
+// Generous on purpose: every Docker call has its own bound; this only catches what nothing else bounds.
+export function operationDeadlineMs(kind: OperationRow['kind'], config: { imagePullTimeoutMs: number; startTimeoutMs: number }): number {
+  const min = 60_000;
+  // restic runs, data copies and sealing scale with the app's data, not with Docker
+  if (kind === 'backup' || kind === 'restore' || kind === 'move' || kind === 'seal') return 24 * 60 * min;
+  // pull + build (15 min) + up + readiness, twice (an update rolls back) + slack
+  if (kind === 'install' || kind === 'reinstall' || kind === 'update' || kind === 'purge') return 2 * (config.imagePullTimeoutMs + 15 * min + config.startTimeoutMs) + 30 * min;
+  return 2 * config.startTimeoutMs + 30 * min;
+}
+
 function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boolean, current: InstanceRow['installState'], code?: ErrorCode): InstanceRow['installState'] {
   if (kind === 'install') return 'failed';
   // Docker was unreachable: a start/stop/restart changed nothing, so the app keeps its state (found live: a
@@ -2798,7 +2869,7 @@ function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boo
   return 'needs_action';
 }
 
-function classify(e: unknown, secrets: string[]): { code: ErrorCode; message: string; nextAction: string; state: 'failed' | 'needs_action' } {
+export function classify(e: unknown, secrets: string[]): { code: ErrorCode; message: string; nextAction: string; state: 'failed' | 'needs_action' } {
   const redact = (s: string) => secrets.reduce((acc, v) => (v ? acc.split(v).join('[redacted]') : acc), s);
   if (e instanceof HarborError) {
     const needsAction: ErrorCode[] = ['OWNERSHIP_CONFLICT', 'DATA_MISSING', 'SECRET_MISSING', 'STATE_CHANGED'];
@@ -2813,10 +2884,19 @@ function classify(e: unknown, secrets: string[]): { code: ErrorCode; message: st
       state: timedOut ? 'needs_action' : 'failed',
     };
   }
-  const msg = (e as Error)?.message ?? String(e);
-  if (/ENOENT|ECONNREFUSED|socket hang up|EACCES/.test(msg) && /docker|sock/i.test(msg)) {
-    return { code: 'DOCKER_UNAVAILABLE', message: redact(msg), nextAction: 'Start Docker Engine and retry.', state: 'failed' };
+  // Issue #15 (b): the adapter names Docker failures (DockerError.kind); no message text is read here
+  if (e instanceof DockerError) {
+    const detail = redact(e.message);
+    switch (e.kind) {
+      case 'unavailable': return { code: 'DOCKER_UNAVAILABLE', message: detail, nextAction: 'Start Docker Engine and retry.', state: 'failed' };
+      // the engine may have done it anyway: its effects are unknown
+      case 'timeout': return { code: 'OPERATION_FAILED', message: detail, nextAction: 'Docker Engine is not answering: check it (systemctl status docker), then inspect the app before retrying.', state: 'needs_action' };
+      case 'conflict': return { code: 'OPERATION_FAILED', message: `Docker Engine refused it as a conflict: ${detail}`, nextAction: 'Another container, network or volume is in the way; inspect the app and Docker, then retry.', state: 'failed' };
+      case 'not_found': return { code: 'OPERATION_FAILED', message: `Docker Engine no longer has an object Harbor expected: ${detail}`, nextAction: 'Something was removed outside Harbor; inspect the app, then reinstall or remove it.', state: 'needs_action' };
+      default: return { code: 'OPERATION_FAILED', message: `Docker Engine reported an error: ${detail}`, nextAction: 'Inspect the operation events and Docker; resources were kept for diagnosis.', state: 'failed' };
+    }
   }
+  const msg = (e as Error)?.message ?? String(e);
   return { code: 'INTERNAL', message: redact(msg), nextAction: 'Check the daemon log.', state: 'failed' };
 }
 

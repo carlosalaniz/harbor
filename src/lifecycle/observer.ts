@@ -24,6 +24,11 @@ import type { LinkRow } from '../state/repo.js';
 export class Observer {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  // Issue #12: a tick still busy past this deadline is abandoned, so the next one runs (health checks, drive-guard,
+  // auto-update and notifications go on). Every Docker call is bounded in the adapter; this catches anything else.
+  tickDeadlineMs = 10 * 60_000;
+  private busySince = 0;
+  private tickSeq = 0;
   private caddyApplied: string | null = null;
   private caddyRejected: { sig: string; at: number } | null = null; // config Caddy refused: re-sent only after a pause
   private lanHttpsApplied: string | null = null;
@@ -60,8 +65,13 @@ export class Observer {
   }
 
   async tick(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy) {
+      if (Date.now() - this.busySince < this.tickDeadlineMs) return;
+      this.ctx.log.warn(`observer tick still running after ${Math.round((Date.now() - this.busySince) / 1000)}s; abandoning it and starting a new one`);
+    }
+    const seq = ++this.tickSeq;
     this.busy = true;
+    this.busySince = Date.now();
     try {
       const ping = await this.ctx.docker.ping();
       this.service.recordDockerObservation({ available: ping.available, version: ping.version, error: ping.error });
@@ -161,7 +171,7 @@ export class Observer {
     } catch (e) {
       this.ctx.log.warn(`observer tick failed: ${(e as Error).message}`);
     } finally {
-      this.busy = false;
+      if (seq === this.tickSeq) this.busy = false; // an abandoned tick that finishes late leaves the current one busy
     }
   }
 
