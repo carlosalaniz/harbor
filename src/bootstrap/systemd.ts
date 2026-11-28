@@ -101,28 +101,30 @@ polkit.addRule(function (action, subject) {
       action.lookup("verb") === "start") {
     return polkit.Result.YES;
   }
+  // The root handoffs below may also be stopped: a step the daemon gave up waiting for is stopped before any
+  // rollback or retry (startUnitBounded in storage/crypto-provider.ts).
   // Per-app kernel sealing (fscrypt): start harbor-app-crypto@<instanceId>:<action>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${APP_CRYPTO_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // App backups (restic): start harbor-backup@<requestId>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${BACKUP_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // VPN and offline apps (decision 184): start harbor-egress@<apply|tunnel-set|tunnel-remove|status>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${EGRESS_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // Access Guard (decision 207): start harbor-guard@<apply|off|status>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${GUARD_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // Android's binder driver for apps with the binder permission (decision 193): start harbor-kernel@binder.service

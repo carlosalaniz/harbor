@@ -6,9 +6,10 @@
 // In fake mode (tests, `pnpm dev`) the fake keeps what the kernel would hold in memory.
 import { closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
-import { systemctlStartBlocking, type UnitStarter } from '../storage/crypto-provider.js';
+import { stillRunningError, systemctlActiveState, systemctlStartBlocking, UnitTimeoutError, UnsettledUnits, isRequestId, type UnitStarter, type UnitStateReader } from '../storage/crypto-provider.js';
 import { TUNNEL_IF, validateEgressState, type EgressState } from './rules.js';
 import { parseWireguardConfig, tunnelSummary, type TunnelSummary } from './wireguard.js';
 
@@ -38,6 +39,8 @@ export function egressFiles(stateDir: string): { dir: string; request: string; s
 
 export interface EgressRequest {
   action: EgressAction;
+  // one per request: root echoes it in status.json, so a verdict is always the answer to THIS request
+  requestId: string;
   // apply: the whole desired state
   state?: EgressState;
   requestedAt: string;
@@ -61,6 +64,8 @@ export interface TunnelReport {
 
 export interface EgressStatusFile {
   action: EgressAction;
+  // the request this verdict answers (absent when root could not read the request)
+  requestId?: string;
   state: 'working' | 'ok' | 'failed';
   message: string;
   nextAction?: string;
@@ -68,10 +73,14 @@ export interface EgressStatusFile {
   at: string;
 }
 
-export function parseEgressStatus(raw: string): EgressStatusFile | null {
+export { isRequestId };
+
+// With `requestId`, a status that answers another request (or none) is no verdict: null.
+export function parseEgressStatus(raw: string, requestId?: string): EgressStatusFile | null {
   try {
     const d = JSON.parse(raw) as EgressStatusFile;
     if (!d || typeof d !== 'object' || typeof d.state !== 'string' || typeof d.message !== 'string') return null;
+    if (requestId !== undefined && d.requestId !== requestId) return null;
     return d;
   } catch {
     return null;
@@ -173,7 +182,11 @@ function mkfifo(p: string): Promise<void> {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-const TIMEOUTS: Record<EgressAction, number> = { apply: 90_000, 'tunnel-set': 90_000, 'tunnel-remove': 60_000, status: 30_000 };
+// harbor-egress@.service has TimeoutStartSec=120 (bootstrap/systemd.ts): the daemon waits longer, so systemd's own
+// timeout ends a slow step first and `systemctl start` reports it; the daemon's is the backstop (then it stops the unit).
+export const EGRESS_UNIT_TIMEOUT_SEC = 120;
+const EGRESS_WAIT_MS = (EGRESS_UNIT_TIMEOUT_SEC + 15) * 1000;
+export const EGRESS_TIMEOUTS: Record<EgressAction, number> = { apply: EGRESS_WAIT_MS, 'tunnel-set': EGRESS_WAIT_MS, 'tunnel-remove': EGRESS_WAIT_MS, status: EGRESS_WAIT_MS };
 
 export class RootEgressProvider implements EgressProvider {
   readonly kind = 'root' as const;
@@ -181,7 +194,12 @@ export class RootEgressProvider implements EgressProvider {
     private readonly stateDir: string,
     private readonly startUnit: UnitStarter = systemctlStartBlocking,
     private readonly sysNet = '/sys/class/net',
-  ) {}
+    unitState: UnitStateReader = systemctlActiveState,
+  ) {
+    this.unsettled = new UnsettledUnits(unitState);
+  }
+  // every action shares egress/request.json, status.json and the FIFO: one key
+  private readonly unsettled: UnsettledUnits;
 
   available() {
     const nft = existsSync(NFT_BIN) && existsSync(IP_BIN);
@@ -191,20 +209,27 @@ export class RootEgressProvider implements EgressProvider {
   }
 
   private async run(action: EgressAction, extra: { state?: EgressState; configText?: string } = {}): Promise<TunnelReport> {
+    await this.unsettled.check('egress');
     const files = egressFiles(this.stateDir);
     mkdirSync(files.dir, { recursive: true, mode: 0o700 });
     rmSync(files.status, { force: true });
     rmSync(files.fifo, { force: true });
-    const request: EgressRequest = { action, ...(extra.state ? { state: extra.state } : {}), requestedAt: new Date().toISOString() };
+    const requestId = randomUUID();
+    const request: EgressRequest = { action, requestId, ...(extra.state ? { state: extra.state } : {}), requestedAt: new Date().toISOString() };
     writeFileSync(files.request, JSON.stringify(request), { mode: 0o600 });
     const unit = egressUnit(action);
     let unitError: string | null = null;
+    let stillRunning: UnitTimeoutError | null = null;
     try {
       if (extra.configText !== undefined) await mkfifo(files.fifo);
       let done = false;
-      const started = this.startUnit(unit, TIMEOUTS[action])
+      const started = this.startUnit(unit, EGRESS_TIMEOUTS[action])
         .catch((e: Error) => {
           unitError = e.message;
+          if (e instanceof UnitTimeoutError && !e.stopped) {
+            this.unsettled.note('egress', e);
+            stillRunning = e;
+          }
         })
         .finally(() => {
           done = true;
@@ -233,13 +258,15 @@ export class RootEgressProvider implements EgressProvider {
         }
       }
       await started;
+      // fail closed: no verdict while the root step may still be loading rules or the tunnel
+      if (stillRunning) throw new HarborError('OPERATION_FAILED', (stillRunning as UnitTimeoutError).message, { nextAction: stillRunningError(unit).nextAction });
       let raw: string | null = null;
       try {
         raw = readFileSync(files.status, 'utf8');
       } catch {
         raw = null;
       }
-      const status = raw ? parseEgressStatus(raw) : null;
+      const status = raw ? parseEgressStatus(raw, requestId) : null;
       if (status?.state === 'ok' && status.report) return status.report;
       if (status?.state === 'failed') throw new HarborError('OPERATION_FAILED', status.message, { nextAction: status.nextAction ?? `On the machine, run: journalctl -u ${unit} --no-pager -n 50` });
       throw new HarborError('OPERATION_FAILED', `${unit} gave no verdict${unitError ? ` (${unitError})` : ''}`, {

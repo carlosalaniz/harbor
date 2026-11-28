@@ -13,7 +13,7 @@ import { loadConfig } from '../config.js';
 import { exec, execOk } from './exec.js';
 import { readFileNoFollow, writeStatusFile } from './safe-write.js';
 import { GUARD_FAMILY, GUARD_TABLE, guardDeleteScript, guardRuleset, parseSeenJson, validateGuardState, type GuardState, type SeenSource } from '../guard/rules.js';
-import { GUARD_NFT_BIN, guardFiles, MAX_REPORTED, parseGuardAction, type GuardAction, type GuardReport, type GuardRequest, type GuardStatusFile } from '../guard/provider.js';
+import { isRequestId, GUARD_NFT_BIN, guardFiles, MAX_REPORTED, parseGuardAction, type GuardAction, type GuardReport, type GuardRequest, type GuardStatusFile } from '../guard/provider.js';
 
 type Log = (m: string) => void;
 
@@ -117,8 +117,11 @@ export async function applyGuardStep(actionArg: string, log: Log): Promise<void>
   const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
   const files = guardFiles(config.stateDir);
   const now = () => new Date().toISOString();
+  // echoed in status.json so the daemon only takes the verdict of the request it wrote
+  let requestId: string | undefined;
   try {
     const request = readRequest(files.request, action);
+    if (isRequestId(request.requestId)) requestId = request.requestId;
     rmSync(files.request, { force: true });
     switch (action) {
       case 'apply': {
@@ -135,10 +138,10 @@ export async function applyGuardStep(actionArg: string, log: Log): Promise<void>
       case 'status':
         break;
     }
-    writeStatus(config.stateDir, files.status, { action, state: 'ok', message: `${action} done`, report: await report(), at: now() });
+    writeStatus(config.stateDir, files.status, { action, ...(requestId ? { requestId } : {}), state: 'ok', message: `${action} done`, report: await report(), at: now() });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    writeStatus(config.stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
+    writeStatus(config.stateDir, files.status, { action, ...(requestId ? { requestId } : {}), state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
     throw e;
   }
 }

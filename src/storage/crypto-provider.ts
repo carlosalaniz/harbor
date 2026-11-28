@@ -167,19 +167,79 @@ export class FakeCryptoProvider implements CryptoProvider {
 
 // ---------------------------------------------------------------- live
 
-// `systemctl start <unit>` WITHOUT --no-block: returns when the oneshot
-// finished, non-zero when it failed. polkit allows the harbor user to start
-// harbor-app-crypto@* (bootstrap rule); no root, no prompt.
-export function systemctlStartBlocking(unit: string, timeoutMs: number): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const child = spawn('/usr/bin/systemctl', ['start', unit], { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
-    let err = '';
+// A blocking `systemctl start` that runs out of time only kills the systemctl CLIENT: the systemd job and the root
+// step keep running (the crypto and backup units have no start timeout). So a timeout stops the unit and waits until
+// systemd reports it inactive before the caller may roll back or retry. When that cannot be confirmed the error says
+// so (`stopped: false`), and the providers refuse further steps on that handoff until the unit is seen inactive.
+export class UnitTimeoutError extends Error {
+  constructor(
+    readonly unit: string,
+    readonly stopped: boolean,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'UnitTimeoutError';
+  }
+}
+
+// The systemctl calls the bounded start needs (injected in tests).
+export interface UnitControl {
+  // `systemctl start` WITHOUT --no-block; 'timeout' = it did not return in time and the client was killed
+  start(unit: string, timeoutMs: number): Promise<'done' | 'timeout'>;
+  // `systemctl stop` (polkit allows the stop verb on the same templates), bounded by timeoutMs
+  stop(unit: string, timeoutMs: number): Promise<void>;
+  // `systemctl is-active` output: inactive, failed, active, activating, deactivating, … (anything else = unknown)
+  activeState(unit: string): Promise<string>;
+}
+
+// systemd waits TimeoutStopSec (90 s by default) before SIGKILL: give stop that long and a margin, then poll the state.
+export const UNIT_STOP_TIMEOUT_MS = 120_000;
+export const UNIT_SETTLE_MS = 30_000;
+
+export function unitIsSettled(activeState: string): boolean {
+  return activeState === 'inactive' || activeState === 'failed';
+}
+
+export async function startUnitBounded(unit: string, timeoutMs: number, ctl: UnitControl, opts: { stopTimeoutMs?: number; settleMs?: number; pollMs?: number } = {}): Promise<void> {
+  if ((await ctl.start(unit, timeoutMs)) === 'done') return;
+  const secs = Math.round(timeoutMs / 1000);
+  let stopError = '';
+  try {
+    await ctl.stop(unit, opts.stopTimeoutMs ?? UNIT_STOP_TIMEOUT_MS);
+  } catch (e) {
+    stopError = (e as Error).message;
+  }
+  const deadline = Date.now() + (opts.settleMs ?? UNIT_SETTLE_MS);
+  for (;;) {
+    let state = 'unknown';
+    try {
+      state = (await ctl.activeState(unit)).trim() || 'unknown';
+    } catch {
+      /* unknown */
+    }
+    if (unitIsSettled(state)) throw new UnitTimeoutError(unit, true, `${unit} did not finish within ${secs}s and was stopped`);
+    if (Date.now() >= deadline) {
+      throw new UnitTimeoutError(unit, false, `${unit} did not finish within ${secs}s and could not be confirmed stopped (state: ${state}${stopError ? `; stop: ${stopError}` : ''})`);
+    }
+    await sleep(opts.pollMs ?? 500);
+  }
+}
+
+function systemctl(args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/systemctl', args, { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       child.kill('SIGTERM');
-      reject(new Error(`${unit} did not finish within ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
+    child.stdout.on('data', (d: Buffer) => {
+      if (stdout.length < 64 * 1024) stdout += d.toString();
+    });
     child.stderr.on('data', (d: Buffer) => {
-      if (err.length < 64 * 1024) err += d.toString();
+      if (stderr.length < 64 * 1024) stderr += d.toString();
     });
     child.on('error', (e) => {
       clearTimeout(timer);
@@ -187,9 +247,72 @@ export function systemctlStartBlocking(unit: string, timeoutMs: number): Promise
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(err.trim() || `systemctl start ${unit} exited ${code}`));
+      resolve({ code, stdout, stderr, timedOut });
     });
+  });
+}
+
+export const systemctlControl: UnitControl = {
+  async start(unit, timeoutMs) {
+    const r = await systemctl(['start', unit], timeoutMs);
+    if (r.timedOut) return 'timeout';
+    if (r.code === 0) return 'done';
+    throw new Error(r.stderr.trim() || `systemctl start ${unit} exited ${r.code}`);
+  },
+  async stop(unit, timeoutMs) {
+    const r = await systemctl(['stop', unit], timeoutMs);
+    if (r.timedOut) throw new Error(`systemctl stop ${unit} did not return within ${Math.round(timeoutMs / 1000)}s`);
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `systemctl stop ${unit} exited ${r.code}`);
+  },
+  async activeState(unit) {
+    // is-active exits non-zero for anything but active; the state is on stdout either way
+    return (await systemctl(['is-active', unit], 10_000)).stdout.trim() || 'unknown';
+  },
+};
+
+// `systemctl start <unit>` WITHOUT --no-block: returns when the oneshot finished, non-zero when it failed. polkit
+// allows the harbor user to start (and stop) harbor-app-crypto@* (bootstrap rule); no root, no prompt. A timeout
+// stops the unit and waits for it (startUnitBounded): the rejection is then a UnitTimeoutError.
+export function systemctlStartBlocking(unit: string, timeoutMs: number): Promise<void> {
+  return startUnitBounded(unit, timeoutMs, systemctlControl);
+}
+
+export type UnitStateReader = (unit: string) => Promise<string>;
+export const systemctlActiveState: UnitStateReader = (unit) => systemctlControl.activeState(unit);
+
+// Handoffs whose last unit timed out and was not confirmed stopped. Until systemd reports that unit inactive, no new
+// step on the same handoff runs: no rollback that deletes what it may still write, no retry that joins its job.
+export class UnsettledUnits {
+  private readonly units = new Map<string, string>();
+  constructor(private readonly readState: UnitStateReader) {}
+  note(key: string, e: unknown): void {
+    if (e instanceof UnitTimeoutError && !e.stopped) this.units.set(key, e.unit);
+  }
+  async check(key: string): Promise<void> {
+    const unit = this.units.get(key);
+    if (!unit) return;
+    let state = 'unknown';
+    try {
+      state = (await this.readState(unit)).trim() || 'unknown';
+    } catch {
+      /* unknown */
+    }
+    if (unitIsSettled(state)) {
+      this.units.delete(key);
+      return;
+    }
+    throw stillRunningError(unit, state);
+  }
+}
+
+// Guard and egress requests carry the daemon's own randomUUID(); root echoes only a value of that shape.
+export function isRequestId(v: unknown): v is string {
+  return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+}
+
+export function stillRunningError(unit: string, state = 'unknown'): HarborError {
+  return new HarborError('INVALID_STATE', `${unit} timed out and may still be running (state: ${state}); Harbor starts no other step on the same files until it has ended`, {
+    nextAction: `On the machine, run: systemctl status ${unit} — wait until it is inactive (or run: sudo systemctl stop ${unit}), then try again.`,
   });
 }
 
@@ -221,12 +344,18 @@ const TIMEOUTS: Record<AppCryptoAction, number> = {
 };
 
 export class RootCryptoProvider implements CryptoProvider {
+  private readonly unsettled: UnsettledUnits;
   constructor(
     private readonly stateDir: string,
     private readonly startUnit: UnitStarter = systemctlStartBlocking,
-  ) {}
+    unitState: UnitStateReader = systemctlActiveState,
+  ) {
+    this.unsettled = new UnsettledUnits(unitState);
+  }
 
   private async run(ref: AppHomeRef, action: AppCryptoAction, extra: { protectorName?: string; keyHex?: string; imports?: VolumeImport[]; target?: string } = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
+    // a step of this app that timed out and may still run (e.g. a seal) blocks every other one (e.g. its rollback's destroy)
+    await this.unsettled.check(ref.instanceId);
     const files = appCryptoFiles(this.stateDir, ref.instanceId);
     mkdirSync(files.dir, { recursive: true, mode: 0o700 });
     rmSync(files.status, { force: true });
@@ -235,12 +364,17 @@ export class RootCryptoProvider implements CryptoProvider {
     writeFileSync(files.request, JSON.stringify(request), { mode: 0o600 });
     const unit = appCryptoUnit(ref.instanceId, action);
     let unitError: string | null = null;
+    let stillRunning: Error | null = null;
     try {
       if (extra.keyHex !== undefined) await mkfifo(files.fifo);
       let done = false;
       const started = this.startUnit(unit, TIMEOUTS[action])
         .catch((e: Error) => {
           unitError = e.message;
+          if (e instanceof UnitTimeoutError && !e.stopped) {
+            this.unsettled.note(ref.instanceId, e);
+            stillRunning = e;
+          }
         })
         .finally(() => {
           done = true;
@@ -271,6 +405,8 @@ export class RootCryptoProvider implements CryptoProvider {
         }
       }
       await started;
+      // fail closed: no verdict while the root step may still be working on the folder
+      if (stillRunning) throw new HarborError('OPERATION_FAILED', `${action} of ${ref.home}: ${(stillRunning as Error).message}`, { nextAction: stillRunningError(unit).nextAction });
       let raw: string | null = null;
       try {
         raw = readFileSync(files.status, 'utf8');
