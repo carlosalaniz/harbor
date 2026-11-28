@@ -43,6 +43,12 @@ import { packageVersionOf } from '../packages/version.js';
 import type { ExposureRow, PrimaryExposure } from '../state/repo.js';
 import bcrypt from 'bcryptjs';
 
+// Local exhaustiveness check for the install-location secret switch (replaceable by a shared helper).
+// It never prints the value: it may be a secret.
+function assertNever(_x: never): never {
+  throw new Error('unexpected variant');
+}
+
 // Reserved secret id for the admin credential Harbor provisions at first install (decision 79).
 export const PROVISIONED_SECRET = 'provisioned-password';
 
@@ -1547,32 +1553,38 @@ export class OperationRunner {
     const { repo } = this.ctx;
     const loc = plan.proposal.location!;
     // Default-key homes (data folder) carry no passphrase: the secret check
-    // is pre-seeded at submit time, so takeInstallLocationSecret returns the
-    // 'default-key' marker. Custom-passphrase homes consume the single-use
+    // is pre-seeded at submit time, so takeInstallLocationSecret returns
+    // { kind: 'default-key' }. Custom-passphrase homes consume the single-use
     // secret like before.
-    const passphrase = this.ctx.service.takeInstallLocationSecret(plan.id);
-    if (!passphrase) throw new HarborError('STATE_CHANGED', 'the encryption passphrase for this install is gone', { nextAction: 'Create a new plan and submit it with the passphrase.' });
+    const secret = this.ctx.service.takeInstallLocationSecret(plan.id);
+    if (!secret) throw new HarborError('STATE_CHANGED', 'the encryption passphrase for this install is gone', { nextAction: 'Create a new plan and submit it with the passphrase.' });
     if (plan.proposal.restore) return this.createRestoredHome(op, plan, inst);
-    if (passphrase === 'adopted') {
-      const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-      if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Adopt the app again from Storage.' });
-      // A folder from another machine: the record does not know whether it
-      // is sealed. Ask root once, then unlock it (or seal a never-sealed one
-      // in place) before any volume is rooted inside.
-      await this.reconcileAdoptedSeal(op, inst, home);
-      await this.ensureKernelUnlocked(op, inst, home);
-      return home.name;
+    let passphrase: string | null;
+    switch (secret.kind) {
+      case 'adopted': {
+        const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
+        if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Adopt the app again from Storage.' });
+        // A folder from another machine: the record does not know whether it
+        // is sealed. Ask root once, then unlock it (or seal a never-sealed one
+        // in place) before any volume is rooted inside.
+        await this.reconcileAdoptedSeal(op, inst, home);
+        await this.ensureKernelUnlocked(op, inst, home);
+        return home.name;
+      }
+      case 'default-key':
+        passphrase = null;
+        break;
+      case 'passphrase':
+        passphrase = loc.defaultKey === true ? null : secret.value;
+        break;
+      default:
+        return assertNever(secret);
     }
-    const defaultKey = loc.defaultKey === true || passphrase === 'default-key';
     // Nested layout (decision 97): loc.dir is the package dir
     // (<candidate>/<packageId>); the home itself is <dir>/<instanceName>.
     // createAppHome takes the parent + the home name separately.
-    try {
-      return await this.createSealedHome(op, inst, pkg, loc.dir, plan.proposal.name, defaultKey ? null : passphrase);
-    } finally {
-      // The passphrase is single-use: never linger in memory past apply.
-      (passphrase as unknown as { fill?: (v: number) => void }).fill?.(0);
-    }
+    // The secret is single-use (taken from the service above); a JS string cannot be zeroed, so nothing here claims to wipe it.
+    return this.createSealedHome(op, inst, pkg, loc.dir, plan.proposal.name, passphrase);
   }
 
   // Decision 153: an install that restores an app from a backup place. The home is created from the restore
@@ -2010,16 +2022,12 @@ export class OperationRunner {
       const machineReachable = home.metadata?.['machineWrapped'] !== undefined && this.ctx.machineKey.unlocked;
       if (!defaultKey && !this.ctx.service.isAppUnlocked(inst.id) && !kernelOpen && !machineReachable) {
         const secret = this.ctx.service.takeInstallLocationSecret(_plan.id);
-        if (!secret || secret === 'default-key' || secret === 'adopted') {
+        if (secret?.kind !== 'passphrase') {
           throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: 'Unlock it with its encryption passphrase (or recovery key), then Start again.' });
         }
-        try {
-          const masterKey = await unlockAppHome(home.name, secret);
-          this.ctx.service.holdAppUnlock(inst.id, masterKey);
-          this.event(op, 'preparing', `unlocked ${inst.name} for this boot`);
-        } finally {
-          (secret as unknown as { fill?: (v: number) => void }).fill?.(0);
-        }
+        const masterKey = await unlockAppHome(home.name, secret.value);
+        this.ctx.service.holdAppUnlock(inst.id, masterKey);
+        this.event(op, 'preparing', `unlocked ${inst.name} for this boot`);
       }
       await this.ensureKernelUnlocked(op, inst, home);
     }

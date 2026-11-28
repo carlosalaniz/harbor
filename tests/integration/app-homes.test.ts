@@ -805,3 +805,35 @@ ui:
     expect((await third.api.instances()).find((i) => i.id === again.id)).toMatchObject({ packageId: 'gpullm', installState: 'installed' });
   });
 });
+
+// The install-location secret is typed: a passphrase is always the operator's text, whatever it spells.
+describe('a passphrase that spells an internal word is still a passphrase', () => {
+  it('the service hands back any submitted text as a passphrase', () => {
+    for (const value of ['default-key', 'adopted']) {
+      h.daemon.service.submitInstallLocationSecret(`plan-fixture-${value}`, value);
+      expect(h.daemon.service.takeInstallLocationSecret(`plan-fixture-${value}`)).toEqual({ kind: 'passphrase', value });
+    }
+  });
+
+  it('an app sealed with the passphrase "default-key" gets its own passphrase, not this machine\'s key', async () => {
+    const plan = await h.api.plan({ kind: 'install', packageId: 'excalidraw', name: 'markerpass', location: { dir: path.join(drive, 'harbor-apps', 'excalidraw'), passphrase: 'default-key' } });
+    expect(plan.location).toMatchObject({ defaultKey: false });
+    const sub = await h.api.expect<{ operationId: string }>(202, 'POST', '/v1/operations', { planId: plan.id, passphrase: 'default-key' }, { 'idempotency-key': 'home-markerpass-1' });
+    const op = await h.api.waitOperation(sub.operationId);
+    expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+    // Own passphrase => own words; no machine wrapping, so it never opens itself at login.
+    expect((op.result?.['recoveryKey'] as string).split(' ')).toHaveLength(12);
+    const inst = (await h.api.instances()).find((i) => i.name === 'markerpass')!;
+    expect(inst.home).toMatchObject({ encrypted: true, state: 'unlocked', sealed: true, silentUnlock: false });
+    expect(inst.home!.defaultKey).toBeUndefined();
+    const home = h.daemon.ctx.repo.resources(inst.id).find((r) => r.role === '__home__')!;
+    expect(home.metadata?.['defaultKey']).toBeUndefined();
+    expect(home.metadata?.['machineWrapped']).toBeUndefined();
+    // Locked again, only that passphrase opens it.
+    const stop = await h.api.plan({ kind: 'stop', instanceId: inst.id });
+    expect((await h.api.waitOperation((await h.api.submit(stop.id)).operationId)).state).toBe('succeeded');
+    expect((await h.api.expect<InstanceSummary>(200, 'POST', `/v1/instances/${inst.id}/lock`, {})).home).toMatchObject({ state: 'locked' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', `/v1/instances/${inst.id}/unlock`, { passphrase: 'wrong passphrase here' });
+    expect((await h.api.expect<InstanceSummary>(200, 'POST', `/v1/instances/${inst.id}/unlock`, { passphrase: 'default-key' })).home).toMatchObject({ state: 'unlocked' });
+  });
+});

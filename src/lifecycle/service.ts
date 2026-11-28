@@ -63,6 +63,10 @@ import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
 
 // decision 193: { enabled: true, since } while developer mode is on (absent = off)
 export const DEVELOPER_MODE_SETTING = 'security.developerMode';
+// What an install-location (or locked Start) plan hands the runner: the operator's passphrase, or how Harbor
+// itself opens the home (this machine's default key; an adopted home already unlocked at adopt time).
+export type InstallLocationSecret = { kind: 'passphrase'; value: string } | { kind: 'default-key' } | { kind: 'adopted' };
+
 export interface SubmitResult {
   operation: OperationRow;
   created: boolean;
@@ -1937,7 +1941,7 @@ export class ApplicationService {
       }
       // Adopt plans carry no passphrase (the operator already proved it by
       // unlocking above); pre-seed the secret check so submit() passes.
-      this.submitInstallLocationSecret(plan.id, 'adopted');
+      this.locationSecrets.set(plan.id, { kind: 'adopted' });
       try {
         this.submit(plan.id, this.ctx.ids.uuid(), actor, { acceptPermissions: opts?.acceptPermissions === true, adoptedHome: homeResource });
       } catch (e) {
@@ -3436,12 +3440,14 @@ export class ApplicationService {
   // (plans are readable); the submitter hands it over with the submission
   // and the runner consumes it at apply time. Held in memory only, keyed by
   // plan id, single-use.
-  private locationSecrets = new Map<string, string>();
+  // The operator's text is always `passphrase`; the two markers are set only by Harbor itself, so no
+  // passphrase can ever be read as one.
+  private locationSecrets = new Map<string, InstallLocationSecret>();
   submitInstallLocationSecret(planId: string, passphrase: string): void {
     if (typeof passphrase !== 'string' || !passphrase) throw new HarborError('INVALID_REQUEST', 'the app encryption passphrase is required to submit this plan');
-    this.locationSecrets.set(planId, passphrase);
+    this.locationSecrets.set(planId, { kind: 'passphrase', value: passphrase });
   }
-  takeInstallLocationSecret(planId: string): string | null {
+  takeInstallLocationSecret(planId: string): InstallLocationSecret | null {
     const s = this.locationSecrets.get(planId) ?? null;
     this.locationSecrets.delete(planId);
     return s;
@@ -3574,7 +3580,7 @@ export class ApplicationService {
       // Default-key plans (data folder) carry no passphrase: pre-seed the
       // marker so the single-use check passes without operator input.
       if (plan.proposal.location && !this.locationSecrets.has(planId)) {
-        if (plan.proposal.location.defaultKey === true) this.locationSecrets.set(planId, 'default-key');
+        if (plan.proposal.location.defaultKey === true) this.locationSecrets.set(planId, { kind: 'default-key' });
         else throw new HarborError('INVALID_REQUEST', 'this plan installs the app encrypted on a drive: submit the encryption passphrase with it', { nextAction: 'Submit again with the passphrase shown at install time.' });
       }
       const claimed = new Set(repo.claimedPorts().map((c) => c.port));
