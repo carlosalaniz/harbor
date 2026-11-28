@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InternetMode, LinkChoice, LoginChange, ResourceChangeRequest, SettingValue } from '../../../src/contracts/api';
 import type { AppearanceDto, CatalogItemDto, InstallMainAddress, ExposureDto, InstanceSummary, NotificationsDto, OperationDto, OperationQueueDto, PlanDto, PlanRequest, PlatformToolDto, QueueableKind, SpaceDto, SystemDto, SystemMetricsDto, UiExposureDto } from '../../../src/contracts/api';
+import { assertNever } from '../../../src/assert-never';
 import { ApiError, api, newIdempotencyKey } from '../api';
 import { REFRESH_MS, alreadyQueued, clearFinished as withoutPlainFinished, isFinal, isQueueable, keepFinished, queuePollMs, reviewHasValues } from './queue';
 
@@ -57,8 +58,17 @@ export function planRequestFor(a: Action): PlanRequest {
       return { kind: 'restore', instanceId: a.instance.id, runId: a.runId, ...(a.targetId ? { targetId: a.targetId } : {}) };
     case 'restore-app':
       throw new Error('restore-app plans come from /v1/backups/restore');
-    default:
+    case 'start':
+    case 'stop':
+    case 'restart':
+    case 'remove':
+    case 'reinstall':
+    case 'purge':
+    case 'update':
+    case 'seal':
       return { kind: a.kind, instanceId: a.instance.id };
+    default:
+      return assertNever(a, 'console action');
   }
 }
 

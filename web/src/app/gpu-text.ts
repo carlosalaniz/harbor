@@ -1,8 +1,10 @@
-// Decision 179: the graphics card, in the console's plain words. Pure (no DOM, no relative imports), so unit tests
-// import it directly. machine = what this machine offers (Settings → Overview); app = whether the app's containers
+// Decision 179: the graphics card, in the console's plain words. Pure (no DOM; its one import, assertNever, has none
+// either), so unit tests import it directly. machine = what this machine offers (Settings → Overview); app = whether the app's containers
 // have it (the app page's "Graphics card:" line); review = the install/update review.
 // Decision 181: the NVIDIA driver checks (Harbor only checks; the operator installs drivers) and the running driver's
 // version next to a working NVIDIA card. NVIDIA_DRIVER_TOO_OLD comes with kind nvidia: the card is used, with a note.
+
+import { assertNever } from '../../../src/assert-never.js';
 
 type Problem = 'NVIDIA_TOOLKIT_MISSING' | 'NVIDIA_DOCKER_RESTART_NEEDED' | 'NVIDIA_DRIVER_MISSING' | 'NVIDIA_REBOOT_NEEDED' | 'NVIDIA_DRIVER_TOO_OLD';
 export interface GpuShape {
@@ -35,8 +37,10 @@ export function gpuProblem(g: Pick<GpuShape, 'problem' | 'driverVersion' | 'libr
       return { what: `the machine has not restarted since the NVIDIA driver update${g.driverVersion && g.libraryVersion ? ` (${g.libraryVersion} installed, ${g.driverVersion} running)` : ''}`, step: GPU_DRIVER_REBOOT_STEP };
     case 'NVIDIA_DRIVER_TOO_OLD':
       return { what: 'the NVIDIA driver is older than 525, so apps built on CUDA 12 or newer (like Ollama) cannot use the card', step: GPU_DRIVER_UPDATE_STEP };
-    default:
+    case undefined:
       return null;
+    default:
+      return assertNever(g.problem, 'gpu problem');
   }
 }
 

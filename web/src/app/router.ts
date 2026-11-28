@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { assertNever } from '../../../src/assert-never';
 
 // Tiny hash router: #/home, #/store, #/publishing, #/platform, #/notifications, #/settings, #/store/<packageId>, #/app/<instanceId>
 export type Route =
@@ -25,6 +26,7 @@ export function parseRoute(hash: string): Route {
       return parts[1] ? { page: 'settings', section: parts[1] } : { page: 'settings' };
     case 'app':
       return parts[1] ? { page: 'app', instanceId: parts[1] } : { page: 'home' };
+    case undefined:
     default:
       return { page: 'home' };
   }
@@ -38,8 +40,13 @@ export function routeHref(r: Route): string {
       return `#/app/${r.instanceId}`;
     case 'settings':
       return r.section ? `#/settings/${r.section}` : '#/settings';
-    default:
+    case 'home':
+    case 'publishing':
+    case 'platform':
+    case 'notifications':
       return `#/${r.page}`;
+    default:
+      return assertNever(r, 'route');
   }
 }
 

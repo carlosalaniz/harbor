@@ -26,7 +26,8 @@ import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHom
 import { protectorFor } from '../storage/crypto-provider.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
-import type { InstanceRow, OperationRow, PlanRow, ResourceRow } from '../state/repo.js';
+import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
+import { assertNever } from '../assert-never.js';
 import { adoptLegacyLogin, ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, readSettingsBytes, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeRuntimeCompose, writeSettingOverrides, writeSettingsBytes, readRuntimeModel, readInternetChoice, writeInternetChoice, readLoginChoices, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import { applySettingValues, formatSettingValue, settingsOf } from '../planner/settings.js';
 import type { SettingValue } from '../contracts/types.js';
@@ -139,6 +140,10 @@ export class OperationRunner {
       // decision 183: claimed atomically (started_at) before any side effect; a cancelled head is skipped
       const op = this.ctx.repo.claimHead();
       if (!op) return;
+      if (!isPlanKind(op.kind)) {
+        this.refuseUnknownKind(op);
+        continue;
+      }
       if (op.planId === null) {
         await this.watched(op, async () => {
           const planned = await this.planQueued(op);
@@ -238,6 +243,23 @@ export class OperationRunner {
     }
   }
 
+  // Issue #13: a kind this build does not know (a row written by a newer Harbor before a downgrade) is never run and
+  // never called succeeded. Nothing was done, so the app keeps its state and generation; a person decides.
+  private refuseUnknownKind(op: OperationRow): void {
+    const { repo } = this.ctx;
+    const kind = String(op.kind);
+    const message = `this Harbor does not know the operation kind "${kind}"; nothing was done`;
+    this.ctx.log.warn(`operation refused: ${message}`, { operationId: op.id, instanceId: op.instanceId });
+    repo.transaction(() => {
+      repo.finishOperation(op.id, 'needs_action', { errorCode: 'STATE_CHANGED', errorMessage: message, nextAction: 'It was probably queued by a newer Harbor: update Harbor, then queue it again.' });
+      repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message: `${kind} not run: ${message}` });
+      if (repo.instance(op.instanceId)) {
+        repo.updateInstance(op.instanceId, { lastOperationId: op.id });
+        repo.syncActiveOperation(op.instanceId);
+      }
+    });
+  }
+
   private event(op: OperationRow, phase: string, message: string): void {
     this.fence(op);
     this.ctx.repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase, message });
@@ -295,6 +317,7 @@ export class OperationRunner {
     // Decision 183: from here on the item may change something. Marked before its first step (some kinds act before
     // their first phase), so a restart tells "never ran" (still queued: cancelled) from "ran" (needs_action).
     repo.setOperationPhase(op.id, 'applying', 'preparing');
+    let committed = false; // issue #19: the succeeded commit is final; what follows it can never re-finish the operation
     try {
       switch (op.kind) {
         case 'install': await this.install(op, plan, inst, secretValues); break;
@@ -315,6 +338,7 @@ export class OperationRunner {
         case 'restore': await this.restoreInPlace(op, plan, inst, secretValues); break;
         case 'relink': await this.relink(op, inst, secretValues); break;
         case 'space': await this.spaceSync(op, inst); break;
+        default: assertNever(op.kind, 'operation kind');
       }
       this.fence(op); // issue #12: an abandoned run records no outcome of its own
       if (this.freshLogins.length) this.opResult = { ...(this.opResult ?? {}), shownOnce: [...((this.opResult?.['shownOnce'] as unknown[] | undefined) ?? []), ...this.freshLogins] };
@@ -329,13 +353,7 @@ export class OperationRunner {
         repo.bumpGeneration(inst.id);
         repo.addEvent({ operationId: op.id, instanceId: inst.id, phase: 'succeeded', message: `${op.kind} succeeded` });
       });
-      // Decision 176: an update nobody clicked says it happened (a failed one is reported below, rolled back).
-      const u = plan.proposal.update;
-      if (op.kind === 'update' && plan.actor === 'auto-update' && u) {
-        const label = inst.displayName ?? inst.name;
-        const what = u.fromVersion && u.toVersion && u.fromVersion !== u.toVersion ? `from ${u.fromVersion} to ${u.toVersion}` : `to revision ${u.toRevision}${u.toVersion ? ` (${u.toVersion})` : ''}`;
-        this.ctx.notifier.notify({ kind: 'app-updated', severity: 'info', title: `${label} was updated automatically`, body: `${label} now runs ${what}.${u.releaseNotes ? ` ${u.releaseNotes}` : ''} Its data, addresses and ports stayed.`, instanceId: inst.id, dedupeKey: `app-updated:${op.id}` });
-      }
+      committed = true;
     } catch (e) {
       if (this.abandoned.delete(op.id)) return; // issue #12: the watchdog already ended it in needs_action
       if (e instanceof InterruptedError) {
@@ -389,6 +407,23 @@ export class OperationRunner {
         instanceId: inst.id,
         dedupeKey: `operation-failed:${op.id}`,
       });
+    }
+    if (committed) this.afterSucceeded(op, plan, inst);
+  }
+
+  // Issue #19: policies after a committed success, outside the engine's try. An error here is logged and never
+  // changes the operation (it succeeded; a second finish would call it failed and bump the generation again).
+  private afterSucceeded(op: OperationRow, plan: PlanRow, inst: InstanceRow): void {
+    try {
+      // Decision 176: an update nobody clicked says it happened (a failed one is reported by execute, rolled back).
+      const u = plan.proposal.update;
+      if (op.kind === 'update' && plan.actor === 'auto-update' && u) {
+        const label = inst.displayName ?? inst.name;
+        const what = u.fromVersion && u.toVersion && u.fromVersion !== u.toVersion ? `from ${u.fromVersion} to ${u.toVersion}` : `to revision ${u.toRevision}${u.toVersion ? ` (${u.toVersion})` : ''}`;
+        this.ctx.notifier.notify({ kind: 'app-updated', severity: 'info', title: `${label} was updated automatically`, body: `${label} now runs ${what}.${u.releaseNotes ? ` ${u.releaseNotes}` : ''} Its data, addresses and ports stayed.`, instanceId: inst.id, dedupeKey: `app-updated:${op.id}` });
+      }
+    } catch (e) {
+      this.ctx.log.warn(`${op.kind} succeeded, but what follows it failed: ${e instanceof Error ? e.message : String(e)}`, { operationId: op.id, instanceId: inst.id });
     }
   }
 

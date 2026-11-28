@@ -297,6 +297,7 @@ export function devGpu(kind: string | undefined): FakeGpu {
       return new FakeGpu({ kind: 'none', detail: RTX, problem: 'NVIDIA_REBOOT_NEEDED', driverVersion: '550.163.01', libraryVersion: '595.99.02' });
     case 'driver-too-old':
       return new FakeGpu({ kind: 'nvidia', detail: RTX, problem: 'NVIDIA_DRIVER_TOO_OLD', driverVersion: '470.256.02', libraryVersion: '470.256.02' });
+    case undefined:
     default:
       return new FakeGpu();
   }
