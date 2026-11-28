@@ -13,6 +13,15 @@ export default tseslint.config(
       'no-console': 'off',
     },
   },
+  // Issue #13: a switch over a union lists every member (end it with assertNever, src/assert-never.ts); a catch-all
+  // default does not count, so a new member is a lint error wherever it is not handled. Needs type information.
+  {
+    files: ['**/*.ts', '**/*.tsx'],
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    rules: {
+      '@typescript-eslint/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: false, requireDefaultForNonUnion: false, allowDefaultCaseForExhaustiveSwitch: true }],
+    },
+  },
   {
     files: ['**/*.mjs', '**/*.js'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly', fetch: 'readonly', URL: 'readonly', setTimeout: 'readonly', Buffer: 'readonly' } },

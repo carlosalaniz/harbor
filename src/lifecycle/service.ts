@@ -55,6 +55,8 @@ import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.j
 import { retainedExposures } from './retained-exposures.js';
 import { instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
+import { assertNever } from '../assert-never.js';
+import { isNotificationKind } from '../notify/notifier.js';
 
 // Decision 176: an automatic update waits for its backup this long, and after a failed backup tries again this much later.
 const AUTO_UPDATE_BACKUP_DEADLINE_MS = 6 * 60 * 60_000;
@@ -3662,6 +3664,8 @@ export function sameQueuedAction<T extends { kind: string; actor: string; state:
 export function notificationActions(kind: string, instanceId: string | null): NotificationActionDto[] {
   const route = (label: string, to: string): NotificationActionDto => ({ label, do: 'route', route: to });
   const app = (label: string, d: NotificationActionDto['do']): NotificationActionDto[] => (instanceId ? [{ label, do: d, route: null }] : []);
+  // a stored kind this build does not produce (an older or newer Harbor's)
+  if (!isNotificationKind(kind)) return kind.startsWith('device-') ? [route('Open Storage', '#/settings/storage')] : [];
   switch (kind) {
     case 'harbor-update':
       return [{ label: 'Install now', do: 'update-harbor', route: null }];
@@ -3695,8 +3699,19 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return [route('See storage', '#/settings/storage')];
     case 'storage-missing':
       return [...app('Open app', 'open-app'), route('Open Storage', '#/settings/storage')];
+    case 'drive-attention':
+    case 'device-inserted':
+    case 'device-mount-failed':
+      return [route('Open Storage', '#/settings/storage')];
+    // no call to action yet: the body says where to go
+    case 'source-refused':
+    case 'source-broken':
+    case 'vpn-down':
+    case 'guard-busy':
+    case 'guard-expiring':
+      return [];
     default:
-      return kind === 'drive-attention' || kind.startsWith('device-') ? [route('Open Storage', '#/settings/storage')] : [];
+      return assertNever(kind, 'notification kind');
   }
 }
 

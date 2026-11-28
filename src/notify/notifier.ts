@@ -34,8 +34,22 @@ export interface EmailChannel {
 export type Channel = NtfyChannel | WebhookChannel | EmailChannel;
 export const CHANNELS_SETTING = 'notifications.channels';
 
+// Issue #20: every kind Harbor produces. Stored rows keep their text (an older or newer Harbor may have written a
+// kind not listed here), so readers of a row take a string and check it with isNotificationKind.
+export const NOTIFICATION_KINDS = [
+  'operation-failed', 'app-updated', 'app-degraded', 'update-available', 'auto-update-held', 'harbor-update',
+  'link-needs-provider', 'tailnet-all-failed', 'tailnet-moved', 'exposure-degraded', 'home-locked', 'disk-pressure',
+  'device-inserted', 'device-mount-failed', 'drive-attention', 'storage-missing', 'source-refused', 'source-commit',
+  'source-broken', 'backup-failed', 'backup-skipped', 'backup-stale', 'backup-target', 'vpn-down', 'guard-busy',
+  'guard-expiring', 'delivery-failed',
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+export function isNotificationKind(k: string): k is NotificationKind {
+  return (NOTIFICATION_KINDS as readonly string[]).includes(k);
+}
+
 export interface NotifyInput {
-  kind: string;
+  kind: NotificationKind;
   severity: Severity;
   title: string;
   body: string;
@@ -101,7 +115,7 @@ export class Notifier {
       else {
         this.log.warn('notification delivery failed', { channel: ch.kind, error: r.error });
         // Console-only: a delivery failure must never try to deliver itself.
-        this.repo.upsertNotification({ id: this.ids.uuid(), kind: 'delivery-failed', severity: 'warning', title: `Could not reach the ${ch.kind} channel`, body: r.error ?? 'unknown error', dedupeKey: `delivery-failed:${ch.kind}` });
+        this.repo.upsertNotification({ id: this.ids.uuid(), kind: 'delivery-failed' satisfies NotificationKind, severity: 'warning', title: `Could not reach the ${ch.kind} channel`, body: r.error ?? 'unknown error', dedupeKey: `delivery-failed:${ch.kind}` });
       }
     }
     if (delivered) this.repo.markNotificationDelivered(row.id);

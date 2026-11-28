@@ -12,7 +12,13 @@ export type Readiness = 'healthy' | 'unhealthy' | 'checking' | 'unknown';
 export type OperationState = 'queued' | 'applying' | 'verifying' | 'succeeded' | 'failed' | 'needs_action' | 'cancelled';
 export type FinalOperationState = 'succeeded' | 'failed' | 'needs_action' | 'cancelled';
 export const FINAL_OPERATION_STATES: readonly FinalOperationState[] = ['succeeded', 'failed', 'needs_action', 'cancelled'];
-export type PlanKind = 'install' | 'start' | 'stop' | 'remove' | 'reinstall' | 'purge' | 'update' | 'expose' | 'unexpose' | 'reconfigure' | 'restart' | 'configure' | 'seal' | 'move' | 'backup' | 'restore' | 'relink' | 'space';
+export const PLAN_KINDS = ['install', 'start', 'stop', 'remove', 'reinstall', 'purge', 'update', 'expose', 'unexpose', 'reconfigure', 'restart', 'configure', 'seal', 'move', 'backup', 'restore', 'relink', 'space'] as const;
+export type PlanKind = (typeof PLAN_KINDS)[number];
+// Issue #13: operations.kind has no CHECK constraint (a newer Harbor may have written a kind this build does not
+// know, before a downgrade), so a row's kind is checked with this before anything acts on it.
+export function isPlanKind(k: unknown): k is PlanKind {
+  return typeof k === 'string' && (PLAN_KINDS as readonly string[]).includes(k);
+}
 export type ExposureVia = 'tailnet' | 'public' | 'proxy';
 // The operator's own proxy (decision 118) is never the main address: Harbor does not own its TLS.
 export type PrimaryExposure = 'loopback' | 'tailnet' | 'public';
@@ -396,6 +402,8 @@ function planFrom(r: Raw): PlanRow {
     consumedOperationId: (r['consumed_operation_id'] as string | null) ?? null,
   };
 }
+// kind is the stored text: one this build does not know stays as it is, so the queue still lists it and the runner
+// (isPlanKind before any step) ends it in needs_action instead of acting on it.
 function operationFrom(r: Raw): OperationRow {
   return {
     id: r['id'] as string,

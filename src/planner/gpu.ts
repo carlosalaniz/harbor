@@ -1,4 +1,5 @@
 import type { GpuDto } from '../contracts/api.js';
+import { assertNever } from '../assert-never.js';
 import type { HostGpu, Manifest } from '../contracts/types.js';
 
 // Decision 179: the `gpu` permission. PURE: the host facts (HostGpu) come from the GpuObserver (src/system/gpu.ts).
@@ -66,8 +67,10 @@ export function gpuProblemText(g: Pick<GpuDto, 'problem' | 'driverVersion' | 'li
       return { what: `the machine has not restarted since the NVIDIA driver update${g.driverVersion && g.libraryVersion ? ` (${g.libraryVersion} installed, ${g.driverVersion} running)` : ''}`, next: DRIVER_REBOOT_NEXT_STEP };
     case 'NVIDIA_DRIVER_TOO_OLD':
       return { what: `the NVIDIA driver is older than ${NVIDIA_DRIVER_MIN_MAJOR}, so apps built on CUDA 12 or newer (like Ollama) cannot use the card`, next: DRIVER_UPDATE_NEXT_STEP };
-    default:
+    case undefined:
       return null;
+    default:
+      return assertNever(g.problem, 'gpu problem');
   }
 }
 

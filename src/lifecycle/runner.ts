@@ -26,7 +26,8 @@ import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHom
 import { protectorFor } from '../storage/crypto-provider.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
-import type { InstanceRow, OperationRow, PlanRow, ResourceRow } from '../state/repo.js';
+import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
+import { assertNever } from '../assert-never.js';
 import { adoptLegacyLogin, ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, readSettingsBytes, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeRuntimeCompose, writeSettingOverrides, writeSettingsBytes, readRuntimeModel, readInternetChoice, writeInternetChoice, readLoginChoices, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import { applySettingValues, formatSettingValue, settingsOf } from '../planner/settings.js';
 import type { SettingValue } from '../contracts/types.js';
@@ -132,6 +133,10 @@ export class OperationRunner {
       // decision 183: claimed atomically (started_at) before any side effect; a cancelled head is skipped
       const op = this.ctx.repo.claimHead();
       if (!op) return;
+      if (!isPlanKind(op.kind)) {
+        this.refuseUnknownKind(op);
+        continue;
+      }
       if (op.planId === null) {
         const planned = await this.planQueued(op);
         if (planned) await this.execute(planned);
@@ -174,6 +179,23 @@ export class OperationRunner {
       }
       return null;
     }
+  }
+
+  // Issue #13: a kind this build does not know (a row written by a newer Harbor before a downgrade) is never run and
+  // never called succeeded. Nothing was done, so the app keeps its state and generation; a person decides.
+  private refuseUnknownKind(op: OperationRow): void {
+    const { repo } = this.ctx;
+    const kind = String(op.kind);
+    const message = `this Harbor does not know the operation kind "${kind}"; nothing was done`;
+    this.ctx.log.warn(`operation refused: ${message}`, { operationId: op.id, instanceId: op.instanceId });
+    repo.transaction(() => {
+      repo.finishOperation(op.id, 'needs_action', { errorCode: 'STATE_CHANGED', errorMessage: message, nextAction: 'It was probably queued by a newer Harbor: update Harbor, then queue it again.' });
+      repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message: `${kind} not run: ${message}` });
+      if (repo.instance(op.instanceId)) {
+        repo.updateInstance(op.instanceId, { lastOperationId: op.id });
+        repo.syncActiveOperation(op.instanceId);
+      }
+    });
   }
 
   private event(op: OperationRow, phase: string, message: string): void {
@@ -250,6 +272,7 @@ export class OperationRunner {
         case 'restore': await this.restoreInPlace(op, plan, inst, secretValues); break;
         case 'relink': await this.relink(op, inst, secretValues); break;
         case 'space': await this.spaceSync(op, inst); break;
+        default: assertNever(op.kind, 'operation kind');
       }
       if (this.freshLogins.length) this.opResult = { ...(this.opResult ?? {}), shownOnce: [...((this.opResult?.['shownOnce'] as unknown[] | undefined) ?? []), ...this.freshLogins] };
       this.freshLogins = [];

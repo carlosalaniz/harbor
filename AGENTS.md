@@ -83,6 +83,9 @@ Key separations (do not blur them):
 
 - `src/planner/*` and `src/packages/*` are **pure**: no Docker, no DB, no network. I/O lives in
   `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`.
+- A `switch` over a union lists every member and ends with `default: assertNever(x, '…')`
+  (`src/assert-never.ts`, imported by `web/` too); `switch-exhaustiveness-check` (typed lint) does not
+  count a catch-all `default` as handling the union.
 - The console is a **client** of the API, never a second engine. Every console action goes through
   plan → review → approve → operation → tray. The CLI mirrors the same endpoints.
 - Packages are **data**: no per-app code paths in the engine. If a feature needs an engine branch
