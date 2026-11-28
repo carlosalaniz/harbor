@@ -99,7 +99,7 @@ async function readSecrets(fifo: string): Promise<BackupSecrets> {
 
 // ---------------------------------------------------------------- restic runner
 
-interface RunResult {
+export interface RunResult {
   code: number | null;
   stdout: string;
   stderr: string;
@@ -110,9 +110,10 @@ interface RunResult {
 // restic retries a failing backend call with growing pauses (13 s, 26 s, 1 min, …) for a long time. Short
 // steps give up after 3 retries, long ones after 8 (≈ 15 min), and say what restic kept failing at.
 const RETRY_RE = /returned error, retrying after/;
-function runRestic(args: string[], access: RepoAccess, password: string, opts: { deadlineMs?: number; onLine?: (l: string) => void; keepStdout?: boolean; onStderr?: (chunk: string, stop: () => void) => void; maxRetries?: number } = {}): Promise<RunResult> {
+// `spawnFn` is the process boundary (issue #16): the real spawn, or a fake child in the unit tests.
+export function runRestic(args: string[], access: RepoAccess, password: string, opts: { deadlineMs?: number; onLine?: (l: string) => void; keepStdout?: boolean; onStderr?: (chunk: string, stop: () => void) => void; maxRetries?: number } = {}, spawnFn: typeof spawn = spawn): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(RESTIC_BIN, [...access.options, ...withLockWait(args)], {
+    const child = spawnFn(RESTIC_BIN, [...access.options, ...withLockWait(args)], {
       cwd: '/',
       env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', HOME: '/root', ...access.env, RESTIC_PASSWORD: password },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -170,7 +171,7 @@ function runRestic(args: string[], access: RepoAccess, password: string, opts: {
 
 const UNREACHABLE_RE = /no such host|connection refused|i\/o timeout|dial tcp|network is unreachable|connection reset|tls: |certificate|Host key verification failed|Permission denied \(publickey|timed out|could not resolve/i;
 
-function failure(r: RunResult, what: string, action: BackupRequest['action']): HarborError {
+export function failure(r: RunResult, what: string, action: BackupRequest['action']): HarborError {
   const kind = classifyExit(r.code);
   const tail = r.stderr.trim().split('\n').filter(Boolean).slice(-4).join(' | ').slice(0, 800);
   if (r.gaveUp) return Object.assign(new HarborError('OPERATION_FAILED', `${what}: the place keeps refusing (${r.gaveUp.slice(0, 400)})`, { nextAction: 'Check the address, the credentials and the place\'s own settings, then test it again.' }), { backupCode: 'unreachable' as const });

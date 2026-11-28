@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
-import { exec, execOk } from './exec.js';
+import { ROOT_EXEC, type RootExec } from './root-host.js';
 import { describeAppHome } from '../storage/app-home.js';
 import { writeStatusFile } from './safe-write.js';
 import {
@@ -60,6 +60,12 @@ function requireRoot(what: string): void {
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', `${what} must run as root`);
 }
 
+// The host a step acts on: commands and binary checks (root-host.ts) plus the tmpfs folder for --key=FILE.
+// Production always uses CRYPTO_HOST; unit tests pass a recording fake and a temp folder (issue #16).
+export interface CryptoHost extends RootExec {
+  keyDir: string;
+}
+
 // ---------------------------------------------------------------- filesystem readiness
 
 export interface SealableFs {
@@ -70,14 +76,14 @@ export interface SealableFs {
 
 // Make the filesystem holding <target> ready for per-app sealing. Idempotent.
 // Throws a plain-words HarborError (with next action) when it cannot.
-export async function prepareFilesystemForSealing(target: string, log: Log): Promise<SealableFs> {
-  if (!existsSync(FSCRYPT_BIN)) {
+export async function prepareFilesystemForSealing(target: string, log: Log, h: CryptoHost = CRYPTO_HOST): Promise<SealableFs> {
+  if (!h.exists(FSCRYPT_BIN)) {
     throw new HarborError('UNSUPPORTED_CAPABILITY', 'fscrypt is not installed on this machine', {
       nextAction: 'On the machine, run: sudo apt-get install -y fscrypt — then try again (Harbor bootstrap installs it normally).',
     });
   }
   const fm = findmntArgs(target);
-  const mnt = parseFindmnt((await exec(fm.file, fm.args, { timeoutMs: 15_000 })).stdout);
+  const mnt = parseFindmnt((await h.exec(fm.file, fm.args, { timeoutMs: 15_000 })).stdout);
   if (!mnt) throw new HarborError('OPERATION_FAILED', `cannot resolve the filesystem holding ${target}`, { nextAction: 'Mount the drive (or check the Harbor data folder exists), then try again.' });
   if (!SEALABLE_FS.has(mnt.fsType)) {
     throw new HarborError('INVALID_REQUEST', `${mnt.mountpoint} is ${mnt.fsType}: only ext4 (or f2fs) can seal apps natively`, {
@@ -86,12 +92,12 @@ export async function prepareFilesystemForSealing(target: string, log: Log): Pro
   }
   if (mnt.fsType === 'ext4') {
     const list = tune2fsListArgs(mnt.source);
-    let features = (await exec(list.file, list.args, { timeoutMs: 15_000 })).stdout;
+    let features = (await h.exec(list.file, list.args, { timeoutMs: 15_000 })).stdout;
     if (!hasEncryptFeature(features)) {
       log(`enabling the ext4 encrypt feature on ${mnt.source} (${mnt.mountpoint})`);
       const en = tune2fsEnableEncryptArgs(mnt.source);
-      await execOk(en.file, en.args, { timeoutMs: 60_000 });
-      features = (await exec(list.file, list.args, { timeoutMs: 15_000 })).stdout;
+      await h.execOk(en.file, en.args, { timeoutMs: 60_000 });
+      features = (await h.exec(list.file, list.args, { timeoutMs: 15_000 })).stdout;
       if (!hasEncryptFeature(features)) {
         throw new HarborError('OPERATION_FAILED', `could not enable the encrypt feature on ${mnt.source}`, {
           nextAction: `On the machine, run: sudo tune2fs -O encrypt ${mnt.source} — then reboot and try again.`,
@@ -99,23 +105,23 @@ export async function prepareFilesystemForSealing(target: string, log: Log): Pro
       }
     }
   }
-  if (!existsSync('/etc/fscrypt.conf')) {
+  if (!h.exists('/etc/fscrypt.conf')) {
     log('writing /etc/fscrypt.conf (fscrypt setup)');
     const g = fscryptGlobalSetupArgs();
-    await execOk(g.file, g.args, { timeoutMs: 60_000 });
+    await h.execOk(g.file, g.args, { timeoutMs: 60_000 });
   }
   const st = fscryptStatusArgs(mnt.mountpoint);
-  let fsStatus = parseFscryptFsStatus((await exec(st.file, st.args, { timeoutMs: 15_000 })).stdout);
+  let fsStatus = parseFscryptFsStatus((await h.exec(st.file, st.args, { timeoutMs: 15_000 })).stdout);
   if (!fsStatus.hasMetadata) {
     log(`fscrypt setup ${mnt.mountpoint}`);
     const s = fscryptSetupArgs(mnt.mountpoint);
-    const r = await exec(s.file, s.args, { timeoutMs: 60_000 });
+    const r = await h.exec(s.file, s.args, { timeoutMs: 60_000 });
     if (r.code !== 0 && !/already setup/i.test(r.stderr + r.stdout)) {
       throw new HarborError('OPERATION_FAILED', `fscrypt setup ${mnt.mountpoint} failed: ${r.stderr.trim().split('\n').slice(-3).join(' | ')}`, {
         nextAction: `On the machine, run: sudo fscrypt setup ${mnt.mountpoint} --all-users — then try again.`,
       });
     }
-    fsStatus = parseFscryptFsStatus((await exec(st.file, st.args, { timeoutMs: 15_000 })).stdout);
+    fsStatus = parseFscryptFsStatus((await h.exec(st.file, st.args, { timeoutMs: 15_000 })).stdout);
     if (!fsStatus.hasMetadata) {
       throw new HarborError('OPERATION_FAILED', `${mnt.mountpoint} still has no fscrypt metadata after setup`, {
         nextAction: `On the machine, run: sudo fscrypt status ${mnt.mountpoint} — and report the output.`,
@@ -144,7 +150,7 @@ export async function prepareDataFolderForSealing(log: Log): Promise<boolean> {
 // The daemon streams the master key (hex) through a FIFO it created. Read
 // it with a bounded wait (`timeout cat`): if the daemon never opens the
 // write side, this step fails instead of hanging the unit forever.
-async function readKeyFromFifo(fifo: string): Promise<string> {
+async function readKeyFromFifo(h: CryptoHost, fifo: string): Promise<string> {
   let st;
   try {
     st = lstatSync(fifo);
@@ -152,7 +158,7 @@ async function readKeyFromFifo(fifo: string): Promise<string> {
     throw new HarborError('INVALID_REQUEST', 'no key was offered for this step (missing key.fifo)');
   }
   if (!st.isFIFO()) throw new HarborError('INVALID_REQUEST', 'key.fifo is not a FIFO');
-  const r = await exec('/usr/bin/timeout', ['120', '/usr/bin/cat', fifo], { timeoutMs: 130_000 });
+  const r = await h.exec('/usr/bin/timeout', ['120', '/usr/bin/cat', fifo], { timeoutMs: 130_000 });
   if (r.code !== 0) throw new HarborError('OPERATION_FAILED', 'the daemon did not hand over the app key in time');
   const hex = r.stdout.trim();
   if (!/^[a-f0-9]{64}$/i.test(hex)) throw new HarborError('INVALID_REQUEST', 'app key must be 32 bytes as hex');
@@ -163,16 +169,17 @@ async function readKeyFromFifo(fifo: string): Promise<string> {
 // RAM only), never on a disk: zeroing a file on ext4 writes new blocks and leaves the key in the old ones (and in
 // the journal), where anyone imaging the disk later could carve every app's master key.
 export const KEY_FILE_DIR = '/run/harbor-crypto';
-function writeKeyFile(masterKeyHex: string): string {
+const CRYPTO_HOST: CryptoHost = { ...ROOT_EXEC, keyDir: KEY_FILE_DIR };
+function writeKeyFile(h: CryptoHost, masterKeyHex: string): string {
   // Releases before 0.31.0 put the file under /root; a crash could leave one behind.
   try {
     for (const d of readdirSync('/root', { withFileTypes: true })) if (d.isFile() && /^\.harbor-fscrypt-[0-9a-f]{16}\.key$/.test(d.name)) shredKeyFile(path.join('/root', d.name));
   } catch {
     /* no /root to sweep */
   }
-  mkdirSync(KEY_FILE_DIR, { recursive: true, mode: 0o700 });
-  chmodSync(KEY_FILE_DIR, 0o700);
-  const p = path.join(KEY_FILE_DIR, `${randomBytes(8).toString('hex')}.key`);
+  mkdirSync(h.keyDir, { recursive: true, mode: 0o700 });
+  chmodSync(h.keyDir, 0o700);
+  const p = path.join(h.keyDir, `${randomBytes(8).toString('hex')}.key`);
   writeFileSync(p, Buffer.from(masterKeyHex, 'hex'), { mode: 0o600, flag: 'wx' });
   return p;
 }
@@ -186,8 +193,8 @@ function shredKeyFile(p: string): void {
   rmSync(p, { force: true });
 }
 
-async function withKeyFile<T>(masterKeyHex: string, fn: (keyFile: string) => Promise<T>): Promise<T> {
-  const keyFile = writeKeyFile(masterKeyHex);
+async function withKeyFile<T>(h: CryptoHost, masterKeyHex: string, fn: (keyFile: string) => Promise<T>): Promise<T> {
+  const keyFile = writeKeyFile(h, masterKeyHex);
   try {
     return await fn(keyFile);
   } finally {
@@ -197,9 +204,9 @@ async function withKeyFile<T>(masterKeyHex: string, fn: (keyFile: string) => Pro
 
 // ---------------------------------------------------------------- fscrypt steps
 
-export async function dirStatus(dir: string): Promise<FscryptDirStatus> {
+export async function dirStatus(dir: string, h: CryptoHost = CRYPTO_HOST): Promise<FscryptDirStatus> {
   const s = fscryptStatusArgs(dir);
-  const r = await exec(s.file, s.args, { timeoutMs: 30_000 });
+  const r = await h.exec(s.file, s.args, { timeoutMs: 30_000 });
   if (r.code !== 0) {
     if (/is not\s+encrypted/i.test((r.stderr + r.stdout).replace(/\s+/g, ' '))) return { encrypted: false, unlocked: true, partiallyLocked: false, policyVersion: null, policyId: null, protectorIds: [] };
     throw new HarborError('OPERATION_FAILED', `fscrypt status ${dir} failed: ${r.stderr.trim().split('\n').slice(-3).join(' | ')}`);
@@ -207,13 +214,13 @@ export async function dirStatus(dir: string): Promise<FscryptDirStatus> {
   return parseFscryptDirStatus(r.stdout, r.stderr);
 }
 
-async function encryptEmptyDir(dir: string, protectorName: string, masterKeyHex: string, log: Log): Promise<void> {
+export async function encryptEmptyDir(h: CryptoHost, dir: string, protectorName: string, masterKeyHex: string, log: Log): Promise<void> {
   if (readdirSync(dir).length) throw new HarborError('INVALID_STATE', `${dir} is not empty; fscrypt can only seal an empty directory`, { nextAction: 'Start the app once: Harbor migrates existing data into a sealed folder.' });
-  await withKeyFile(masterKeyHex, async (keyFile) => {
+  await withKeyFile(h, masterKeyHex, async (keyFile) => {
     const e = fscryptEncryptArgs({ dir, protectorName }, keyFile);
-    await execOk(e.file, e.args, { timeoutMs: 120_000 });
+    await h.execOk(e.file, e.args, { timeoutMs: 120_000 });
   });
-  const st = await dirStatus(dir);
+  const st = await dirStatus(dir, h);
   if (!st.encrypted || !st.unlocked) throw new HarborError('OPERATION_FAILED', `${dir} did not come back encrypted and unlocked after fscrypt encrypt`);
   if (st.policyVersion !== FSCRYPT_POLICY_VERSION) {
     throw new HarborError('OPERATION_FAILED', `${dir} got fscrypt policy version ${st.policyVersion ?? '?'}, Harbor requires ${FSCRYPT_POLICY_VERSION}`, {
@@ -223,8 +230,8 @@ async function encryptEmptyDir(dir: string, protectorName: string, masterKeyHex:
   log(`sealed ${dir} (policy ${st.policyId ?? '?'}, v${st.policyVersion})`);
 }
 
-async function unlockDir(dir: string, masterKeyHex: string, log: Log): Promise<void> {
-  let st = await dirStatus(dir);
+export async function unlockDir(h: CryptoHost, dir: string, masterKeyHex: string, log: Log): Promise<void> {
+  let st = await dirStatus(dir, h);
   if (!st.encrypted) throw new HarborError('INVALID_STATE', `${dir} is not sealed yet`, { nextAction: 'Start the app once: Harbor seals existing data on the way.' });
   if (st.unlocked && !st.partiallyLocked) {
     log(`${dir} already unlocked`);
@@ -233,11 +240,11 @@ async function unlockDir(dir: string, masterKeyHex: string, log: Log): Promise<v
   if (st.partiallyLocked) {
     // Evict the leftover key first; fscrypt unlock refuses a half-locked dir.
     const l = fscryptLockArgs(dir);
-    await exec(l.file, l.args, { timeoutMs: 60_000 });
+    await h.exec(l.file, l.args, { timeoutMs: 60_000 });
   }
-  await withKeyFile(masterKeyHex, async (keyFile) => {
+  await withKeyFile(h, masterKeyHex, async (keyFile) => {
     const u = fscryptUnlockArgs(dir, keyFile);
-    const r = await exec(u.file, u.args, { timeoutMs: 120_000 });
+    const r = await h.exec(u.file, u.args, { timeoutMs: 120_000 });
     if (r.code !== 0) {
       const msg = (r.stderr + r.stdout).replace(/\s+/g, ' ').trim();
       if (/incorrect key/i.test(msg)) throw new HarborError('INVALID_REQUEST', 'the app key does not open this sealed folder', { nextAction: 'The folder was sealed with a different key. Unlock with the passphrase or recovery key of the app that created it.' });
@@ -245,20 +252,20 @@ async function unlockDir(dir: string, masterKeyHex: string, log: Log): Promise<v
       throw new HarborError('OPERATION_FAILED', `fscrypt unlock ${dir} failed: ${msg.slice(-300)}`);
     }
   });
-  st = await dirStatus(dir);
+  st = await dirStatus(dir, h);
   if (!st.unlocked) throw new HarborError('OPERATION_FAILED', `${dir} is still locked after fscrypt unlock`);
   log(`unlocked ${dir}`);
 }
 
-async function lockDir(dir: string, log: Log): Promise<void> {
-  let st = await dirStatus(dir);
+export async function lockDir(h: CryptoHost, dir: string, log: Log): Promise<void> {
+  let st = await dirStatus(dir, h);
   if (!st.encrypted) throw new HarborError('INVALID_STATE', `${dir} is not sealed`, { nextAction: 'Start the app once to seal it; then Lock works.' });
   if (!st.unlocked && !st.partiallyLocked) {
     log(`${dir} already locked`);
     return;
   }
   const l = fscryptLockArgs(dir);
-  const r = await exec(l.file, l.args, { timeoutMs: 60_000 });
+  const r = await h.exec(l.file, l.args, { timeoutMs: 60_000 });
   if (r.code !== 0) {
     const msg = (r.stderr + r.stdout).replace(/\s+/g, ' ').trim();
     if (/incompletely locked|still open|still busy/i.test(msg)) {
@@ -268,7 +275,7 @@ async function lockDir(dir: string, log: Log): Promise<void> {
     }
     throw new HarborError('OPERATION_FAILED', `fscrypt lock ${dir} failed: ${msg.slice(-300)}`);
   }
-  st = await dirStatus(dir);
+  st = await dirStatus(dir, h);
   if (st.unlocked || st.partiallyLocked) throw new HarborError('INVALID_STATE', `${dir} is still readable after lock (files open?)`, { nextAction: 'Stop the app, then lock again.' });
   log(`locked ${dir}`);
 }
@@ -299,15 +306,15 @@ function treeSummary(root: string): { entries: number; bytes: number } {
 // <home>/volumes/<claim>, which is unchanged. Any failure rolls the
 // original dir back into place — the app keeps working unsealed and the
 // error says why.
-async function migrateDir(home: string, dir: string, protectorName: string, masterKeyHex: string, log: Log): Promise<void> {
-  const st = await dirStatus(dir);
+async function migrateDir(h: CryptoHost, home: string, dir: string, protectorName: string, masterKeyHex: string, log: Log): Promise<void> {
+  const st = await dirStatus(dir, h);
   if (st.encrypted) {
     log(`${dir} is already sealed; unlocking`);
-    await unlockDir(dir, masterKeyHex, log);
+    await unlockDir(h, dir, masterKeyHex, log);
     return;
   }
   if (!readdirSync(dir).length) {
-    await encryptEmptyDir(dir, protectorName, masterKeyHex, log);
+    await encryptEmptyDir(h, dir, protectorName, masterKeyHex, log);
     return;
   }
   const before = treeSummary(dir);
@@ -333,13 +340,13 @@ async function migrateDir(home: string, dir: string, protectorName: string, mast
     // Restore Harbor's own ownership on the dir it created (root made the new
     // one); this never touches operator folders or file contents.
     lchownSync(dir, dst.uid, dst.gid); // decision 169: never through a swapped-in link
-    await encryptEmptyDir(dir, protectorName, masterKeyHex, log);
+    await encryptEmptyDir(h, dir, protectorName, masterKeyHex, log);
   } catch (e) {
     rollback(`could not seal a fresh folder (${e instanceof Error ? e.message : String(e)})`);
     throw e;
   }
   try {
-    await execOk('/usr/bin/cp', ['-a', '-T', plain, dir], { timeoutMs: 24 * 60 * 60_000 });
+    await h.execOk('/usr/bin/cp', ['-a', '-T', plain, dir], { timeoutMs: 24 * 60 * 60_000 });
     const after = treeSummary(dir);
     if (after.entries !== before.entries || after.bytes !== before.bytes) {
       throw new HarborError('OPERATION_FAILED', `copied tree differs from the original (${after.entries}/${before.entries} entries, ${after.bytes}/${before.bytes} bytes)`);
@@ -356,8 +363,8 @@ async function migrateDir(home: string, dir: string, protectorName: string, mast
 // <home>/volumes/<claim> as root (cp -a keeps the uids the containers wrote with), verify entry counts
 // and bytes per claim, and on any failure empty every target again. The sources are left untouched —
 // the daemon deletes them only after the sealed app has started.
-async function importVolumes(instanceId: string, home: string, dir: string, imports: VolumeImport[], log: Log): Promise<void> {
-  const st = await dirStatus(dir);
+async function importVolumes(h: CryptoHost, instanceId: string, home: string, dir: string, imports: VolumeImport[], log: Log): Promise<void> {
+  const st = await dirStatus(dir, h);
   if (!st.encrypted || !st.unlocked || st.partiallyLocked) throw new HarborError('INVALID_STATE', `${dir} is not sealed and unlocked; refusing to copy data into it`, { nextAction: 'Seal the app home first (Harbor does this in the same operation), then retry.' });
   if (!imports.length) throw new HarborError('INVALID_REQUEST', 'import needs at least one volume');
   const plan: { from: string; to: string; before: { entries: number; bytes: number } }[] = [];
@@ -394,7 +401,7 @@ async function importVolumes(instanceId: string, home: string, dir: string, impo
         lchownSync(p.to, owner.uid, owner.gid);
       }
       log(`copying ${p.from} -> ${p.to}: ${p.before.entries} entries, ${p.before.bytes} bytes`);
-      await execOk('/usr/bin/cp', ['-a', '-T', p.from, p.to], { timeoutMs: 24 * 60 * 60_000 });
+      await h.execOk('/usr/bin/cp', ['-a', '-T', p.from, p.to], { timeoutMs: 24 * 60 * 60_000 });
       const after = treeSummary(p.to);
       if (after.entries !== p.before.entries || after.bytes !== p.before.bytes) throw new HarborError('OPERATION_FAILED', `copy of ${p.from} differs from the original (${after.entries}/${p.before.entries} entries, ${after.bytes}/${p.before.bytes} bytes)`);
     }
@@ -410,13 +417,13 @@ async function importVolumes(instanceId: string, home: string, dir: string, impo
 // through the source's key and written under the target's policy (same app key), so it is never plaintext
 // on a disk. Verified by entry count and bytes; a failure empties the target's volumes again. The source
 // is left as it was — the daemon deletes it only after the app has started from the target.
-async function transferHome(instanceId: string, home: string, target: string, log: Log): Promise<void> {
+async function transferHome(h: CryptoHost, instanceId: string, home: string, target: string, log: Log): Promise<void> {
   checkHome(target, instanceId);
   if (target === home) throw new HarborError('INVALID_REQUEST', 'source and target are the same home');
   const src = sealedDir(home);
   const dst = sealedDir(target);
   for (const d of [src, dst]) {
-    const st = await dirStatus(d);
+    const st = await dirStatus(d, h);
     if (!st.encrypted || !st.unlocked || st.partiallyLocked) throw new HarborError('INVALID_STATE', `${d} is not sealed and unlocked; refusing to copy`, { nextAction: 'Unlock the app (log in, or type its passphrase) and try again.' });
   }
   if (readdirSync(dst).length) throw new HarborError('INVALID_STATE', `${dst} is not empty; refusing to mix data`);
@@ -427,7 +434,7 @@ async function transferHome(instanceId: string, home: string, target: string, lo
   if (free < need) throw new HarborError('INVALID_STATE', `not enough free space at ${target} (needs ${Math.ceil(need / 1024 / 1024)} MiB, ${Math.floor(free / 1024 / 1024)} MiB available)`, { nextAction: 'Pick a place with more room, or free some up. The app stays where it is.' });
   log(`copying ${src} -> ${dst}: ${before.entries} entries, ${before.bytes} bytes`);
   try {
-    await execOk('/usr/bin/cp', ['-a', '-T', src, dst], { timeoutMs: 24 * 60 * 60_000 });
+    await h.execOk('/usr/bin/cp', ['-a', '-T', src, dst], { timeoutMs: 24 * 60 * 60_000 });
     const after = treeSummary(dst);
     if (after.entries !== before.entries || after.bytes !== before.bytes) throw new HarborError('OPERATION_FAILED', `the copy differs from the original (${after.entries}/${before.entries} entries, ${after.bytes}/${before.bytes} bytes)`);
   } catch (e) {
@@ -478,6 +485,7 @@ function checkHome(home: string, instanceId: string): string {
 
 export async function applyAppCrypto(spec: string, log: Log): Promise<void> {
   const { instanceId, action } = parseAppCryptoSpec(spec);
+  const h = CRYPTO_HOST;
   requireRoot('app-crypto');
   const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
   const files = appCryptoFiles(config.stateDir, instanceId);
@@ -499,56 +507,56 @@ export async function applyAppCrypto(spec: string, log: Log): Promise<void> {
     let st: FscryptDirStatus | null = null;
     switch (action) {
       case 'setup': {
-        const mnt = await prepareFilesystemForSealing(home, log);
+        const mnt = await prepareFilesystemForSealing(home, log, h);
         log(`filesystem ready: ${mnt.mountpoint} (${mnt.fsType})`);
         break;
       }
       case 'seal': {
         if (!request.protectorName) throw new HarborError('INVALID_REQUEST', 'seal needs a protector name');
-        const key = await readKeyFromFifo(files.fifo);
-        await prepareFilesystemForSealing(home, log);
+        const key = await readKeyFromFifo(h, files.fifo);
+        await prepareFilesystemForSealing(home, log, h);
         if (!existsSync(dir)) {
           const hs = statSync(home);
           mkdirSync(dir, { mode: 0o700 });
           lchownSync(dir, hs.uid, hs.gid);
         }
-        await encryptEmptyDir(dir, request.protectorName, key, log);
-        st = await dirStatus(dir);
+        await encryptEmptyDir(h, dir, request.protectorName, key, log);
+        st = await dirStatus(dir, h);
         break;
       }
       case 'migrate': {
         if (!request.protectorName) throw new HarborError('INVALID_REQUEST', 'migrate needs a protector name');
-        const key = await readKeyFromFifo(files.fifo);
-        await prepareFilesystemForSealing(home, log);
+        const key = await readKeyFromFifo(h, files.fifo);
+        await prepareFilesystemForSealing(home, log, h);
         if (!existsSync(dir)) {
           const hs = statSync(home);
           mkdirSync(dir, { mode: 0o700 });
           lchownSync(dir, hs.uid, hs.gid);
         }
-        await migrateDir(home, dir, request.protectorName, key, log);
-        st = await dirStatus(dir);
+        await migrateDir(h, home, dir, request.protectorName, key, log);
+        st = await dirStatus(dir, h);
         break;
       }
       case 'unlock': {
-        const key = await readKeyFromFifo(files.fifo);
-        await unlockDir(dir, key, log);
-        st = await dirStatus(dir);
+        const key = await readKeyFromFifo(h, files.fifo);
+        await unlockDir(h, dir, key, log);
+        st = await dirStatus(dir, h);
         break;
       }
       case 'lock': {
-        await lockDir(dir, log);
-        st = await dirStatus(dir);
+        await lockDir(h, dir, log);
+        st = await dirStatus(dir, h);
         break;
       }
       case 'import': {
-        await importVolumes(instanceId, home, dir, request.imports ?? [], log);
-        st = await dirStatus(dir);
+        await importVolumes(h, instanceId, home, dir, request.imports ?? [], log);
+        st = await dirStatus(dir, h);
         break;
       }
       case 'transfer': {
         if (typeof request.target !== 'string') throw new HarborError('INVALID_REQUEST', 'transfer needs a target home');
-        await transferHome(instanceId, home, request.target, log);
-        st = await dirStatus(dir);
+        await transferHome(h, instanceId, home, request.target, log);
+        st = await dirStatus(dir, h);
         break;
       }
       case 'destroy': {
@@ -558,7 +566,7 @@ export async function applyAppCrypto(spec: string, log: Log): Promise<void> {
         break;
       }
       case 'status': {
-        st = existsSync(dir) ? await dirStatus(dir) : { encrypted: false, unlocked: true, partiallyLocked: false, policyVersion: null, policyId: null, protectorIds: [] };
+        st = existsSync(dir) ? await dirStatus(dir, h) : { encrypted: false, unlocked: true, partiallyLocked: false, policyVersion: null, policyId: null, protectorIds: [] };
         log(`${dir}: ${st.encrypted ? (st.unlocked ? 'sealed, unlocked' : 'sealed, locked') : 'not sealed'}`);
         break;
       }
