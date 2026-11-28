@@ -224,8 +224,29 @@ export function readResourceChoice(stateDir: string, instanceId: string): Resour
   return readChoice(readSettingsDoc(stateDir, instanceId)?.resources);
 }
 
+// Reads treat an unreadable file as "no overrides", so the next write would silently replace (or delete) the
+// operator's choices. Move such a file aside first (settings.json.corrupt-<time>) so it can still be recovered by
+// hand; a missing file is the normal "nothing stored" case and moves nothing.
+function keepUnreadableAside(file: string): void {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new HarborError('STATE_UNAVAILABLE', `cannot read ${file}: ${(e as Error).message}`, { nextAction: `Check the permissions of ${file}; Harbor does not overwrite a settings file it cannot read.` });
+  }
+  try {
+    const doc: unknown = JSON.parse(raw);
+    if (doc && typeof doc === 'object') return;
+  } catch {
+    // unparseable: falls through to the move below
+  }
+  renameSync(file, `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+}
+
 function writeSettingsDoc(stateDir: string, instanceId: string, values: Record<string, SettingValue>, internet: InternetMode | null, login: Record<string, boolean> = readLoginChoices(stateDir, instanceId), resources: ResourceChoice = readResourceChoice(stateDir, instanceId)): void {
   const file = settingsFile(stateDir, instanceId);
+  keepUnreadableAside(file);
   const logins = Object.fromEntries(Object.entries(login).filter(([, on]) => on).sort(([a], [b]) => a.localeCompare(b)));
   const res = readChoice(resources);
   const hasRes = Object.keys(res).length > 0;
