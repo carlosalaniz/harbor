@@ -47,7 +47,10 @@ internet ──► :443 (tcp/udp) ──► nft inet harbor_guard (input, filter
 - **Daemon** (`src/guard/service.ts`): the list is the `access-guard` settings document; a change is applied by root
   at once and saved only when it loaded (fail closed). Every 10 minutes (and *Check now*) it reads the counters
   (`status`), drops expired entries, re-resolves the public names, and notifies. A reload recreates the counting sets,
-  so the counters are read before every apply. The dropped-address record is `<stateDir>/guard/addresses.json`.
+  so the counters are read before every apply. The dropped-address record is `<stateDir>/guard/addresses.json`; one
+  that does not parse is renamed `addresses.json.corrupt-<ISO time>` (logged as an error, notification
+  `guard-book-unreadable`) and a new one starts, so the operator's tags are never written over (issue #21). One that
+  cannot be read or moved (permissions) is left alone and nothing is recorded until a restart reads it again.
 - **Root** (`src/bootstrap/guard-apply.ts`, `harbor guard-step <apply|off|status>`): re-validates the state, loads it
   with `nft -f` from a root-only file, keeps `/etc/harbor/guard/rules.nft` and reports `nft -j list set` counters.
 - **Boot**: `harbor-guard.service` loads `rules.nft` before Caddy; Caddy *requires* it (`RequiredBy=caddy.service`),

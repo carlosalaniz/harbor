@@ -115,6 +115,11 @@ that loaded last, for the boot unit).
 - The runner makes it fail closed at install and start: a non-direct app is created with `up --no-start`, the rules
   are applied, then it starts (the same order links use, decision 171); `start` applies them before `compose start`.
   A failed apply fails the operation and the app does not start. Remove, uninstall and a mode change apply again.
+- A failed mode change on a running app puts the choice back and applies again. That apply has no operation left to
+  fail (issue #21): its failure is logged with the operation and instance ids, raises `egress-out-of-sync` (error)
+  and marks the rules for a retry. The observer tick runs a forced sync when one is due (30 s, doubling, at most every
+  15 min); any sync that loads clears the mark and resolves the notification. This is the only root step in the
+  observer's egress tick (it already reconciles Caddy and the LAN listeners the same way).
 - Every render (install, update, restart, configure, restore, move) writes the resolver of the app's current mode. A
   mode change on a running app is a configure that re-creates it (rules between create and start); on a stopped app
   it loads the rules only, and `start` re-creates the containers when their rendered resolver no longer matches.
