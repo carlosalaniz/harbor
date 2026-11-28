@@ -12,6 +12,8 @@ export interface ComposeCliOptions {
   // Extra CLI plugin directories (e.g. ~/.docker/cli-plugins on Docker Desktop). Ubuntu's
   // docker-compose-plugin installs system-wide and needs nothing here.
   pluginDirs?: string[];
+  // The process boundary (issue #16): the real child_process.spawn unless a unit test passes a fake child.
+  spawn?: typeof spawn;
 }
 
 // Spawns `docker compose` with an argument array, fixed cwd, explicit scrubbed environment,
@@ -40,7 +42,7 @@ export class ComposeCli implements ComposeRunner {
 
   private run(args: string[], cwd: string, timeoutMs: number, extraEnv: NodeJS.ProcessEnv = {}): Promise<ComposeResult & { exitCode: number | null; timedOut: boolean }> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.opts.dockerBinary, args, {
+      const child = (this.opts.spawn ?? spawn)(this.opts.dockerBinary, args, {
         cwd,
         env: { ...this.env(), ...extraEnv },
         stdio: ['ignore', 'pipe', 'pipe'],

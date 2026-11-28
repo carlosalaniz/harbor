@@ -14,7 +14,7 @@ import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
-import { exec, execOk } from './exec.js';
+import { ROOT_EXEC, type RootExec } from './root-host.js';
 import { readFileNoFollow, writeStatusFile } from './safe-write.js';
 import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, TUNNEL_IF, tunnelRouteArgs, validateEgressState, isDnsServer, type EgressState } from '../egress/rules.js';
 import { parseCidr, parseWgDump, parseWireguardConfig, tunnelDns, tunnelSummary, wgSetconfText, MAX_CONFIG_BYTES, type TunnelSummary, type WireguardConfig } from '../egress/wireguard.js';
@@ -23,12 +23,23 @@ import { egressFiles, IP_BIN, NFT_BIN, parseEgressAction, WG_BIN, type EgressAct
 type Log = (m: string) => void;
 
 export const EGRESS_ROOT_DIR = `${PRODUCT.paths.etc}/egress`;
-export const EGRESS_ROOT_FILES = {
-  state: path.join(EGRESS_ROOT_DIR, 'state.json'),
-  tunnelConf: path.join(EGRESS_ROOT_DIR, 'tunnel.conf'),
-  tunnelJson: path.join(EGRESS_ROOT_DIR, 'tunnel.json'),
-  rules: path.join(EGRESS_ROOT_DIR, 'rules.nft'),
-} as const;
+export function egressRootFiles(rootDir: string): { state: string; tunnelConf: string; tunnelJson: string; rules: string } {
+  return {
+    state: path.join(rootDir, 'state.json'),
+    tunnelConf: path.join(rootDir, 'tunnel.conf'),
+    tunnelJson: path.join(rootDir, 'tunnel.json'),
+    rules: path.join(rootDir, 'rules.nft'),
+  };
+}
+export const EGRESS_ROOT_FILES = egressRootFiles(EGRESS_ROOT_DIR);
+
+// The host this step acts on: commands (root-host.ts), root's own folder and the one /proc write. Tests pass a
+// fake and a temp dir (issue #16).
+export interface EgressHost extends RootExec {
+  rootDir: string;
+  writeSysFile: (file: string, data: string) => void;
+}
+const EGRESS_HOST: EgressHost = { ...ROOT_EXEC, rootDir: EGRESS_ROOT_DIR, writeSysFile: (file, data) => writeFileSync(file, data) };
 
 interface TunnelFile {
   format: 1;
@@ -43,59 +54,61 @@ function requireRoot(what: string): void {
 }
 
 // Root-only folder: nothing the harbor user can write, so plain writes (temp file + rename) are safe here.
-function writeRootFile(file: string, data: string, mode: number): void {
-  mkdirSync(EGRESS_ROOT_DIR, { recursive: true, mode: 0o700 });
-  chmodSync(EGRESS_ROOT_DIR, 0o700);
+function writeRootFile(h: EgressHost, file: string, data: string, mode: number): void {
+  mkdirSync(h.rootDir, { recursive: true, mode: 0o700 });
+  chmodSync(h.rootDir, 0o700);
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, data, { mode });
   chmodSync(tmp, mode);
   renameSync(tmp, file);
 }
 
-function readState(): EgressState {
-  if (!existsSync(EGRESS_ROOT_FILES.state)) return { format: 1, apps: [] };
-  return validateEgressState(JSON.parse(readFileSync(EGRESS_ROOT_FILES.state, 'utf8')));
+function readState(h: EgressHost): EgressState {
+  const file = egressRootFiles(h.rootDir).state;
+  if (!existsSync(file)) return { format: 1, apps: [] };
+  return validateEgressState(JSON.parse(readFileSync(file, 'utf8')));
 }
 
-function readTunnel(): TunnelFile | null {
-  if (!existsSync(EGRESS_ROOT_FILES.tunnelJson) || !existsSync(EGRESS_ROOT_FILES.tunnelConf)) return null;
-  const t = JSON.parse(readFileSync(EGRESS_ROOT_FILES.tunnelJson, 'utf8')) as TunnelFile;
-  if (t?.format !== 1 || !isDnsServer(t.dnsServer)) throw new HarborError('OPERATION_FAILED', `${EGRESS_ROOT_FILES.tunnelJson} is not readable; set the VPN again`);
+function readTunnel(h: EgressHost): TunnelFile | null {
+  const root = egressRootFiles(h.rootDir);
+  if (!existsSync(root.tunnelJson) || !existsSync(root.tunnelConf)) return null;
+  const t = JSON.parse(readFileSync(root.tunnelJson, 'utf8')) as TunnelFile;
+  if (t?.format !== 1 || !isDnsServer(t.dnsServer)) throw new HarborError('OPERATION_FAILED', `${root.tunnelJson} is not readable; set the VPN again`);
   return t;
 }
 
-const interfacePresent = () => existsSync(`/sys/class/net/${TUNNEL_IF}`);
+const interfacePresent = (h: EgressHost) => h.exists(`/sys/class/net/${TUNNEL_IF}`);
 
-async function ip(args: string[], log?: Log): Promise<void> {
-  await execOk(IP_BIN, ['-4', ...args], { timeoutMs: 30_000 });
+async function ip(h: EgressHost, args: string[], log?: Log): Promise<void> {
+  await h.execOk(IP_BIN, ['-4', ...args], { timeoutMs: 30_000 });
   log?.(`ip ${args.join(' ')}`);
 }
 
 // Harbor's three rules, put back exactly (deleting by priority first, as many times as it is there).
-async function setRouting(dns: string | null, log: Log): Promise<void> {
+async function setRouting(h: EgressHost, dns: string | null, log: Log): Promise<void> {
   for (const del of ipRuleDeleteArgs()) {
-    for (let i = 0; i < 8; i++) if ((await exec(IP_BIN, ['-4', ...del], { timeoutMs: 30_000 })).code !== 0) break;
+    for (let i = 0; i < 8; i++) if ((await h.exec(IP_BIN, ['-4', ...del], { timeoutMs: 30_000 })).code !== 0) break;
   }
-  for (const add of ipRuleArgs(dns)) await ip(add);
-  await ip(catchAllRouteArgs());
-  if (interfacePresent()) await ip(tunnelRouteArgs());
-  log(`routing: VPN apps use table 4842${interfacePresent() ? ` (through ${TUNNEL_IF})` : ' (no tunnel: unreachable)'}`);
+  for (const add of ipRuleArgs(dns)) await ip(h, add);
+  await ip(h, catchAllRouteArgs());
+  if (interfacePresent(h)) await ip(h, tunnelRouteArgs());
+  log(`routing: VPN apps use table 4842${interfacePresent(h) ? ` (through ${TUNNEL_IF})` : ' (no tunnel: unreachable)'}`);
 }
 
-async function clearRouting(): Promise<void> {
+async function clearRouting(h: EgressHost): Promise<void> {
   for (const del of ipRuleDeleteArgs()) {
-    for (let i = 0; i < 8; i++) if ((await exec(IP_BIN, ['-4', ...del], { timeoutMs: 30_000 })).code !== 0) break;
+    for (let i = 0; i < 8; i++) if ((await h.exec(IP_BIN, ['-4', ...del], { timeoutMs: 30_000 })).code !== 0) break;
   }
-  await exec(IP_BIN, ['-4', ...flushRouteTableArgs()], { timeoutMs: 30_000 });
+  await h.exec(IP_BIN, ['-4', ...flushRouteTableArgs()], { timeoutMs: 30_000 });
 }
 
 // nft 1.0.9 (Ubuntu 24.04) refuses `nft -f -` from a pipe ("Not a regular file: /dev/stdin", seen live): the
 // script goes into a root-only file first.
-async function nftLoad(text: string, keepAs?: string): Promise<void> {
-  const candidate = path.join(EGRESS_ROOT_DIR, `load-${process.pid}.nft`);
-  writeRootFile(candidate, text, 0o600);
+async function nftLoad(h: EgressHost, text: string, keepAs?: string): Promise<void> {
+  const candidate = path.join(h.rootDir, `load-${process.pid}.nft`);
+  writeRootFile(h, candidate, text, 0o600);
   try {
-    await execOk(NFT_BIN, ['-f', candidate], { timeoutMs: 30_000 });
+    await h.execOk(NFT_BIN, ['-f', candidate], { timeoutMs: 30_000 });
     // only a ruleset that just loaded becomes the boot copy, so the boot unit never meets one this kernel refuses
     if (keepAs) renameSync(candidate, keepAs);
   } finally {
@@ -103,52 +116,52 @@ async function nftLoad(text: string, keepAs?: string): Promise<void> {
   }
 }
 
-async function tableLoaded(): Promise<boolean> {
-  return (await exec(NFT_BIN, ['list', 'table', NFT_FAMILY, NFT_TABLE], { timeoutMs: 30_000 })).code === 0;
+async function tableLoaded(h: EgressHost): Promise<boolean> {
+  return (await h.exec(NFT_BIN, ['list', 'table', NFT_FAMILY, NFT_TABLE], { timeoutMs: 30_000 })).code === 0;
 }
 
 // The whole host side for `state`: nft table (atomic), the boot copy of it, then routing. With no app rules and
 // no tunnel, everything Harbor added goes away.
-async function loadRules(state: EgressState, log: Log): Promise<void> {
-  const tunnel = readTunnel();
+async function loadRules(h: EgressHost, state: EgressState, log: Log): Promise<void> {
+  const tunnel = readTunnel(h);
   if (!state.apps.length && !tunnel) {
-    if (await tableLoaded()) await nftLoad(nftDeleteScript());
-    rmSync(EGRESS_ROOT_FILES.rules, { force: true });
-    await clearRouting();
+    if (await tableLoaded(h)) await nftLoad(h, nftDeleteScript());
+    rmSync(egressRootFiles(h.rootDir).rules, { force: true });
+    await clearRouting(h);
     log('no VPN and no app rules: Harbor\'s table, rules and routes removed');
     return;
   }
-  if (!existsSync(NFT_BIN)) throw new HarborError('UNSUPPORTED_CAPABILITY', 'nftables is not installed on this machine', { nextAction: 'On the machine, run: sudo apt-get install -y nftables — then try again (Harbor bootstrap installs it normally).' });
+  if (!h.exists(NFT_BIN)) throw new HarborError('UNSUPPORTED_CAPABILITY', 'nftables is not installed on this machine', { nextAction: 'On the machine, run: sudo apt-get install -y nftables — then try again (Harbor bootstrap installs it normally).' });
   const text = nftRuleset(state, { dns: tunnel?.dnsServer ?? null, tunnel: tunnel !== null });
-  await nftLoad(text, EGRESS_ROOT_FILES.rules);
+  await nftLoad(h, text, egressRootFiles(h.rootDir).rules);
   log(`firewall: ${state.apps.filter((a) => a.mode === 'vpn').length} VPN app(s), ${state.apps.filter((a) => a.mode === 'offline').length} offline app(s)`);
-  await setRouting(tunnel?.dnsServer ?? null, log);
+  await setRouting(h, tunnel?.dnsServer ?? null, log);
 }
 
-async function deleteInterface(): Promise<void> {
-  if (interfacePresent()) await exec(IP_BIN, ['link', 'del', 'dev', TUNNEL_IF], { timeoutMs: 30_000 });
+async function deleteInterface(h: EgressHost): Promise<void> {
+  if (interfacePresent(h)) await h.exec(IP_BIN, ['link', 'del', 'dev', TUNNEL_IF], { timeoutMs: 30_000 });
 }
 
 // (Re)create the interface from the stored files. Any failure removes it again: no half-made tunnel.
-async function tunnelUp(t: TunnelFile, log: Log): Promise<void> {
-  if (!existsSync(WG_BIN)) throw new HarborError('UNSUPPORTED_CAPABILITY', 'wireguard-tools is not installed on this machine', { nextAction: 'On the machine, run: sudo apt-get install -y wireguard-tools — then try again (Harbor bootstrap installs it normally).' });
-  await deleteInterface();
+async function tunnelUp(h: EgressHost, t: TunnelFile, log: Log): Promise<void> {
+  if (!h.exists(WG_BIN)) throw new HarborError('UNSUPPORTED_CAPABILITY', 'wireguard-tools is not installed on this machine', { nextAction: 'On the machine, run: sudo apt-get install -y wireguard-tools — then try again (Harbor bootstrap installs it normally).' });
+  await deleteInterface(h);
   try {
-    await execOk(IP_BIN, ['link', 'add', 'dev', TUNNEL_IF, 'type', 'wireguard'], { timeoutMs: 30_000 });
-    const set = await exec(WG_BIN, ['setconf', TUNNEL_IF, EGRESS_ROOT_FILES.tunnelConf], { timeoutMs: 60_000 });
+    await h.execOk(IP_BIN, ['link', 'add', 'dev', TUNNEL_IF, 'type', 'wireguard'], { timeoutMs: 30_000 });
+    const set = await h.exec(WG_BIN, ['setconf', TUNNEL_IF, egressRootFiles(h.rootDir).tunnelConf], { timeoutMs: 60_000 });
     if (set.code !== 0) {
       throw new HarborError('OPERATION_FAILED', `the VPN server could not be set up: ${(set.stderr || set.stdout).trim().split('\n').pop() ?? 'wg setconf failed'}`, {
         nextAction: 'Check that this machine is online and that the Endpoint in the file is right, then try again.',
       });
     }
-    for (const a of t.ipv4) await execOk(IP_BIN, ['-4', 'address', 'add', a, 'dev', TUNNEL_IF], { timeoutMs: 30_000 });
-    await execOk(IP_BIN, ['link', 'set', 'dev', TUNNEL_IF, 'mtu', String(t.mtu), 'up'], { timeoutMs: 30_000 });
+    for (const a of t.ipv4) await h.execOk(IP_BIN, ['-4', 'address', 'add', a, 'dev', TUNNEL_IF], { timeoutMs: 30_000 });
+    await h.execOk(IP_BIN, ['link', 'set', 'dev', TUNNEL_IF, 'mtu', String(t.mtu), 'up'], { timeoutMs: 30_000 });
     // replies from the server arrive on the tunnel with internet sources: loose reverse-path filtering there
-    writeFileSync(`/proc/sys/net/ipv4/conf/${TUNNEL_IF}/rp_filter`, '2\n');
-    await ip(tunnelRouteArgs());
+    h.writeSysFile(`/proc/sys/net/ipv4/conf/${TUNNEL_IF}/rp_filter`, '2\n');
+    await ip(h, tunnelRouteArgs());
     log(`tunnel ${TUNNEL_IF} up (server ${t.summary.endpoint})`);
   } catch (e) {
-    await deleteInterface();
+    await deleteInterface(h);
     throw e;
   }
 }
@@ -164,31 +177,31 @@ function tunnelFileOf(c: WireguardConfig): TunnelFile {
   };
 }
 
-async function report(): Promise<TunnelReport> {
+async function report(h: EgressHost): Promise<TunnelReport> {
   const t = (() => {
     try {
-      return readTunnel();
+      return readTunnel(h);
     } catch {
       return null;
     }
   })();
   const apps = (() => {
     try {
-      return readState().apps.length;
+      return readState(h).apps.length;
     } catch {
       return 0;
     }
   })();
-  const present = interfacePresent();
+  const present = interfacePresent(h);
   let dump = { latestHandshake: null as number | null, rxBytes: 0, txBytes: 0, endpoint: null as string | null };
-  if (present && existsSync(WG_BIN)) {
-    const r = await exec(WG_BIN, ['show', TUNNEL_IF, 'dump'], { timeoutMs: 15_000 });
+  if (present && h.exists(WG_BIN)) {
+    const r = await h.exec(WG_BIN, ['show', TUNNEL_IF, 'dump'], { timeoutMs: 15_000 });
     if (r.code === 0) dump = parseWgDump(r.stdout);
   }
   return { configured: t !== null, present, latestHandshake: dump.latestHandshake, rxBytes: dump.rxBytes, txBytes: dump.txBytes, endpoint: dump.endpoint, summary: t?.summary ?? null, apps };
 }
 
-async function readConfigFromFifo(fifo: string): Promise<string> {
+async function readConfigFromFifo(h: EgressHost, fifo: string): Promise<string> {
   // as for app keys: only the FIFO the daemon made, never a link or a file put in its place
   let st;
   try {
@@ -197,7 +210,7 @@ async function readConfigFromFifo(fifo: string): Promise<string> {
     throw new HarborError('INVALID_REQUEST', 'no VPN configuration was offered for this step (missing tunnel.fifo)');
   }
   if (!st.isFIFO()) throw new HarborError('INVALID_REQUEST', 'tunnel.fifo is not a FIFO');
-  const r = await exec('/usr/bin/timeout', ['60', '/usr/bin/cat', fifo], { timeoutMs: 70_000 });
+  const r = await h.exec('/usr/bin/timeout', ['60', '/usr/bin/cat', fifo], { timeoutMs: 70_000 });
   if (r.code !== 0) throw new HarborError('OPERATION_FAILED', 'the daemon did not hand over the VPN configuration in time');
   if (Buffer.byteLength(r.stdout) > MAX_CONFIG_BYTES) throw new HarborError('INVALID_REQUEST', 'the VPN configuration is too large');
   return r.stdout;
@@ -234,7 +247,13 @@ export async function applyEgressStep(actionArg: string, log: Log): Promise<void
   const action = parseEgressAction(actionArg);
   requireRoot('egress-step');
   const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
-  const files = egressFiles(config.stateDir);
+  await runEgressStep(action, config.stateDir, log);
+}
+
+// Everything after the root check, against `h` (exported for the unit tests, issue #16).
+export async function runEgressStep(action: EgressAction, stateDir: string, log: Log, h: EgressHost = EGRESS_HOST): Promise<void> {
+  const files = egressFiles(stateDir);
+  const root = egressRootFiles(h.rootDir);
   const now = () => new Date().toISOString();
   try {
     const request = readRequest(files.request, action);
@@ -242,13 +261,13 @@ export async function applyEgressStep(actionArg: string, log: Log): Promise<void
     switch (action) {
       case 'apply': {
         const state = validateEgressState(request.state);
-        await loadRules(state, log);
-        writeRootFile(EGRESS_ROOT_FILES.state, JSON.stringify(state) + '\n', 0o600);
+        await loadRules(h, state, log);
+        writeRootFile(h, root.state, JSON.stringify(state) + '\n', 0o600);
         // a configured tunnel that is not up (the boot step could not reach the server yet): try once more
-        const t = readTunnel();
-        if (t && !interfacePresent()) {
+        const t = readTunnel(h);
+        if (t && !interfacePresent(h)) {
           try {
-            await tunnelUp(t, log);
+            await tunnelUp(h, t, log);
           } catch (e) {
             log(`tunnel still down: ${(e as Error).message}`);
           }
@@ -256,39 +275,39 @@ export async function applyEgressStep(actionArg: string, log: Log): Promise<void
         break;
       }
       case 'tunnel-set': {
-        const text = await readConfigFromFifo(files.fifo);
+        const text = await readConfigFromFifo(h, files.fifo);
         const cfg = parseWireguardConfig(text);
         const t = tunnelFileOf(cfg);
-        writeRootFile(EGRESS_ROOT_FILES.tunnelConf, wgSetconfText(cfg), 0o600);
-        writeRootFile(EGRESS_ROOT_FILES.tunnelJson, JSON.stringify(t) + '\n', 0o600);
+        writeRootFile(h, root.tunnelConf, wgSetconfText(cfg), 0o600);
+        writeRootFile(h, root.tunnelJson, JSON.stringify(t) + '\n', 0o600);
         // all or nothing: a tunnel whose rules did not load is taken down again (the daemon records nothing)
         try {
-          await tunnelUp(t, log);
-          await loadRules(readState(), log);
+          await tunnelUp(h, t, log);
+          await loadRules(h, readState(h), log);
         } catch (e) {
-          await deleteInterface();
-          rmSync(EGRESS_ROOT_FILES.tunnelConf, { force: true });
-          rmSync(EGRESS_ROOT_FILES.tunnelJson, { force: true });
-          await loadRules(readState(), log).catch((re: Error) => log(`could not reload the rules without the tunnel: ${re.message}`));
+          await deleteInterface(h);
+          rmSync(root.tunnelConf, { force: true });
+          rmSync(root.tunnelJson, { force: true });
+          await loadRules(h, readState(h), log).catch((re: Error) => log(`could not reload the rules without the tunnel: ${re.message}`));
           throw e;
         }
         break;
       }
       case 'tunnel-remove': {
-        await deleteInterface();
-        rmSync(EGRESS_ROOT_FILES.tunnelConf, { force: true });
-        rmSync(EGRESS_ROOT_FILES.tunnelJson, { force: true });
-        await loadRules(readState(), log);
+        await deleteInterface(h);
+        rmSync(root.tunnelConf, { force: true });
+        rmSync(root.tunnelJson, { force: true });
+        await loadRules(h, readState(h), log);
         log('tunnel removed; apps that use the VPN have no internet until one is set again');
         break;
       }
       case 'status':
         break;
     }
-    writeStatus(config.stateDir, files.status, { action, state: 'ok', message: `${action} done`, report: await report(), at: now() });
+    writeStatus(stateDir, files.status, { action, state: 'ok', message: `${action} done`, report: await report(h), at: now() });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    writeStatus(config.stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
+    writeStatus(stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
     throw e;
   }
 }
@@ -298,30 +317,32 @@ export async function applyEgressStep(actionArg: string, log: Log): Promise<void
 export async function egressBoot(log: Log): Promise<void> {
   requireRoot('egress-boot');
   if (!existsSync(EGRESS_ROOT_FILES.rules)) return;
-  const t = readTunnel();
-  await setRouting(t?.dnsServer ?? null, log);
+  const t = readTunnel(EGRESS_HOST);
+  await setRouting(EGRESS_HOST, t?.dnsServer ?? null, log);
 }
 
 // harbor-vpn.service (after the network is online, retried by systemd until it works): bring the tunnel up.
 export async function egressTunnelUp(log: Log): Promise<void> {
   requireRoot('egress-tunnel-up');
-  const t = readTunnel();
+  const h = EGRESS_HOST;
+  const t = readTunnel(h);
   if (!t) return;
-  if (interfacePresent()) {
-    const peers = await exec(WG_BIN, ['show', TUNNEL_IF, 'peers'], { timeoutMs: 15_000 });
+  if (interfacePresent(h)) {
+    const peers = await h.exec(WG_BIN, ['show', TUNNEL_IF, 'peers'], { timeoutMs: 15_000 });
     if (peers.code === 0 && peers.stdout.trim()) {
       log(`${TUNNEL_IF} is already up`);
       return;
     }
   }
-  await tunnelUp(t, log);
+  await tunnelUp(h, t, log);
 }
 
 // Uninstall: everything Harbor added to the host's networking, and its root files.
 export async function removeEgress(log: Log): Promise<void> {
-  await deleteInterface().catch(() => undefined);
-  if (existsSync(NFT_BIN) && (await tableLoaded().catch(() => false))) await nftLoad(nftDeleteScript()).catch(() => undefined);
-  if (existsSync(IP_BIN)) await clearRouting().catch(() => undefined);
+  const h = EGRESS_HOST;
+  await deleteInterface(h).catch(() => undefined);
+  if (h.exists(NFT_BIN) && (await tableLoaded(h).catch(() => false))) await nftLoad(h, nftDeleteScript()).catch(() => undefined);
+  if (h.exists(IP_BIN)) await clearRouting(h).catch(() => undefined);
   rmSync(EGRESS_ROOT_DIR, { recursive: true, force: true });
   log('removed Harbor\'s VPN tunnel, firewall table and routing rules');
 }
