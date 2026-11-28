@@ -6,8 +6,17 @@ import { HarborError } from '../errors.js';
 // and a scrubbed environment; the harbor user is made a tailscale operator at bootstrap so no root
 // is needed. Nothing here touches the tailnet admin console.
 
-export interface TailscaleStatus {
-  backendState: string; // Running | NeedsLogin | Stopped | ...
+// Harbor's own reading of Tailscale's `BackendState` (ipn.State), mapped once here so no caller compares the vendor
+// string. Anything this Harbor does not know is 'unknown', which is never ready.
+export type TailnetState = 'running' | 'needs_login' | 'needs_machine_auth' | 'stopped' | 'starting' | 'no_state' | 'unknown';
+const BACKEND_STATES: Record<string, TailnetState> = { Running: 'running', NeedsLogin: 'needs_login', NeedsMachineAuth: 'needs_machine_auth', Stopped: 'stopped', Starting: 'starting', NoState: 'no_state' };
+export function tailnetStateOf(backendState: unknown): TailnetState {
+  return typeof backendState === 'string' && Object.hasOwn(BACKEND_STATES, backendState) ? BACKEND_STATES[backendState]! : 'unknown';
+}
+
+// What the CLI reports, before Harbor's reading of it (the fake's tests set this shape).
+export interface TailscaleObservation {
+  backendState: string; // Tailscale's raw word (Running | NeedsLogin | Stopped | ...): for display only, never compared
   online: boolean;
   dnsName: string | null; // host.tailnet.ts.net (no trailing dot)
   tailnet: string | null;
@@ -15,6 +24,41 @@ export interface TailscaleStatus {
   httpsEnabled: boolean; // CertDomains non-empty
   tailscaleIps: string[];
   keyExpiry: string | null; // node key expiry (RFC 3339) from `Self.KeyExpiry`
+}
+
+// `ready`: logged in to the tailnet (state running) with a MagicDNS name, so Harbor can publish on it. HTTPS certificates
+// are a separate fact (`httpsEnabled`) that the callers that need them check on their own.
+export type TailscaleStatus = TailscaleObservation & { state: TailnetState } & ({ ready: true; dnsName: string } | { ready: false });
+
+export function withTailnetState(o: TailscaleObservation): TailscaleStatus {
+  const state = tailnetStateOf(o.backendState);
+  return state === 'running' && o.dnsName ? { ...o, state, ready: true, dnsName: o.dnsName } : { ...o, state, ready: false };
+}
+
+// `tailscale status --json` read into Harbor's shape; null when the output is not that JSON.
+export function parseTailscaleStatus(stdout: string): TailscaleStatus | null {
+  if (!stdout.trim()) return null;
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(stdout) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!j || typeof j !== 'object') return null;
+  const self = (j['Self'] as Record<string, unknown> | undefined) ?? {};
+  const tailnet = (j['CurrentTailnet'] as Record<string, unknown> | undefined) ?? {};
+  const certDomains = (j['CertDomains'] as string[] | null) ?? [];
+  const dns = (self['DNSName'] as string | undefined)?.replace(/\.$/, '') || null;
+  return withTailnetState({
+    backendState: String(j['BackendState'] ?? 'unknown'),
+    online: Boolean(self['Online']),
+    dnsName: dns,
+    tailnet: (tailnet['Name'] as string | undefined) ?? null,
+    magicDnsEnabled: Boolean(tailnet['MagicDNSEnabled']),
+    httpsEnabled: certDomains.length > 0,
+    tailscaleIps: (self['TailscaleIPs'] as string[] | undefined) ?? [],
+    keyExpiry: (self['KeyExpiry'] as string | undefined) ?? null,
+  });
 }
 
 export interface ServeEntry {
@@ -34,7 +78,9 @@ export interface TailscaleProvider {
   logout(): Promise<void>;
 }
 
-async function run(bin: string, args: string[], timeoutMs = 30_000): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export type TailscaleRunner = (bin: string, args: string[], timeoutMs?: number) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+
+const run: TailscaleRunner = async (bin, args, timeoutMs = 30_000) => {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
     let stdout = '';
@@ -51,7 +97,7 @@ async function run(bin: string, args: string[], timeoutMs = 30_000): Promise<{ c
       resolve({ code, stdout, stderr });
     });
   });
-}
+};
 
 // `tailscale up` without an auth key blocks until the browser login completes; we only need the URL it prints,
 // so read its output until the URL appears (or the process ends), then let go of the CLI. The backend keeps the
@@ -96,13 +142,16 @@ export function suggestedUpArgs(text: string): string[] | null {
 
 export class TailscaleCli implements TailscaleProvider {
   readonly description: string;
-  constructor(private readonly bin = '/usr/bin/tailscale') {
+  // `runner` runs the CLI (tests hand in a fake transport so the real parsing below runs without a tailscale binary)
+  private readonly run: TailscaleRunner;
+  constructor(private readonly bin = '/usr/bin/tailscale', runner: TailscaleRunner = run) {
     this.description = `${bin}`;
+    this.run = runner;
   }
 
   async installed(): Promise<boolean> {
     try {
-      const r = await run(this.bin, ['version'], 10_000);
+      const r = await this.run(this.bin, ['version'], 10_000);
       return r.code === 0;
     } catch {
       return false;
@@ -112,36 +161,16 @@ export class TailscaleCli implements TailscaleProvider {
   async status(): Promise<TailscaleStatus | null> {
     let r;
     try {
-      r = await run(this.bin, ['status', '--json']);
+      r = await this.run(this.bin, ['status', '--json']);
     } catch {
       return null;
     }
-    if (!r.stdout.trim()) return null;
-    let j: Record<string, unknown>;
-    try {
-      j = JSON.parse(r.stdout) as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-    const self = (j['Self'] as Record<string, unknown> | undefined) ?? {};
-    const tailnet = (j['CurrentTailnet'] as Record<string, unknown> | undefined) ?? {};
-    const certDomains = (j['CertDomains'] as string[] | null) ?? [];
-    const dns = (self['DNSName'] as string | undefined)?.replace(/\.$/, '') ?? null;
-    return {
-      backendState: String(j['BackendState'] ?? 'unknown'),
-      online: Boolean(self['Online']),
-      dnsName: dns,
-      tailnet: (tailnet['Name'] as string | undefined) ?? null,
-      magicDnsEnabled: Boolean(tailnet['MagicDNSEnabled']),
-      httpsEnabled: certDomains.length > 0,
-      tailscaleIps: (self['TailscaleIPs'] as string[] | undefined) ?? [],
-      keyExpiry: (self['KeyExpiry'] as string | undefined) ?? null,
-    };
+    return parseTailscaleStatus(r.stdout);
   }
 
   // `tailscale serve status --json` shape: {"TCP":{"<port>":{"HTTPS":true}},"Web":{"<host>:<port>":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:18080"}}}}}
   async serveEntries(): Promise<ServeEntry[]> {
-    const r = await run(this.bin, ['serve', 'status', '--json']);
+    const r = await this.run(this.bin, ['serve', 'status', '--json']);
     if (r.code !== 0 || !r.stdout.trim()) return [];
     try {
       const j = JSON.parse(r.stdout) as { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }> };
@@ -158,7 +187,7 @@ export class TailscaleCli implements TailscaleProvider {
   }
 
   async serve(port: number, target: string): Promise<void> {
-    const r = await run(this.bin, ['serve', '--bg', '--yes', `--https=${port}`, target], 60_000);
+    const r = await this.run(this.bin, ['serve', '--bg', '--yes', `--https=${port}`, target], 60_000);
     if (r.code !== 0) throw new HarborError('OPERATION_FAILED', `tailscale serve failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`, { nextAction: 'Check `tailscale status` and that HTTPS certificates are enabled for the tailnet.' });
   }
 
@@ -166,7 +195,7 @@ export class TailscaleCli implements TailscaleProvider {
   // the harbor user through polkit) puts it back. Best effort: an old bootstrap without the unit just skips it.
   private async ensureOperator(): Promise<void> {
     try {
-      await run('/usr/bin/systemctl', ['start', 'harbor-tailscale-operator.service'], 20_000);
+      await this.run('/usr/bin/systemctl', ['start', 'harbor-tailscale-operator.service'], 20_000);
     } catch {
       /* systemctl missing (tests) */
     }
@@ -182,9 +211,9 @@ export class TailscaleCli implements TailscaleProvider {
       // key via a private file (`--auth-key=file:`), never on the command line
       writeFileSync(keyFile, authKey.trim() + '\n', { mode: 0o600 });
       try {
-        let r = await run(this.bin, ['up', `--auth-key=file:${keyFile}`, ...base, '--timeout=90s'], 120_000);
+        let r = await this.run(this.bin, ['up', `--auth-key=file:${keyFile}`, ...base, '--timeout=90s'], 120_000);
         const again = suggestedUpArgs(r.stderr + r.stdout);
-        if (r.code !== 0 && again) r = await run(this.bin, ['up', `--auth-key=file:${keyFile}`, ...again, '--timeout=90s'], 120_000);
+        if (r.code !== 0 && again) r = await this.run(this.bin, ['up', `--auth-key=file:${keyFile}`, ...again, '--timeout=90s'], 120_000);
         if (r.code !== 0) {
           const text = (r.stderr || r.stdout).trim().replace(/tskey-[A-Za-z0-9-]+/g, '<key>');
           if (this.denied(text)) throw this.deniedError();
@@ -201,7 +230,7 @@ export class TailscaleCli implements TailscaleProvider {
     if (!r.url && again) r = await runUntilUrl(this.bin, ['up', ...again], 45_000);
     if (r.url) return { loginUrl: r.url };
     // an earlier attempt may still be pending inside tailscaled
-    const st = await run(this.bin, ['status', '--json']).catch(() => null);
+    const st = await this.run(this.bin, ['status', '--json']).catch(() => null);
     const pending = st ? (/"AuthURL":\s*"([^"]+)"/.exec(st.stdout)?.[1] ?? null) : null;
     if (pending) return { loginUrl: pending };
     const text = r.output.trim();
@@ -213,13 +242,13 @@ export class TailscaleCli implements TailscaleProvider {
   }
 
   async logout(): Promise<void> {
-    const r = await run(this.bin, ['logout'], 60_000);
+    const r = await this.run(this.bin, ['logout'], 60_000);
     if (r.code !== 0) throw new HarborError('OPERATION_FAILED', `tailscale logout failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
     await this.ensureOperator(); // logout wiped the prefs; put the grant back so the next login works
   }
 
   async unserve(port: number, target: string): Promise<void> {
-    const r = await run(this.bin, ['serve', '--bg', '--yes', `--https=${port}`, target, 'off'], 60_000);
+    const r = await this.run(this.bin, ['serve', '--bg', '--yes', `--https=${port}`, target, 'off'], 60_000);
     if (r.code !== 0 && !/not found|no serve/i.test(r.stderr + r.stdout)) throw new HarborError('OPERATION_FAILED', `tailscale serve off failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
   }
 }
@@ -227,13 +256,13 @@ export class TailscaleCli implements TailscaleProvider {
 export class FakeTailscale implements TailscaleProvider {
   readonly description = 'fake tailscale';
   isInstalled = true;
-  statusValue: TailscaleStatus | null = { backendState: 'Running', online: true, dnsName: 'harbor-test.tail1234.ts.net', tailnet: 'example.ts.net', magicDnsEnabled: true, httpsEnabled: true, tailscaleIps: ['100.64.0.10'], keyExpiry: '2027-03-01T00:00:00Z' };
+  statusValue: TailscaleObservation | null = { backendState: 'Running', online: true, dnsName: 'harbor-test.tail1234.ts.net', tailnet: 'example.ts.net', magicDnsEnabled: true, httpsEnabled: true, tailscaleIps: ['100.64.0.10'], keyExpiry: '2027-03-01T00:00:00Z' };
   entries: ServeEntry[] = [];
   async installed(): Promise<boolean> {
     return this.isInstalled;
   }
   async status(): Promise<TailscaleStatus | null> {
-    return this.isInstalled ? this.statusValue : null;
+    return this.isInstalled && this.statusValue ? withTailnetState(this.statusValue) : null;
   }
   async serveEntries(): Promise<ServeEntry[]> {
     return [...this.entries];

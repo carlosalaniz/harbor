@@ -282,7 +282,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
       try {
         const installed = await tailscale.installed();
         const st = installed ? await tailscale.status() : null;
-        return { installed, loggedIn: Boolean(st && st.backendState === 'Running' && st.dnsName) };
+        return { installed, loggedIn: st?.ready === true };
       } catch {
         return { installed: false, loggedIn: false };
       }

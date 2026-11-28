@@ -39,10 +39,10 @@ export function missingHarbor(minHarbor: string | null | undefined, harborVersio
 }
 
 export function needsHarborError(minHarbor: string, nextAction: string): HarborError {
-  return new HarborError('INVALID_STATE', `needs Harbor ${minHarbor} or newer`, { nextAction });
+  return new HarborError('INVALID_STATE', `needs Harbor ${minHarbor} or newer`, { nextAction, reason: 'needs-harbor' });
 }
-export function isNeedsHarbor(e: unknown): boolean {
-  return e instanceof HarborError && e.code === 'INVALID_STATE' && /^needs Harbor \S+ or newer$/.test(e.message);
+export function isNeedsHarbor(e: unknown): e is HarborError {
+  return HarborError.is(e, 'INVALID_STATE') && e.reason === 'needs-harbor';
 }
 
 // A declared value must be one a Harbor that reads the field can honour.

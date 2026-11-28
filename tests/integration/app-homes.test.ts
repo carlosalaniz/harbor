@@ -296,6 +296,7 @@ describe('install to an encrypted app home', () => {
       expect(inst.home).toMatchObject({ state: 'locked', defaultKey: true });
       const refused = await h.api.expectError(409, 'INVALID_STATE', 'POST', '/v1/plans', { kind: 'update', instanceId: inst.id });
       expect(refused.error.message).toMatch(/is locked/);
+      expect(refused.error.reason).toBe('home-locked'); // issue #18: the CLI reads this, not the words
       expect(refused.error.nextAction).toMatch(/Log in again .* then update again/);
       // the lock screen types the password once: the key is back, the home opens, the screen goes away
       expect(await h.api.expect(200, 'POST', '/v1/account/unlock', { password: ADMIN.password })).toEqual({ unlocked: true });

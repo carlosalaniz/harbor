@@ -34,7 +34,7 @@ export function checkHostDirectory(input: string): HostPathCheck {
   try {
     st = statSync(norm);
   } catch {
-    throw new HarborError('INVALID_REQUEST', `host folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure the app may write to it, then plan again.` });
+    throw new HarborError('INVALID_REQUEST', `host folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure the app may write to it, then plan again.`, reason: 'folder-missing' });
   }
   if (!st.isDirectory()) throw new HarborError('INVALID_REQUEST', `${norm} exists but is not a directory`);
   const realPath = realpathSync(norm);

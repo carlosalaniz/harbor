@@ -202,6 +202,8 @@ validated live against Caddy v2.11.4.
 - Dev daemon: `pnpm dev` (fake Docker adapter, fakes for Tailscale/Caddy/net/fetcher/registry/release feed/power/unit starter; `HARBOR_DEV_SETUP=1 HARBOR_DEV_SETUP_CODE=…` starts in setup-wizard mode). `pnpm dev:ui` renders the console from fixtures (no daemon; `?screen=login` previews the login hero) — fastest UI iteration.
 - Fake mode conveniences live in `src/daemon.ts` (`demoFetcher`, `demoRegistry`, `demoReleaseFeed`) and are shared by dev and tests.
 - Adding a DTO field: `src/contracts/api.ts` → `src/lifecycle/dto.ts` → consumers; web imports the same contract types.
+- Tailscale state (issue #15): `src/exposure/tailscale.ts` maps `BackendState` once into `state` (`TailnetState`, unknown words → `'unknown'`) and `ready` (running + a MagicDNS name). Callers check `st?.ready` (plus `httpsEnabled` where they publish), never the raw `backendState`, which stays only for display.
+- Never branch on an error's message (issue #18): when one code covers several cases, give the throw a `reason` (`ERROR_REASONS` in `src/errors.ts`; the API error body carries it, the CLI reads it, with a message fallback only for daemons that send none) or a typed error class (`ResponseTooLarge`).
 - Adding a setting: use the `settings` table (`repo.setting/setSetting/deleteSetting`), no migration needed. Schema changes: bump `SCHEMA_VERSION`, add `migrateVNtoVN+1`, extend `tests/unit/migration.test.ts`.
 
 ## 8. Gotchas learned the hard way (do not rediscover)

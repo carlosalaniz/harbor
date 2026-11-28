@@ -14,6 +14,14 @@ export interface Fetcher {
   fetch(url: string, opts?: { headers?: Record<string, string>; method?: 'GET' | 'POST'; body?: string; maxBytes?: number; timeoutMs?: number; redirect?: 'follow' | 'manual' }): Promise<FetchResult>;
 }
 
+// An answer over `maxBytes` (declared or streamed): a type, so callers do not read the message (issue #18).
+export class ResponseTooLarge extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ResponseTooLarge';
+  }
+}
+
 export const USER_AGENT = 'harbor-wallpapers/0.5 (self-hosted app manager; +https://github.com/carlosalaniz/harbor)';
 
 // Decision 169: redirects are followed by hand (at most MAX_REDIRECTS hops) so every hop's URL is checked
@@ -57,7 +65,7 @@ export class RealFetcher implements Fetcher {
         current = next.href;
       }
       const len = Number(res.headers.get('content-length') ?? 0);
-      if (len > max) throw new Error(`response too large (${len} bytes)`);
+      if (len > max) throw new ResponseTooLarge(`response too large (${len} bytes)`);
       const chunks: Buffer[] = [];
       let total = 0;
       const reader = res.body?.getReader();
@@ -68,7 +76,7 @@ export class RealFetcher implements Fetcher {
           total += value.byteLength;
           if (total > max) {
             await reader.cancel();
-            throw new Error(`response too large (> ${max} bytes)`);
+            throw new ResponseTooLarge(`response too large (> ${max} bytes)`);
           }
           chunks.push(Buffer.from(value));
         }

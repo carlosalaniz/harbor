@@ -94,7 +94,7 @@ export async function tailnetReadiness(ts: TailscaleProvider): Promise<TailnetRe
     if (!installed) return { ready: false, reason: 'Tailscale is not installed on this machine', nextAction: 'Run once on the machine: sudo /opt/harbor/bin/harbor bootstrap --yes --with-tailscale, then log in under Settings → Remote access.' };
     return { ready: false, reason: 'Tailscale does not answer on this machine', nextAction: 'Check `tailscale status` on the machine, then try again.' };
   }
-  if (st.backendState !== 'Running' || !st.dnsName) return { ready: false, reason: 'this machine is not logged in to your tailnet', nextAction: 'Log in under Settings → Remote access (or: harbor tailscale login).' };
+  if (!st.ready) return { ready: false, reason: 'this machine is not logged in to your tailnet', nextAction: 'Log in under Settings → Remote access (or: harbor tailscale login).' };
   // a node that is logged in but offline would spend every app's one attempt on serves that fail
   if (!st.online) return { ready: false, reason: 'this machine is offline on your tailnet', nextAction: 'Check its network and `tailscale status` on the machine; Harbor carries on once it is back online.' };
   if (!st.httpsEnabled) return { ready: false, reason: 'HTTPS certificates are off for your tailnet', nextAction: 'In the Tailscale admin console, under DNS, turn on MagicDNS and click Enable HTTPS, then try again.' };

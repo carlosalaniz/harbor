@@ -90,6 +90,7 @@ const errorBodySchema = {
         nextAction: { type: 'string' },
         operationId: { type: 'string' },
         details: { type: 'array', items: { type: 'string' } },
+        reason: { type: 'string' },
       },
       required: ['code', 'message', 'nextAction'],
     },

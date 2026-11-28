@@ -32,10 +32,11 @@ export function defaultNetworkName(id: InstanceIdentity): string {
 }
 
 // Default instance names: package id if free, else <package>-2, <package>-3, ...
-export function proposeName(packageId: string, taken: Set<string>, requested?: string): { name: string; error?: string } {
+// `taken`: the error is a name another instance uses (NAME_CONFLICT), not a malformed one.
+export function proposeName(packageId: string, taken: Set<string>, requested?: string): { name: string; error?: string; taken?: true } {
   if (requested !== undefined) {
     if (!ID_RE.test(requested)) return { name: requested, error: `name must match [a-z][a-z0-9-]{0,62}` };
-    if (taken.has(requested)) return { name: requested, error: `name ${requested} is already used by another instance` };
+    if (taken.has(requested)) return { name: requested, error: `name ${requested} is already used by another instance`, taken: true };
     return { name: requested };
   }
   if (!taken.has(packageId)) return { name: packageId };

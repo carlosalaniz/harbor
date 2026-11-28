@@ -105,7 +105,7 @@ export function catalogDownloadBase(releasesBase: string, serial: number): strin
 export function openBundle(input: { meta: Buffer; zip: Buffer }): { meta: CatalogBundleMeta; files: Map<string, Buffer> } {
   const meta = parseBundleMeta(input.meta);
   if (input.zip.length !== meta.zip.bytes || sha256Hex(input.zip) !== meta.zip.sha256) {
-    throw new HarborError('INVALID_PACKAGE', `the app catalog archive does not match its ${BUNDLE_FILES.meta} checksum`, { nextAction: 'Nothing was changed. Harbor tries again at the next check.' });
+    throw new HarborError('INVALID_PACKAGE', `the app catalog archive does not match its ${BUNDLE_FILES.meta} checksum`, { nextAction: 'Nothing was changed. Harbor tries again at the next check.', reason: 'checksum-mismatch' });
   }
   const files = readZip(input.zip, BUNDLE_ZIP_LIMITS);
   if (!files.has('index.json')) throw new HarborError('INVALID_PACKAGE', 'the app catalog archive has no index.json at its root');
