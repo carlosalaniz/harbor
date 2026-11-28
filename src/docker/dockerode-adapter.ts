@@ -1,4 +1,5 @@
 import Docker from 'dockerode';
+import { toDockerError } from './adapter.js';
 import type { ContainerInfo, ContainerStats, DockerAdapter, DockerDiskUsage, EngineInfo, ExecResult, NetworkInfo, VolumeInfo } from './adapter.js';
 import { demuxDockerLogs } from '../system/logs.js';
 
@@ -36,14 +37,80 @@ export function containerInfoFromInspect(c: InspectInfo): ContainerInfo {
   };
 }
 
+// Issue #12: how long one Engine API request may take before the adapter gives up on it (DockerError 'timeout').
+// callMs: every ordinary request; slowMs: the ones the engine may legitimately take long on (volume sizes, deleting
+// a container's writable layer or a volume); stopGraceMs: added to a stop's own `t` (the engine waits t seconds
+// before it kills). Streams (exec's hijacked socket) are bounded until the engine answers; the stream itself by
+// the caller's timeoutMs. Image pulls and builds go through the Compose CLI, which has its own timeouts.
+export interface DockerTimeouts {
+  callMs: number;
+  slowMs: number;
+  stopGraceMs: number;
+}
+export const DOCKER_TIMEOUTS: DockerTimeouts = { callMs: 30_000, slowMs: 5 * 60_000, stopGraceMs: 30_000 };
+
+// What docker-modem's dial receives from dockerode (only the fields the deadline reads, plus the abort signal).
+interface DialOptions {
+  method?: string;
+  path?: string;
+  options?: Record<string, unknown>;
+  abortSignal?: AbortSignal;
+}
+type Dial = (o: DialOptions, cb: (err: unknown, data: unknown) => void) => void;
+
+// The deadline of one request (pure; exported for the unit tests).
+export function requestDeadlineMs(o: DialOptions, t: DockerTimeouts = DOCKER_TIMEOUTS): number {
+  const p = (o.path ?? '').split('?')[0] ?? '';
+  if (/^\/containers\/[^/]+\/stop$/.test(p)) {
+    const secs = Number(o.options?.['t'] ?? 10);
+    return (Number.isFinite(secs) && secs >= 0 ? secs : 10) * 1000 + t.stopGraceMs;
+  }
+  if (p === '/system/df' || (o.method === 'DELETE' && /^\/(containers|volumes)\//.test(p))) return t.slowMs;
+  return t.callMs;
+}
+
 export class DockerodeAdapter implements DockerAdapter {
   private readonly docker: Docker;
   readonly description: string;
+  private readonly timeouts: DockerTimeouts;
 
-  constructor(socketPath: string) {
+  constructor(socketPath: string, timeouts: Partial<DockerTimeouts> = {}) {
     // Only the configured socket. No DOCKER_HOST/context inheritance.
     this.docker = new Docker({ socketPath });
     this.description = `unix://${socketPath}`;
+    this.timeouts = { ...DOCKER_TIMEOUTS, ...timeouts };
+    this.boundRequests();
+  }
+
+  // Issue #12 and #15 (b): every request dockerode makes goes through the modem's dial, so the bound and the error
+  // mapping live there once, for every call. At the deadline the request is aborted (its socket destroyed) and the
+  // call rejects with DockerError 'timeout'; any other failure becomes a DockerError named from errno/statusCode.
+  private boundRequests(): void {
+    const modem = this.docker.modem as unknown as { dial: Dial };
+    const dial = modem.dial.bind(modem) as Dial;
+    modem.dial = (o, cb) => {
+      const ms = requestDeadlineMs(o, this.timeouts);
+      const what = `${o.method ?? 'GET'} ${(o.path ?? '').split('?')[0]} within ${Math.round(ms / 1000)}s`;
+      const ctl = new AbortController();
+      let finished = false;
+      const finish = (err: unknown, data: unknown, timedOut: boolean) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        cb(err ? toDockerError(err, what, timedOut) : null, data);
+      };
+      const timer = setTimeout(() => {
+        ctl.abort();
+        finish(new Error('deadline'), null, true);
+      }, ms);
+      timer.unref();
+      o.abortSignal = o.abortSignal ? AbortSignal.any([o.abortSignal, ctl.signal]) : ctl.signal;
+      try {
+        dial(o, (err, data) => finish(err, data, false));
+      } catch (e) {
+        finish(e, null, false);
+      }
+    };
   }
 
   async ping(): Promise<EngineInfo> {

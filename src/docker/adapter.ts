@@ -156,3 +156,48 @@ export class ComposeError extends Error {
     this.name = 'ComposeError';
   }
 }
+
+// Issue #15 (b): what went wrong with a Docker Engine call, named once inside the adapter from the errno code or
+// the HTTP status (never from message text), so callers branch on `kind`, not on vendor wording.
+// unavailable: the socket is missing, refused, closed or not ours to open; timeout: the engine did not answer in
+// time (issue #12: every call is bounded); not_found: 404; conflict: 409; unknown: anything else (a 500, a 400).
+export type DockerErrorKind = 'unavailable' | 'timeout' | 'not_found' | 'conflict' | 'unknown';
+
+export class DockerError extends Error {
+  constructor(
+    readonly kind: DockerErrorKind,
+    message: string,
+    readonly detail: { statusCode?: number; code?: string } = {},
+  ) {
+    super(message);
+    this.name = 'DockerError';
+  }
+
+  get statusCode(): number | undefined {
+    return this.detail.statusCode;
+  }
+
+  static is(e: unknown, kind?: DockerErrorKind): e is DockerError {
+    return e instanceof DockerError && (kind === undefined || e.kind === kind);
+  }
+}
+
+// errno codes of a socket that is not there, not listening, not ours, or went away mid-call
+const UNAVAILABLE_CODES = new Set(['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM', 'ECONNRESET', 'EPIPE', 'ENOTCONN', 'ECONNABORTED', 'ENOTSOCK', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+// Maps one raw error of the Docker client: an errno error from the socket, or docker-modem's HTTP error carrying
+// statusCode. `timedOut`: the adapter's own deadline aborted the request.
+export function toDockerError(e: unknown, what: string, timedOut = false): DockerError {
+  if (e instanceof DockerError) return e;
+  const raw = (e ?? {}) as { message?: unknown; statusCode?: unknown; code?: unknown };
+  const message = typeof raw.message === 'string' ? raw.message : String(e);
+  const statusCode = typeof raw.statusCode === 'number' ? raw.statusCode : undefined;
+  const code = typeof raw.code === 'string' ? raw.code : undefined;
+  const detail = { ...(statusCode !== undefined ? { statusCode } : {}), ...(code ? { code } : {}) };
+  if (timedOut || code === 'ETIMEDOUT') return new DockerError('timeout', `Docker Engine did not answer ${what} in time`, detail);
+  if (statusCode === 404) return new DockerError('not_found', message, detail);
+  if (statusCode === 409) return new DockerError('conflict', message, detail);
+  if (statusCode !== undefined) return new DockerError('unknown', message, detail);
+  if (code && UNAVAILABLE_CODES.has(code)) return new DockerError('unavailable', `Docker Engine is not reachable (${code}): ${message}`, detail);
+  return new DockerError('unknown', message, detail);
+}
