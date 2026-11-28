@@ -693,14 +693,30 @@ export class BackupService {
     }
   }
 
+  // Issue #14: once the run row exists, every exit closes it through finish() (the only place that ends the row
+  // and raises the notification). An error nothing below expected ends the run `failed` instead of leaving it
+  // `running` until the next restart (which also held an automatic update waiting on it for hours).
   private async runApp(instanceId: string, trigger: 'schedule' | 'manual'): Promise<void> {
     const inst = this.ctx.repo.instance(instanceId);
     if (!inst) return;
     const runId = this.ctx.ids.uuid();
     this.ctx.repo.insertBackupRun({ id: runId, instanceId, kind: 'backup', trigger });
+    try {
+      await this.runStarted(runId, inst);
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      this.ctx.log.error('backup run failed unexpectedly', { instanceId: inst.id, runId, error });
+      if (this.ctx.repo.backupRun(runId)?.state === 'running') this.finish(runId, inst, 'failed', `The backup stopped on an unexpected error: ${error}`);
+    }
+  }
+
+  private async runStarted(runId: string, inst: InstanceRow): Promise<void> {
+    const instanceId = inst.id;
     const reason = this.ineligible(inst);
     if (reason) return this.finish(runId, inst, 'skipped', `${reason.message}. ${reason.next}`);
-    const home = this.homeRow(inst.id)!.name;
+    const homeRow = this.homeRow(inst.id);
+    if (!homeRow) return this.finish(runId, inst, 'failed', `${inst.name} has no app home on record; Harbor cannot back it up.`);
+    const home = homeRow.name;
     if (this.ctx.service.needsDrive(inst.id)) return this.finish(runId, inst, 'skipped', `${inst.name} needs its drive; it is backed up again once the drive is back.`);
     if (this.ctx.crypto && this.ctx.crypto.kernelState(home) === 'locked') return this.finish(runId, inst, 'skipped', `${inst.name} is locked (Harbor restarted, or its own passphrase was not typed since). Log in or unlock it; the next window backs it up.`);
     const policy = this.appPolicy(instanceId);
@@ -768,10 +784,14 @@ export class BackupService {
         }
         // the cold pass is a mutation (stop/start): an operation in the serial queue
         this.setActivity(inst, 'cold');
-        const opId = await this.submitCold(inst, runId);
-        if (!opId) return this.finish(runId, inst, 'skipped', `${inst.name} was busy with another operation all window; the next window tries again.`, { ctx: run });
+        const submitted = await this.submitCold(inst, runId);
+        if (submitted === 'busy') return this.finish(runId, inst, 'skipped', `${inst.name} was busy with another operation all window; the next window tries again.`, { ctx: run });
+        if (submitted === 'stopping') return this.finish(runId, inst, 'skipped', `Harbor was stopping before the cold pass; ${inst.name} was not stopped, and the next window tries again.`, { ctx: run });
+        const opId = submitted.operationId;
         this.ctx.repo.updateBackupRun(runId, { operationId: opId });
         const op = await this.waitOperation(opId);
+        if (op === 'stopping') return this.finish(runId, inst, 'failed', `Harbor stopped while the cold pass of ${inst.name} was in flight; check that operation in the tray. The next window backs it up again.`, { ctx: run, operationId: opId });
+        if (op === 'timeout') return this.finish(runId, inst, 'failed', `The cold pass of ${inst.name} did not end within ${WAIT_OPERATION_HOURS} hours; check that operation in the tray. The next window backs it up again.`, { ctx: run, operationId: opId });
         // decision 183: a cold pass cancelled before it ran stopped nothing and backed nothing up: the run ends there
         if (op.state === 'cancelled') return this.finish(runId, inst, 'failed', `The cold pass was cancelled before it ran; ${inst.name} was not stopped and not backed up. ${op.error?.message ?? ''}`.trim(), { ctx: run, downtimeMs: 0, operationId: opId });
         const downtimeMs = typeof op.result?.['downtimeMs'] === 'number' ? (op.result['downtimeMs'] as number) : null;
@@ -834,27 +854,33 @@ export class BackupService {
     return { ok, maxAdded, maxSeconds };
   }
 
-  private async submitCold(inst: InstanceRow, runId: string): Promise<string | null> {
+  // 'busy': another operation held the app the whole half hour; 'stopping': the daemon is shutting down.
+  private async submitCold(inst: InstanceRow, runId: string): Promise<{ operationId: string } | 'busy' | 'stopping'> {
     const deadline = Date.now() + 30 * 60_000;
-    while (Date.now() < deadline && !this.stopping) {
+    while (Date.now() < deadline) {
+      if (this.stopping) return 'stopping';
       try {
         const fresh = this.ctx.repo.instance(inst.id);
         if (fresh?.activeOperationId) throw new HarborError('BUSY', 'busy');
         const plan = await this.ctx.service.createPlan({ kind: 'backup', instanceId: inst.id, runId }, 'scheduler');
-        return this.ctx.service.submit(plan.id, `backup:${runId}`, 'scheduler').operation.id;
+        return { operationId: this.ctx.service.submit(plan.id, `backup:${runId}`, 'scheduler').operation.id };
       } catch (e) {
         if (!(e instanceof HarborError) || (e.code !== 'BUSY' && e.code !== 'STATE_CHANGED')) throw e;
         await new Promise((r) => setTimeout(r, 2000));
       }
     }
-    return null;
+    return this.stopping ? 'stopping' : 'busy';
   }
-  private async waitOperation(id: string): Promise<{ state: string; result: Record<string, unknown> | null; error: { message: string; nextAction: string } | null }> {
+  // The operation's end, or 'stopping' (the daemon is shutting down) / 'timeout' (it did not end within the bound).
+  private async waitOperation(id: string): Promise<{ state: string; result: Record<string, unknown> | null; error: { message: string; nextAction: string } | null } | 'stopping' | 'timeout'> {
+    const deadline = Date.now() + WAIT_OPERATION_HOURS * 3_600_000;
     for (;;) {
       const op = this.ctx.repo.operation(id);
       if (op && ['succeeded', 'failed', 'needs_action', 'cancelled'].includes(op.state)) {
         return { state: op.state, result: op.result, error: op.errorMessage ? { message: op.errorMessage, nextAction: op.nextAction ?? '' } : null };
       }
+      if (this.stopping) return 'stopping';
+      if (Date.now() >= deadline) return 'timeout';
       await new Promise((r) => setTimeout(r, 250));
     }
   }
@@ -927,6 +953,10 @@ export class BackupService {
     }
   }
 }
+
+// How long a run waits for its cold-pass operation (it can queue behind others, decision 183) before it gives
+// up on it; the auto-update backup hold uses the same six hours.
+const WAIT_OPERATION_HOURS = 6;
 
 function zeroKeyFromStage(stage: StageFile[]): void {
   for (const f of stage) if (f.path === 'app-key') f.base64 = '';
