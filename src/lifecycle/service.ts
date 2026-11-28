@@ -534,8 +534,8 @@ export class ApplicationService {
     try {
       checked = checkHostDirectory(norm).path;
     } catch (e) {
-      if (HarborError.is(e, 'INVALID_REQUEST') && /does not exist/.test(e.message) && norm !== parent.dir) {
-        throw new HarborError('INVALID_REQUEST', `app folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure Harbor may write to it, then plan again.` });
+      if (HarborError.is(e, 'INVALID_REQUEST') && e.reason === 'folder-missing' && norm !== parent.dir) {
+        throw new HarborError('INVALID_REQUEST', `app folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure Harbor may write to it, then plan again.`, reason: 'folder-missing' });
       }
       throw e;
     }
@@ -1861,7 +1861,7 @@ export class ApplicationService {
       const taken = new Set(instances.map((i) => i.name));
       const slug = manifest.displayName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || pkg.id;
       const proposed = proposeName(opts?.name ?? slug, taken, opts?.name);
-      if (proposed.error) throw new HarborError(proposed.error.includes('already used') ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
+      if (proposed.error) throw new HarborError(proposed.taken ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
       // Display-name collision: suffix (2), (3) — display only, identity stays the UUID.
       let displayName: string | null = null;
       const baseLabel = manifest.displayName;
@@ -2542,6 +2542,7 @@ export class ApplicationService {
     const hs = this.homeState(inst.id);
     if (!hs || !this.homeUnreachable(inst)) return;
     throw personCanResolve(new HarborError('INVALID_STATE', `${inst.name} is locked`, {
+      reason: 'home-locked',
       nextAction: hs.defaultKey ? `Log in again to unlock apps on this machine, then ${verb} again.` : hs.silentUnlock ? `Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then ${verb} again.` : `Unlock it with its encryption passphrase (or recovery key), then ${verb} again.`,
     }));
   }
@@ -2851,7 +2852,7 @@ export class ApplicationService {
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted; only an encrypted app can move as a whole`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
     const hs = this.homeState(inst.id);
     const reachable = this.unlockedApps.has(inst.id) || Boolean(hs?.silentUnlock && this.ctx.machineKey.unlocked);
-    if (!reachable) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: hs?.defaultKey ? 'Log in again so this machine can open it, then retry.' : 'Unlock it with its passphrase first, then retry.' });
+    if (!reachable) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: hs?.defaultKey ? 'Log in again so this machine can open it, then retry.' : 'Unlock it with its passphrase first, then retry.', reason: 'home-locked' });
     if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can move`);
     const dir = this.resolveInstallLocation(dirReq, repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const target = path.posix.join(dir, inst.name);
@@ -2995,7 +2996,7 @@ export class ApplicationService {
     const taken = new Set(instances.map((i) => i.name));
     const slug = point.home.split('/').pop() ?? pkg.id;
     const proposed = proposeName(req.name ?? slug, taken, req.name);
-    if (proposed.error) throw new HarborError(proposed.error.includes('already used') ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
+    if (proposed.error) throw new HarborError(proposed.taken ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
     const identity = identityFor(this.ctx.installationId, instanceId);
     const endpoints = await this.allocatePorts(pkg);
     const fixedPorts = await this.checkFixedPorts(pkg.manifest, null);

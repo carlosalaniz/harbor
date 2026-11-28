@@ -116,8 +116,22 @@ const EXIT_CODE: Record<ErrorCode, number> = {
   INTERNAL: 1,
 };
 
+// Issue #18: what code branches on when one error code covers several cases. The message is for people and may be
+// reworded; the reason is the contract (also across HTTP: the API error body carries it, and the CLI reads it).
+export const ERROR_REASONS = [
+  'rolled-back', // an update failed and Harbor put the previous revision back (it runs)
+  'needs-harbor', // the package declares a newer release.minHarbor than this Harbor
+  'folder-missing', // a host folder given for an app does not exist
+  'checksum-mismatch', // a downloaded catalog archive does not match its catalog.json
+  'home-locked', // the app's encrypted home is locked (its passphrase, or a login, opens it)
+] as const;
+export type ErrorReason = (typeof ERROR_REASONS)[number];
+export function isErrorReason(v: unknown): v is ErrorReason {
+  return typeof v === 'string' && (ERROR_REASONS as readonly string[]).includes(v);
+}
+
 export interface ErrorBody {
-  error: { code: ErrorCode; message: string; nextAction: string; operationId?: string; details?: string[] };
+  error: { code: ErrorCode; message: string; nextAction: string; operationId?: string; details?: string[]; reason?: ErrorReason };
 }
 
 export class HarborError extends Error {
@@ -125,14 +139,16 @@ export class HarborError extends Error {
   readonly nextAction: string;
   readonly details: string[];
   readonly operationId: string | undefined;
+  readonly reason: ErrorReason | undefined;
 
-  constructor(code: ErrorCode, message: string, opts: { nextAction?: string; details?: string[]; operationId?: string } = {}) {
+  constructor(code: ErrorCode, message: string, opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {}) {
     super(message);
     this.name = 'HarborError';
     this.code = code;
     this.nextAction = opts.nextAction ?? defaultNextAction(code);
     this.details = opts.details ?? [];
     this.operationId = opts.operationId;
+    this.reason = opts.reason;
   }
 
   get httpStatus(): number {
@@ -147,6 +163,7 @@ export class HarborError extends Error {
     const error: ErrorBody['error'] = { code: this.code, message: this.message, nextAction: this.nextAction };
     if (this.operationId) error.operationId = this.operationId;
     if (this.details.length) error.details = this.details;
+    if (this.reason) error.reason = this.reason;
     return { error };
   }
 

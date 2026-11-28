@@ -456,7 +456,8 @@ async function startPlanOrQueue(api: ApiClient, ref: string, opts: { yes: boolea
   try {
     return await planOrQueue(api, 'start', ref, opts);
   } catch (e) {
-    if (!HarborError.is(e, 'INVALID_STATE') || !/is locked/.test(e.message)) throw e;
+    // the reason is the contract; a daemon older than it sends none, so only then read the words it always used
+    if (!HarborError.is(e, 'INVALID_STATE') || !(e.reason === 'home-locked' || (e.reason === undefined && /is locked/.test(e.message)))) throw e;
     // a home opened by Harbor's own key unlocks at login, not with a passphrase: its refusal already says so
     if (inst.home?.defaultKey) throw e;
     return (await unlockForStart(api, inst, opts, e.message)) ? null : planOrQueue(api, 'start', ref, { yes: opts.yes, wait: opts.wait });

@@ -756,7 +756,8 @@ export interface SessionInfoDto {
 }
 
 export interface ApiErrorBody {
-  error: { code: string; message: string; nextAction: string; operationId?: string; details?: string[] };
+  // reason (issue #18): a typed discriminant within a code (see ERROR_REASONS in src/errors.ts); absent from older daemons
+  error: { code: string; message: string; nextAction: string; operationId?: string; details?: string[]; reason?: string };
 }
 
 export interface InstallLocationRequest {

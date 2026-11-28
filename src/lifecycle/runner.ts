@@ -40,6 +40,7 @@ import { LAN_PEER_RANGES, lanAppHost, lanHostnames, lanNames, localSubnets, mach
 import { HTTPS_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileTailnetRelays, runtimeLanAccess, tailnetServeTarget } from '../system/lan-https.js';
 import { splitOneTime } from '../state/one-time.js';
 import { packageVersionOf } from '../packages/version.js';
+import { isNeedsHarbor } from '../packages/min-harbor.js';
 import type { ExposureRow, PrimaryExposure } from '../state/repo.js';
 import bcrypt from 'bcryptjs';
 
@@ -337,7 +338,7 @@ export class OperationRunner {
       pkg = this.ctx.packages.load(packageId, revision);
     } catch (e) {
       // STATE_CHANGED: another revision; NOT_FOUND: the package is gone; INVALID_STATE: its newest revision needs a newer Harbor
-      if (HarborError.is(e, 'STATE_CHANGED') || HarborError.is(e, 'NOT_FOUND') || (HarborError.is(e, 'INVALID_STATE') && /^needs Harbor /.test(e.message))) throw stale(e.message);
+      if (HarborError.is(e, 'STATE_CHANGED') || HarborError.is(e, 'NOT_FOUND') || isNeedsHarbor(e)) throw stale(e.message);
       throw e;
     }
     for (const [f, h] of Object.entries(hashes)) {
@@ -2280,9 +2281,9 @@ export class OperationRunner {
         repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
         this.event(op, 'rollback', `${inst.name} is back on revision ${before.revision}; your data was not changed by Harbor`);
         this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: true };
-        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reason}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again.' });
+        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reason}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again.', reason: 'rolled-back' });
       } catch (re) {
-        if (re instanceof HarborError && re.code === 'OPERATION_FAILED' && re.message.includes('rolled back')) throw re;
+        if (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back') throw re;
         this.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);
         throw new HarborError('OPERATION_FAILED', `the update failed (${reason}) and the rollback did not complete (${re instanceof Error ? re.message : String(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs the last stored release again (drawer → Repair, or harbor repair ${inst.name}).` });
       }
