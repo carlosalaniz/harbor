@@ -252,6 +252,7 @@ export class OperationRunner {
     // Decision 183: from here on the item may change something. Marked before its first step (some kinds act before
     // their first phase), so a restart tells "never ran" (still queued: cancelled) from "ran" (needs_action).
     repo.setOperationPhase(op.id, 'applying', 'preparing');
+    let committed = false; // issue #19: the succeeded commit is final; what follows it can never re-finish the operation
     try {
       switch (op.kind) {
         case 'install': await this.install(op, plan, inst, secretValues); break;
@@ -286,13 +287,7 @@ export class OperationRunner {
         repo.bumpGeneration(inst.id);
         repo.addEvent({ operationId: op.id, instanceId: inst.id, phase: 'succeeded', message: `${op.kind} succeeded` });
       });
-      // Decision 176: an update nobody clicked says it happened (a failed one is reported below, rolled back).
-      const u = plan.proposal.update;
-      if (op.kind === 'update' && plan.actor === 'auto-update' && u) {
-        const label = inst.displayName ?? inst.name;
-        const what = u.fromVersion && u.toVersion && u.fromVersion !== u.toVersion ? `from ${u.fromVersion} to ${u.toVersion}` : `to revision ${u.toRevision}${u.toVersion ? ` (${u.toVersion})` : ''}`;
-        this.ctx.notifier.notify({ kind: 'app-updated', severity: 'info', title: `${label} was updated automatically`, body: `${label} now runs ${what}.${u.releaseNotes ? ` ${u.releaseNotes}` : ''} Its data, addresses and ports stayed.`, instanceId: inst.id, dedupeKey: `app-updated:${op.id}` });
-      }
+      committed = true;
     } catch (e) {
       if (e instanceof InterruptedError) {
         this.ctx.log.warn(`${op.kind} interrupted by shutdown; left in state ${repo.operation(op.id)?.state} for recovery`, { operationId: op.id });
@@ -345,6 +340,23 @@ export class OperationRunner {
         instanceId: inst.id,
         dedupeKey: `operation-failed:${op.id}`,
       });
+    }
+    if (committed) this.afterSucceeded(op, plan, inst);
+  }
+
+  // Issue #19: policies after a committed success, outside the engine's try. An error here is logged and never
+  // changes the operation (it succeeded; a second finish would call it failed and bump the generation again).
+  private afterSucceeded(op: OperationRow, plan: PlanRow, inst: InstanceRow): void {
+    try {
+      // Decision 176: an update nobody clicked says it happened (a failed one is reported by execute, rolled back).
+      const u = plan.proposal.update;
+      if (op.kind === 'update' && plan.actor === 'auto-update' && u) {
+        const label = inst.displayName ?? inst.name;
+        const what = u.fromVersion && u.toVersion && u.fromVersion !== u.toVersion ? `from ${u.fromVersion} to ${u.toVersion}` : `to revision ${u.toRevision}${u.toVersion ? ` (${u.toVersion})` : ''}`;
+        this.ctx.notifier.notify({ kind: 'app-updated', severity: 'info', title: `${label} was updated automatically`, body: `${label} now runs ${what}.${u.releaseNotes ? ` ${u.releaseNotes}` : ''} Its data, addresses and ports stayed.`, instanceId: inst.id, dedupeKey: `app-updated:${op.id}` });
+      }
+    } catch (e) {
+      this.ctx.log.warn(`${op.kind} succeeded, but what follows it failed: ${e instanceof Error ? e.message : String(e)}`, { operationId: op.id, instanceId: inst.id });
     }
   }
 
