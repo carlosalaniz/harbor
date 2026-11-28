@@ -153,6 +153,7 @@ ExecStart=/usr/bin/tailscale set --operator=${PRODUCT.serviceUser}
 
 export const SELF_UPDATE_UNIT_PREFIX = 'harbor-self-update@';
 export const SELF_UPDATE_UNIT_FILE = 'harbor-self-update@.service';
+export const SELF_UPDATE_TIMEOUT_SEC = 4500;
 
 // Template unit: `systemctl start harbor-self-update@0.8.0.service` runs the root apply step for that version.
 export function selfUpdateUnit(): string {
@@ -167,7 +168,8 @@ Type=oneshot
 # decision 168: inside this unit the CLI refuses --allow-downgrade / --allow-unsigned
 Environment=HARBOR_SELF_UPDATE_UNIT=1
 ExecStart=${PRODUCT.paths.opt}/bin/harbor self-update apply --to %i
-TimeoutStartSec=1800
+# longer than the apply's worst case (selfupdate-apply.ts BUDGET_TOTAL_MS: an update that fails and rolls back)
+TimeoutStartSec=${SELF_UPDATE_TIMEOUT_SEC}
 `;
 }
 
