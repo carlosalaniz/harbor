@@ -47,10 +47,6 @@ import bcrypt from 'bcryptjs';
 
 // Local exhaustiveness check for the install-location secret switch (replaceable by a shared helper).
 // It never prints the value: it may be a secret.
-function assertNever(_x: never): never {
-  throw new Error('unexpected variant');
-}
-
 // Reserved secret id for the admin credential Harbor provisions at first install (decision 79).
 export const PROVISIONED_SECRET = 'provisioned-password';
 
@@ -1674,7 +1670,8 @@ export class OperationRunner {
         passphrase = loc.defaultKey === true ? null : secret.value;
         break;
       default:
-        return assertNever(secret);
+        // the kind only: the shared assertNever prints its value, and this one may hold a passphrase
+        return assertNever((secret as { kind: never }).kind, 'install-location secret kind');
     }
     // Nested layout (decision 97): loc.dir is the package dir
     // (<candidate>/<packageId>); the home itself is <dir>/<instanceName>.
@@ -2942,7 +2939,8 @@ export function classify(e: unknown, secrets: string[]): { code: ErrorCode; mess
       case 'timeout': return { code: 'OPERATION_FAILED', message: detail, nextAction: 'Docker Engine is not answering: check it (systemctl status docker), then inspect the app before retrying.', state: 'needs_action' };
       case 'conflict': return { code: 'OPERATION_FAILED', message: `Docker Engine refused it as a conflict: ${detail}`, nextAction: 'Another container, network or volume is in the way; inspect the app and Docker, then retry.', state: 'failed' };
       case 'not_found': return { code: 'OPERATION_FAILED', message: `Docker Engine no longer has an object Harbor expected: ${detail}`, nextAction: 'Something was removed outside Harbor; inspect the app, then reinstall or remove it.', state: 'needs_action' };
-      default: return { code: 'OPERATION_FAILED', message: `Docker Engine reported an error: ${detail}`, nextAction: 'Inspect the operation events and Docker; resources were kept for diagnosis.', state: 'failed' };
+      case 'unknown': return { code: 'OPERATION_FAILED', message: `Docker Engine reported an error: ${detail}`, nextAction: 'Inspect the operation events and Docker; resources were kept for diagnosis.', state: 'failed' };
+      default: return assertNever(e.kind, 'Docker error kind');
     }
   }
   const msg = (e as Error)?.message ?? String(e);

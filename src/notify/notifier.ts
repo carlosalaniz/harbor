@@ -41,7 +41,7 @@ export const NOTIFICATION_KINDS = [
   'link-needs-provider', 'tailnet-all-failed', 'tailnet-moved', 'exposure-degraded', 'home-locked', 'disk-pressure',
   'device-inserted', 'device-mount-failed', 'drive-attention', 'storage-missing', 'source-refused', 'source-commit',
   'source-broken', 'backup-failed', 'backup-skipped', 'backup-stale', 'backup-target', 'vpn-down', 'guard-busy',
-  'guard-expiring', 'delivery-failed',
+  'guard-expiring', 'delivery-failed', 'egress-out-of-sync', 'guard-book-unreadable',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 export function isNotificationKind(k: string): k is NotificationKind {

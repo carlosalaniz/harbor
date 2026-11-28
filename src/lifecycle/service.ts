@@ -3716,6 +3716,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'vpn-down':
     case 'guard-busy':
     case 'guard-expiring':
+    case 'egress-out-of-sync':
+    case 'guard-book-unreadable':
       return [];
     default:
       return assertNever(kind, 'notification kind');
