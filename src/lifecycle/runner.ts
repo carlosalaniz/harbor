@@ -1404,7 +1404,12 @@ export class OperationRunner {
       for (const r of reverts) r();
       if (revert) {
         revert();
-        await this.ctx.egress?.sync().catch(() => undefined);
+        // the rules may still hold the new choice: never silent; the observer retries until they load (issue #21)
+        await this.ctx.egress?.sync().catch((u: Error) => {
+          this.ctx.log.error(`${inst.name}: could not reload the internet rules after putting its choice back: ${u.message}`, { operationId: op.id, instanceId: inst.id });
+          this.event(op, 'applying', `could not reload ${inst.name}'s internet rules after putting its choice back (${u.message}); Harbor retries on its own`);
+          this.ctx.egress?.resyncLater(u.message, inst.id);
+        });
       }
       throw e;
     }

@@ -1,9 +1,9 @@
 // Decisions 207–209 end to end with the fake engine: Access Guard (the allowed list, what root would load, the drop
 // counters folded into the record across reloads, tags, location lookups, expiry, fail closed, the notification), an app
 // that requires the VPN (refused without one, never direct) and an app that answers address lookups.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AccessGuardDto, GuardLookupDto, InstanceSummary, PackageImportResultDto } from '../../src/contracts/api.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { FakeGuardProvider } from '../../src/guard/provider.js';
@@ -182,6 +182,32 @@ describe('Access Guard (decision 207)', () => {
     await h.api.expect(200, 'DELETE', `/v1/access-guard/entries/${v6.id}`);
     expect(guard.calls.length).toBe(before);
     expect((await fail('DELETE', `/v1/access-guard/entries/${v6.id}`)).status).toBe(404);
+  });
+
+  it('an address book that cannot be read is kept aside with an error and a notification, never overwritten', async () => {
+    const dir = path.join(h.stateDir, 'guard');
+    const file = path.join(dir, 'addresses.json');
+    const good = readFileSync(file, 'utf8');
+    writeFileSync(file, '{"format":1,"addresses":{"192.0.2.140":{"tags":["scanner"]'); // cut short (a full disk, a crash)
+    const errors = vi.spyOn(h.daemon.ctx.log, 'error');
+    try {
+      const g = await h.api.expect<AccessGuardDto>(200, 'PUT', '/v1/access-guard/tags', { address: '203.0.113.5', tags: ['new'] });
+      expect(g.blocked.map((b) => b.address)).toEqual(['203.0.113.5']);
+      const aside = readdirSync(dir).filter((f) => f.startsWith('addresses.json.corrupt-'));
+      expect(aside).toHaveLength(1);
+      expect(readFileSync(path.join(dir, aside[0]!), 'utf8')).toContain('"scanner"');
+      expect(Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { addresses: Record<string, unknown> }).addresses)).toEqual(['203.0.113.5']);
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('could not be read'), expect.objectContaining({ keptAs: path.join(dir, aside[0]!) }));
+      const note = (await h.api.expect<{ items: { kind: string; body: string }[] }>(200, 'GET', '/v1/notifications')).items.find((n) => n.kind === 'guard-book-unreadable');
+      expect(note?.body).toContain(aside[0]!);
+      // a readable book again: nothing more is moved aside
+      await get();
+      expect(readdirSync(dir).filter((f) => f.startsWith('addresses.json.corrupt-'))).toHaveLength(1);
+    } finally {
+      errors.mockRestore();
+      for (const f of readdirSync(dir).filter((x) => x.startsWith('addresses.json.corrupt-'))) rmSync(path.join(dir, f));
+      writeFileSync(file, good); // the later tests read the addresses recorded so far
+    }
   });
 });
 

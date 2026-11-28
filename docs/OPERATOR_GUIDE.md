@@ -1074,6 +1074,10 @@ Every app has an **Internet access** choice (decision 184):
   none is set up) it has no internet, and the bell says so after 5 minutes. Its DNS lookups go to the VPN's DNS
   server, through the tunnel, whatever resolver the app uses. Your own network (a NAS, a printer, the router) stays
   reachable from a VPN app; tailnet addresses do not (they would go into the tunnel).
+- **A failed change put back**: when a change of internet access fails, Harbor puts the old choice back and reloads
+  the rules. If that reload fails too, the bell says *The internet rules of your apps could not be reloaded* and
+  Harbor retries on its own (after 30 seconds, then less often, at most every 15 minutes) until they load; the
+  notification then goes away. Settings → VPN shows the rules' state meanwhile.
 - **What stays direct**: Harbor itself (updates, the catalog, Tailscale, Let's Encrypt) and image downloads for
   updates (Docker pulls them on the host), so offline and VPN apps still update.
 - **Apps that only go through the VPN** (since 0.48.0, decision 208; e.g. IP Lookup): the package says so, Direct is
@@ -1317,7 +1321,9 @@ internet:
   AbuseIPDB (abuse score, reports, hosting/VPN/Tor flags). IP Lookup only goes on the internet through your VPN
   (Settings → VPN first), so those services never see this machine's address; they do see the address you ask about.
 - **Notifications**: one when an untagged address sends 300 or more packets between two checks, and one a day before
-  an entry expires. An expired entry leaves the list at the next check.
+  an entry expires. An expired entry leaves the list at the next check. If the record of dropped addresses is ever
+  damaged, Harbor keeps it as `addresses.json.corrupt-<time>` beside a new one (your tags are in it) and the bell says
+  so; blocking is not affected.
 - **What it covers**: port 443 (TCP and HTTP/3), where Caddy serves every public app. Port 80 stays open because
   Let's Encrypt checks your domains from addresses it does not publish; Caddy only redirects to https or answers
   certificate checks there. Fixed ports of VPN-server apps and SSH are not covered.
