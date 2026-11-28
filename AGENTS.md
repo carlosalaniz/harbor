@@ -82,7 +82,15 @@ docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package 
 Key separations (do not blur them):
 
 - `src/planner/*` and `src/packages/*` are **pure**: no Docker, no DB, no network. I/O lives in
-  `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`.
+  `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`. Enforced by `pnpm lint`
+  (`eslint.config.js`, direct imports only; type-only imports are allowed): these folders may not import
+  `node:fs`, `child_process`, `net`, `http(s)`, `http2`, `dgram`, `dns`, `tls`, `worker_threads`, `better-sqlite3`,
+  `dockerode` or a value from `src/docker|state|lifecycle|system|bootstrap`, nor call `fetch`. Five
+  `src/packages/` files do I/O on purpose and are listed as exceptions: `store.ts` (writes packages),
+  `git.ts` (clones), `registry.ts` (asks registries), `catalog.ts` and `validate-folder.ts` (read folders).
+  A new exception is a decision, not a lint suppression.
+- Routes never touch Docker: `src/api/**` may not import a value from `src/docker/**` (lint-enforced);
+  they go through plan → operation.
 - A `switch` over a union lists every member and ends with `default: assertNever(x, '…')`
   (`src/assert-never.ts`, imported by `web/` too); `switch-exhaustiveness-check` (typed lint) does not
   count a catch-all `default` as handling the union.
