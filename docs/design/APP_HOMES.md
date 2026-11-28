@@ -140,6 +140,10 @@ and memory lifetime.
    oneshot (`src/bootstrap/app-crypto-apply.ts`): the daemon writes
    `<stateDir>/instances/<id>/crypto/request.json` (never the key), streams the
    key through `key.fifo`, blocks on `systemctl start`, reads `status.json`.
+   When its own per-action timeout runs out it stops the unit and waits until
+   systemd reports it inactive; a unit it cannot confirm stopped fails the step
+   and blocks every later step of that app (the rollback's destroy included)
+   until the unit has ended.
    The root step re-validates the path (allowlisted `harbor-apps/<pkg>/<inst>`
    under `/mnt`, `/media`, `/srv/harbor`; no symlinks; manifest instance id =
    unit's) and readies the filesystem (`tune2fs -O encrypt`, `/etc/fscrypt.conf`,

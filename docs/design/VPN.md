@@ -84,10 +84,14 @@ mode changes.
 The daemon never touches nftables, routes or WireGuard. Like sealing and backups it writes
 `<stateDir>/egress/request.json`, passes the configuration text (it holds the private key) through
 `<stateDir>/egress/tunnel.fifo`, and blocks on `systemctl start harbor-egress@<action>.service` (polkit allows the
-harbor user to start that template only). Actions: `apply` (the full desired state: every non-direct app with its
+harbor user to start and stop that template only). Actions: `apply` (the full desired state: every non-direct app with its
 mode and subnets), `tunnel-set`, `tunnel-remove`, `status`. The root step re-validates every field (subnets must be
 private IPv4 CIDRs, ids and modes from fixed patterns), renders the ruleset itself and loads it atomically
 (`nft -f`, the table deleted and re-created in one transaction), and writes its verdict to `status.json`.
+Every request carries a fresh `requestId` that the verdict echoes; a `status.json` with another id is no verdict.
+The daemon waits longer than the unit's `TimeoutStartSec`; if it still runs out of time it stops the unit and waits
+for it to be inactive, and while that cannot be confirmed no other egress step runs. Access Guard's
+`harbor-guard@<action>` handoff works the same way.
 
 Root keeps its own copy under `/etc/harbor/egress/` (0700 root): `state.json` (the last applied app rules),
 `tunnel.conf` (the `wg setconf` text, 0600), `tunnel.json` (address, DNS, MTU, summary) and `rules.nft` (the ruleset

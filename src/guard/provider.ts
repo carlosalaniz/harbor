@@ -2,10 +2,11 @@
 // <stateDir>/guard/request.json, blocks on `systemctl start harbor-guard@<action>.service` (polkit lets the harbor user
 // start that template only) and reads root's verdict back from status.json. Failures are hard: the switch stays where it
 // was. In fake mode (tests, `pnpm dev`) the fake keeps what the kernel would hold in memory.
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
-import { systemctlStartBlocking, type UnitStarter } from '../storage/crypto-provider.js';
+import { stillRunningError, systemctlActiveState, systemctlStartBlocking, UnitTimeoutError, UnsettledUnits, isRequestId, type UnitStarter, type UnitStateReader } from '../storage/crypto-provider.js';
 import { canonicalAddress, validateGuardState, type GuardState, type SeenSource } from './rules.js';
 
 export type GuardAction = 'apply' | 'off' | 'status';
@@ -33,6 +34,8 @@ export function guardFiles(stateDir: string): { dir: string; request: string; st
 
 export interface GuardRequest {
   action: GuardAction;
+  // one per request: root echoes it in status.json, so a verdict is always the answer to THIS request
+  requestId: string;
   state?: GuardState;
   requestedAt: string;
 }
@@ -48,6 +51,8 @@ export interface GuardReport {
 
 export interface GuardStatusFile {
   action: GuardAction;
+  // the request this verdict answers (absent when root could not read the request)
+  requestId?: string;
   state: 'ok' | 'failed';
   message: string;
   nextAction?: string;
@@ -55,10 +60,14 @@ export interface GuardStatusFile {
   at: string;
 }
 
-export function parseGuardStatus(raw: string): GuardStatusFile | null {
+export { isRequestId };
+
+// With `requestId`, a status that answers another request (or none) is no verdict: null.
+export function parseGuardStatus(raw: string, requestId?: string): GuardStatusFile | null {
   try {
     const d = JSON.parse(raw) as GuardStatusFile;
     if (!d || typeof d !== 'object' || (d.state !== 'ok' && d.state !== 'failed') || typeof d.message !== 'string') return null;
+    if (requestId !== undefined && d.requestId !== requestId) return null;
     if (d.report) {
       d.report = {
         loaded: d.report.loaded === true,
@@ -133,14 +142,23 @@ export class FakeGuardProvider implements GuardProvider {
 
 // ---------------------------------------------------------------- live
 
-const TIMEOUTS: Record<GuardAction, number> = { apply: 60_000, off: 60_000, status: 30_000 };
+// harbor-guard@.service has TimeoutStartSec=90 (bootstrap/systemd.ts): the daemon waits longer, so systemd's own timeout
+// ends a slow step first and `systemctl start` reports it; the daemon's is the backstop (then it stops the unit).
+export const GUARD_UNIT_TIMEOUT_SEC = 90;
+const GUARD_WAIT_MS = (GUARD_UNIT_TIMEOUT_SEC + 15) * 1000;
+export const GUARD_TIMEOUTS: Record<GuardAction, number> = { apply: GUARD_WAIT_MS, off: GUARD_WAIT_MS, status: GUARD_WAIT_MS };
 
 export class RootGuardProvider implements GuardProvider {
   readonly kind = 'root' as const;
+  // every action shares guard/request.json and status.json: one key
+  private readonly unsettled: UnsettledUnits;
   constructor(
     private readonly stateDir: string,
     private readonly startUnit: UnitStarter = systemctlStartBlocking,
-  ) {}
+    unitState: UnitStateReader = systemctlActiveState,
+  ) {
+    this.unsettled = new UnsettledUnits(unitState);
+  }
 
   available() {
     if (!existsSync(GUARD_NFT_BIN)) return { ok: false, reason: 'nftables is not installed on this machine. Re-run bootstrap (or update Harbor) so it installs it, or run: sudo apt-get install -y nftables' };
@@ -148,24 +166,33 @@ export class RootGuardProvider implements GuardProvider {
   }
 
   private async run(action: GuardAction, state?: GuardState): Promise<GuardReport> {
+    await this.unsettled.check('guard');
     const files = guardFiles(this.stateDir);
     mkdirSync(files.dir, { recursive: true, mode: 0o700 });
     rmSync(files.status, { force: true });
-    const request: GuardRequest = { action, ...(state ? { state } : {}), requestedAt: new Date().toISOString() };
+    const requestId = randomUUID();
+    const request: GuardRequest = { action, requestId, ...(state ? { state } : {}), requestedAt: new Date().toISOString() };
     writeFileSync(files.request, JSON.stringify(request), { mode: 0o600 });
     const unit = guardUnit(action);
     let unitError: string | null = null;
     try {
-      await this.startUnit(unit, TIMEOUTS[action]).catch((e: Error) => {
+      let stillRunning: UnitTimeoutError | null = null;
+      await this.startUnit(unit, GUARD_TIMEOUTS[action]).catch((e: Error) => {
         unitError = e.message;
+        if (e instanceof UnitTimeoutError && !e.stopped) {
+          this.unsettled.note('guard', e);
+          stillRunning = e;
+        }
       });
+      // fail closed: no verdict while the root step may still be loading rules
+      if (stillRunning) throw new HarborError('OPERATION_FAILED', (stillRunning as UnitTimeoutError).message, { nextAction: stillRunningError(unit).nextAction });
       let raw: string | null;
       try {
         raw = readFileSync(files.status, 'utf8');
       } catch {
         raw = null;
       }
-      const status = raw ? parseGuardStatus(raw) : null;
+      const status = raw ? parseGuardStatus(raw, requestId) : null;
       if (status?.state === 'ok' && status.report) return status.report;
       if (status?.state === 'failed') throw new HarborError('OPERATION_FAILED', status.message, { nextAction: status.nextAction ?? `On the machine, run: journalctl -u ${unit} --no-pager -n 50` });
       throw new HarborError('OPERATION_FAILED', `${unit} gave no verdict${unitError ? ` (${unitError})` : ''}`, {

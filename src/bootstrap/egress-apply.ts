@@ -18,7 +18,7 @@ import { exec, execOk } from './exec.js';
 import { readFileNoFollow, writeStatusFile } from './safe-write.js';
 import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, TUNNEL_IF, tunnelRouteArgs, validateEgressState, isDnsServer, type EgressState } from '../egress/rules.js';
 import { parseCidr, parseWgDump, parseWireguardConfig, tunnelDns, tunnelSummary, wgSetconfText, MAX_CONFIG_BYTES, type TunnelSummary, type WireguardConfig } from '../egress/wireguard.js';
-import { egressFiles, IP_BIN, NFT_BIN, parseEgressAction, WG_BIN, type EgressAction, type EgressRequest, type EgressStatusFile, type TunnelReport } from '../egress/provider.js';
+import { isRequestId, egressFiles, IP_BIN, NFT_BIN, parseEgressAction, WG_BIN, type EgressAction, type EgressRequest, type EgressStatusFile, type TunnelReport } from '../egress/provider.js';
 
 type Log = (m: string) => void;
 
@@ -236,8 +236,11 @@ export async function applyEgressStep(actionArg: string, log: Log): Promise<void
   const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
   const files = egressFiles(config.stateDir);
   const now = () => new Date().toISOString();
+  // echoed in status.json so the daemon only takes the verdict of the request it wrote
+  let requestId: string | undefined;
   try {
     const request = readRequest(files.request, action);
+    if (isRequestId(request.requestId)) requestId = request.requestId;
     rmSync(files.request, { force: true });
     switch (action) {
       case 'apply': {
@@ -285,10 +288,10 @@ export async function applyEgressStep(actionArg: string, log: Log): Promise<void
       case 'status':
         break;
     }
-    writeStatus(config.stateDir, files.status, { action, state: 'ok', message: `${action} done`, report: await report(), at: now() });
+    writeStatus(config.stateDir, files.status, { action, ...(requestId ? { requestId } : {}), state: 'ok', message: `${action} done`, report: await report(), at: now() });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    writeStatus(config.stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
+    writeStatus(config.stateDir, files.status, { action, ...(requestId ? { requestId } : {}), state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
     throw e;
   }
 }
