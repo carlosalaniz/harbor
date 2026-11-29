@@ -100,8 +100,13 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   }
 
   // --- DockerAdapter
+  // A hung call waits until releaseHangs(): tests use it to let an abandoned run resume late (0.51.0 review).
+  private hung: (() => void)[] = [];
   private async hangIf(call: 'ping' | 'stopContainer'): Promise<void> {
-    if (this.behaviour.hang?.includes(call)) await new Promise<never>(() => undefined);
+    if (this.behaviour.hang?.includes(call)) await new Promise<void>((resolve) => this.hung.push(resolve));
+  }
+  releaseHangs(): void {
+    for (const resolve of this.hung.splice(0)) resolve();
   }
 
   async ping(): Promise<EngineInfo> {

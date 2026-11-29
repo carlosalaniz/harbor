@@ -42,6 +42,35 @@ describe('watchdogs for a wedged Docker Engine (issue #12)', () => {
     expect((await h.api.run({ kind: 'install', packageId: 'excalidraw', name: 'after-hang' })).op.state).toBe('succeeded');
   }, 120_000);
 
+  it('an abandoned operation whose hung call returns later writes nothing (0.51.0 review)', async () => {
+    const app = await byName('after-hang');
+    const repo = h.daemon.ctx.repo;
+    const defaultDeadline = h.daemon.runner.deadlineFor;
+    h.daemon.runner.deadlineFor = () => 400;
+    h.fake.behaviour.hang = ['stopContainer'];
+    const stopId = await (async () => {
+      try {
+        const stop = await h.api.run({ kind: 'stop', instanceId: app.id });
+        expect(stop.op.state).toBe('needs_action');
+        return stop.op.id;
+      } finally {
+        h.fake.behaviour.hang = [];
+        h.daemon.runner.deadlineFor = defaultDeadline;
+      }
+    })();
+    const events = repo.eventsForOperation(stopId).length;
+    const before = repo.instance(app.id)!;
+    // the next operation is already running when the abandoned one resumes
+    const next = h.api.run({ kind: 'install', packageId: 'excalidraw', name: 'while-late' });
+    h.fake.releaseHangs();
+    expect((await next).op.state).toBe('succeeded');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(repo.operation(stopId)!.state).toBe('needs_action');
+    expect(repo.eventsForOperation(stopId).length).toBe(events);
+    const after = repo.instance(app.id)!;
+    expect({ gen: after.generation, desired: after.desired, installState: after.installState }).toEqual({ gen: before.generation, desired: before.desired, installState: before.installState });
+  }, 120_000);
+
   it('an observer tick stuck on Docker is abandoned past its deadline and the next tick runs', async () => {
     const observer = h.daemon.observer;
     const defaultDeadline = observer.tickDeadlineMs;
@@ -57,6 +86,34 @@ describe('watchdogs for a wedged Docker Engine (issue #12)', () => {
     } finally {
       h.fake.behaviour.engineDown = false;
       observer.tickDeadlineMs = defaultDeadline;
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+    expect((await h.api.expect<SystemDto>(200, 'GET', '/v1/system')).docker.available).toBe(true);
+  }, 60_000);
+
+  it('a replaced tick whose hung ping returns later does not overwrite the newer facts (0.51.0 review)', async () => {
+    const observer = h.daemon.observer;
+    observer.stop();
+    await new Promise((r) => setTimeout(r, 1500)); // let a tick already running finish
+    const defaultDeadline = observer.tickDeadlineMs;
+    try {
+      h.fake.behaviour.hang = ['ping'];
+      const stuck = observer.tick(); // engine up, but this tick's ping does not answer
+      await new Promise((r) => setTimeout(r, 50));
+      observer.tickDeadlineMs = 0;
+      h.fake.behaviour.hang = [];
+      h.fake.behaviour.engineDown = true;
+      await observer.tick(); // replaces it and records the engine as down
+      expect((await h.api.expect<SystemDto>(200, 'GET', '/v1/system')).docker.available).toBe(false);
+      h.fake.behaviour.engineDown = false;
+      h.fake.releaseHangs(); // the old ping now answers "available": stale, so it must not be recorded
+      await stuck;
+      expect((await h.api.expect<SystemDto>(200, 'GET', '/v1/system')).docker.available).toBe(false);
+    } finally {
+      h.fake.behaviour.hang = [];
+      h.fake.behaviour.engineDown = false;
+      observer.tickDeadlineMs = defaultDeadline;
+      observer.start();
     }
     await new Promise((r) => setTimeout(r, 1200));
     expect((await h.api.expect<SystemDto>(200, 'GET', '/v1/system')).docker.available).toBe(true);

@@ -11,6 +11,15 @@ export { GUARD_BOOT_UNIT, GUARD_UNIT_FILE } from '../guard/provider.js';
 export { APP_CRYPTO_UNIT_FILE } from '../storage/fscrypt.js';
 export { KERNEL_UNIT_FILE } from '../system/kernel.js';
 
+// The self-update rollback swaps /opt/harbor with two renames (selfupdate-apply.ts restoreTree): the old tree to
+// <opt>.failed, then the complete copy <opt>.rollback into place. A kill between them (TimeoutStartSec, power loss)
+// leaves <opt> absent, and nothing under it can run to repair it. This shell step can: when <opt> is missing it puts
+// back the copy the swap was installing, else the tree it moved aside. It runs as root ('+') before the daemon starts
+// and after every self-update run, killed ones included (ExecStopPost). It never touches an <opt> that exists.
+export function treeSwapRecovery(opt: string = PRODUCT.paths.opt): string {
+  return `/bin/sh -c '[ -e ${opt} ] || { if [ -d ${opt}.rollback ]; then mv ${opt}.rollback ${opt}; elif [ -d ${opt}.failed ]; then mv ${opt}.failed ${opt}; fi; }; exit 0'`;
+}
+
 // The unit restarts the daemon, runs it as the dedicated user with Docker group access, and kills
 // only Harbor's own child processes (KillMode=control-group). App containers belong to Docker's
 // cgroups, so restarting Harbor never stops them. Docker is Wanted, not Required: if Docker stops,
@@ -28,6 +37,7 @@ Type=simple
 User=${PRODUCT.serviceUser}
 Group=${PRODUCT.serviceUser}
 SupplementaryGroups=docker systemd-journal
+ExecStartPre=+${treeSwapRecovery()}
 ExecStart=${PRODUCT.paths.opt}/bin/harbor-daemon --config ${PRODUCT.paths.etc}/harbor.json
 Restart=on-failure
 RestartSec=3
@@ -169,7 +179,9 @@ Wants=network-online.target
 Type=oneshot
 # decision 168: inside this unit the CLI refuses --allow-downgrade / --allow-unsigned
 Environment=HARBOR_SELF_UPDATE_UNIT=1
+ExecStartPre=${treeSwapRecovery()}
 ExecStart=${PRODUCT.paths.opt}/bin/harbor self-update apply --to %i
+ExecStopPost=${treeSwapRecovery()}
 # longer than the apply's worst case (selfupdate-apply.ts BUDGET_TOTAL_MS: an update that fails and rolls back)
 TimeoutStartSec=${SELF_UPDATE_TIMEOUT_SEC}
 `;

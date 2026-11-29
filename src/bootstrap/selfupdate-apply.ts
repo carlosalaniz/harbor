@@ -373,7 +373,9 @@ export function restoreState(log: (m: string) => void, s: Pick<InstallSeams, 'st
 }
 
 // Replace a tree without ever leaving it empty or half-copied: copy into a sibling, then swap with two renames.
-// A kill leaves the old tree or the new one in place; between the two renames both sit beside it, complete.
+// A kill leaves the old tree or the new one in place; between the two renames both sit beside it, complete, and
+// <to> is absent: harbor.service and the self-update unit put one back before anything runs (systemd.ts
+// treeSwapRecovery; ExecStopPost covers a killed update).
 export function restoreTree(from: string, to: string): void {
   const incoming = `${to}.rollback`;
   const outgoing = `${to}.failed`;
