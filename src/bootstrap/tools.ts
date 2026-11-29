@@ -9,7 +9,7 @@ import { loopbackPortFree } from '../docker/ports.js';
 import type { PlatformToolRow } from '../state/repo.js';
 import { exec, execOk, aptGet, httpGetStatus } from './exec.js';
 import { cockpitSocketDropIn } from './systemd.js';
-import { suggestedUpArgs } from '../exposure/tailscale.js';
+import { suggestedUpArgs, tailnetStateOf } from '../exposure/tailscale.js';
 
 // Platform tool recipes (host infrastructure; deliberately specialized, unlike app packages).
 export const PORTAINER_IMAGE = {
@@ -187,7 +187,7 @@ export function tailscaleAptRepo(repo: { family: string; codename: string }): { 
 export function tailscalePreview(existing: { installed: boolean; backendState: string | null }, authKey: boolean, aptRepo: { family: string; codename: string }): string[] {
   return [
     existing.installed ? 'Tailscale already installed: keep it' : `Install tailscale from pkgs.tailscale.com (signed apt repository, ${tailscaleAptRepo(aptRepo).suite}): keyring ${TS_KEYRING}, list ${TS_LIST}`,
-    existing.backendState === 'Running' ? 'Node already logged in: keep its identity' : authKey ? 'Log the node in with the provided auth key (tailscale up --auth-key from stdin; never on the command line)' : 'Run `tailscale up` and print its login URL for you to approve in a browser',
+    tailnetStateOf(existing.backendState) === 'running' ? 'Node already logged in: keep its identity' : authKey ? 'Log the node in with the provided auth key (tailscale up --auth-key from stdin; never on the command line)' : 'Run `tailscale up` and print its login URL for you to approve in a browser',
     `Allow the ${PRODUCT.serviceUser} service account to manage serve entries: tailscale set --operator=${PRODUCT.serviceUser}`,
     'Record the node name; Harbor only publishes apps you explicitly expose (tailscale serve, HTTPS with tailnet certificates)',
   ];
@@ -213,7 +213,7 @@ export async function setupTailscale(log: (m: string) => void, existing: { insta
   await execOk('/usr/bin/tailscale', ['set', `--operator=${PRODUCT.serviceUser}`], { timeoutMs: 30_000 });
   const upBase = ['--ssh=false', `--operator=${PRODUCT.serviceUser}`];
   let state = existing.backendState;
-  if (state !== 'Running') {
+  if (tailnetStateOf(state) !== 'running') {
     if (authKey) {
       // The key goes through a root-only temporary file (`--auth-key=file:`, the documented non-interactive form),
       // never as a command-line argument (visible in `ps`) and never in logs. Live run 12 showed the CLI does
@@ -248,7 +248,7 @@ export async function setupTailscale(log: (m: string) => void, existing: { insta
   } catch {
     /* keep prior */
   }
-  const loggedIn = state === 'Running' && Boolean(dnsName);
+  const loggedIn = tailnetStateOf(state) === 'running' && Boolean(dnsName);
   return {
     id: 'tailscale',
     mode: existing.installed ? 'external' : 'managed',

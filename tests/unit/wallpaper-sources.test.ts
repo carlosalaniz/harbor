@@ -60,7 +60,9 @@ describe('power rule and host facts', () => {
     // the only systemd unit the harbor user may start is the Tailscale operator oneshot (v0.7)
     expect(r).toContain('org.freedesktop.systemd1.manage-units');
     expect(r).toContain('"harbor-tailscale-operator.service"');
-    expect(r).not.toMatch(/stop|restart|manage-unit-files/);
+    expect(r).not.toMatch(/restart|manage-unit-files/);
+    // stop only on the four root handoff templates (a timed-out step is stopped; tests/unit/root-handoff.test.ts)
+    expect(r.match(/"stop"/g)).toHaveLength(4);
   });
   it('reports hostname, OS, architecture and CPU model', () => {
     const h = hostFacts();

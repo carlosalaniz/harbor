@@ -39,6 +39,7 @@ export function parseDuration(value: string): number | null {
     case 's': return n * 1000;
     case 'm': return n * 60_000;
     case 'h': return n * 3_600_000;
+    case undefined:
     default: return null;
   }
 }

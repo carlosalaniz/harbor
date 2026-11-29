@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { ApiErrorBody } from '../contracts/api.js';
-import { HarborError, type ErrorCode } from '../errors.js';
+import { HarborError, isErrorReason, type ErrorCode, type ErrorReason } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 
 export function cliConfigDir(): string {
@@ -68,8 +68,9 @@ export class ApiClient {
     }
     if (res.status >= 400) {
       const err = (parsed as ApiErrorBody | null)?.error;
-      const opts: { nextAction?: string; details?: string[]; operationId?: string } = {};
+      const opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {};
       if (err?.nextAction) opts.nextAction = err.nextAction;
+      if (isErrorReason(err?.reason)) opts.reason = err.reason;
       if (err?.details) opts.details = err.details;
       if (err?.operationId) opts.operationId = err.operationId;
       throw new HarborError((err?.code as ErrorCode | undefined) ?? 'INTERNAL', err?.message ?? `HTTP ${res.status}`, opts);

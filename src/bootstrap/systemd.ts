@@ -11,6 +11,15 @@ export { GUARD_BOOT_UNIT, GUARD_UNIT_FILE } from '../guard/provider.js';
 export { APP_CRYPTO_UNIT_FILE } from '../storage/fscrypt.js';
 export { KERNEL_UNIT_FILE } from '../system/kernel.js';
 
+// The self-update rollback swaps /opt/harbor with two renames (selfupdate-apply.ts restoreTree): the old tree to
+// <opt>.failed, then the complete copy <opt>.rollback into place. A kill between them (TimeoutStartSec, power loss)
+// leaves <opt> absent, and nothing under it can run to repair it. This shell step can: when <opt> is missing it puts
+// back the copy the swap was installing, else the tree it moved aside. It runs as root ('+') before the daemon starts
+// and after every self-update run, killed ones included (ExecStopPost). It never touches an <opt> that exists.
+export function treeSwapRecovery(opt: string = PRODUCT.paths.opt): string {
+  return `/bin/sh -c '[ -e ${opt} ] || { if [ -d ${opt}.rollback ]; then mv ${opt}.rollback ${opt}; elif [ -d ${opt}.failed ]; then mv ${opt}.failed ${opt}; fi; }; exit 0'`;
+}
+
 // The unit restarts the daemon, runs it as the dedicated user with Docker group access, and kills
 // only Harbor's own child processes (KillMode=control-group). App containers belong to Docker's
 // cgroups, so restarting Harbor never stops them. Docker is Wanted, not Required: if Docker stops,
@@ -28,6 +37,7 @@ Type=simple
 User=${PRODUCT.serviceUser}
 Group=${PRODUCT.serviceUser}
 SupplementaryGroups=docker systemd-journal
+ExecStartPre=+${treeSwapRecovery()}
 ExecStart=${PRODUCT.paths.opt}/bin/harbor-daemon --config ${PRODUCT.paths.etc}/harbor.json
 Restart=on-failure
 RestartSec=3
@@ -101,28 +111,30 @@ polkit.addRule(function (action, subject) {
       action.lookup("verb") === "start") {
     return polkit.Result.YES;
   }
+  // The root handoffs below may also be stopped: a step the daemon gave up waiting for is stopped before any
+  // rollback or retry (startUnitBounded in storage/crypto-provider.ts).
   // Per-app kernel sealing (fscrypt): start harbor-app-crypto@<instanceId>:<action>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${APP_CRYPTO_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // App backups (restic): start harbor-backup@<requestId>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${BACKUP_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // VPN and offline apps (decision 184): start harbor-egress@<apply|tunnel-set|tunnel-remove|status>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${EGRESS_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // Access Guard (decision 207): start harbor-guard@<apply|off|status>.service
   if (action.id === "org.freedesktop.systemd1.manage-units" &&
       String(action.lookup("unit")).indexOf("${GUARD_UNIT_PREFIX}") === 0 &&
-      action.lookup("verb") === "start") {
+      (action.lookup("verb") === "start" || action.lookup("verb") === "stop")) {
     return polkit.Result.YES;
   }
   // Android's binder driver for apps with the binder permission (decision 193): start harbor-kernel@binder.service
@@ -153,6 +165,7 @@ ExecStart=/usr/bin/tailscale set --operator=${PRODUCT.serviceUser}
 
 export const SELF_UPDATE_UNIT_PREFIX = 'harbor-self-update@';
 export const SELF_UPDATE_UNIT_FILE = 'harbor-self-update@.service';
+export const SELF_UPDATE_TIMEOUT_SEC = 4500;
 
 // Template unit: `systemctl start harbor-self-update@0.8.0.service` runs the root apply step for that version.
 export function selfUpdateUnit(): string {
@@ -166,8 +179,11 @@ Wants=network-online.target
 Type=oneshot
 # decision 168: inside this unit the CLI refuses --allow-downgrade / --allow-unsigned
 Environment=HARBOR_SELF_UPDATE_UNIT=1
+ExecStartPre=${treeSwapRecovery()}
 ExecStart=${PRODUCT.paths.opt}/bin/harbor self-update apply --to %i
-TimeoutStartSec=1800
+ExecStopPost=${treeSwapRecovery()}
+# longer than the apply's worst case (selfupdate-apply.ts BUDGET_TOTAL_MS: an update that fails and rolls back)
+TimeoutStartSec=${SELF_UPDATE_TIMEOUT_SEC}
 `;
 }
 

@@ -18,7 +18,7 @@ ships the latest one as an offline seed.
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
   LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **212**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **222**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Session map: `docs/AI_CONTEXT.md` (where things are, versions, gotchas, live droplets).
 
 ## 2. Where things live
@@ -82,7 +82,18 @@ docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package 
 Key separations (do not blur them):
 
 - `src/planner/*` and `src/packages/*` are **pure**: no Docker, no DB, no network. I/O lives in
-  `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`.
+  `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`. Enforced by `pnpm lint`
+  (`eslint.config.js`, direct imports only; type-only imports are allowed): these folders may not import
+  `node:fs`, `child_process`, `net`, `http(s)`, `http2`, `dgram`, `dns`, `tls`, `worker_threads`, `better-sqlite3`,
+  `dockerode` or a value from `src/docker|state|lifecycle|system|bootstrap`, nor call `fetch`. Five
+  `src/packages/` files do I/O on purpose and are listed as exceptions: `store.ts` (writes packages),
+  `git.ts` (clones), `registry.ts` (asks registries), `catalog.ts` and `validate-folder.ts` (read folders).
+  A new exception is a decision, not a lint suppression.
+- Routes never touch Docker: `src/api/**` may not import a value from `src/docker/**` (lint-enforced);
+  they go through plan → operation.
+- A `switch` over a union lists every member and ends with `default: assertNever(x, '…')`
+  (`src/assert-never.ts`, imported by `web/` too); `switch-exhaustiveness-check` (typed lint) does not
+  count a catch-all `default` as handling the union.
 - The console is a **client** of the API, never a second engine. Every console action goes through
   plan → review → approve → operation → tray. The CLI mirrors the same endpoints.
 - Packages are **data**: no per-app code paths in the engine. If a feature needs an engine branch
@@ -144,8 +155,8 @@ Key separations (do not blur them):
 4. **Gate before commit** (ALL must pass — this is exactly what CI runs):
    ```sh
    pnpm lint && pnpm typecheck
-   pnpm test                    # unit (760 + 2 skipped)
-   pnpm test:integration        # 463 + 4 live-Docker skipped (~9 min)
+   pnpm test                    # unit (881 + 2 skipped)
+   pnpm test:integration        # 479 + 4 live-Docker skipped (~9 min)
    pnpm build && pnpm test:e2e  # 53 Playwright (~4 min, ports 18500/18700; HARBOR_E2E_PORT moves them)
    pnpm catalog:verify tests/fixtures/catalog --quiet
    pnpm catalog:hash --catalog tests/fixtures/catalog --check
@@ -153,7 +164,7 @@ Key separations (do not blur them):
    ```
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - Non-obvious choice → new row in `docs/DECISIONS.md` (next number **212**).
+   - Non-obvious choice → new row in `docs/DECISIONS.md` (next number **222**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant

@@ -12,6 +12,7 @@
 // everywhere.
 import { useCallback, useEffect, useState } from 'react';
 import type { NetworkHttpsDto } from '../../../../src/contracts/api';
+import { assertNever } from '../../../../src/assert-never';
 import { ApiError, api } from '../../api';
 import { Copy, Dialog, Pill } from '../components';
 import type { Console } from '../store';
@@ -31,8 +32,10 @@ function trustLabel(t: Trust): { tone: 'ok' | 'warn' | 'muted' | 'busy'; text: s
       return { tone: 'busy', text: 'Checking this browser…' };
     case 'unreachable':
       return { tone: 'muted', text: 'Could not reach the secure address from here' };
-    default:
+    case 'unknown':
       return { tone: 'muted', text: 'Trust unknown' };
+    default:
+      return assertNever(t, 'trust state');
   }
 }
 

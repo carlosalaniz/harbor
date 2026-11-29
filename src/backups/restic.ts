@@ -317,6 +317,7 @@ export function classifyExit(code: number | null): ResticExit {
     case 11: return 'locked';
     case 12: return 'wrong-password';
     case 130: return 'interrupted';
+    case null: // ended by a signal
     default: return 'failed';
   }
 }

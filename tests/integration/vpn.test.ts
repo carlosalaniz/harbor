@@ -4,7 +4,7 @@
 // VPN, the kill-switch notification, remove/uninstall and an update that moves the default.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { InstanceSummary, PackageImportResultDto, VpnDto } from '../../src/contracts/api.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { FakeEgressProvider } from '../../src/egress/provider.js';
@@ -15,9 +15,15 @@ import { fixtureKey, PROVIDER_CONF } from '../fixtures/wireguard.js';
 
 class RecordingEgress extends FakeEgressProvider {
   log: string[] | null = null;
+  // runs once, after the next apply that loaded (a test makes what follows fail)
+  afterApply: (() => void) | null = null;
   override async apply(state: EgressState) {
     this.log?.push(`egress apply ${state.apps.map((a) => `${a.instanceId}:${a.mode}`).join(',')}`);
-    return super.apply(state);
+    const report = await super.apply(state);
+    const next = this.afterApply;
+    this.afterApply = null;
+    next?.();
+    return report;
   }
 }
 
@@ -268,6 +274,52 @@ describe('VPN and offline apps (decision 184)', () => {
     expect((await vpn()).rules).toMatchObject({ state: 'failed', message: 'nft: could not process rule' });
     egress.failWith = null;
     await h.api.run({ kind: 'purge', instanceId: plan.instanceId });
+  });
+
+  it('a failed configure whose put-back cannot reload the rules: logged with its ids, a notification, retried until loaded', async () => {
+    const svc = h.daemon.ctx.egress!;
+    const install = await h.api.plan({ kind: 'install', packageId: 'quiet' });
+    expect((await h.api.waitOperation((await h.api.submit(install.id)).operationId)).state).toBe('succeeded');
+    const id = install.instanceId;
+    expect(modes()[id]).toBe('offline');
+    const errors = vi.spyOn(h.daemon.ctx.log, 'error');
+    const notes = async () => (await h.api.expect<{ items: { kind: string; title: string; body: string; instanceId: string | null }[] }>(200, 'GET', '/v1/notifications')).items.filter((n) => n.kind === 'egress-out-of-sync');
+    // the new rules load, then the app's start fails and the put-back's apply fails too
+    egress.afterApply = () => {
+      h.fake.behaviour.failUp = 'simulated start failure';
+      egress.failWith = 'nft: busy';
+    };
+    try {
+      const cfg = await h.api.run({ kind: 'configure', instanceId: id, internet: 'direct' });
+      expect(cfg.op.state).toBe('failed');
+      expect(settingsDoc(id)?.internet).toBeUndefined(); // the choice is put back (offline, the package default)...
+      expect(modes()[id]).toBeUndefined(); // ...but the host still holds the new rules: this app is not offline there
+      expect(cfg.op.events.map((e) => e.message)).toContain(`could not reload ${install.name}'s internet rules after putting its choice back (nft: busy); Harbor retries on its own`);
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('nft: busy'), expect.objectContaining({ operationId: cfg.op.id, instanceId: id }));
+      const [note] = await notes();
+      expect(note?.title).toBe('The internet rules of your apps could not be reloaded');
+      expect(note?.instanceId).toBe(id);
+      expect((await vpn()).rules).toMatchObject({ state: 'failed', message: 'nft: busy' });
+      // the observer retries: not before it is due, still failing, then loaded
+      h.fake.behaviour.failUp = null;
+      const t0 = Date.now();
+      expect(await svc.retryResync(t0)).toBe(false);
+      expect(await svc.retryResync(t0 + 60_000)).toBe(false);
+      expect(await notes()).toHaveLength(1);
+      egress.failWith = null;
+      expect(await svc.retryResync(t0 + 60_000)).toBe(false); // the failed retry pushed the next one back
+      expect(await svc.retryResync(t0 + 10 * 60_000)).toBe(true);
+      expect(modes()[id]).toBe('offline'); // the host matches the stored choice again
+      expect(await notes()).toEqual([]);
+      expect((await vpn()).rules.state).toBe('ok');
+      expect(await svc.retryResync(t0 + 60 * 60_000)).toBe(false); // nothing left to retry
+    } finally {
+      errors.mockRestore();
+      h.fake.behaviour.failUp = null;
+      egress.failWith = null;
+      egress.afterApply = null;
+    }
+    await h.api.run({ kind: 'purge', instanceId: id });
   });
 
   it('the daemon loads the rules at startup; when that failed, a start loads them before any container runs', async () => {

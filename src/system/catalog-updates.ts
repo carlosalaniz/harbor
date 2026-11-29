@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CatalogStatusDto } from '../contracts/api.js';
-import type { Fetcher } from '../appearance/fetcher.js';
+import { ResponseTooLarge, type Fetcher } from '../appearance/fetcher.js';
 import type { Logger } from '../lifecycle/context.js';
 import { BUNDLE_FILES, BUNDLE_SIG_FILE, catalogDownloadBase, catalogReleasesBase, catalogTagFromLocation, MAX_BUNDLE_META_BYTES, openBundle, parseBundleMeta, type CatalogBundleMeta } from '../packages/catalog-bundle.js';
 import { readCatalogIndex } from '../packages/catalog.js';
@@ -79,7 +79,7 @@ class SignatureRefused extends Error {
 function mixedBundle(e: unknown): boolean {
   if (e instanceof TooLarge) return e.file === BUNDLE_FILES.zip;
   if (e instanceof SignatureRefused) return e.reason === 'untrusted';
-  return HarborError.is(e, 'INVALID_PACKAGE') && /does not match its catalog\.json checksum/.test(e.message);
+  return HarborError.is(e, 'INVALID_PACKAGE') && e.reason === 'checksum-mismatch';
 }
 
 function readMetaIn(dir: string): CatalogBundleMeta | null {
@@ -208,7 +208,7 @@ export class CatalogUpdateService {
     try {
       r = await this.deps.fetcher.fetch(url, { maxBytes, timeoutMs: Math.min(stepTimeoutMs, left), headers: { accept: 'application/octet-stream' }, ...(opts.redirect ? { redirect: opts.redirect } : {}) });
     } catch (e) {
-      if (e instanceof Error && /response too large/.test(e.message)) throw new TooLarge(name, maxBytes);
+      if (e instanceof ResponseTooLarge) throw new TooLarge(name, maxBytes);
       throw new Error(`could not download ${name} from the catalog server (${e instanceof Error ? e.message : String(e)})`, { cause: e });
     }
     if (r.status === 404 && opts.missingOk) return null;

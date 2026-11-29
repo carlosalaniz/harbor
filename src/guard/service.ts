@@ -94,6 +94,8 @@ export class GuardService {
   private checkedAt: string | null = null;
   private own: string[] = [];
   private timer: NodeJS.Timeout | null = null;
+  // the record of dropped addresses exists but could not be read or moved aside: never written over (issue #21)
+  private bookLocked = false;
 
   constructor(
     private readonly ctx: Ctx,
@@ -117,15 +119,51 @@ export class GuardService {
     return path.join(this.ctx.config.stateDir, 'guard', 'addresses.json');
   }
   private book(): AddressBook {
+    if (this.bookLocked) return { format: 1, addresses: {} };
+    const file = this.bookFile();
+    let text: string;
     try {
-      const d = JSON.parse(readFileSync(this.bookFile(), 'utf8')) as AddressBook;
-      if (d?.format === 1 && d.addresses && typeof d.addresses === 'object') return d;
-    } catch {
-      /* none yet */
+      text = readFileSync(file, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { format: 1, addresses: {} }; // none yet
+      this.bookUnusable(file, null, e as Error);
+      return { format: 1, addresses: {} };
+    }
+    let reason: Error;
+    try {
+      const d = JSON.parse(text) as AddressBook;
+      if (d?.format === 1 && d.addresses && typeof d.addresses === 'object' && !Array.isArray(d.addresses)) return d;
+      reason = new Error('it is not an address book this Harbor knows');
+    } catch (e) {
+      reason = e as Error;
+    }
+    // Issue #21: a book that does not parse is kept aside (the operator's tags are in it), never overwritten.
+    const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      renameSync(file, aside);
+      this.bookUnusable(file, aside, reason);
+    } catch (e) {
+      this.bookUnusable(file, null, e as Error);
     }
     return { format: 1, addresses: {} };
   }
+  // The record of dropped addresses could not be used. Kept aside: a fresh one starts. Not movable (a permission
+  // problem): nothing is written over it until a restart finds it readable again.
+  private bookUnusable(file: string, keptAs: string | null, reason: Error): void {
+    if (!keptAs) this.bookLocked = true;
+    this.ctx.log.error(`access guard: the record of dropped addresses could not be read (${reason.message})${keptAs ? '; kept aside, a new one starts' : '; left as it is, nothing is written over it'}`, { file, keptAs });
+    this.ctx.notifier.notify({
+      kind: 'guard-book-unreadable',
+      severity: 'warning',
+      title: 'Access Guard could not read its record of dropped addresses',
+      body: keptAs
+        ? `The file was damaged, so it was kept as ${path.basename(keptAs)} next to the new one (in ${path.dirname(file)}); the tags you set on addresses are in it. Access Guard keeps blocking as before.`
+        : `${file} could not be read (${reason.message}), so Harbor leaves it as it is and records nothing new until it can. Access Guard keeps blocking as before.`,
+      dedupeKey: 'guard-book-unreadable',
+    });
+  }
   private saveBook(b: AddressBook): void {
+    if (this.bookLocked) return;
     const file = this.bookFile();
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const now = Date.now();

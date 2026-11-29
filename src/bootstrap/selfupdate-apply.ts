@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
@@ -23,14 +23,20 @@ import { writeStatusFile } from './safe-write.js';
 // or a GitHub release older than 0.32.0 (the first signed one): a release from 0.32.0 on always needs its
 // SHA256SUMS.sig (CI publishes every one with it), and a signature that does not verify is always refused.
 //
-// Rollback (decision 101): before touching /opt/harbor, the current release tree is snapshotted to
-// /root/harbor-updates/previous/ (release.json proves it is a Harbor release). After bootstrap, the
-// daemon is polled at /healthz; on failure the snapshot is restored and bootstrap re-runs from it,
-// so the console comes back on the previous version with state untouched (migrations only ever add
-// tables/columns, so a newer-then-older DB open is safe). The outcome lands in updates/status.json
-// either way, and `harbor self-update apply --to <previous> --allow-downgrade` stays the documented manual downgrade.
+// Rollback (decision 101, #10/#11): before touching /opt/harbor, the current release tree is snapshotted to
+// /root/harbor-updates/previous/ (release.json proves it is a Harbor release); then the daemon is stopped and
+// harbor.db (+ -wal, -shm) is copied to /root/harbor-updates/previous-state/. Both are needed: the new
+// release's bootstrap migrates the DB, and an older release refuses any DB whose schema version is not its
+// own (state/db.ts), so restoring the tree alone leaves the console down. After bootstrap the daemon is
+// polled at /healthz; on any failure (non-zero exit, a timeout, no answer) both snapshots are restored and
+// the previous release's bootstrap re-runs, so the console comes back on the previous version with the
+// database as it was before the update (anything done in the minute of the failed update is lost). On
+// success the DB snapshot is deleted. Every step is time-bounded (BUDGET) inside the unit's TimeoutStartSec.
+// The outcome lands in updates/status.json either way; `harbor self-update apply --to <previous>
+// --allow-downgrade` stays the manual downgrade, and across a schema change it fails and rolls back too.
 const WORK = '/root/harbor-updates';
 const PREVIOUS_DIR = '/root/harbor-updates/previous';
+const PREVIOUS_STATE_DIR = '/root/harbor-updates/previous-state';
 export const SUMS_FILE = 'SHA256SUMS';
 export const SUMS_SIG_FILE = 'SHA256SUMS.sig';
 // the first Harbor release published with SHA256SUMS.sig
@@ -38,19 +44,20 @@ export const FIRST_SIGNED_RELEASE = '0.32.0';
 const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 
 type State = 'requested' | 'downloading' | 'installing' | 'succeeded' | 'failed' | 'rolled-back';
-function writeStatus(version: string, state: State, message: string): void {
-  const file = path.join(PRODUCT.paths.var, 'updates', 'status.json');
+function writeStatus(stateDir: string, version: string, state: State, message: string): void {
+  const file = path.join(stateDir, 'updates', 'status.json');
   try {
     // decision 169: /var/lib/harbor is harbor-owned; no symlink is followed on the way to the file
-    writeStatusFile(PRODUCT.paths.var, file, JSON.stringify({ version, state, message, at: new Date().toISOString() }), { mode: 0o644, dirMode: 0o755 });
+    writeStatusFile(stateDir, file, JSON.stringify({ version, state, message, at: new Date().toISOString() }), { mode: 0o644, dirMode: 0o755 });
   } catch {
     /* status is best effort */
   }
 }
 
 // null: the file is not there (HTTP 404); only --allow-unsigned accepts that, and only for the signature.
-async function download(url: string, maxBytes: number): Promise<Buffer | null> {
-  const res = await fetch(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow' });
+// `signal`: the shared download deadline (BUDGET.downloadMs), so a stalled connection cannot eat the unit's time.
+async function download(url: string, maxBytes: number, signal: AbortSignal): Promise<Buffer | null> {
+  const res = await fetch(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow', signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new HarborError('OPERATION_FAILED', `download of ${url} failed: HTTP ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());
@@ -142,18 +149,20 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
   const base = `https://github.com/${repo}/releases/download/v${version}`;
   mkdirSync(WORK, { recursive: true, mode: 0o700 });
   const archive = path.join(WORK, name);
+  const stateDir = configuredStateDir();
   try {
     let files: { archive: Buffer; sums: Buffer; sig: Buffer | null; local?: boolean };
     if (local) {
-      writeStatus(version, 'downloading', `using local archive ${local.archive}`);
+      writeStatus(stateDir, version, 'downloading', `using local archive ${local.archive}`);
       files = readLocalRelease(local);
     } else {
-      writeStatus(version, 'downloading', `downloading ${name} from GitHub`);
-      const sums = await download(`${base}/${SUMS_FILE}`, 64 * 1024);
+      writeStatus(stateDir, version, 'downloading', `downloading ${name} from GitHub`);
+      const deadline = AbortSignal.timeout(BUDGET.downloadMs);
+      const sums = await download(`${base}/${SUMS_FILE}`, 64 * 1024, deadline);
       if (!sums) throw new HarborError('OPERATION_FAILED', `release ${version} has no ${SUMS_FILE} (HTTP 404)`);
-      const sig = await download(`${base}/${SUMS_SIG_FILE}`, MAX_SIGNATURE_BYTES);
+      const sig = await download(`${base}/${SUMS_SIG_FILE}`, MAX_SIGNATURE_BYTES, deadline);
       log(`downloading ${base}/${name}`);
-      const bytes = await download(`${base}/${name}`, 400 * 1024 * 1024);
+      const bytes = await download(`${base}/${name}`, 400 * 1024 * 1024, deadline);
       if (!bytes) throw new HarborError('OPERATION_FAILED', `release ${version} has no ${name} (HTTP 404)`);
       files = { archive: bytes, sums, sig };
     }
@@ -165,97 +174,230 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
     writeFileSync(archive, files.archive, { mode: 0o600 });
     const dir = path.join(WORK, name.replace(/\.tar\.gz$/, ''));
     rmSync(dir, { recursive: true, force: true });
-    await execOk('/usr/bin/tar', ['-xzf', archive, '-C', WORK], { timeoutMs: 300_000 });
+    await execOk('/usr/bin/tar', ['-xzf', archive, '-C', WORK], { timeoutMs: BUDGET.tarMs });
     if (!existsSync(path.join(dir, 'bin', 'harbor'))) throw new HarborError('OPERATION_FAILED', `archive did not extract to ${dir}`);
-    // Snapshot the running release before touching it: the rollback source.
-    // Only Harbor releases qualify (release.json marker); anything else is
-    // refused rather than snapshotted, same as bootstrap's foreign-dir rule.
-    snapshotPreviousRelease(log);
-    const previousVersion = readPreviousVersion();
-    const restore = manualInstallCommand(previousVersion ?? '<previous version>');
-    writeStatus(version, 'installing', `installing release ${version} (the daemon restarts)`);
-    log(`running ${dir}/bin/harbor bootstrap --yes`);
-    const r = await exec(path.join(dir, 'bin', 'harbor'), ['bootstrap', '--yes'], { timeoutMs: 25 * 60_000 });
-    if (r.code !== 0) {
-      const detail = (r.stderr || r.stdout).trim().split('\n').slice(-5).join(' | ');
-      log(`bootstrap of ${version} failed (exit ${r.code}): ${detail}; rolling back to ${previousVersion ?? 'the previous release'}`);
-      await rollbackToPrevious(log);
-      const healthy = await waitHealthy(60_000, log);
-      if (healthy) {
-        writeStatus(version, 'rolled-back', `update to ${version} failed (${detail}); restored ${previousVersion ?? 'the previous release'} and the console is back`);
-        log(`rolled back to ${previousVersion ?? 'previous release'}; console is back`);
-        return;
-      }
-      writeStatus(version, 'failed', `update to ${version} failed (${detail}) and the rollback did not restore the console; run: ${restore}`);
-      throw new HarborError('OPERATION_FAILED', `bootstrap of ${version} failed (exit ${r.code}): ${detail}`, {
-        nextAction: `The rollback did not restore the console. On the machine, run: ${restore}`,
-      });
-    }
-    // Bootstrap exited 0 but the daemon may still be down (bad binary, broken
-    // unit): poll /healthz and roll back the same way instead of declaring success.
-    const healthy = await waitHealthy(60_000, log);
-    if (!healthy) {
-      log(`daemon did not become healthy after installing ${version}; rolling back to ${previousVersion ?? 'the previous release'}`);
-      await rollbackToPrevious(log);
-      const back = await waitHealthy(60_000, log);
-      if (back) {
-        writeStatus(version, 'rolled-back', `update to ${version} installed but the console never came back; restored ${previousVersion ?? 'the previous release'}`);
-        log(`rolled back to ${previousVersion ?? 'previous release'}; console is back`);
-        return;
-      }
-      writeStatus(version, 'failed', `update to ${version} installed but the console never came back, and the rollback did not restore it; run: ${restore}`);
-      throw new HarborError('OPERATION_FAILED', `daemon did not become healthy after installing ${version}`, {
-        nextAction: `On the machine, run: ${restore}`,
-      });
-    }
-    writeStatus(version, 'succeeded', `Harbor ${version} installed`);
-    log(`done: Harbor ${version}`);
+    const outcome = await installWithRollback(version, dir, log, defaultSeams(stateDir));
+    if (outcome === 'rolled-back') return;
     rmSync(archive, { force: true });
     rmSync(dir, { recursive: true, force: true });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    writeStatus(version, 'failed', msg);
+    // installWithRollback already wrote the detailed `failed` status (with the restore command)
+    if (!(e instanceof Error && statusWritten.has(e))) writeStatus(stateDir, version, 'failed', msg);
     log(`failed: ${msg}`);
     throw e;
   }
 }
 
-// ---- rollback helpers (pure filesystem + health poll; unit-testable) ----
+// ---- install + rollback (filesystem, systemctl and health poll behind seams; unit-tested) ----
+
+// Where things live and how the outside world is reached. Production uses defaultSeams(); tests pass
+// temporary folders and a fake exec/health check.
+export interface InstallSeams {
+  opt: string; // the installed release tree (/opt/harbor)
+  stateDir: string; // the daemon's state folder (harbor.db, updates/status.json)
+  previousDir: string; // snapshot of the release tree
+  previousStateDir: string; // snapshot of harbor.db (+ -wal, -shm), taken with the daemon stopped
+  run: typeof exec;
+  healthy: (timeoutMs: number) => Promise<boolean>;
+}
+
+export function defaultSeams(stateDir: string = configuredStateDir()): InstallSeams {
+  return { opt: PRODUCT.paths.opt, stateDir, previousDir: PREVIOUS_DIR, previousStateDir: PREVIOUS_STATE_DIR, run: exec, healthy: (ms) => waitHealthy(ms, () => {}) };
+}
+
+// The daemon's state folder as /etc/harbor/harbor.json names it (bootstrap writes /var/lib/harbor).
+function configuredStateDir(): string {
+  try {
+    const raw = JSON.parse(readFileSync(`${PRODUCT.paths.etc}/harbor.json`, 'utf8')) as { stateDir?: unknown };
+    if (typeof raw.stateDir === 'string' && path.isAbsolute(raw.stateDir)) return raw.stateDir;
+  } catch {
+    /* default */
+  }
+  return PRODUCT.paths.var;
+}
+
+// Errors whose `failed` status installWithRollback wrote itself (the outer catch keeps that one).
+const statusWritten = new WeakSet<object>();
+
+// Worst case of one apply, every step bounded. BUDGET_TOTAL_MS must fit the unit's TimeoutStartSec
+// (systemd.ts, pinned by a test), or systemd kills the apply in the middle of a rollback.
+export const BUDGET = {
+  downloadMs: 10 * 60_000, // SHA256SUMS + signature + archive, one deadline for all three
+  tarMs: 5 * 60_000,
+  systemctlMs: 2 * 60_000, // each systemctl stop (before the update, then before the rollback)
+  bootstrapMs: 25 * 60_000, // each bootstrap (the new release's, then the previous one's)
+  healthMs: 60_000, // each /healthz wait
+} as const;
+export const BUDGET_TOTAL_MS = BUDGET.downloadMs + BUDGET.tarMs + 2 * BUDGET.systemctlMs + 2 * BUDGET.bootstrapMs + 2 * BUDGET.healthMs;
+
+// Snapshot the release tree and the state DB, run the new release's bootstrap, poll /healthz. On any failure
+// (non-zero exit, a bootstrap that timed out or could not start, a daemon that never answers) restore both
+// snapshots and re-run the previous release's bootstrap. 'rolled-back' when the console is back on the
+// previous release; throws (status `failed`) when even that did not bring it back.
+export async function installWithRollback(version: string, dir: string, log: (m: string) => void, s: InstallSeams): Promise<'succeeded' | 'rolled-back'> {
+  // Only Harbor releases qualify (release.json marker); anything else is refused rather than snapshotted,
+  // same as bootstrap's foreign-dir rule.
+  snapshotPreviousRelease(log, s);
+  const previousVersion = readPreviousVersion(s.previousDir);
+  const previous = previousVersion ?? 'the previous release';
+  const restore = manualInstallCommand(previousVersion ?? '<previous version>');
+  // The new release's bootstrap migrates harbor.db, and an older release refuses a DB whose schema is not its
+  // own (state/db.ts): copy the DB now, with the daemon stopped, so the copy is consistent and nothing written
+  // after it is lost. Bootstrap would stop the daemon a moment later anyway.
+  await stopDaemon(s);
+  try {
+    snapshotState(log, s);
+  } catch (e) {
+    await s.run('/usr/bin/systemctl', ['start', PRODUCT.paths.systemdUnit], { timeoutMs: BUDGET.systemctlMs }).catch(() => undefined);
+    throw e;
+  }
+  writeStatus(s.stateDir, version, 'installing', `installing release ${version} (the daemon restarts)`);
+  log(`running ${dir}/bin/harbor bootstrap --yes`);
+  const forward = await runBootstrap(s, path.join(dir, 'bin', 'harbor'));
+  // Bootstrap exited 0 but the daemon may still be down (bad binary, broken unit): poll /healthz and roll
+  // back the same way instead of declaring success.
+  const problem = !forward.ok ? `failed (bootstrap ${forward.detail})` : (await s.healthy(BUDGET.healthMs)) ? null : 'installed but the console never came back';
+  if (!problem) {
+    // stale from now on: restoring it later would silently drop everything done since
+    rmSync(s.previousStateDir, { recursive: true, force: true });
+    writeStatus(s.stateDir, version, 'succeeded', `Harbor ${version} installed`);
+    log(`done: Harbor ${version}`);
+    return 'succeeded';
+  }
+  log(`update to ${version} ${problem}; rolling back to ${previous}`);
+  let back = false;
+  try {
+    await rollbackToPrevious(log, s);
+    back = await s.healthy(BUDGET.healthMs);
+  } catch (e) {
+    log(`rollback failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (back) {
+    writeStatus(s.stateDir, version, 'rolled-back', `update to ${version} ${problem}; restored ${previous} and the console is back`);
+    log(`rolled back to ${previous}; console is back`);
+    return 'rolled-back';
+  }
+  writeStatus(s.stateDir, version, 'failed', `update to ${version} ${problem}, and the rollback did not restore the console; run: ${restore}`);
+  const err = new HarborError('OPERATION_FAILED', `update to ${version} ${problem}, and the rollback did not restore the console`, {
+    nextAction: `On the machine, run: ${restore} (the database from before the update is in ${s.previousStateDir})`,
+  });
+  statusWritten.add(err);
+  throw err;
+}
+
+// A bootstrap that times out or cannot start makes exec reject: that is a failure like a non-zero exit.
+async function runBootstrap(s: InstallSeams, file: string): Promise<{ ok: true } | { ok: false; detail: string }> {
+  try {
+    const r = await s.run(file, ['bootstrap', '--yes'], { timeoutMs: BUDGET.bootstrapMs });
+    if (r.code === 0) return { ok: true };
+    return { ok: false, detail: `exit ${r.code}: ${(r.stderr || r.stdout).trim().split('\n').slice(-5).join(' | ')}` };
+  } catch (e) {
+    return { ok: false, detail: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function stopDaemon(s: InstallSeams): Promise<void> {
+  const r = await s.run('/usr/bin/systemctl', ['stop', PRODUCT.paths.systemdUnit], { timeoutMs: BUDGET.systemctlMs });
+  if (r.code !== 0) throw new HarborError('OPERATION_FAILED', `systemctl stop ${PRODUCT.paths.systemdUnit} failed (exit ${r.code}): ${r.stderr.trim()}`);
+}
 
 // Copy the running /opt/harbor tree aside before an update touches it.
 // Throws (aborting the update) when /opt/harbor is not a Harbor release —
 // rolling back to a foreign tree would be worse than refusing.
-export function snapshotPreviousRelease(log: (m: string) => void = () => {}): void {
-  const marker = path.join(PRODUCT.paths.opt, 'release.json');
-  if (!existsSync(marker)) throw new HarborError('OWNERSHIP_CONFLICT', `${PRODUCT.paths.opt} is not a Harbor release (no release.json)`, { nextAction: 'Move or remove that directory manually; self-update never overwrites unrelated files.' });
-  rmSync(PREVIOUS_DIR, { recursive: true, force: true });
-  mkdirSync(path.dirname(PREVIOUS_DIR), { recursive: true, mode: 0o700 });
-  cpSync(PRODUCT.paths.opt, PREVIOUS_DIR, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  log(`snapshotted the running release to ${PREVIOUS_DIR}`);
+export function snapshotPreviousRelease(log: (m: string) => void = () => {}, s: Pick<InstallSeams, 'opt' | 'previousDir'> = { opt: PRODUCT.paths.opt, previousDir: PREVIOUS_DIR }): void {
+  const marker = path.join(s.opt, 'release.json');
+  if (!existsSync(marker)) throw new HarborError('OWNERSHIP_CONFLICT', `${s.opt} is not a Harbor release (no release.json)`, { nextAction: 'Move or remove that directory manually; self-update never overwrites unrelated files.' });
+  rmSync(s.previousDir, { recursive: true, force: true });
+  mkdirSync(path.dirname(s.previousDir), { recursive: true, mode: 0o700 });
+  cpSync(s.opt, s.previousDir, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  log(`snapshotted the running release to ${s.previousDir}`);
 }
 
-export function readPreviousVersion(): string | null {
+export function readPreviousVersion(previousDir: string = PREVIOUS_DIR): string | null {
   try {
-    const m = JSON.parse(readFileSync(path.join(PREVIOUS_DIR, 'release.json'), 'utf8')) as { version?: string };
+    const m = JSON.parse(readFileSync(path.join(previousDir, 'release.json'), 'utf8')) as { version?: string };
     return typeof m.version === 'string' ? m.version : null;
   } catch {
     return null;
   }
 }
 
-// Restore the snapshot over /opt/harbor and re-run its bootstrap so the unit
-// points at the previous release again. State (/var/lib/harbor) is untouched:
-// migrations only add tables/columns, so the older binary opens the newer DB.
-// Async: re-running bootstrap restarts the daemon from the restored tree.
-async function rollbackToPrevious(log: (m: string) => void): Promise<void> {
-  if (!existsSync(path.join(PREVIOUS_DIR, 'bin', 'harbor'))) throw new HarborError('OPERATION_FAILED', `no previous release snapshot at ${PREVIOUS_DIR}`, { nextAction: 'Reinstall Harbor from the release archive manually.' });
-  rmSync(PRODUCT.paths.opt, { recursive: true, force: true });
-  cpSync(PREVIOUS_DIR, PRODUCT.paths.opt, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  log(`restored ${PRODUCT.paths.opt} from the previous release`);
+const DB_FILES = ['harbor.db', 'harbor.db-wal', 'harbor.db-shm'] as const;
+const SPACE_MARGIN = 64 * 1024 * 1024;
+
+// Copy harbor.db (+ -wal, -shm) aside. The daemon is stopped, so the files are one consistent state. Refuses
+// (nothing changed yet) when there is no room for this copy AND for the restore copy a rollback writes later.
+export function snapshotState(log: (m: string) => void, s: Pick<InstallSeams, 'stateDir' | 'previousStateDir'>): void {
+  rmSync(s.previousStateDir, { recursive: true, force: true });
+  const present = DB_FILES.filter((f) => existsSync(path.join(s.stateDir, f)));
+  if (!present.includes('harbor.db')) throw new HarborError('STATE_UNAVAILABLE', `${path.join(s.stateDir, 'harbor.db')} not found`, { nextAction: 'Nothing was changed. Check /etc/harbor/harbor.json (stateDir) before updating.' });
+  mkdirSync(s.previousStateDir, { recursive: true, mode: 0o700 });
+  const size = present.reduce((n, f) => n + statSync(path.join(s.stateDir, f)).size, 0);
+  const sameDevice = statSync(s.previousStateDir).dev === statSync(s.stateDir).dev;
+  const need = (sameDevice ? 2 * size : size) + SPACE_MARGIN;
+  for (const dir of sameDevice ? [s.stateDir] : [s.stateDir, s.previousStateDir]) {
+    const fs = statfsSync(dir);
+    const free = fs.bavail * fs.bsize;
+    if (free < need) {
+      rmSync(s.previousStateDir, { recursive: true, force: true });
+      throw new HarborError('OPERATION_FAILED', `not enough free space in ${dir} for the database snapshot (${Math.ceil(need / 1048576)} MiB needed, ${Math.floor(free / 1048576)} MiB free)`, {
+        nextAction: 'Nothing was changed. Free some disk space and start the update again.',
+      });
+    }
+  }
+  for (const f of present) copyFileSync(path.join(s.stateDir, f), path.join(s.previousStateDir, f));
+  log(`snapshotted the state database to ${s.previousStateDir}`);
+}
+
+// Put the database from before the update back (the daemon is stopped). Each file is copied next to its place
+// first and renamed over it; the migrated DB's own -wal/-shm are removed first, so a newer WAL is never
+// replayed into the older DB. Owner: the state folder's (the harbor user).
+export function restoreState(log: (m: string) => void, s: Pick<InstallSeams, 'stateDir' | 'previousStateDir'>): void {
+  if (!existsSync(path.join(s.previousStateDir, 'harbor.db'))) {
+    log(`no database snapshot in ${s.previousStateDir}; leaving ${path.join(s.stateDir, 'harbor.db')} as it is`);
+    return;
+  }
+  const saved = DB_FILES.filter((f) => existsSync(path.join(s.previousStateDir, f)));
+  const owner = statSync(s.stateDir);
+  for (const f of saved) {
+    const tmp = path.join(s.stateDir, `${f}.rollback`);
+    copyFileSync(path.join(s.previousStateDir, f), tmp);
+    chownSync(tmp, owner.uid, owner.gid);
+    chmodSync(tmp, 0o600);
+  }
+  for (const f of ['harbor.db-wal', 'harbor.db-shm']) rmSync(path.join(s.stateDir, f), { force: true });
+  // harbor.db first: killed before its WAL is back, the DB is still consistent as of its last checkpoint
+  for (const f of saved) renameSync(path.join(s.stateDir, `${f}.rollback`), path.join(s.stateDir, f));
+  log(`restored ${path.join(s.stateDir, 'harbor.db')} from before the update`);
+}
+
+// Replace a tree without ever leaving it empty or half-copied: copy into a sibling, then swap with two renames.
+// A kill leaves the old tree or the new one in place; between the two renames both sit beside it, complete, and
+// <to> is absent: harbor.service and the self-update unit put one back before anything runs (systemd.ts
+// treeSwapRecovery; ExecStopPost covers a killed update).
+export function restoreTree(from: string, to: string): void {
+  const incoming = `${to}.rollback`;
+  const outgoing = `${to}.failed`;
+  rmSync(incoming, { recursive: true, force: true });
+  rmSync(outgoing, { recursive: true, force: true });
+  cpSync(from, incoming, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+  if (existsSync(to)) renameSync(to, outgoing);
+  renameSync(incoming, to);
+  rmSync(outgoing, { recursive: true, force: true });
+}
+
+// Restore both snapshots and re-run the previous release's bootstrap, so the unit points at it again and the
+// daemon restarts from it. The newer daemon may be up (or crash-looping) on the migrated DB: stop it first.
+async function rollbackToPrevious(log: (m: string) => void, s: InstallSeams): Promise<void> {
+  if (!existsSync(path.join(s.previousDir, 'bin', 'harbor'))) throw new HarborError('OPERATION_FAILED', `no previous release snapshot at ${s.previousDir}`, { nextAction: 'Reinstall Harbor from the release archive manually.' });
+  await stopDaemon(s);
+  restoreState(log, s);
+  restoreTree(s.previousDir, s.opt);
+  log(`restored ${s.opt} from the previous release`);
   log(`re-running the previous release's bootstrap`);
-  const r = await exec(path.join(PRODUCT.paths.opt, 'bin', 'harbor'), ['bootstrap', '--yes'], { timeoutMs: 25 * 60_000 });
-  if (r.code !== 0) log(`previous release bootstrap exited ${r.code}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' | ')}`);
-  else log(`previous release bootstrap done`);
+  const r = await runBootstrap(s, path.join(s.opt, 'bin', 'harbor'));
+  log(r.ok ? 'previous release bootstrap done' : `previous release bootstrap ${r.detail}`);
 }
 
 async function waitHealthy(timeoutMs: number, log: (m: string) => void): Promise<boolean> {
@@ -271,7 +413,7 @@ async function waitHealthy(timeoutMs: number, log: (m: string) => void): Promise
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (r.ok) return true;
     } catch {
       /* not yet */

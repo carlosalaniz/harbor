@@ -353,6 +353,13 @@ Then, per app:
   stay available. A failed start removes the containers it half-created (never started, or left with no
   network), and a container with no network is never shown as running.
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
+- Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
+  (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation
+  that stops waiting on Docker this way ends in `needs_action` (Docker may have done it anyway). As a last
+  resort an operation that runs far past what its kind needs (about 36 min for a start or stop, about 96 min
+  for an install or update, 24 h for a backup, restore, move or encryption) also ends in `needs_action`
+  and the queue moves on to the next item; background checks that hang longer than 10 min start over on
+  the next pass. Check `systemctl status docker`, then inspect the app.
 
 ## 4g. Backups of your apps (encrypted, incremental, to several places)
 
@@ -1074,6 +1081,10 @@ Every app has an **Internet access** choice (decision 184):
   none is set up) it has no internet, and the bell says so after 5 minutes. Its DNS lookups go to the VPN's DNS
   server, through the tunnel, whatever resolver the app uses. Your own network (a NAS, a printer, the router) stays
   reachable from a VPN app; tailnet addresses do not (they would go into the tunnel).
+- **A failed change put back**: when a change of internet access fails, Harbor puts the old choice back and reloads
+  the rules. If that reload fails too, the bell says *The internet rules of your apps could not be reloaded* and
+  Harbor retries on its own (after 30 seconds, then less often, at most every 15 minutes) until they load; the
+  notification then goes away. Settings → VPN shows the rules' state meanwhile.
 - **What stays direct**: Harbor itself (updates, the catalog, Tailscale, Let's Encrypt) and image downloads for
   updates (Docker pulls them on the host), so offline and VPN apps still update.
 - **Apps that only go through the VPN** (since 0.48.0, decision 208; e.g. IP Lookup): the package says so, Direct is
@@ -1114,13 +1125,20 @@ always needs its signature, and a signature that is there but wrong is always re
 update the console starts. While a new release is still being uploaded (its signature comes last), Settings
 says "Harbor x.y.z is still being published" and offers the update a few minutes later.
 
-If the new release fails to start, Harbor puts the previous one back by itself: the running
-release is snapshotted before the update, the console is polled after the restart, and on
-failure the snapshot is restored and the console comes back on the previous version (your
-apps keep running throughout — they belong to Docker, not to the daemon). The Overview card
-then says the update was rolled back. Manual downgrade, if you ever need it:
-`sudo /opt/harbor/bin/harbor self-update apply --to <previous-version> --allow-downgrade` (plus `--allow-unsigned` below 0.32.0; state is kept;
-migrations only add tables/columns, so the older release opens the newer database).
+If the new release fails to install or start, Harbor puts the previous one back by itself: before the
+update it snapshots the running release (`/root/harbor-updates/previous/`), stops the daemon and copies
+the state database (`harbor.db` with its `-wal`/`-shm`, to `/root/harbor-updates/previous-state/`); the
+console is polled after the restart, and on any failure (an install step that fails or runs out of
+time, a console that never answers) both are restored and the console comes back on the previous
+version with the database as it was just before the update. The database copy matters because a new
+release may upgrade the database, and an older release refuses a database newer than itself. Your apps
+keep running throughout (they belong to Docker, not to the daemon). The Overview card then says the
+update was rolled back. A successful update deletes the database copy. The update needs free space for
+two copies of `harbor.db` (it says so and changes nothing when there is not), and the whole run,
+rollback included, is bounded to stay inside its unit's time limit. Manual downgrade, if you ever need it:
+`sudo /opt/harbor/bin/harbor self-update apply --to <previous-version> --allow-downgrade` (plus `--allow-unsigned` below 0.32.0;
+state is kept as long as the older release has the same database version; across a database upgrade the
+older release refuses the database, so that downgrade fails and rolls back to the release you had).
 
 ## 5. Service operations
 
@@ -1317,7 +1335,9 @@ internet:
   AbuseIPDB (abuse score, reports, hosting/VPN/Tor flags). IP Lookup only goes on the internet through your VPN
   (Settings → VPN first), so those services never see this machine's address; they do see the address you ask about.
 - **Notifications**: one when an untagged address sends 300 or more packets between two checks, and one a day before
-  an entry expires. An expired entry leaves the list at the next check.
+  an entry expires. An expired entry leaves the list at the next check. If the record of dropped addresses is ever
+  damaged, Harbor keeps it as `addresses.json.corrupt-<time>` beside a new one (your tags are in it) and the bell says
+  so; blocking is not affected.
 - **What it covers**: port 443 (TCP and HTTP/3), where Caddy serves every public app. Port 80 stays open because
   Let's Encrypt checks your domains from addresses it does not publish; Caddy only redirects to https or answers
   certificate checks there. Fixed ports of VPN-server apps and SSH are not covered.

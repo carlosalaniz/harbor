@@ -151,6 +151,26 @@ describe('operator-provided secrets (decision 125)', () => {
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'configure', instanceId: inst.id, secrets: ['nope'] });
   });
 
+  it('a configure the watchdog abandoned writes no secret when its hung Docker call returns later (0.51.0 review)', async () => {
+    const file = path.join(h.stateDir, 'instances', inst.id, 'secrets', 'api-token');
+    expect(readFileSync(file, 'utf8')).toBe(TOKEN2);
+    const p = await h.api.plan({ kind: 'configure', instanceId: inst.id, secrets: ['api-token'] });
+    const defaultDeadline = h.daemon.runner.deadlineFor;
+    h.daemon.runner.deadlineFor = () => 400;
+    h.fake.behaviour.hang = ['ping'];
+    try {
+      const r = await submit(p.id, { secrets: { 'api-token': 'tok-FIXTURE-late-9c3b' } });
+      expect(r.status).toBe(202);
+      expect((await h.api.waitOperation(r.body.operationId)).state).toBe('needs_action');
+    } finally {
+      h.fake.behaviour.hang = [];
+      h.daemon.runner.deadlineFor = defaultDeadline;
+    }
+    h.fake.releaseHangs();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(readFileSync(file, 'utf8')).toBe(TOKEN2);
+  });
+
   it('a full uninstall deletes the stored value with the other secrets', async () => {
     expect((await h.api.run({ kind: 'purge', instanceId: inst.id })).op.state).toBe('succeeded');
     expect(existsSync(path.join(h.stateDir, 'instances', inst.id, 'secrets', 'api-token'))).toBe(false);

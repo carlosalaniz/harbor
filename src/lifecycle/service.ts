@@ -55,6 +55,8 @@ import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.j
 import { retainedExposures } from './retained-exposures.js';
 import { instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
+import { assertNever } from '../assert-never.js';
+import { isNotificationKind } from '../notify/notifier.js';
 
 // Decision 176: an automatic update waits for its backup this long, and after a failed backup tries again this much later.
 const AUTO_UPDATE_BACKUP_DEADLINE_MS = 6 * 60 * 60_000;
@@ -63,6 +65,10 @@ import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
 
 // decision 193: { enabled: true, since } while developer mode is on (absent = off)
 export const DEVELOPER_MODE_SETTING = 'security.developerMode';
+// What an install-location (or locked Start) plan hands the runner: the operator's passphrase, or how Harbor
+// itself opens the home (this machine's default key; an adopted home already unlocked at adopt time).
+export type InstallLocationSecret = { kind: 'passphrase'; value: string } | { kind: 'default-key' } | { kind: 'adopted' };
+
 export interface SubmitResult {
   operation: OperationRow;
   created: boolean;
@@ -534,8 +540,8 @@ export class ApplicationService {
     try {
       checked = checkHostDirectory(norm).path;
     } catch (e) {
-      if (HarborError.is(e, 'INVALID_REQUEST') && /does not exist/.test(e.message) && norm !== parent.dir) {
-        throw new HarborError('INVALID_REQUEST', `app folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure Harbor may write to it, then plan again.` });
+      if (HarborError.is(e, 'INVALID_REQUEST') && e.reason === 'folder-missing' && norm !== parent.dir) {
+        throw new HarborError('INVALID_REQUEST', `app folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure Harbor may write to it, then plan again.`, reason: 'folder-missing' });
       }
       throw e;
     }
@@ -955,7 +961,7 @@ export class ApplicationService {
     let tailnet: AddressOptionsDto['tailnet'] = null;
     try {
       const st = await this.ctx.tailscale.status();
-      if (st && st.backendState === 'Running' && st.dnsName && st.httpsEnabled) tailnet = { hostname: st.dnsName };
+      if (st?.ready && st.httpsEnabled) tailnet = { hostname: st.dnsName };
     } catch {
       tailnet = null;
     }
@@ -1861,7 +1867,7 @@ export class ApplicationService {
       const taken = new Set(instances.map((i) => i.name));
       const slug = manifest.displayName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || pkg.id;
       const proposed = proposeName(opts?.name ?? slug, taken, opts?.name);
-      if (proposed.error) throw new HarborError(proposed.error.includes('already used') ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
+      if (proposed.error) throw new HarborError(proposed.taken ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
       // Display-name collision: suffix (2), (3) — display only, identity stays the UUID.
       let displayName: string | null = null;
       const baseLabel = manifest.displayName;
@@ -1937,7 +1943,7 @@ export class ApplicationService {
       }
       // Adopt plans carry no passphrase (the operator already proved it by
       // unlocking above); pre-seed the secret check so submit() passes.
-      this.submitInstallLocationSecret(plan.id, 'adopted');
+      this.locationSecrets.set(plan.id, { kind: 'adopted' });
       try {
         this.submit(plan.id, this.ctx.ids.uuid(), actor, { acceptPermissions: opts?.acceptPermissions === true, adoptedHome: homeResource });
       } catch (e) {
@@ -2542,6 +2548,7 @@ export class ApplicationService {
     const hs = this.homeState(inst.id);
     if (!hs || !this.homeUnreachable(inst)) return;
     throw personCanResolve(new HarborError('INVALID_STATE', `${inst.name} is locked`, {
+      reason: 'home-locked',
       nextAction: hs.defaultKey ? `Log in again to unlock apps on this machine, then ${verb} again.` : hs.silentUnlock ? `Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then ${verb} again.` : `Unlock it with its encryption passphrase (or recovery key), then ${verb} again.`,
     }));
   }
@@ -2813,7 +2820,7 @@ export class ApplicationService {
     }
     if (via === 'tailnet') {
       const st = await this.ctx.tailscale.status();
-      if (!st || st.backendState !== 'Running' || !st.dnsName) throw new HarborError('UNSUPPORTED_CAPABILITY', 'Tailscale is not set up on this host', { nextAction: 'Re-run bootstrap with --with-tailscale and complete the login; see the Tailscale tool card.' });
+      if (!st?.ready) throw new HarborError('UNSUPPORTED_CAPABILITY', 'Tailscale is not set up on this host', { nextAction: 'Re-run bootstrap with --with-tailscale and complete the login; see the Tailscale tool card.' });
       if (!st.httpsEnabled) throw new HarborError('UNSUPPORTED_CAPABILITY', 'HTTPS certificates are not enabled for this tailnet', { nextAction: 'Enable MagicDNS and HTTPS certificates in the Tailscale admin console (DNS settings), then retry.' });
       if (req.hostname && req.hostname !== st.dnsName) throw new HarborError('INVALID_REQUEST', `tailnet exposures use the node name ${st.dnsName}; a custom hostname is not possible`);
       hostname = st.dnsName;
@@ -2851,7 +2858,7 @@ export class ApplicationService {
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted; only an encrypted app can move as a whole`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
     const hs = this.homeState(inst.id);
     const reachable = this.unlockedApps.has(inst.id) || Boolean(hs?.silentUnlock && this.ctx.machineKey.unlocked);
-    if (!reachable) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: hs?.defaultKey ? 'Log in again so this machine can open it, then retry.' : 'Unlock it with its passphrase first, then retry.' });
+    if (!reachable) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: hs?.defaultKey ? 'Log in again so this machine can open it, then retry.' : 'Unlock it with its passphrase first, then retry.', reason: 'home-locked' });
     if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can move`);
     const dir = this.resolveInstallLocation(dirReq, repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const target = path.posix.join(dir, inst.name);
@@ -2995,7 +3002,7 @@ export class ApplicationService {
     const taken = new Set(instances.map((i) => i.name));
     const slug = point.home.split('/').pop() ?? pkg.id;
     const proposed = proposeName(req.name ?? slug, taken, req.name);
-    if (proposed.error) throw new HarborError(proposed.error.includes('already used') ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
+    if (proposed.error) throw new HarborError(proposed.taken ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
     const identity = identityFor(this.ctx.installationId, instanceId);
     const endpoints = await this.allocatePorts(pkg);
     const fixedPorts = await this.checkFixedPorts(pkg.manifest, null);
@@ -3436,12 +3443,14 @@ export class ApplicationService {
   // (plans are readable); the submitter hands it over with the submission
   // and the runner consumes it at apply time. Held in memory only, keyed by
   // plan id, single-use.
-  private locationSecrets = new Map<string, string>();
+  // The operator's text is always `passphrase`; the two markers are set only by Harbor itself, so no
+  // passphrase can ever be read as one.
+  private locationSecrets = new Map<string, InstallLocationSecret>();
   submitInstallLocationSecret(planId: string, passphrase: string): void {
     if (typeof passphrase !== 'string' || !passphrase) throw new HarborError('INVALID_REQUEST', 'the app encryption passphrase is required to submit this plan');
-    this.locationSecrets.set(planId, passphrase);
+    this.locationSecrets.set(planId, { kind: 'passphrase', value: passphrase });
   }
-  takeInstallLocationSecret(planId: string): string | null {
+  takeInstallLocationSecret(planId: string): InstallLocationSecret | null {
     const s = this.locationSecrets.get(planId) ?? null;
     this.locationSecrets.delete(planId);
     return s;
@@ -3574,7 +3583,7 @@ export class ApplicationService {
       // Default-key plans (data folder) carry no passphrase: pre-seed the
       // marker so the single-use check passes without operator input.
       if (plan.proposal.location && !this.locationSecrets.has(planId)) {
-        if (plan.proposal.location.defaultKey === true) this.locationSecrets.set(planId, 'default-key');
+        if (plan.proposal.location.defaultKey === true) this.locationSecrets.set(planId, { kind: 'default-key' });
         else throw new HarborError('INVALID_REQUEST', 'this plan installs the app encrypted on a drive: submit the encryption passphrase with it', { nextAction: 'Submit again with the passphrase shown at install time.' });
       }
       const claimed = new Set(repo.claimedPorts().map((c) => c.port));
@@ -3662,6 +3671,8 @@ export function sameQueuedAction<T extends { kind: string; actor: string; state:
 export function notificationActions(kind: string, instanceId: string | null): NotificationActionDto[] {
   const route = (label: string, to: string): NotificationActionDto => ({ label, do: 'route', route: to });
   const app = (label: string, d: NotificationActionDto['do']): NotificationActionDto[] => (instanceId ? [{ label, do: d, route: null }] : []);
+  // a stored kind this build does not produce (an older or newer Harbor's)
+  if (!isNotificationKind(kind)) return kind.startsWith('device-') ? [route('Open Storage', '#/settings/storage')] : [];
   switch (kind) {
     case 'harbor-update':
       return [{ label: 'Install now', do: 'update-harbor', route: null }];
@@ -3695,8 +3706,21 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return [route('See storage', '#/settings/storage')];
     case 'storage-missing':
       return [...app('Open app', 'open-app'), route('Open Storage', '#/settings/storage')];
+    case 'drive-attention':
+    case 'device-inserted':
+    case 'device-mount-failed':
+      return [route('Open Storage', '#/settings/storage')];
+    // no call to action yet: the body says where to go
+    case 'source-refused':
+    case 'source-broken':
+    case 'vpn-down':
+    case 'guard-busy':
+    case 'guard-expiring':
+    case 'egress-out-of-sync':
+    case 'guard-book-unreadable':
+      return [];
     default:
-      return kind === 'drive-attention' || kind.startsWith('device-') ? [route('Open Storage', '#/settings/storage')] : [];
+      return assertNever(kind, 'notification kind');
   }
 }
 

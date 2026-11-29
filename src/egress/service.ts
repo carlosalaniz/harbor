@@ -30,6 +30,11 @@ export const HANDSHAKE_FRESH_S = 180;
 // The read model (no root): no new received bytes for this long while an app uses the VPN = down.
 export const RX_STALE_MS = 5 * 60_000;
 const STATUS_CACHE_MS = 10_000;
+// A sync no operation can fail for (the put-back after a failed reconfigure) is retried by the observer tick: first
+// after this long, then twice as long each time, at most RESYNC_MAX_MS apart.
+export const RESYNC_BASE_MS = 30_000;
+export const RESYNC_MAX_MS = 15 * 60_000;
+export const OUT_OF_SYNC_KEY = 'egress-out-of-sync';
 
 export class EgressService {
   private lastApplied: string | null = null;
@@ -39,6 +44,8 @@ export class EgressService {
   private lastError: { message: string; at: string } | null = null;
   private appliedAt: string | null = null;
   private rx: { bytes: number | null; changedAt: number } | null = null;
+  // the host rules may not match the stored choices: the observer retries a forced sync until one loads
+  private resync: { due: number; attempts: number; running: boolean } | null = null;
 
   constructor(
     private readonly ctx: Ctx,
@@ -128,6 +135,7 @@ export class EgressService {
       if (!opts.force && json === this.lastApplied) return;
       if (!state.apps.length && !s.tunnel && !s.applied) {
         this.lastApplied = json; // nothing was ever set up on this machine: no root step at all
+        this.inSync();
         return;
       }
       const avail = this.provider.available();
@@ -145,7 +153,47 @@ export class EgressService {
       this.appliedAt = this.ctx.repo.now();
       const applied = state.apps.length > 0 || s.tunnel !== null;
       if (applied !== s.applied) this.saveSetting({ ...this.setting(), applied });
+      this.inSync();
     });
+  }
+
+  // A sync failed where nothing else will try again (the caller has already logged it with its ids): say so, and let
+  // the observer retry until the rules load. Any later sync that loads clears both.
+  resyncLater(reason: string, instanceId: string | null, now = Date.now()): void {
+    this.resync = { due: now + RESYNC_BASE_MS, attempts: 0, running: false };
+    this.ctx.notifier.notify({
+      kind: OUT_OF_SYNC_KEY,
+      severity: 'error',
+      title: 'The internet rules of your apps could not be reloaded',
+      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than its drawer says until they load. Harbor retries on its own; Settings → VPN shows the rules' state.`,
+      instanceId,
+      dedupeKey: OUT_OF_SYNC_KEY,
+    });
+  }
+
+  // Observer tick: one forced sync when a retry is due. True when it loaded the rules.
+  async retryResync(now = Date.now()): Promise<boolean> {
+    const r = this.resync;
+    if (!r || r.running || now < r.due) return false;
+    r.running = true;
+    try {
+      await this.sync({ force: true });
+      return true;
+    } catch (e) {
+      r.attempts += 1;
+      r.due = now + Math.min(RESYNC_BASE_MS * 2 ** r.attempts, RESYNC_MAX_MS);
+      this.ctx.log.warn(`VPN and offline app rules: retry ${r.attempts} failed: ${(e as Error).message}`, { nextRetryAt: new Date(r.due).toISOString() });
+      return false;
+    } finally {
+      r.running = false;
+    }
+  }
+
+  private inSync(): void {
+    if (!this.resync) return;
+    this.resync = null;
+    this.ctx.notifier.resolve(OUT_OF_SYNC_KEY);
+    this.ctx.log.info('VPN and offline app rules loaded again; they match every app\'s internet access');
   }
 
   // Does this app need the rules before it starts (non-direct now, or the last applied state still names it)?
@@ -264,8 +312,10 @@ export class EgressService {
     };
   }
 
-  // Observer tick (no root): while an app goes through the VPN, say so when the tunnel stops answering.
+  // Observer tick: while an app goes through the VPN, say so when the tunnel stops answering (no root). The one root
+  // step here is a due retry after a sync that could not load (resyncLater); it runs in the background.
   observe(now = Date.now()): void {
+    if (this.resync) void this.retryResync(now);
     const s = this.setting();
     const users = this.ctx.repo.listInstances().filter((i) => i.installState === 'installed' && i.desired === 'running' && this.modeOf(i) === 'vpn');
     if (!users.length) {

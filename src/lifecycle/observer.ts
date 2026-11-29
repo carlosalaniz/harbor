@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { fenced } from './fence.js';
 import type { Ctx } from './context.js';
 import type { ApplicationService } from './service.js';
 import { instanceDir, loadReleaseSnapshot } from './instance-dir.js';
@@ -20,10 +22,29 @@ import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { linkNameDrift } from './link-members.js';
 import type { LinkRow } from '../state/repo.js';
 
+// Thrown into a tick the watchdog replaced: it stops there and writes nothing more.
+class SupersededTick extends Error {
+  constructor() {
+    super('observer tick superseded by a newer one');
+    this.name = 'SupersededTick';
+  }
+}
+const UNFENCED_CTX: ReadonlySet<string> = new Set(['config', 'log', 'logBuffer', 'clock', 'ids', 'installationId', 'version']);
+
 // Periodic observation of what actually exists. Never mutates Docker.
 export class Observer {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
+  // Issue #12: a tick still busy past this deadline is abandoned, so the next one runs (health checks, drive-guard,
+  // auto-update and notifications go on). Every Docker call is bounded in the adapter; this catches anything else.
+  tickDeadlineMs = 10 * 60_000;
+  private busySince = 0;
+  private tickSeq = 0;
+  // 0.51.0 review: a tick replaced by the watchdog is not cancelled; its hung call may return later. Every ctx and
+  // service call it makes then throws (fence.ts), so it never overwrites the newer tick's facts or acts on stale ones.
+  private readonly tickScope = new AsyncLocalStorage<number>();
+  private readonly ctx: Ctx;
+  private readonly service: ApplicationService;
   private caddyApplied: string | null = null;
   private caddyRejected: { sig: string; at: number } | null = null; // config Caddy refused: re-sent only after a pause
   private lanHttpsApplied: string | null = null;
@@ -31,12 +52,14 @@ export class Observer {
   private lastSourceCheck = 0;
   private lastDevices: string | null = null;
   constructor(
-    private readonly ctx: Ctx,
-    private readonly service: ApplicationService,
+    ctx: Ctx,
+    service: ApplicationService,
     private readonly intervalMs: number,
     // git sources are polled on their own, much slower cadence (decision 80; default 15 min)
     private readonly sourceCheckMs: number = 15 * 60_000,
   ) {
+    this.ctx = fenced(ctx, () => this.superseded(), () => new SupersededTick(), UNFENCED_CTX);
+    this.service = fenced(service, () => this.superseded(), () => new SupersededTick());
     // decision 183: an item cancelled for an app frees the guards' one-attempt memories of it, so a guard may act again
     service.onOperationCancelled((instanceId) => this.forgetAttempts(instanceId));
     // locked again: the next unlock may start it again (lock-guard's attempt is per unlock, not per boot)
@@ -59,9 +82,23 @@ export class Observer {
     this.timer = null;
   }
 
+  private superseded(): boolean {
+    const seq = this.tickScope.getStore();
+    return seq !== undefined && seq !== this.tickSeq;
+  }
+
   async tick(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy) {
+      if (Date.now() - this.busySince < this.tickDeadlineMs) return;
+      this.ctx.log.warn(`observer tick still running after ${Math.round((Date.now() - this.busySince) / 1000)}s; abandoning it and starting a new one`);
+    }
+    const seq = ++this.tickSeq;
     this.busy = true;
+    this.busySince = Date.now();
+    await this.tickScope.run(seq, () => this.tickBody(seq));
+  }
+
+  private async tickBody(seq: number): Promise<void> {
     try {
       const ping = await this.ctx.docker.ping();
       this.service.recordDockerObservation({ available: ping.available, version: ping.version, error: ping.error });
@@ -159,9 +196,9 @@ export class Observer {
       await this.service.runAutoUpdates();
       await this.verifyExposures(now);
     } catch (e) {
-      this.ctx.log.warn(`observer tick failed: ${(e as Error).message}`);
+      if (!(e instanceof SupersededTick)) this.ctx.log.warn(`observer tick failed: ${(e as Error).message}`);
     } finally {
-      this.busy = false;
+      if (seq === this.tickSeq) this.busy = false; // an abandoned tick that finishes late leaves the current one busy
     }
   }
 
@@ -579,7 +616,7 @@ export class Observer {
     } catch {
       return;
     }
-    if (!st || st.backendState !== 'Running' || !st.dnsName) return;
+    if (!st?.ready) return;
     let entries;
     try {
       entries = await this.ctx.tailscale.serveEntries();
