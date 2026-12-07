@@ -1364,6 +1364,48 @@
         }
       }
     },
+    "/v1/package-sources/{id}/ref": {
+      "put": {
+        "description": "Follow another branch of the same repository (decision 222). The stored token, redeploy switch and app stay; the branch is fetched and imported first, and a refused or unusable branch changes nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "ref"
+                ],
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/v1/package-sources/{id}/check": {
       "post": {
         "description": "Fetch the branch head now; a newer commit becomes a new package revision.",

@@ -506,6 +506,18 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     { preHandler: requireAuth, schema: { description: 'Remove the stored access token of a source (decision 211); later checks go without one.', params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } },
     async (req) => service.setSourceToken((req.params as { id: string }).id, null, req.actor!),
   );
+  app.put(
+    '/v1/package-sources/:id/ref',
+    {
+      preHandler: requireAuth,
+      schema: {
+        description: 'Follow another branch of the same repository (decision 222). The stored token, redeploy switch and app stay; the branch is fetched and imported first, and a refused or unusable branch changes nothing.',
+        params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] },
+        body: { type: 'object', additionalProperties: false, required: ['ref'], properties: { ref: { type: 'string', minLength: 1, maxLength: 120 } } },
+      },
+    },
+    async (req) => service.setSourceRef((req.params as { id: string }).id, (req.body as { ref: string }).ref, req.actor!),
+  );
   app.post(
     '/v1/package-sources/:id/check',
     { preHandler: requireAuth, schema: { description: 'Fetch the branch head now; a newer commit becomes a new package revision.', params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } },

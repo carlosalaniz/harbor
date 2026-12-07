@@ -168,17 +168,22 @@ export class GitCli implements GitFetcher {
   }
 }
 
-// In-memory fake: repositories are maps of file trees per commit on one branch. A repository set up with a
+// In-memory fake: repositories are maps of file trees per commit, per branch (the first one set is the default). A repository set up with a
 // `token` is private: it answers like a Git host would (sign-in wanted, or the token refused) unless that token comes.
 type FakeCommit = { commit: string; committerDateUnix: number; files: Record<string, string | Buffer> };
 export class FakeGit implements GitFetcher {
   readonly description = 'fake git (in-memory)';
-  private repos = new Map<string, { ref: string; commits: FakeCommit[]; token?: string }>();
+  private repos = new Map<string, { ref: string; branches: Map<string, FakeCommit[]>; token?: string }>();
   calls: string[] = [];
   // the header each call would have sent (null = none): tests check the token went where it should, and only there
   authSeen: { url: string; header: string | null }[] = [];
   setRepo(url: string, ref: string, commits: FakeCommit[], opts: { token?: string } = {}): void {
-    this.repos.set(url, { ref, commits, ...(opts.token ? { token: opts.token } : {}) });
+    this.repos.set(url, { ref, branches: new Map([[ref, commits]]), ...(opts.token ? { token: opts.token } : {}) });
+  }
+  setBranch(url: string, ref: string, commits: FakeCommit[]): void {
+    const r = this.repos.get(url);
+    if (!r) throw new Error(`fake git: no repo ${url}`);
+    r.branches.set(ref, commits);
   }
   setToken(url: string, token: string | null): void {
     const r = this.repos.get(url);
@@ -186,10 +191,11 @@ export class FakeGit implements GitFetcher {
     if (token) r.token = token;
     else delete r.token;
   }
-  push(url: string, commit: FakeCommit): void {
+  push(url: string, commit: FakeCommit, ref?: string): void {
     const r = this.repos.get(url);
-    if (!r) throw new Error(`fake git: no repo ${url}`);
-    r.commits.push(commit);
+    const commits = r ? r.branches.get(ref ?? r.ref) : undefined;
+    if (!commits) throw new Error(`fake git: no repo ${url} or branch ${ref ?? ''}`);
+    commits.push(commit);
   }
   private open(url: string, auth: GitAuth | undefined) {
     this.authSeen.push({ url, header: auth ? gitAuthHeader(auth.token) : null });
@@ -199,16 +205,16 @@ export class FakeGit implements GitFetcher {
   }
   async head(url: string, ref: string, auth?: GitAuth): Promise<GitHead> {
     this.calls.push(`head ${url} ${ref}`);
-    const r = this.open(url, auth);
-    if (!r || r.ref !== ref || r.commits.length === 0) throw new HarborError('NOT_FOUND', `branch ${ref} not found at ${url}`);
-    const last = r.commits[r.commits.length - 1]!;
+    const commits = this.open(url, auth)?.branches.get(ref);
+    if (!commits || commits.length === 0) throw new HarborError('NOT_FOUND', `branch ${ref} not found at ${url}`);
+    const last = commits[commits.length - 1]!;
     return { commit: last.commit, committerDateUnix: last.committerDateUnix };
   }
   async fetch(url: string, ref: string, opts: { commit?: string; auth?: GitAuth } = {}): Promise<GitTree> {
     this.calls.push(`fetch ${url} ${ref} ${opts.commit ?? 'HEAD'}`);
-    const r = this.open(url, opts.auth);
-    if (!r || r.ref !== ref) throw new HarborError('NOT_FOUND', `branch ${ref} not found at ${url}`);
-    const c = opts.commit ? r.commits.find((x) => x.commit === opts.commit) : r.commits[r.commits.length - 1];
+    const commits = this.open(url, opts.auth)?.branches.get(ref);
+    if (!commits) throw new HarborError('NOT_FOUND', `branch ${ref} not found at ${url}`);
+    const c = opts.commit ? commits.find((x) => x.commit === opts.commit) : commits[commits.length - 1];
     if (!c) throw new HarborError('NOT_FOUND', `commit ${opts.commit} not found at ${url}`);
     const dir = mkdtempSync(path.join(tmpdir(), 'harbor-fakegit-'));
     const { mkdirSync, writeFileSync } = await import('node:fs');

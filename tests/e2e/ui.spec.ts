@@ -2528,6 +2528,17 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   await row.getByRole('button', { name: 'Save token', exact: true }).click();
   await expect(row.getByRole('button', { name: 'Save token', exact: true })).toBeHidden();
   await expect(page.locator('.git-sources [role="alert"]')).toHaveCount(0);
+  // decision 222: follow another branch; the token stays
+  await row.getByRole('button', { name: 'Branch for private-notes', exact: true }).click();
+  await row.getByLabel('Branch of private-notes', { exact: true }).fill('missing');
+  await row.getByRole('button', { name: 'Follow branch', exact: true }).click();
+  await expect(page.locator('.git-sources [role="alert"]')).toContainText('branch missing not found');
+  await row.getByLabel('Branch of private-notes', { exact: true }).fill('next');
+  await row.getByRole('button', { name: 'Follow branch', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Follow branch', exact: true })).toBeHidden();
+  await expect(row).toContainText('· next ·');
+  await expect(row).toContainText('8888888888');
+  await expect(row).toContainText('private (token stored)');
   // remove the token: the row is no longer private; then forget the source
   await row.getByRole('button', { name: 'Access token for private-notes', exact: true }).click();
   await row.getByRole('button', { name: 'Remove token', exact: true }).click();

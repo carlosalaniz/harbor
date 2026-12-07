@@ -730,6 +730,9 @@ export const mockApi = {
   setSourceToken: async () => {
     throw new Error('Design mode: git sources are read-only here.');
   },
+  setSourceRef: async () => {
+    throw new Error('Design mode: git sources are read-only here.');
+  },
   clearSourceToken: async () => {
     throw new Error('Design mode: git sources are read-only here.');
   },

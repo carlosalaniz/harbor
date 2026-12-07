@@ -89,6 +89,9 @@ function GitSources({ sources, reload }: { sources: PackageSourceDto[]; reload: 
   // decision 211: the source whose token form is open, and what is typed in it (sent once, never shown again)
   const [tokenFor, setTokenFor] = useState<string | null>(null);
   const [token, setToken] = useState('');
+  // decision 222: one source's branch form open at a time
+  const [branchFor, setBranchFor] = useState<string | null>(null);
+  const [branch, setBranch] = useState('');
   const load = reload;
   const act = async (id: string, fn: () => Promise<unknown>): Promise<boolean> => {
     setBusy(id);
@@ -107,6 +110,10 @@ function GitSources({ sources, reload }: { sources: PackageSourceDto[]; reload: 
   const closeToken = () => {
     setTokenFor(null);
     setToken('');
+  };
+  const closeBranch = () => {
+    setBranchFor(null);
+    setBranch('');
   };
   return (
     <section aria-labelledby="sources-h" className="git-sources">
@@ -138,6 +145,9 @@ function GitSources({ sources, reload }: { sources: PackageSourceDto[]; reload: 
               <button className="btn small" disabled={busy === s.id} onClick={() => void act(s.id, () => api.checkPackageSource(s.id))}>
                 Check now
               </button>
+              <button className="btn small" disabled={busy === s.id} aria-expanded={branchFor === s.id} onClick={() => (branchFor === s.id ? closeBranch() : (setBranchFor(s.id), setBranch(s.ref)))} aria-label={`Branch for ${s.packageId}`}>
+                Branch
+              </button>
               <button className="btn small" disabled={busy === s.id} aria-expanded={tokenFor === s.id} onClick={() => (tokenFor === s.id ? closeToken() : (setTokenFor(s.id), setToken('')))} aria-label={`Access token for ${s.packageId}`}>
                 Token
               </button>
@@ -145,6 +155,24 @@ function GitSources({ sources, reload }: { sources: PackageSourceDto[]; reload: 
                 Forget
               </button>
             </span>
+            {branchFor === s.id && (
+              <form
+                className="row wrap source-token"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void act(s.id, () => api.setSourceRef(s.id, branch.trim())).then((ok) => ok && closeBranch());
+                }}
+              >
+                <label className="small">
+                  Branch
+                  <input value={branch} onChange={(e) => setBranch(e.target.value)} autoComplete="off" spellCheck={false} aria-label={`Branch of ${s.packageId}`} />
+                </label>
+                <button type="submit" className="btn primary small" disabled={busy === s.id || !branch.trim() || branch.trim() === s.ref}>
+                  Follow branch
+                </button>
+                <span className="muted small">{s.hasToken ? 'The stored token is kept. ' : ''}Harbor fetches the branch first; a newer commit shows as an update.</span>
+              </form>
+            )}
             {tokenFor === s.id && (
               <form
                 className="row wrap source-token"

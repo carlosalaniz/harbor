@@ -181,6 +181,38 @@ describe('private git sources (decision 211)', () => {
     expect(h.git.authSeen.at(-1)).toEqual({ url: REPO, header: gitAuthHeader(ROTATED) });
   });
 
+  it('changing the branch keeps the token (decision 222): a missing branch or another app id changes nothing', async () => {
+    const before = (await sources())[0]!;
+    // a branch that does not exist: refused, the source still follows main
+    await h.api.expectError(404, 'NOT_FOUND', 'PUT', `/v1/package-sources/${source.id}/ref`, { ref: 'nope' });
+    // a branch whose harbor/ folder declares another app: refused by name
+    h.git.setBranch(REPO, 'other-app', [{ commit: 'd'.repeat(40), committerDateUnix: 1_760_100_800, files: { ...files('other'), 'harbor/manifest.yaml': MANIFEST.replace('id: private-notes', 'id: other-notes') } }]);
+    const wrongId = await h.api.expectError(422, 'INVALID_PACKAGE', 'PUT', `/v1/package-sources/${source.id}/ref`, { ref: 'other-app' });
+    expect(wrongId.error.message).toMatch(/metadata.id other-notes/);
+    expect(await sources()).toEqual([before]);
+    // a good branch: fetched with the stored token, imported, the token and redeploy switch stay
+    h.git.setBranch(REPO, 'next', [{ commit: 'e'.repeat(40), committerDateUnix: 1_760_100_900, files: files('next') }]);
+    const seen = h.git.authSeen.length;
+    const s = await h.api.expect<PackageSourceDto>(200, 'PUT', `/v1/package-sources/${source.id}/ref`, { ref: 'next' });
+    expect(s).toMatchObject({ id: source.id, ref: 'next', pinnedCommit: 'e'.repeat(40), hasToken: true, autoRedeploy: before.autoRedeploy, note: null });
+    expect(h.git.authSeen.slice(seen).every((c) => c.header === gitAuthHeader(ROTATED))).toBe(true);
+    expect(h.git.calls.at(-1)).toBe(`fetch ${REPO} next ${'e'.repeat(40)}`);
+    // same branch again: nothing fetched
+    const calls = h.git.calls.length;
+    await h.api.expect(200, 'PUT', `/v1/package-sources/${source.id}/ref`, { ref: 'next' });
+    expect(h.git.calls.length).toBe(calls);
+    // main's head is older than what is imported now: Harbor never moves an app back a revision, so nothing changes
+    const older = await h.api.expectError(422, 'INVALID_PACKAGE', 'PUT', `/v1/package-sources/${source.id}/ref`, { ref: 'main' });
+    expect(older.error.message).toMatch(/older than the installed package revision/);
+    expect((await sources())[0]!.ref).toBe('next');
+    // a newer commit on main: back to main for the tests below; later checks follow it
+    h.git.push(REPO, { commit: '9'.repeat(40), committerDateUnix: 1_760_101_000, files: files('v3') }, 'main');
+    await h.api.expect(200, 'PUT', `/v1/package-sources/${source.id}/ref`, { ref: 'main' });
+    await h.api.expect(200, 'POST', `/v1/package-sources/${source.id}/check`, {});
+    expect(h.git.calls.at(-1)).toBe(`head ${REPO} main`);
+    expect(JSON.stringify(await h.api.expect(200, 'GET', '/v1/logs/harbor?lines=2000'))).toMatch(/git source branch changed/);
+  });
+
   it('no form of any token is anywhere: API lists, operations, events, notifications, logs, or the state folder', async () => {
     const texts = [
       JSON.stringify(await sources()),
@@ -237,6 +269,11 @@ describe('private git sources (decision 211)', () => {
     expect(wrong.stderr).toMatch(/refused the token/);
     const replaced = await cli(['sources', 'token', 'cli-notes', '--token-stdin'], ROTATED);
     expect(replaced.code, replaced.stderr).toBe(0);
+    h.git.setBranch(url, 'next', [{ commit: 'c'.repeat(39) + 'd', committerDateUnix: 1_760_200_100, files: { ...files('cli-next'), 'harbor/manifest.yaml': MANIFEST.replace('id: private-notes', 'id: cli-notes').replace('name: Private Notes', 'name: CLI Notes') } }]);
+    const branched = await cli(['sources', 'branch', 'cli-notes', 'next']);
+    expect(branched.code, branched.stderr).toBe(0);
+    expect(branched.stdout).toMatch(/now follows next/);
+    expect((await sources()).find((x) => x.packageId === 'cli-notes')).toMatchObject({ ref: 'next', hasToken: true });
     const cleared = await cli(['sources', 'token', 'cli-notes', '--clear']);
     expect(cleared.code, cleared.stderr).toBe(0);
     expect((await sources()).find((x) => x.packageId === 'cli-notes')!.hasToken).toBe(false);
