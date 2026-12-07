@@ -231,6 +231,7 @@ const realApi = {
   // decision 211: replace (tried against the branch first) or remove a private repository's access token
   setSourceToken: (id: string, token: string) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/token`, { token }),
   clearSourceToken: (id: string) => call<PackageSourceDto>('DELETE', `/v1/package-sources/${id}/token`),
+  setSourceRef: (id: string, ref: string) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/ref`, { ref }),
   checkPackageSource: (id: string) => call<PackageSourceDto>('POST', `/v1/package-sources/${id}/check`, {}),
   setSourceAutoRedeploy: (id: string, enabled: boolean) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/auto-redeploy`, { enabled }),
   removePackageSource: (id: string) => call<void>('DELETE', `/v1/package-sources/${id}`),

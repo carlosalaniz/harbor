@@ -1114,6 +1114,17 @@ sourcesCmd
     const r = await client().post<PackageSourceDto>(`/v1/package-sources/${s.id}/auto-redeploy`, { enabled: mode === 'on' }, {}, 'PUT');
     out(r, () => `Redeploy-on-commit is ${r.autoRedeploy ? 'on' : 'off'} for ${appId}.`);
   });
+// Decision 222: follow another branch without forgetting the source (its token and redeploy switch stay).
+sourcesCmd
+  .command('branch <app-id> <branch>')
+  .description('follow another branch of the same repository; the access token and redeploy switch stay')
+  .action(async (appId: string, branch: string) => {
+    const { items } = await client().get<{ items: PackageSourceDto[] }>('/v1/package-sources');
+    const s = items.find((x) => x.packageId === appId);
+    if (!s) throw new HarborError('NOT_FOUND', `no source for app ${appId}`);
+    const r = await client().post<PackageSourceDto>(`/v1/package-sources/${s.id}/ref`, { ref: branch }, {}, 'PUT');
+    out(r, () => (r.ref === s.ref ? `${appId} already follows ${r.ref}.` : r.pinnedCommit === s.pinnedCommit ? `${appId} now follows ${r.ref}, at the same commit ${r.pinnedCommit?.slice(0, 12)}.` : `${appId} now follows ${r.ref}; commit ${r.pinnedCommit?.slice(0, 12)} was imported as a new revision, so installed apps show an update.`));
+  });
 // Decision 211: replace an expired/rotated token (tried against the branch before it is stored) or remove it.
 sourcesCmd
   .command('token <app-id>')

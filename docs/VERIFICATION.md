@@ -1375,6 +1375,15 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.52.0 (decision 222)
+
+| Check | Result |
+|---|---|
+| Local gate on `rc/0.52.0`, macOS arm64, Node 24.12.0, 2026-12-07 | lint, typecheck; unit 881 passed + 2 skipped; integration 480 passed + 4 skipped (one full-suite run timed out `lifecycle.test.ts` *Docker unavailable…*; the file alone passed 15/15); build + e2e 53 passed; catalog verify/hash and openapi --check pass |
+| `tests/integration/git-private-sources.test.ts` (fake git, now several branches per repository) | missing branch → 404, nothing changed; a branch declaring another `metadata.id` → `INVALID_PACKAGE`, source unchanged; a good branch is fetched with the stored token, imported, keeps id/token/redeploy switch; the same branch again fetches nothing; a branch whose head is older than the imported revision is refused and the source stays; later checks follow the new branch; log line *git source branch changed*; CLI `harbor sources branch` |
+| e2e `ui.spec.ts` (private sources test) | *Branch* form: a missing branch shows the error, `next` is followed, the row shows the branch and commit and still *private (token stored)* |
+| Not checked | live: no Harbor runs 0.52.0 yet |
+
 ## 0.51.0 (decisions 212–221, coding-standards audit 2026-11-28 and the review of #33)
 
 | Check | Result |

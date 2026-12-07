@@ -268,6 +268,37 @@ export class ApplicationService {
     this.ctx.log.info('git source token replaced', { url: s.url, packageId: s.packageId, actor });
     return this.sourceDto(this.ctx.repo.packageSource(id)!);
   }
+  // Decision 222: follow another branch of the same repository, keeping the source's id, stored token and redeploy
+  // switch (before this the only way was Forget + add again, which drops the token). The new branch is fetched with
+  // the stored token and imported first; a refused branch, a missing harbor/ folder or another metadata.id leaves the
+  // source exactly as it was. A different head commit becomes a new package revision like any check would.
+  async setSourceRef(id: string, refIn: string, actor: string): Promise<PackageSourceDto> {
+    const s = this.ctx.repo.packageSource(id);
+    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
+    const ref = refIn.trim();
+    validateGitSourceInput(s.url, ref, s.subpath);
+    if (ref === s.ref) return this.sourceDto(s);
+    if (this.ctx.repo.packageSources().some((o) => o.id !== id && o.url === s.url && o.ref === ref && (o.subpath ?? null) === (s.subpath ?? null))) {
+      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Forget that source first, or keep this one on its branch.' });
+    }
+    const auth = this.sourceAuth(id);
+    const head = await this.ctx.git.head(s.url, ref, auth);
+    if (head.commit !== s.pinnedCommit) {
+      const tree = await this.ctx.git.fetch(s.url, ref, { commit: head.commit, ...(auth ? { auth } : {}) });
+      try {
+        await this.ctx.packages.importGitTree(tree, { url: s.url, ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
+      } finally {
+        tree.cleanup();
+      }
+    }
+    this.ctx.repo.updatePackageSource(id, { ref, pinnedCommit: head.commit, lastSeenCommit: head.commit, note: null, checkedAt: rfc3339(this.ctx.clock.now()) });
+    this.clearSourceRefused(s);
+    this.ctx.log.info('git source branch changed', { url: s.url, from: s.ref, to: ref, commit: head.commit, packageId: s.packageId, actor });
+    if (head.commit !== s.pinnedCommit) {
+      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
+    }
+    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  }
   // Fetch the branch head; import a newer commit as a new revision. Returns the refreshed source.
   // Import + notify only — the update plan flows through the normal update machinery afterwards.
   async checkPackageSource(id: string, actor: string): Promise<PackageSourceDto> {

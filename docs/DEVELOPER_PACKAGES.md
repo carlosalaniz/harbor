@@ -474,7 +474,8 @@ repository's origin. The token is never in the URL, a command line, a git config
 events or errors (refused with *the repository refused the token*). Do not put it in the URL
 (`https://user:token@…` is refused). It is stored wrapped under the machine key, so after a Harbor restart
 private sources wait for the first login. Rotate with `harbor sources token <app> --token-stdin` (tried against
-the branch before it is kept) or remove it with `--clear`; `harbor sources remove <app>` deletes it.
+the branch before it is kept) or remove it with `--clear`; `harbor sources remove <app>` deletes it. Move a source
+to another branch with `harbor sources branch <app> <branch>` (0.52.0): the token stays.
 
 Build contexts are snapshotted into the package at import, so installs and redeploys never fetch from the
 repository again: only checks and new commits need the token.

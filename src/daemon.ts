@@ -405,6 +405,8 @@ export function demoGit(): FakeGit {
   const g = new FakeGit();
   const manifest = ['apiVersion: harbor/v1alpha1', 'kind: Application', 'metadata:', '  id: private-notes', '  name: Private Notes', '  description: A demo app from a private repository', 'release:', '  revision: "1"', '  version: "0.1.0"', 'deployment:', '  compose: compose.yaml', '  multiInstance: false', '  services:', '    web: application', 'endpoints:', '  web:', '    service: web', '    containerPort: 3000', '    scheme: http', '    exposure: direct', '    browserContext: ordinary', 'health:', '  endpoint: web', '  path: /', '  expectedStatus: [200]', '  timeoutSeconds: 5', '  deadlineSeconds: 30', 'ui:', '  primaryEndpoint: web', 'presentation:', '  tagline: Notes from a private repository', '  category: developer', ''].join('\n');
   g.setRepo(DEMO_PRIVATE_REPO, 'main', [{ commit: '7'.repeat(40), committerDateUnix: 1_760_000_000, files: { 'harbor/manifest.yaml': manifest, 'harbor/compose.yaml': 'services:\n  web:\n    build:\n      context: ../app\n', 'app/Dockerfile': 'FROM scratch\n' } }], { token: DEMO_PRIVATE_TOKEN });
+  // decision 222: a second branch to switch to (newer commit, same app)
+  g.setBranch(DEMO_PRIVATE_REPO, 'next', [{ commit: '8'.repeat(40), committerDateUnix: 1_760_000_500, files: { 'harbor/manifest.yaml': manifest, 'harbor/compose.yaml': 'services:\n  web:\n    build:\n      context: ../app\n', 'app/Dockerfile': 'FROM scratch\n' } }]);
   return g;
 }
 
