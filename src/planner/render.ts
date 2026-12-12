@@ -198,6 +198,8 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     const perms = manifest.permissions?.[service] ?? [];
     if (perms.includes('net-admin')) def['cap_add'] = ['NET_ADMIN'];
     if (perms.includes('tun')) def['devices'] = ['/dev/net/tun:/dev/net/tun'];
+    // decision 223: hardware virtualization only, the one device node (added to tun's, never replacing it)
+    if (perms.includes('kvm')) def['devices'] = [...((def['devices'] as string[] | undefined) ?? []), '/dev/kvm:/dev/kvm'];
     if (perms.includes('ip-forwarding')) def['sysctls'] = { ...IP_FORWARDING_SYSCTLS };
     // decision 193: everything at once (all devices, every capability, no seccomp/AppArmor); trusted sources only
     if (perms.includes('privileged')) def['privileged'] = true;

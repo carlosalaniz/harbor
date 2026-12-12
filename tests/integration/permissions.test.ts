@@ -8,11 +8,13 @@ import { parse as parseYaml } from 'yaml';
 import type { InstanceSummary, PackageImportResultDto, PlanDto } from '../../src/contracts/api.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { BROWSER_SANDBOX_PROFILE } from '../../src/planner/seccomp.js';
+import { FakeKernelProvider } from '../../src/system/kernel.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
+const kernel = new FakeKernelProvider('available');
 beforeAll(async () => {
-  h = await startHarness();
+  h = await startHarness({ overrides: { kernel } });
 });
 afterAll(async () => h.close());
 
@@ -169,6 +171,41 @@ describe('browser-sandbox permission (decision 201)', () => {
     const runtime = parseYaml(readFileSync(path.join(h.stateDir, 'instances', inst.id, 'runtime', 'compose.yaml'), 'utf8'));
     expect(runtime.services.web.security_opt).toEqual([`seccomp=${BROWSER_SANDBOX_PROFILE}`]);
     expect(runtime.services.web.cap_add).toBeUndefined();
+    expect(runtime.services.web.privileged).toBeUndefined();
+  });
+});
+
+// Decision 223: kvm maps /dev/kvm and nothing else; any source may ask, a person accepts it, and a machine without
+// hardware virtualization refuses the plan instead of failing when Docker starts the container
+describe('kvm permission (decision 223)', () => {
+  it('refuses the plan while /dev/kvm is missing, with what to turn on', async () => {
+    const port = await freeUdpPort();
+    await upload('vm-box', '1', port, ['kvm']);
+    kernel.kvmPresent = false;
+    try {
+      const r = await h.api.json<{ error?: { code: string; message: string; nextAction?: string } }>('POST', '/v1/plans', { kind: 'install', packageId: 'vm-box' });
+      expect(r.status).toBe(409);
+      expect(r.body.error?.code).toBe('KERNEL_MODULE_MISSING');
+      expect(r.body.error?.message).toMatch(/\/dev\/kvm is missing/);
+      expect(r.body.error?.nextAction).toMatch(/VT-x/);
+    } finally {
+      kernel.kvmPresent = true;
+    }
+  });
+  it('needs acceptance, then renders /dev/kvm beside tun and grants nothing more', async () => {
+    const port = await freeUdpPort();
+    await upload('vm-box', '2', port, ['net-admin', 'tun', 'kvm']);
+    const plan = await h.api.plan({ kind: 'install', packageId: 'vm-box' });
+    expect(plan.permissions.map((p) => p.permission)).toEqual(['net-admin', 'tun', 'kvm']);
+    expect(plan.permissions[2]!.label).toMatch(/virtual machines/);
+    const refused = await submit(plan.id);
+    expect(refused.body.error?.code).toBe('PERMISSION_REQUIRED');
+    const ok = await submit(plan.id, { acceptPermissions: true });
+    expect((await h.api.waitOperation(ok.body.operationId)).state).toBe('succeeded');
+    const inst = await byName(plan.name);
+    const runtime = parseYaml(readFileSync(path.join(h.stateDir, 'instances', inst.id, 'runtime', 'compose.yaml'), 'utf8'));
+    expect(runtime.services.web.devices).toEqual(['/dev/net/tun:/dev/net/tun', '/dev/kvm:/dev/kvm']);
+    expect(runtime.services.web.cap_add).toEqual(['NET_ADMIN']);
     expect(runtime.services.web.privileged).toBeUndefined();
   });
 });

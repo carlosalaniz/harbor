@@ -1375,6 +1375,14 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.53.0 (decision 223)
+
+| Check | Result |
+|---|---|
+| Local gate on `rc/0.52.0` work (moved to `rc/0.53.0`), macOS arm64, Node 24.12.0, 2026-12-12 | lint, typecheck, openapi --check; unit 883 passed + 2 skipped; integration 482 passed + 4 skipped; build + e2e 53 passed; catalog verify/hash pass |
+| `tests/unit/trusted-permissions.test.ts` + `tests/integration/permissions.test.ts` | `kvm` validates, is not trusted-only, orders after `browser-sandbox`; `RootKernelProvider.kvm()` follows `/dev/kvm` under its root; a plan while `/dev/kvm` is missing → 409 `KERNEL_MODULE_MISSING` naming VT-x; accepted install renders `devices: [/dev/net/tun:/dev/net/tun, /dev/kvm:/dev/kvm]`, `cap_add: [NET_ADMIN]`, no `privileged` |
+| Live, harbor-old (Ryzen 9 5900X, Ubuntu 24.04, kernel 6.8), 2026-12-12, plain `docker run` with the flags Harbor renders (not through Harbor) | `qemux/qemu@sha256:e7f6fda5…` with only `--device /dev/kvm:/dev/kvm` and `NETWORK=user`: the viewer answers 200 within 5 s (during the download); `BOOT=kali` (installer ISO) boots with `accel=kvm` and its installer gets an address over DHCP. With `net-admin` + `tun` QEMU's NAT setup fails on this host (iptables comment match missing) and falls back to passt, so the app asks for `kvm` alone. Kali's ready-made `kali-linux-2026.3-qemu-amd64.7z` needs `BOOT_INDEX=1` (else the empty extra disk boots first: *No bootable device*); then the login screen shows about 30 s after start, the qcow2 on the volume is opened read-write and changes, and a restart reuses it without a download. Test containers and volumes removed |
+
 ## 0.52.0 (decision 222)
 
 | Check | Result |

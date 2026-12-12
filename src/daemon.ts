@@ -182,7 +182,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     const gpu = overrides.gpu ?? (fakeMode ? new FakeGpu() : new HostGpuObserver({ root: '/', runtimes: async () => (await docker.info()).runtimes }));
     // The service needs the ctx and the ctx needs the service (runner secret
     // handoff): build the ctx first with a placeholder, then link both ways.
-    const kernel = overrides.kernel ?? (fakeMode ? new FakeKernelProvider((['missing', 'loaded'].includes(process.env['HARBOR_DEV_BINDER'] ?? '') ? process.env['HARBOR_DEV_BINDER'] : 'available') as BinderState) : new RootKernelProvider(config.stateDir));
+    const kernel = overrides.kernel ?? (fakeMode ? new FakeKernelProvider((['missing', 'loaded'].includes(process.env['HARBOR_DEV_BINDER'] ?? '') ? process.env['HARBOR_DEV_BINDER'] : 'available') as BinderState, process.env['HARBOR_DEV_KVM'] !== 'missing') : new RootKernelProvider(config.stateDir));
     const ctx: Ctx = { config, repo, docker, compose, ports: overrides.ports ?? realPortObserver, gpu, kernel, clock, ids, log, installationId: installation.id, version, tailscale, caddy, verify, net, packages, catalogUpdates, logBuffer, selfUpdate, notifier, git, machineKey, service: null as unknown as ApplicationService };
     const service = new ApplicationService(ctx);
     ctx.service = service;

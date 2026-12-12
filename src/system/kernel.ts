@@ -3,6 +3,7 @@
 // only available, blocks on `systemctl start harbor-kernel@binder.service` (polkit lets the harbor user start that
 // template only). The root step (bootstrap/kernel-apply.ts) loads binder_linux and keeps it loaded at every boot.
 // Harbor never installs an OS package: a kernel without the module is KERNEL_MODULE_MISSING with the apt line.
+// Decision 223: the same provider says whether /dev/kvm exists; Harbor never loads kvm or changes firmware settings.
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { release } from 'node:os';
 import path from 'node:path';
@@ -76,6 +77,8 @@ export interface KernelProvider {
   readonly kind: 'fake' | 'root';
   kernelRelease(): string;
   binder(): BinderState;
+  // decision 223: is /dev/kvm there (hardware virtualization on, kvm_intel/kvm_amd loaded)
+  kvm(): boolean;
   // makes binder loaded (and keeps it loaded at boot); throws KERNEL_MODULE_MISSING or OPERATION_FAILED
   loadBinder(): Promise<void>;
 }
@@ -98,6 +101,9 @@ export class RootKernelProvider implements KernelProvider {
   }
   binder(): BinderState {
     return readBinderState(this.root, this.kernelRelease());
+  }
+  kvm(): boolean {
+    return existsSync(path.join(this.root, 'dev/kvm'));
   }
   async loadBinder(): Promise<void> {
     const state = this.binder();
@@ -127,16 +133,22 @@ export class RootKernelProvider implements KernelProvider {
   }
 }
 
-// Fake mode (tests, `pnpm dev`): HARBOR_DEV_BINDER=missing|loaded, default available
+// Fake mode (tests, `pnpm dev`): HARBOR_DEV_BINDER=missing|loaded, default available; HARBOR_DEV_KVM=missing
 export class FakeKernelProvider implements KernelProvider {
   readonly kind = 'fake' as const;
   loads = 0;
-  constructor(public state: BinderState = 'available') {}
+  constructor(
+    public state: BinderState = 'available',
+    public kvmPresent = true,
+  ) {}
   kernelRelease(): string {
     return '6.8.0-fake-generic';
   }
   binder(): BinderState {
     return this.state;
+  }
+  kvm(): boolean {
+    return this.kvmPresent;
   }
   async loadBinder(): Promise<void> {
     if (this.state === 'loaded') return;
