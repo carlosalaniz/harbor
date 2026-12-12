@@ -7,7 +7,8 @@
 name: hidemytraffic-image
 on:
   push:
-    branches: [main]
+    # hidemytraffic: test builds (<version>-<sha>) while the app is reviewed; drop it when the branch merges
+    branches: [main, hidemytraffic]
     paths:
       - 'images/hidemytraffic/**'
       - '.github/workflows/hidemytraffic-image.yml'

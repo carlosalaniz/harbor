@@ -1,9 +1,10 @@
 // HideMyTraffic: one port, four jobs.
 //   /            the console (admin password set in the browser on first run)
-//   /r/<name>/…  the router: named upstreams (an OpenAI-compatible API, say) reached through the VPN or VPN + Tor
+//   /r/<name>/…  the router: named upstreams (an OpenAI-compatible API, say) reached through a VPN or VPN + Tor
 //   CONNECT and absolute-URI requests: an HTTP proxy with a username and password, for browsers and tools
 //   /healthz     answers before anything is configured
-// Zero npm dependencies. Every outbound connection goes through dial() along the path the rules pick.
+// Zero npm dependencies. Mullvad and Proton VPN run side by side; each request's host picks the path.
+/* global setInterval */
 import http from 'node:http';
 import tls from 'node:tls';
 import net from 'node:net';
@@ -13,11 +14,14 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Store, PROVIDERS, hashPassword, checkPassword, safeEqual } from './lib/store.mjs';
-import { decide, validateRules, normalizeHost, RuleError } from './lib/rules.mjs';
+import { decide, routeFor, validateRules, normalizeHost, RuleError } from './lib/rules.mjs';
 import { validateRoutes, resolveRoute, upstreamRequestHeaders, clientResponseHeaders, RouteError } from './lib/routes.mjs';
 import { createDialer, DialError } from './lib/dial.mjs';
-import { parseWgConf, summary, ConfError } from './lib/wgconf.mjs';
+import { createHttps } from './lib/https.mjs';
+import { ProviderError } from './lib/providers.mjs';
+import { Vpns } from './lib/vpn.mjs';
 import { Network } from './lib/net.mjs';
+import { TUNNEL } from './lib/netplan.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const VERSION = JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8')).version;
@@ -36,18 +40,14 @@ const STATIC = {
   '/ext/hidemytraffic-firefox.xpi': ['dist/hidemytraffic-firefox.xpi', 'application/x-xpinstall'],
 };
 
-const EXIT_CHECK = {
-  vpn: 'https://api.ipify.org/?format=json',
-  direct: 'https://api.ipify.org/?format=json',
-  tor: 'https://check.torproject.org/api/ip',
-};
+const EXIT_CHECK = { plain: 'https://api.ipify.org/?format=json', tor: 'https://check.torproject.org/api/ip' };
 
 export function envFlag(v, fallback) {
   if (typeof v !== 'string' || v.trim() === '') return fallback;
   return !['false', '0', 'no', 'off'].includes(v.trim().toLowerCase());
 }
 
-/** host:port from a CONNECT target or a Host header. */
+/** host:port from a CONNECT target. */
 export function splitHostPort(s, defaultPort) {
   const m = /^\[([0-9a-fA-F:.]+)\](?::(\d{1,5}))?$/.exec(s) ?? /^([^:[\]]+)(?::(\d{1,5}))?$/.exec(s ?? '');
   if (!m) return null;
@@ -96,7 +96,19 @@ function cookies(req) {
   return out;
 }
 
-export function createApp({ store, network, killSwitch, dial = createDialer(network), log = console.log, root = here }) {
+function hopless(headers) {
+  const out = {};
+  const extra = new Set(
+    String(headers.connection ?? '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  for (const [k, v] of Object.entries(headers)) if (!HOP.has(k.toLowerCase()) && !extra.has(k.toLowerCase())) out[k] = v;
+  return out;
+}
+
+export function createApp({ store, network, killSwitch, vpns, dial = createDialer(network), log = console.log, root = here }) {
   const sessions = new Map(); // token → expiry
   const failures = new Map(); // ip → { n, until }
   const files = new Map();
@@ -140,23 +152,43 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
     return `hmt_session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}`;
   };
 
-  const throttled = (ip) => {
-    const f = failures.get(ip);
+  const throttled = (key) => {
+    const f = failures.get(key);
     return f && f.until > Date.now();
   };
-  const fail = (ip) => {
-    const f = failures.get(ip) ?? { n: 0, until: 0 };
+  const fail = (key) => {
+    const f = failures.get(key) ?? { n: 0, until: 0 };
     f.n++;
     if (f.n >= 5) f.until = Date.now() + Math.min(15 * 60000, 2 ** (f.n - 5) * 1000);
-    failures.set(ip, f);
+    failures.set(key, f);
   };
 
-  const action = (host) => decide(store.state.rules, host, { killSwitch });
+  /** The route for one host right now: the rule, then the VPN that can carry it (failover included). */
+  const routeOf = (host, skip = null) => {
+    const d = decide(store.state.rules, host, { killSwitch });
+    return routeFor(d.action, { healthy: (p) => p !== skip && network.healthy(p), failover: store.state.vpn.failover !== false });
+  };
+
+  /**
+   * Dials along the route; if that VPN cannot reach the host (a tunnel that died before its handshake went
+   * stale), failover tries the other VPN at once instead of waiting minutes for the handshake to age.
+   */
+  async function dialHost(host, port) {
+    const route = routeOf(host);
+    try {
+      return await dial(route, host, port);
+    } catch (err) {
+      if (!route.provider || !(err instanceof DialError) || err.status === 403 || store.state.vpn.failover === false) throw err;
+      const other = routeOf(host, route.provider);
+      if (!other.provider) throw err;
+      log(`failover: ${host} via ${other.provider} (${route.provider}: ${err.message})`);
+      return await dial(other, host, port);
+    }
+  }
 
   async function connectTls(sock, host) {
-    const opts = { socket: sock, ALPNProtocols: ['http/1.1'] };
+    const opts = { socket: sock, ALPNProtocols: ['http/1.1'], host };
     if (!net.isIP(host)) opts.servername = host;
-    opts.host = host;
     return await new Promise((resolve, reject) => {
       const t = tls.connect(opts, () => resolve(t));
       t.once('error', (err) => reject(new DialError(`TLS to ${host} failed (${err.code ?? err.message})`)));
@@ -168,8 +200,7 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
     const https = url.protocol === 'https:';
     const port = Number(url.port) || (https ? 443 : 80);
     const host = normalizeHost(url.hostname);
-    const { action: path_ } = action(host);
-    let sock = await dial(path_, host, port);
+    let sock = await dialHost(host, port);
     if (https) sock = await connectTls(sock, host);
     const headers = transparent ? hopless(req.headers) : upstreamRequestHeaders(req.headers, url);
     if (transparent) headers.host = url.host;
@@ -198,9 +229,9 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
     });
   }
 
-  async function exitCheck(path_) {
-    const url = new URL(EXIT_CHECK[path_]);
-    const sock = await connectTls(await dial(path_, url.hostname, 443), url.hostname);
+  async function exitCheck(route) {
+    const url = new URL(route.tor ? EXIT_CHECK.tor : EXIT_CHECK.plain);
+    const sock = await connectTls(await dial(route, url.hostname, 443), url.hostname);
     return await new Promise((resolve, reject) => {
       const r = http.request(
         { method: 'GET', path: `${url.pathname}${url.search}`, headers: { host: url.host, accept: 'application/json' }, createConnection: () => sock },
@@ -225,35 +256,21 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
 
   function publicState() {
     const s = store.state;
-    const providers = {};
-    for (const p of PROVIDERS) {
-      const text = s.vpn.configs[p];
-      if (!text) providers[p] = null;
-      else {
-        try {
-          providers[p] = summary(parseWgConf(text));
-        } catch (err) {
-          providers[p] = { error: err.message };
-        }
-      }
-    }
     return {
       version: VERSION,
       killSwitch,
-      active: s.vpn.active,
-      providers,
+      failover: s.vpn.failover !== false,
+      providers: vpns.publicView(),
       rules: s.rules,
       routes: s.routes,
       proxy: { username: s.proxy.username, password: s.proxy.password },
     };
   }
 
-  async function activate(provider) {
-    store.update((s) => {
-      s.vpn.active = provider;
-    });
-    await network.apply(provider ? store.state.vpn.configs[provider] : null);
-  }
+  const providerError = (res, err) => {
+    if (err instanceof ProviderError) return json(res, err.status, { error: err.message, code: err.code ?? null, verify: err.verify ?? null });
+    throw err;
+  };
 
   async function api(req, res, pathname) {
     const ip = req.socket.remoteAddress ?? '?';
@@ -293,39 +310,69 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
       return json(res, 200, { ok: true }, { 'Set-Cookie': 'hmt_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
     }
     if (pathname === '/api/state' && method === 'GET') return json(res, 200, { ...publicState(), net: await network.status() });
-    const vpnMatch = /^\/api\/vpn\/(proton|mullvad)$/.exec(pathname);
-    if (vpnMatch && method === 'PUT') {
-      const provider = vpnMatch[1];
-      const { conf } = await readJson(req);
-      try {
-        parseWgConf(conf);
-      } catch (err) {
-        if (err instanceof ConfError) return json(res, 400, { error: err.message });
-        throw err;
+
+    // ---- VPN accounts ----
+    try {
+      if (pathname === '/api/mullvad/link' && method === 'POST') {
+        if (throttled(`mullvad:${ip}`)) return json(res, 429, { error: 'too many attempts; wait a little' });
+        const { account } = await readJson(req);
+        try {
+          await vpns.linkMullvad(account);
+        } catch (err) {
+          if (err instanceof ProviderError && err.status === 400) fail(`mullvad:${ip}`);
+          throw err;
+        }
+        return json(res, 200, publicState());
       }
-      store.update((st) => {
-        st.vpn.configs[provider] = conf;
-      });
-      if (s.vpn.active === provider) await activate(provider).catch(() => {});
-      return json(res, 200, publicState());
-    }
-    if (vpnMatch && method === 'DELETE') {
-      const provider = vpnMatch[1];
-      if (s.vpn.active === provider) await activate(null);
-      store.update((st) => {
-        delete st.vpn.configs[provider];
-      });
-      return json(res, 200, publicState());
-    }
-    if (pathname === '/api/vpn/active' && method === 'POST') {
-      const { provider } = await readJson(req);
-      if (provider !== null && !PROVIDERS.includes(provider)) return json(res, 400, { error: 'unknown provider' });
-      if (provider && !s.vpn.configs[provider]) return json(res, 400, { error: `add a ${provider} config first` });
-      try {
-        await activate(provider);
-      } catch (err) {
-        return json(res, 502, { error: `the VPN did not come up: ${err.message}` });
+      if (pathname === '/api/proton/link' && method === 'POST') {
+        if (throttled(`proton:${ip}`)) return json(res, 429, { error: 'too many attempts; wait a little' });
+        const { username, password, verification } = await readJson(req);
+        let r;
+        try {
+          r = await vpns.signInProton(username, password, verification);
+        } catch (err) {
+          if (err instanceof ProviderError && err.status === 401) fail(`proton:${ip}`);
+          throw err;
+        }
+        return json(res, 200, { ...publicState(), twoFactor: r.twoFactor });
       }
+      if (pathname === '/api/proton/code' && method === 'POST') {
+        const { code } = await readJson(req);
+        await vpns.protonCode(code);
+        return json(res, 200, publicState());
+      }
+      const m = /^\/api\/vpn\/(mullvad|proton)(?:\/(servers|server|file|refresh))?$/.exec(pathname);
+      if (m) {
+        const p = m[1];
+        if (!m[2] && method === 'DELETE') return json(res, 200, { ...publicState(), ...(await vpns.unlink(p)), providers: vpns.publicView() });
+        if (m[2] === 'servers' && method === 'GET') return json(res, 200, await vpns.catalog(p));
+        if (m[2] === 'server' && method === 'POST') {
+          const { server, country } = await readJson(req);
+          await vpns.select(p, country ? { country } : server);
+          return json(res, 200, publicState());
+        }
+        if (m[2] === 'file' && method === 'PUT') {
+          const { conf } = await readJson(req);
+          await vpns.useFile(p, conf);
+          return json(res, 200, publicState());
+        }
+        if (m[2] === 'refresh' && method === 'POST') {
+          await vpns.connect(p);
+          return json(res, 200, publicState());
+        }
+      }
+    } catch (err) {
+      if (err instanceof ProviderError) return providerError(res, err);
+      if (err?.status && err.status < 500) return json(res, err.status, { error: err.message });
+      log(`vpn: ${err.stack ?? err.message}`);
+      return json(res, 502, { error: err.message });
+    }
+
+    if (pathname === '/api/failover' && method === 'PUT') {
+      const { failover } = await readJson(req);
+      store.update((st) => {
+        st.vpn.failover = failover !== false;
+      });
       return json(res, 200, publicState());
     }
     if (pathname === '/api/rules' && method === 'PUT') {
@@ -359,13 +406,13 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
       return json(res, 200, publicState());
     }
     if (pathname === '/api/check' && method === 'POST') {
-      const { path: p } = await readJson(req);
-      if (!['vpn', 'tor', 'direct'].includes(p)) return json(res, 400, { error: 'path must be vpn, tor or direct' });
-      if (p === 'direct' && killSwitch) return json(res, 200, { path: p, error: 'blocked by the kill switch' });
+      const { provider, tor } = await readJson(req);
+      if (!PROVIDERS.includes(provider)) return json(res, 400, { error: 'provider must be mullvad or proton' });
+      if (!network.healthy(provider)) return json(res, 200, { provider, tor: !!tor, error: 'not connected' });
       try {
-        return json(res, 200, { path: p, ...(await exitCheck(p)) });
+        return json(res, 200, { provider, ...(await exitCheck({ provider, tor: !!tor })), viaTor: !!tor });
       } catch (err) {
-        return json(res, 200, { path: p, error: err.message });
+        return json(res, 200, { provider, viaTor: !!tor, error: err.message });
       }
     }
     return json(res, 404, { error: 'not found' });
@@ -394,9 +441,8 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
       if (pathname === '/proxy-check') {
         // The browser extension asks this with the proxy credentials: is the proxy usable right now?
         if (!proxyAuthOk(req.headers.authorization, store.state.proxy)) return json(res, 401, { ok: false, error: 'wrong proxy credentials' });
-        const st = await network.status();
-        const vpn = network.vpnUp();
-        return json(res, 200, { ok: vpn, vpn: st.vpn.state, tor: st.tor.state, killSwitch, defaultAction: store.state.rules.defaultAction });
+        const ok = network.anyUp();
+        return json(res, 200, { ok, vpn: ok ? 'up' : 'down', killSwitch, defaultAction: store.state.rules.defaultAction });
       }
       if (pathname.startsWith('/api/')) return await api(req, res, pathname);
       const st = STATIC[pathname];
@@ -428,7 +474,7 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
     if (!target) return reply(400, 'Bad Request');
     let upstream;
     try {
-      upstream = await dial(action(target.host).action, target.host, target.port);
+      upstream = await dialHost(target.host, target.port);
     } catch (err) {
       const status = err instanceof DialError ? err.status : 502;
       return reply(status, status === 403 ? 'Forbidden' : status === 503 ? 'Service Unavailable' : 'Bad Gateway', `X-HideMyTraffic: ${String(err.message).replace(/[\r\n]/g, ' ')}\r\n`);
@@ -446,39 +492,51 @@ export function createApp({ store, network, killSwitch, dial = createDialer(netw
   return server;
 }
 
-function hopless(headers) {
-  const out = {};
-  const extra = new Set(
-    String(headers.connection ?? '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
-  );
-  for (const [k, v] of Object.entries(headers)) if (!HOP.has(k.toLowerCase()) && !extra.has(k.toLowerCase())) out[k] = v;
-  return out;
-}
-
-/** For development without root: no firewall, no tunnel; "vpn" connections go out directly. */
+/** For development without root: no firewall, no tunnels; "VPN" connections go out directly. */
 class DevNetwork {
   constructor(killSwitch) {
     this.killSwitch = killSwitch;
+    this.up_ = {};
   }
   async init() {}
-  async apply() {}
-  vpnUp() {
-    return true;
+  async up(p, conf, server) {
+    this.up_[p] = { server, address: conf.ipv4, since: Date.now() };
   }
-  tunnelAddress() {
-    return '0.0.0.0';
+  async down(p) {
+    delete this.up_[p];
+  }
+  healthy(p) {
+    return !!this.up_[p];
+  }
+  anyUp() {
+    return Object.keys(this.up_).length > 0;
+  }
+  tunnelAddress(p) {
+    return this.up_[p] ? '0.0.0.0' : null;
   }
   torReady() {
     return false;
   }
-  resolve4(host) {
+  socksPort(p) {
+    return TUNNEL[p].socks;
+  }
+  resolve4(p, host) {
     return dns.promises.resolve4(host);
   }
+  connectApi(host, port) {
+    return new Promise((resolve, reject) => {
+      const s = net.connect({ host, port });
+      s.once('connect', () => resolve(s));
+      s.once('error', reject);
+    });
+  }
   async status() {
-    return { killSwitch: this.killSwitch, firewall: 'development mode: none', vpn: { state: 'dev' }, tor: { state: 'off', progress: 0 } };
+    const tunnels = {};
+    for (const p of PROVIDERS) {
+      const u = this.up_[p];
+      tunnels[p] = { state: u ? 'up' : 'off', healthy: !!u, error: null, implementation: u ? 'development' : null, address: u?.address ?? null, endpoint: null, server: u?.server ?? null, handshakeAgeSec: null, upSince: u?.since ?? null, tor: { state: 'off', progress: 0 } };
+    }
+    return { killSwitch: this.killSwitch, firewall: 'development mode: none', tunnels };
   }
   async shutdown() {}
 }
@@ -494,14 +552,16 @@ async function main() {
     : new Network({ killSwitch, dataDir, runDir: process.env.RUN_DIR || '/run/hidemytraffic' });
   // The kill switch loads first; if it cannot, the app stops rather than run open.
   await network.init();
-  const server = createApp({ store, network, killSwitch });
+  const request = createHttps((host, p) => network.connectApi(host, p));
+  const vpns = new Vpns({ store, network, request });
+  const server = createApp({ store, network, killSwitch, vpns });
   server.listen(port, '0.0.0.0', () => {
     console.log(`hidemytraffic ${VERSION} on :${port} (kill switch ${killSwitch ? 'on' : 'off'}${dev ? ', development network' : ''})`);
   });
-  const active = store.state.vpn.active;
-  if (active && store.state.vpn.configs[active]) {
-    network.apply(store.state.vpn.configs[active]).catch(() => {});
-  }
+  await vpns.restore();
+  const renew = () => vpns.renewProton().catch((err) => console.log(`proton: renewal failed: ${err.message}`));
+  setTimeout(renew, 60000).unref();
+  setInterval(renew, 12 * 3600 * 1000).unref();
   const stop = (signal) => {
     console.log(`${signal}: shutting down`);
     network.shutdown();

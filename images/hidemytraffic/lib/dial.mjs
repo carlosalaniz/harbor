@@ -113,43 +113,39 @@ function connect(opts, timeoutMs) {
 }
 
 /**
- * net: { vpnUp(): boolean, tunnelAddress(): string|null, resolve4(host): Promise<string[]>, torReady(): boolean }
- * Every vpn connection is bound to the tunnel address, so it can only leave through wg0, kill switch or not.
+ * netState: { tunnelAddress(p), resolve4(p, host), torReady(p), socksPort(p) }
+ * route: { provider, tor } | { direct } | { block } | { error } (rules.mjs routeFor).
+ * Every VPN connection is bound to that tunnel's address, so it can only leave through that tunnel.
  */
-export function createDialer(netState, { torPort = 9050, connectTimeoutMs = 15000, torTimeoutMs = 60000 } = {}) {
-  return async function dial(action, host, port) {
-    switch (action) {
-      case 'block':
-        throw new DialError('blocked by a rule', 403);
-      case 'vpn': {
-        const local = netState.tunnelAddress();
-        if (!netState.vpnUp() || !local) throw new DialError('the VPN is not connected', 503);
-        let ip = host;
-        if (net.isIP(host) === 6) throw new DialError('IPv6 destinations are not supported through the VPN', 502);
-        if (!net.isIP(host)) {
-          const ips = await netState.resolve4(host).catch(() => []);
-          if (!ips.length) throw new DialError(`could not resolve ${host} through the VPN`, 502);
-          ip = ips[0];
-        }
-        const sock = await connect({ host: ip, port, localAddress: local, family: 4 }, connectTimeoutMs);
-        sock.setNoDelay(true);
-        return sock;
-      }
-      case 'tor': {
-        if (!netState.vpnUp()) throw new DialError('the VPN is not connected (Tor only runs over it)', 503);
-        if (!netState.torReady()) throw new DialError('Tor is still starting', 503);
-        const sock = await connect({ host: '127.0.0.1', port: torPort }, connectTimeoutMs);
-        await socksHandshake(sock, host, port, torTimeoutMs);
-        sock.setNoDelay(true);
-        return sock;
-      }
-      case 'direct': {
-        const sock = await connect({ host, port }, connectTimeoutMs);
-        sock.setNoDelay(true);
-        return sock;
-      }
-      default:
-        throw new DialError(`unknown path ${action}`, 500);
+export function createDialer(netState, { connectTimeoutMs = 15000, torTimeoutMs = 60000 } = {}) {
+  return async function dial(route, host, port) {
+    if (route.block) throw new DialError('blocked by a rule', 403);
+    if (route.error) throw new DialError(route.error, 503);
+    if (route.direct) {
+      const sock = await connect({ host, port }, connectTimeoutMs);
+      sock.setNoDelay(true);
+      return sock;
     }
+    const p = route.provider;
+    const name = p === 'mullvad' ? 'Mullvad' : 'Proton VPN';
+    const local = netState.tunnelAddress(p);
+    if (!local) throw new DialError(`${name} is not connected`, 503);
+    if (route.tor) {
+      if (!netState.torReady(p)) throw new DialError(`Tor over ${name} is still starting`, 503);
+      const sock = await connect({ host: '127.0.0.1', port: netState.socksPort(p) }, connectTimeoutMs);
+      await socksHandshake(sock, host, port, torTimeoutMs);
+      sock.setNoDelay(true);
+      return sock;
+    }
+    let ip = host;
+    if (net.isIP(host) === 6) throw new DialError('IPv6 destinations are not supported through the VPN', 502);
+    if (!net.isIP(host)) {
+      const ips = await netState.resolve4(p, host).catch(() => []);
+      if (!ips.length) throw new DialError(`could not resolve ${host} through ${name}`, 502);
+      ip = ips[0];
+    }
+    const sock = await connect({ host: ip, port, localAddress: local, family: 4 }, connectTimeoutMs);
+    sock.setNoDelay(true);
+    return sock;
   };
 }

@@ -7,12 +7,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseWgConf, toSetconf, summary, ConfError } from './lib/wgconf.mjs';
-import { decide, validateRules, RuleError, normalizeHost } from './lib/rules.mjs';
-import { nftRuleset, torrc } from './lib/netplan.mjs';
+import { decide, routeFor, validateRules, RuleError, normalizeHost } from './lib/rules.mjs';
+import { nftRuleset, nftAllowApi, torrc } from './lib/netplan.mjs';
 import { validateRoutes, resolveRoute, upstreamRequestHeaders, RouteError } from './lib/routes.mjs';
 import { socksRequest, socksReplyLength, socksHandshake, createDialer, DialError } from './lib/dial.mjs';
 import { Network } from './lib/net.mjs';
-import { Store } from './lib/store.mjs';
+import { Store, migrate } from './lib/store.mjs';
+import { Vpns } from './lib/vpn.mjs';
+import { bcryptHash } from './lib/bcrypt.mjs';
+import { srpProofs, expandHash, toBigLE, fromBigLE, modPow, hashPassword, modulusFromSigned } from './lib/srp.mjs';
+import { normalizeMullvadRelays, normalizeProtonLogicals, pickAuto, normalizeAccount, ProviderError } from './lib/providers.mjs';
+import { protonKeys, wgKeypair, x25519FromPrivate } from './lib/keys.mjs';
 import { createApp, proxyAuthOk, splitHostPort, envFlag } from './server.mjs';
 
 const PRIV = 'FIXTUREFIXTUREFIXTUREFIXTUREFIXTUREFIXTURE0=';
@@ -96,26 +101,42 @@ test('validateRules refuses direct while the kill switch is on', () => {
   assert.equal(normalizeHost('[::1]'), '::1');
 });
 
+test('per-provider actions, failover and the old vpn/tor actions', () => {
+  const both = { healthy: () => true, failover: true };
+  assert.deepEqual(routeFor('proton+tor', both), { provider: 'proton', tor: true, failedOver: false });
+  assert.deepEqual(routeFor('mullvad', { healthy: (p) => p === 'proton', failover: true }), { provider: 'proton', tor: false, failedOver: true });
+  assert.match(routeFor('mullvad', { healthy: (p) => p === 'proton', failover: false }).error, /failover is off/);
+  assert.deepEqual(routeFor('tor', { healthy: (p) => p === 'proton', failover: false }), { provider: 'proton', tor: true, failedOver: false });
+  assert.deepEqual(routeFor('vpn', both), { provider: 'mullvad', tor: false, failedOver: false });
+  assert.match(routeFor('vpn', { healthy: () => false, failover: true }).error, /no VPN/);
+  assert.deepEqual(routeFor('block', both), { block: true });
+  assert.equal(decide({ defaultAction: 'proton', rules: [] }, 'x.onion', { killSwitch: true }).action, 'proton+tor');
+  assert.equal(validateRules({ defaultAction: 'mullvad+tor', rules: [{ pattern: 'a.example', action: 'proton' }] }, { killSwitch: true }).rules[0].action, 'proton');
+});
+
 // ---------- netplan ----------
-test('kill switch ruleset: policy drop, tunnel, replies and the one endpoint', () => {
-  const on = nftRuleset({ killSwitch: true, endpoint: { ip: '198.51.100.7', port: 51820 } });
+test('kill switch ruleset: policy drop, tunnels, replies, endpoints and the provider API set', () => {
+  const on = nftRuleset({ killSwitch: true, endpoints: [{ ip: '198.51.100.7', port: 51820 }, { ip: '203.0.113.9', port: 51820 }] });
   assert.match(on, /policy drop/);
-  assert.match(on, /oifname "wg0" accept/);
+  assert.match(on, /oifname "hmt-\*" accept/);
   assert.match(on, /ct state established,related accept/);
   assert.match(on, /ip daddr 198\.51\.100\.7 udp dport 51820 accept/);
-  assert.match(on, /reject/);
-  assert.doesNotMatch(nftRuleset({ killSwitch: true, endpoint: null }), /udp dport/);
-  const off = nftRuleset({ killSwitch: false, endpoint: null });
+  assert.match(on, /ip daddr 203\.0\.113\.9 udp dport 51820 accept/);
+  assert.match(on, /ip daddr @api4 tcp dport 443 accept/);
+  assert.doesNotMatch(nftRuleset({ killSwitch: true }), /udp dport/);
+  const off = nftRuleset({ killSwitch: false });
   assert.doesNotMatch(off, /policy drop/);
-  assert.match(off, /delete table inet hidemytraffic/);
-  assert.throws(() => nftRuleset({ killSwitch: true, endpoint: { ip: 'x; flush ruleset', port: 1 } }));
+  assert.match(off, /set api4/);
+  assert.throws(() => nftRuleset({ killSwitch: true, endpoints: [{ ip: 'x; flush ruleset', port: 1 }] }));
+  assert.equal(nftAllowApi(['1.2.3.4', '::1'], 60), 'add element inet hidemytraffic api4 { 1.2.3.4 timeout 60s }\n');
+  assert.equal(nftAllowApi(['::1']), null);
 });
 
 test('torrc binds Tor to the tunnel', () => {
-  const rc = torrc({ bindAddress: '10.2.0.2', dataDir: '/data/tor' });
+  const rc = torrc({ bindAddress: '10.2.0.2', dataDir: '/data/tor', socksPort: 9050 });
   assert.match(rc, /OutboundBindAddress 10\.2\.0\.2/);
   assert.match(rc, /SocksPort 127\.0\.0\.1:9050/);
-  assert.throws(() => torrc({ bindAddress: 'nope', dataDir: '/d' }));
+  assert.throws(() => torrc({ bindAddress: 'nope', dataDir: '/d', socksPort: 9050 }));
 });
 
 // ---------- routes ----------
@@ -185,52 +206,188 @@ test('SOCKS5 handshake passes early data through and maps errors', async () => {
   bad.close();
 });
 
-test('dialer refuses vpn and tor paths while the tunnel is down', async () => {
-  const down = { vpnUp: () => false, tunnelAddress: () => null, torReady: () => false, resolve4: async () => [] };
+test('dialer refuses a tunnel that is down, and routing errors', async () => {
+  const down = { tunnelAddress: () => null, torReady: () => false, resolve4: async () => [], socksPort: () => 9050 };
   const dial = createDialer(down);
-  await assert.rejects(dial('vpn', 'example.com', 443), (e) => e instanceof DialError && e.status === 503);
-  await assert.rejects(dial('tor', 'example.com', 443), /Tor only runs over it/);
-  await assert.rejects(dial('block', 'example.com', 443), (e) => e.status === 403);
+  await assert.rejects(dial({ provider: 'mullvad', tor: false }, 'example.com', 443), (e) => e instanceof DialError && e.status === 503);
+  await assert.rejects(dial({ provider: 'proton', tor: true }, 'example.com', 443), /Proton VPN is not connected/);
+  await assert.rejects(dial({ block: true }, 'example.com', 443), (e) => e.status === 403);
+  await assert.rejects(dial({ error: 'no VPN is connected' }, 'example.com', 443), (e) => e.status === 503);
+  const up = { tunnelAddress: () => '127.0.0.1', torReady: () => false, resolve4: async () => [], socksPort: () => 9050 };
+  await assert.rejects(createDialer(up)({ provider: 'mullvad', tor: true }, 'example.com', 443), /Tor over Mullvad is still starting/);
 });
 
 // ---------- network supervisor (fake exec) ----------
-test('Network loads the kill switch first and brings wg0 up without wg-quick', async () => {
-  const calls = [];
-  const dir = mkdtempSync(path.join(tmpdir(), 'hmt-'));
-  const n = new Network({
+function fakeNetwork(calls, dir) {
+  return new Network({
     killSwitch: true,
     dataDir: dir,
     runDir: path.join(dir, 'run'),
     torEnabled: false,
     log: () => {},
+    lookup: async () => ({ address: '198.51.100.99' }),
     exec: async (cmd, args, opts) => {
-      calls.push([cmd, ...args].join(' ') + (opts?.input ? ` <<${opts.input.includes('policy drop') ? 'drop' : 'open'}` : ''));
+      calls.push([cmd, ...args].join(' ') + (opts?.input ? ` <<${opts.input.includes('policy drop') ? 'drop' : opts.input.startsWith('add element') ? 'api' : 'open'}` : ''));
       return '';
     },
   });
+}
+
+test('Network: kill switch first, then two tunnels side by side, without wg-quick', async () => {
+  const calls = [];
+  const dir = mkdtempSync(path.join(tmpdir(), 'hmt-'));
+  const n = fakeNetwork(calls, dir);
   await n.init();
   assert.equal(calls[0], 'nft -f - <<drop');
-  await n.apply(PROTON);
-  assert.equal(n.vpnUp(), true);
-  assert.equal(n.tunnelAddress(), '10.2.0.2');
-  assert.ok(calls.includes('ip link add dev wg0 type wireguard'));
-  assert.ok(calls.some((c) => c.startsWith('wg setconf wg0 ')));
-  assert.ok(calls.includes('ip -4 rule add from 10.2.0.2 lookup 51820 priority 100'));
-  assert.ok(calls.includes('ip -4 route replace default dev wg0 table 51820'));
+  await n.up('proton', PROTON);
+  await n.up('mullvad', MULLVAD.replace('se-got-wg-001.relays.example', '203.0.113.9'));
+  assert.equal(n.healthy('proton'), true);
+  assert.equal(n.tunnelAddress('proton'), '10.2.0.2');
+  assert.equal(n.tunnelAddress('mullvad'), '10.64.1.2');
+  assert.ok(calls.includes('ip link add dev hmt-proton type wireguard'));
+  assert.ok(calls.includes('ip link add dev hmt-mullvad type wireguard'));
+  assert.ok(calls.includes('ip -4 rule add from 10.2.0.2 lookup 51821 priority 101'));
+  assert.ok(calls.includes('ip -4 rule add from 10.64.1.2 lookup 51820 priority 100'));
+  assert.ok(calls.includes('ip -4 route replace default dev hmt-mullvad table 51820'));
   assert.equal(calls.some((c) => c.includes('wg-quick')), false);
+  await assert.rejects(n.up('mullvad', PROTON), /already used by the proton tunnel/);
   calls.length = 0;
-  await n.apply(null);
-  assert.equal(n.vpnUp(), false);
-  assert.ok(calls.includes('ip -4 rule del from 10.2.0.2 lookup 51820'));
-  assert.ok(calls.includes('nft -f - <<drop'), 'the kill switch stays on with no tunnel');
+  await n.down('proton');
+  assert.equal(n.healthy('proton'), false);
+  assert.ok(calls.includes('ip -4 rule del from 10.2.0.2 lookup 51821'));
+  assert.ok(calls.includes('nft -f - <<drop'), 'the kill switch stays on');
+  await n.connectApi('127.0.0.1', 9).catch(() => {});
+  assert.ok(calls.includes('nft -f - <<api'), 'provider API addresses are let out for the sign-in');
+  await n.shutdown();
   rmSync(dir, { recursive: true, force: true });
 });
 
 test('a bad config leaves the tunnel down and reports why', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hmt-'));
-  const n = new Network({ killSwitch: true, dataDir: dir, runDir: path.join(dir, 'run'), torEnabled: false, log: () => {}, exec: async () => '' });
-  await assert.rejects(n.apply('[Interface]\n'), ConfError);
-  assert.equal((await n.status()).vpn.state, 'error');
+  const n = fakeNetwork([], dir);
+  await assert.rejects(n.up('mullvad', '[Interface]\n'), ConfError);
+  assert.equal((await n.status()).tunnels.mullvad.state, 'error');
+  await n.shutdown();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------- provider sign-in pieces ----------
+test('bcrypt matches a published test vector', () => {
+  assert.equal(bcryptHash('', '$2a$06$DCq7YPn5Rq63x1Lad4cll.'), '$2a$06$DCq7YPn5Rq63x1Lad4cll.TV4S6ytwfsfvkgY8jIucDrjc8deX1s.');
+});
+
+test('SRP: a simulated Proton server accepts our proof and we check its proof', () => {
+  // a 2048-bit safe-prime-like modulus is slow to find; use a known 2048-bit prime (RFC 3526 group 14)
+  const hex = 'FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6955817183995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF';
+  const N = BigInt(`0x${hex}`);
+  const mod = fromBigLE(N);
+  const signed = `-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n${mod.toString('base64')}\n-----BEGIN PGP SIGNATURE-----\nx\n-----END PGP SIGNATURE-----\n`;
+  assert.deepEqual(modulusFromSigned(signed), mod);
+  const salt = Buffer.from('0123456789').toString('base64');
+  const x = toBigLE(hashPassword('pw', salt, mod, 4));
+  const g = 2n;
+  const k = toBigLE(expandHash(Buffer.concat([fromBigLE(g), mod]))) % N;
+  const v = modPow(g, x, N);
+  const b = 987654321987654321n;
+  const B = (k * v + modPow(g, b, N)) % N;
+  const r = srpProofs('pw', { Modulus: signed, ServerEphemeral: fromBigLE(B).toString('base64'), Salt: salt, Version: 4 });
+  const A = toBigLE(Buffer.from(r.clientEphemeral, 'base64'));
+  const u = toBigLE(expandHash(Buffer.concat([fromBigLE(A), fromBigLE(B)])));
+  const K = fromBigLE(modPow((A * modPow(v, u, N)) % N, b, N));
+  const M = expandHash(Buffer.concat([fromBigLE(A), fromBigLE(B), K]));
+  assert.equal(r.clientProof, M.toString('base64'));
+  assert.equal(r.expectedServerProof, expandHash(Buffer.concat([fromBigLE(A), M, K])).toString('base64'));
+  assert.throws(() => srpProofs('pw', { Modulus: signed, ServerEphemeral: fromBigLE(0n).toString('base64'), Salt: salt, Version: 4 }), /server ephemeral/);
+  assert.throws(() => hashPassword('pw', salt, mod, 2), /not supported/);
+});
+
+test('keys: WireGuard pairs and Proton Ed25519 → X25519', () => {
+  const k = wgKeypair();
+  assert.equal(Buffer.from(k.privateKey, 'base64').length, 32);
+  assert.equal(x25519FromPrivate(Buffer.from(k.privateKey, 'base64')), k.publicKey);
+  const p = protonKeys();
+  assert.match(p.edPublicPem, /BEGIN PUBLIC KEY/);
+  assert.equal(x25519FromPrivate(Buffer.from(p.wgPrivateKey, 'base64')), p.wgPublicKey);
+});
+
+test('server lists: Mullvad relays and Proton logicals become one shape', () => {
+  const m = normalizeMullvadRelays({
+    locations: { 'se-sto': { country: 'Sweden', city: 'Stockholm' } },
+    wireguard: { relays: [
+      { hostname: 'se-sto-wg-001', location: 'se-sto', active: true, owned: true, stboot: true, public_key: PUB, ipv4_addr_in: '198.51.100.1', weight: 100 },
+      { hostname: 'se-sto-wg-002', location: 'se-sto', active: false, public_key: PUB, ipv4_addr_in: '198.51.100.2' },
+    ] },
+  });
+  assert.equal(m.length, 1);
+  assert.deepEqual([m[0].country, m[0].city, m[0].tags], ['SE', 'Stockholm', ['owned', 'ram']]);
+  const p = normalizeProtonLogicals({ LogicalServers: [
+    { Name: 'CH#1', ExitCountry: 'CH', EntryCountry: 'CH', City: 'Zurich', Tier: 2, Features: 4, Load: 40, Score: 1.2, Status: 1, Servers: [{ Status: 1, EntryIP: '198.51.100.3', X25519PublicKey: PUB }] },
+    { Name: 'IS-CH#1', ExitCountry: 'CH', EntryCountry: 'IS', City: 'Zurich', Tier: 2, Features: 1, Load: 10, Score: 0.5, Status: 1, Servers: [{ Status: 1, EntryIP: '198.51.100.4', X25519PublicKey: PUB }] },
+    { Name: 'NL-FREE#1', ExitCountry: 'NL', City: 'Amsterdam', Tier: 0, Features: 0, Load: 90, Score: 3, Status: 1, Servers: [{ Status: 1, EntryIP: '198.51.100.5', X25519PublicKey: PUB }] },
+    { Name: 'DOWN#1', ExitCountry: 'NL', Tier: 0, Status: 0, Servers: [] },
+  ] }, 0);
+  assert.equal(p.length, 3);
+  assert.deepEqual(p[0].tags, ['p2p']);
+  assert.equal(p[0].locked, true, 'a free account cannot use tier 2');
+  assert.deepEqual(p[1].tags, ['secure']);
+  assert.deepEqual(p[2].tags, ['free']);
+  assert.equal(pickAuto('proton', p).id, 'NL-FREE#1', 'auto skips locked and Secure Core servers');
+  assert.equal(pickAuto('mullvad', m, { country: 'SE' }).id, 'se-sto-wg-001');
+  assert.equal(normalizeAccount('1234 5678-9012 3456'), '1234567890123456');
+  assert.throws(() => normalizeAccount('123'), ProviderError);
+});
+
+test('state 0.1.0 → 0.2.0: pasted files become side-by-side providers', () => {
+  const s = migrate({ format: 1, vpn: { active: 'proton', configs: { proton: PROTON } }, rules: { defaultAction: 'tor', rules: [] } });
+  assert.equal(s.format, 2);
+  assert.deepEqual(s.vpn.providers.proton, { mode: 'file', conf: PROTON });
+  assert.equal(s.vpn.providers.mullvad, null);
+  assert.equal(s.vpn.failover, true);
+});
+
+function fakeProviderApi(calls) {
+  return async (method, url, opts = {}) => {
+    calls.push(`${method} ${new URL(url).pathname}`);
+    const u = new URL(url);
+    if (u.pathname === '/auth/v1/token') {
+      if (opts.json.account_number !== '1234567890123456') throw Object.assign(new Error('HTTP 400'), { status: 400, body: { code: 'INVALID_ACCOUNT' } });
+      return { access_token: 'token-FIXTURE' };
+    }
+    if (u.pathname === '/accounts/v1/devices' && method === 'POST') return { id: 'dev-1', name: 'quiet fox', ipv4_address: '10.64.9.9/32' };
+    if (u.pathname.startsWith('/accounts/v1/devices/') && method === 'DELETE') return null;
+    if (u.pathname === '/app/v1/relays') {
+      return { locations: { 'se-sto': { country: 'Sweden', city: 'Stockholm' } }, wireguard: { relays: [{ hostname: 'se-sto-wg-001', location: 'se-sto', active: true, owned: true, public_key: PUB, ipv4_addr_in: '198.51.100.1', weight: 1 }] } };
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+}
+
+test('Vpns: Mullvad sign-in registers a device, picks a server and brings the tunnel up', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hmt-'));
+  const store = new Store(dir);
+  const ups = [];
+  const network = { up: async (p, conf, server) => ups.push([p, conf, server]), down: async () => {} };
+  const calls = [];
+  const v = new Vpns({ store, network, request: fakeProviderApi(calls), log: () => {} });
+  await assert.rejects(v.linkMullvad('0000 0000 0000 0000'), /does not know that account/);
+  await v.linkMullvad('1234 5678 9012 3456');
+  assert.deepEqual(calls.slice(-3), ['POST /auth/v1/token', 'POST /accounts/v1/devices', 'GET /app/v1/relays']);
+  const [p, conf, server] = ups.at(-1);
+  assert.equal(p, 'mullvad');
+  assert.equal(conf.ipv4, '10.64.9.9');
+  assert.deepEqual(conf.dns, ['10.64.0.1']);
+  assert.equal(conf.peer.endpoint.host, '198.51.100.1');
+  assert.equal(server.city, 'Stockholm');
+  const view = v.publicView().mullvad;
+  assert.equal(view.account, '···· 3456');
+  assert.equal(JSON.stringify(v.publicView()).includes(store.state.vpn.providers.mullvad.privateKey), false);
+  assert.equal(JSON.stringify(v.publicView()).includes('1234567890123456'), false);
+  const cat = await v.catalog('mullvad');
+  assert.equal(cat.countries[0].name, 'Sweden');
+  const out = await v.unlink('mullvad');
+  assert.deepEqual(out, {});
+  assert.ok(calls.includes('DELETE /accounts/v1/devices/dev-1'));
+  assert.equal(store.state.vpn.providers.mullvad, null);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -251,18 +408,22 @@ async function harness({ killSwitch = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'hmt-'));
   const store = new Store(dir);
   const network = {
-    vpnUp: () => true,
+    healthy: () => true,
+    anyUp: () => true,
     tunnelAddress: () => '127.0.0.1',
     torReady: () => false,
+    socksPort: () => 9050,
     resolve4: async () => ['127.0.0.1'],
-    apply: async () => {},
-    status: async () => ({ killSwitch, vpn: { state: 'up' }, tor: { state: 'off', progress: 0 } }),
+    up: async () => {},
+    down: async () => {},
+    status: async () => ({ killSwitch, tunnels: {} }),
   };
+  const vpns = new Vpns({ store, network, request: async () => { throw new Error('no network in tests'); }, log: () => {} });
   const dialed = [];
   const real = createDialer(network);
-  const dial = (action, host, port) => {
-    dialed.push(`${action} ${host}:${port}`);
-    return real(action, host === 'upstream.test' ? '127.0.0.1' : host, port);
+  const dial = (route, host, port) => {
+    dialed.push(`${route.block ? 'block' : route.provider + (route.tor ? '+tor' : '')} ${host}:${port}`);
+    return real(route, host === 'upstream.test' ? '127.0.0.1' : host, port);
   };
   const upstream = http.createServer((req, res) => {
     let body = '';
@@ -276,9 +437,9 @@ async function harness({ killSwitch = true } = {}) {
   const upPort = upstream.address().port;
   store.update((s) => {
     s.routes = [{ name: 'up', upstream: `http://upstream.test:${upPort}/api/v1` }];
-    s.rules = { defaultAction: 'vpn', rules: [{ pattern: 'blocked.test', action: 'block' }] };
+    s.rules = { defaultAction: 'proton', rules: [{ pattern: 'blocked.test', action: 'block' }] };
   });
-  const app = createApp({ store, network, killSwitch, dial, log: () => {} });
+  const app = createApp({ store, network, killSwitch, vpns, dial, log: () => {} });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const port = app.address().port;
   const close = () => {
@@ -318,7 +479,7 @@ test('router forwards named routes through the chosen path', async () => {
     assert.equal(echo.headers.cookie, undefined);
     assert.equal(echo.body, '{"model":"x"}');
     assert.equal(res.headers['set-cookie'], undefined);
-    assert.deepEqual(h.dialed, [`vpn upstream.test:${h.upPort}`]);
+    assert.deepEqual(h.dialed, [`proton upstream.test:${h.upPort}`]);
     assert.equal((await request(h.port, { path: '/r/nope/x' })).status, 404);
   } finally {
     h.close();
@@ -379,14 +540,17 @@ test('console: setup once, CSRF header, login, no keys in state', async () => {
     const cookie = setup.headers['set-cookie'][0].split(';')[0];
     assert.equal((await request(h.port, { method: 'POST', path: '/api/setup', headers: j }, '{"password":"another one!"}')).status, 409);
     assert.equal((await request(h.port, { path: '/api/state' })).status, 401);
-    const put = await request(h.port, { method: 'PUT', path: '/api/vpn/proton', headers: { ...j, cookie } }, JSON.stringify({ conf: PROTON }));
+    const put = await request(h.port, { method: 'PUT', path: '/api/vpn/proton/file', headers: { ...j, cookie } }, JSON.stringify({ conf: PROTON }));
     assert.equal(put.status, 200);
+    const bad = await request(h.port, { method: 'PUT', path: '/api/vpn/mullvad/file', headers: { ...j, cookie } }, JSON.stringify({ conf: 'nope' }));
+    assert.equal(bad.status, 400);
     const state = await request(h.port, { path: '/api/state', headers: { cookie } });
     assert.equal(state.status, 200);
     assert.equal(state.body.includes(PRIV), false, 'the private key never leaves the container');
-    assert.equal(JSON.parse(state.body).providers.proton.address, '10.2.0.2');
-    const bad = await request(h.port, { method: 'PUT', path: '/api/rules', headers: { ...j, cookie } }, JSON.stringify({ defaultAction: 'direct', rules: [] }));
-    assert.equal(bad.status, 400);
+    assert.equal(JSON.parse(state.body).providers.proton.file.address, '10.2.0.2');
+    assert.equal((await request(h.port, { method: 'POST', path: '/api/mullvad/link', headers: { ...j, cookie } }, '{"account":"12"}')).status, 400);
+    const badRules = await request(h.port, { method: 'PUT', path: '/api/rules', headers: { ...j, cookie } }, JSON.stringify({ defaultAction: 'direct', rules: [] }));
+    assert.equal(badRules.status, 400);
     assert.equal((await request(h.port, { method: 'POST', path: '/api/login', headers: j }, '{"password":"wrong"}')).status, 401);
     assert.equal((await request(h.port, { method: 'POST', path: '/api/login', headers: j }, '{"password":"long enough pw"}')).status, 200);
     const pw = h.store.state.proxy.password;

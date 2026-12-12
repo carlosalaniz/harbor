@@ -10,101 +10,29 @@
 </head>
 <body>
 <main id="gate" class="gate" hidden>
-  <img src="/icon.svg" alt="" width="48" height="48">
+  <img src="/icon.svg" alt="" width="56" height="56">
   <h1 id="gate-title">hidemytraffic</h1>
   <p id="gate-line" class="quiet"></p>
   <form id="gate-form">
     <label for="gate-password">Password</label>
-    <input id="gate-password" type="password" autocomplete="current-password" required minlength="1">
-    <button type="submit" id="gate-submit">Log in</button>
+    <input id="gate-password" type="password" autocomplete="current-password" required>
+    <button type="submit" id="gate-submit" class="primary wide">Log in</button>
     <p id="gate-error" class="error" role="alert"></p>
   </form>
 </main>
 
 <div id="app" hidden>
   <header class="top">
-    <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>HideMyTraffic</span></div>
-    <div id="pills" class="pills" aria-live="polite"></div>
-    <button id="logout" class="ghost" type="button">Log out</button>
+    <a class="brand" href="#home"><img src="/icon.svg" alt="" width="28" height="28"><span>HideMyTraffic</span></a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#home" data-page="home">Home</a>
+      <a href="#vpns" data-page="vpns">VPNs</a>
+      <a href="#rules" data-page="rules">Rules</a>
+      <a href="#apps" data-page="apps">Connect apps</a>
+      <a href="#settings" data-page="settings">Settings</a>
+    </nav>
   </header>
-  <nav class="tabs" aria-label="Sections">
-    <button type="button" data-tab="status" aria-current="page">Status</button>
-    <button type="button" data-tab="vpn">VPN</button>
-    <button type="button" data-tab="rules">Rules</button>
-    <button type="button" data-tab="routes">Router</button>
-    <button type="button" data-tab="proxy">Proxy &amp; browser</button>
-  </nav>
-
-  <section id="tab-status" class="tab">
-    <h2>status</h2>
-    <dl class="facts" id="facts"></dl>
-    <h3>Exit check</h3>
-    <p class="quiet">Asks a public service which address it sees on each path.</p>
-    <div class="row">
-      <button type="button" data-check="vpn">Check VPN</button>
-      <button type="button" data-check="tor">Check VPN + Tor</button>
-    </div>
-    <ul id="checks" class="checks"></ul>
-  </section>
-
-  <section id="tab-vpn" class="tab" hidden>
-    <h2>vpn</h2>
-    <p class="quiet">Download a WireGuard file from your provider (Proton VPN: Downloads → WireGuard configuration; Mullvad: WireGuard configuration file generator) and paste it here. One VPN is active at a time. Tor always runs on top of it.</p>
-    <div id="providers" class="cards"></div>
-  </section>
-
-  <section id="tab-rules" class="tab" hidden>
-    <h2>rules</h2>
-    <p class="quiet">The first matching rule decides the path. <code>example.com</code> matches that host; <code>*.example.com</code> matches it and every subdomain. <code>.onion</code> addresses always use Tor.</p>
-    <form id="rules-form">
-      <table class="grid">
-        <thead><tr><th scope="col">Host</th><th scope="col">Path</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
-        <tbody id="rules-body"></tbody>
-      </table>
-      <div class="row">
-        <button type="button" id="rule-add" class="ghost">Add rule</button>
-      </div>
-      <label for="default-action">Everything else</label>
-      <select id="default-action"></select>
-      <div class="row">
-        <button type="submit">Save rules</button>
-        <span id="rules-msg" class="msg" role="status"></span>
-      </div>
-    </form>
-  </section>
-
-  <section id="tab-routes" class="tab" hidden>
-    <h2>router</h2>
-    <p class="quiet">Point an OpenAI-compatible client at <code id="route-example"></code>. Your client's API key passes through; HideMyTraffic never stores it. Each upstream's host follows the rules.</p>
-    <form id="routes-form">
-      <table class="grid">
-        <thead><tr><th scope="col">Name</th><th scope="col">Upstream URL</th><th scope="col">Base URL for your client</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
-        <tbody id="routes-body"></tbody>
-      </table>
-      <div class="row">
-        <button type="button" id="route-add" class="ghost">Add route</button>
-        <button type="submit">Save routes</button>
-        <span id="routes-msg" class="msg" role="status"></span>
-      </div>
-    </form>
-  </section>
-
-  <section id="tab-proxy" class="tab" hidden>
-    <h2>proxy</h2>
-    <p class="quiet">An HTTP proxy (with CONNECT for https). Use the plain <code>http://</code> port of this app: Harbor's secure port does not pass proxy traffic. It needs Harbor's LAN access on without "HTTPS only".</p>
-    <dl class="facts" id="proxy-facts"></dl>
-    <div class="row">
-      <button type="button" id="proxy-rotate" class="ghost">New password</button>
-    </div>
-    <h3>Browser extension</h3>
-    <p class="quiet">Routes private windows only (Chrome incognito, Firefox private browsing) through this proxy. Normal windows are untouched. A red <strong>Unprotected</strong> banner shows when private windows are not covered.</p>
-    <ol class="steps">
-      <li>Download for <a href="/ext/hidemytraffic-chrome.zip" download>Chrome, Brave or Edge</a> or <a href="/ext/hidemytraffic-firefox.xpi" download>Firefox</a>.</li>
-      <li>Chrome: unzip, open <code>chrome://extensions</code>, turn on Developer mode, Load unpacked. Then Details → <strong>Allow in Incognito</strong>.</li>
-      <li>Firefox: open <code>about:debugging#/runtime/this-firefox</code> → Load Temporary Add-on → pick the .xpi (until the add-on is signed). Then Manage → <strong>Run in Private Windows</strong>.</li>
-      <li>Open the extension's options and paste the proxy address, username and password above.</li>
-    </ol>
-  </section>
+  <main id="page" class="page" tabindex="-1"></main>
 </div>
 </body>
 </html>

@@ -1,11 +1,14 @@
 // Which path a destination takes. PURE: no I/O.
-//   vpn    hop 1 only (the active WireGuard tunnel)
-//   tor    hop 1 then Tor (always over the VPN, never alone)
-//   block  refused here
-//   direct the clear net, only while the kill switch is off
+//   mullvad, proton            that VPN only
+//   mullvad+tor, proton+tor    that VPN, then Tor (Tor never runs alone)
+//   vpn, tor                   any connected VPN (Mullvad first), without or with Tor
+//   block                      refused here
+//   direct                     the clear net, only while the kill switch is off
+// Both VPNs run side by side; with failover on, a site whose VPN is down moves to the other one.
 import { isIP } from 'node:net';
 
-export const ACTIONS = ['vpn', 'tor', 'block', 'direct'];
+export const VPNS = ['mullvad', 'proton'];
+export const ACTIONS = ['mullvad', 'proton', 'mullvad+tor', 'proton+tor', 'vpn', 'tor', 'block', 'direct'];
 export const MAX_RULES = 200;
 
 export class RuleError extends Error {}
@@ -82,7 +85,27 @@ export function decide(config, rawHost, { killSwitch }) {
       break;
     }
   }
-  if (host.endsWith('.onion') && action !== 'block') action = 'tor';
+  if (host.endsWith('.onion') && action !== 'block') action = withTor(action);
   if (action === 'direct' && killSwitch) return { action: 'block', rule, reason: 'kill switch' };
   return { action, rule };
 }
+
+function withTor(action) {
+  if (action === 'vpn' || action === 'direct' || action === 'tor') return 'tor';
+  return action.endsWith('+tor') ? action : `${action}+tor`;
+}
+
+/**
+ * The tunnel for an action right now: { provider, tor } or { block } / { direct } / { error }.
+ * healthy(provider) says whether that VPN can carry traffic.
+ */
+export function routeFor(action, { healthy, failover }) {
+  if (action === 'block') return { block: true };
+  if (action === 'direct') return { direct: true };
+  const tor = action === 'tor' || action.endsWith('+tor');
+  const wanted = action === 'tor' ? 'vpn' : action.replace(/\+tor$/, ''); // 'vpn'/'tor' (0.1.0 rules): any VPN
+  const order = VPNS.includes(wanted) ? [wanted, ...(failover ? VPNS.filter((v) => v !== wanted) : [])] : VPNS;
+  for (const provider of order) if (healthy(provider)) return { provider, tor, failedOver: provider !== wanted && VPNS.includes(wanted) };
+  return { error: VPNS.includes(wanted) && !failover ? `${wanted === 'mullvad' ? 'Mullvad' : 'Proton VPN'} is not connected (failover is off)` : 'no VPN is connected' };
+}
+

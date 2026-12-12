@@ -4,17 +4,27 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync } from 'n
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 
-export const PROVIDERS = ['proton', 'mullvad'];
+export const PROVIDERS = ['mullvad', 'proton'];
 
 export function defaultState() {
   return {
-    format: 1,
+    format: 2,
     admin: null, // { salt, hash } once the password is set in the browser
     proxy: { username: 'hmt', password: randomBytes(18).toString('base64url') },
-    vpn: { active: null, configs: {} }, // configs: { proton?: text, mullvad?: text }
+    // providers.<p>: null, { mode: 'account', … } (signed in) or { mode: 'file', conf } (a pasted WireGuard file)
+    vpn: { failover: true, providers: { mullvad: null, proton: null } },
     rules: { defaultAction: 'tor', rules: [] },
     routes: [{ name: 'openrouter', upstream: 'https://openrouter.ai/api/v1' }],
   };
+}
+
+/** 0.1.0 kept one active pasted file per provider; 0.2.0 runs every linked provider side by side. */
+export function migrate(state) {
+  if ((state.format ?? 1) >= 2) return state;
+  const old = state.vpn ?? {};
+  const providers = { mullvad: null, proton: null };
+  for (const p of PROVIDERS) if (old.configs?.[p]) providers[p] = { mode: 'file', conf: old.configs[p] };
+  return { ...state, format: 2, vpn: { failover: true, providers } };
 }
 
 export function hashPassword(password, salt = randomBytes(16).toString('base64')) {
@@ -41,7 +51,7 @@ export class Store {
     this.file = path.join(dir, 'state.json');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
-      this.state = { ...defaultState(), ...JSON.parse(readFileSync(this.file, 'utf8')) };
+      this.state = migrate({ ...defaultState(), ...JSON.parse(readFileSync(this.file, 'utf8')) });
     } catch (err) {
       if (err.code !== 'ENOENT') throw new Error(`cannot read ${this.file}: ${err.message}`, { cause: err });
       this.state = defaultState();
