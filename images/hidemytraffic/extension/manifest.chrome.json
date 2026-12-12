@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "HideMyTraffic",
+  "version": "0.0.0",
+  "description": "Sends private (incognito) windows through your HideMyTraffic app on Harbor. Normal windows are untouched.",
+  "incognito": "spanning",
+  "permissions": ["proxy", "webRequest", "webRequestAuthProvider", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "HideMyTraffic", "default_icon": "icon.png" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "icons": { "128": "icon.png" },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["banner.js"], "run_at": "document_idle" }]
+}
