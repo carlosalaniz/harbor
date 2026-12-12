@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runEgressStep, type EgressHost } from '../../src/bootstrap/egress-apply.js';
+import { loadWireguard, runEgressStep, type EgressHost } from '../../src/bootstrap/egress-apply.js';
+import { MODPROBE_BIN } from '../../src/bootstrap/kernel-apply.js';
 import { egressFiles, IP_BIN, NFT_BIN, parseEgressStatus, WG_BIN, type EgressAction } from '../../src/egress/provider.js';
 import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, type EgressState } from '../../src/egress/rules.js';
 import { fakeRootExec } from './fake-transport.js';
@@ -144,5 +145,18 @@ describe('egress-step tunnel-remove', () => {
     expect(existsSync(path.join(t.host.rootDir, 'tunnel.conf'))).toBe(false);
     expect(existsSync(path.join(t.host.rootDir, 'tunnel.json'))).toBe(false);
     expect(t.status()).toMatchObject({ action: 'tunnel-remove', state: 'ok', report: { configured: false, present: false } });
+  });
+});
+
+// Decision 224: redroid's init.rc empties the host's kernel.modprobe, so the kernel cannot autoload wireguard
+describe('loadWireguard', () => {
+  it('runs modprobe wireguard itself and is quiet when it works', async () => {
+    const fake = fakeRootExec();
+    await loadWireguard(fake);
+    expect(fake.argv()).toEqual([`${MODPROBE_BIN} wireguard`]);
+  });
+  it('a kernel without the module is KERNEL_MODULE_MISSING with the apt line', async () => {
+    const fake = fakeRootExec(() => ({ code: 1, stderr: "modprobe: FATAL: Module wireguard not found in directory /lib/modules/6.8.0-x\n" }));
+    await expect(loadWireguard(fake)).rejects.toMatchObject({ code: 'KERNEL_MODULE_MISSING', message: expect.stringMatching(/WireGuard module \(modprobe: FATAL/), nextAction: expect.stringMatching(/linux-modules-/) });
   });
 });
