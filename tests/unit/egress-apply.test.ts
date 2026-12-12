@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadWireguard, runEgressStep, type EgressHost } from '../../src/bootstrap/egress-apply.js';
-import { MODPROBE_BIN } from '../../src/bootstrap/kernel-apply.js';
+import { EGRESS_NFT_MODULES, MODPROBE_BIN } from '../../src/bootstrap/kernel-apply.js';
 import { egressFiles, IP_BIN, NFT_BIN, parseEgressStatus, WG_BIN, type EgressAction } from '../../src/egress/provider.js';
 import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, type EgressState } from '../../src/egress/rules.js';
 import { fakeRootExec } from './fake-transport.js';
@@ -43,6 +43,8 @@ function setup(answer: Parameters<typeof fakeRootExec>[0] = () => undefined) {
 }
 
 const ip = (args: string[]) => [IP_BIN, '-4', ...args].join(' ');
+// decision 224: every firewall load first loads the nftables modules itself (autoload may be off)
+const MODS = EGRESS_NFT_MODULES.map((m) => `${MODPROBE_BIN} ${m}`);
 
 describe('egress-step apply', () => {
   it('loads the firewall first, then replaces Harbor\'s ip rules and the catch-all route; no tunnel, no tunnel route', async () => {
@@ -50,6 +52,7 @@ describe('egress-step apply', () => {
     t.request('apply', { state: STATE });
     await t.run('apply');
     expect(t.fake.argv()).toEqual([
+      ...MODS,
       `${NFT_BIN} -f ${t.candidate}`,
       ...ipRuleDeleteArgs().map(ip),
       ...ipRuleArgs(null).map(ip),
@@ -96,6 +99,7 @@ describe('egress-step apply', () => {
     await t.run('apply');
     expect(t.fake.argv()).toEqual([
       `${NFT_BIN} list table ${NFT_FAMILY} ${NFT_TABLE}`,
+      ...MODS,
       `${NFT_BIN} -f ${t.candidate}`,
       ...ipRuleDeleteArgs().map(ip),
       ip(flushRouteTableArgs()),
@@ -140,7 +144,7 @@ describe('egress-step tunnel-remove', () => {
     };
     await t.run('tunnel-remove');
     expect(t.fake.argv()[0]).toBe(`${IP_BIN} link del dev hb-vpn0`);
-    expect(t.fake.argv()[1]).toBe(`${NFT_BIN} -f ${t.candidate}`);
+    expect(t.fake.argv().slice(1, 2 + MODS.length)).toEqual([...MODS, `${NFT_BIN} -f ${t.candidate}`]);
     expect(t.loaded).toEqual([nftRuleset(STATE, { dns: null, tunnel: false })]);
     expect(existsSync(path.join(t.host.rootDir, 'tunnel.conf'))).toBe(false);
     expect(existsSync(path.join(t.host.rootDir, 'tunnel.json'))).toBe(false);

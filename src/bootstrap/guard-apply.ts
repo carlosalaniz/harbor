@@ -10,6 +10,7 @@ import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
+import { GUARD_NFT_MODULES, loadModules } from './kernel-apply.js';
 import { ROOT_EXEC, type RootExec } from './root-host.js';
 import { readFileNoFollow, writeStatusFile } from './safe-write.js';
 import { GUARD_FAMILY, GUARD_TABLE, guardDeleteScript, guardRuleset, parseSeenJson, validateGuardState, type GuardState, type SeenSource } from '../guard/rules.js';
@@ -46,6 +47,7 @@ function writeRootFile(h: GuardHost, file: string, data: string, mode: number): 
 // nft 1.0.9 refuses `nft -f -` from a pipe (decision 184): the script goes into a root-only file first, and only a
 // ruleset that just loaded becomes the boot copy.
 async function nftLoad(h: GuardHost, text: string, keepAs?: string): Promise<void> {
+  await loadModules(h, GUARD_NFT_MODULES);
   const candidate = path.join(h.rootDir, `load-${process.pid}.nft`);
   writeRootFile(h, candidate, text, 0o600);
   try {

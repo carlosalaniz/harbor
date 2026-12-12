@@ -14,7 +14,7 @@ import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
-import { MODPROBE_BIN } from './kernel-apply.js';
+import { EGRESS_NFT_MODULES, loadModules, MODPROBE_BIN } from './kernel-apply.js';
 import { ROOT_EXEC, type RootExec } from './root-host.js';
 import { readFileNoFollow, writeStatusFile } from './safe-write.js';
 import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, TUNNEL_IF, tunnelRouteArgs, validateEgressState, isDnsServer, type EgressState } from '../egress/rules.js';
@@ -106,6 +106,7 @@ async function clearRouting(h: EgressHost): Promise<void> {
 // nft 1.0.9 (Ubuntu 24.04) refuses `nft -f -` from a pipe ("Not a regular file: /dev/stdin", seen live): the
 // script goes into a root-only file first.
 async function nftLoad(h: EgressHost, text: string, keepAs?: string): Promise<void> {
+  await loadModules(h, EGRESS_NFT_MODULES);
   const candidate = path.join(h.rootDir, `load-${process.pid}.nft`);
   writeRootFile(h, candidate, text, 0o600);
   try {
