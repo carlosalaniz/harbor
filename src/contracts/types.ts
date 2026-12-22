@@ -13,7 +13,7 @@ export interface Manifest {
   ports?: Record<string, ManifestPort>; // decision 163
   permissions?: Record<string, ManifestPermission[]>; // decision 163
   network?: { internet?: InternetMode; requireVpn?: boolean }; // decisions 185, 208
-  provides?: { ipLookup?: { endpoint: string; path: string } }; // decision 209
+  provides?: { ipLookup?: { endpoint: string; path: string }; backupPlace?: BackupPlaceSpec }; // decisions 209, 227
   health: { endpoint: string; path: string; expectedStatus: number[]; timeoutSeconds: number; deadlineSeconds: number };
   ui: { primaryEndpoint: string };
   storage?: StorageClaim[];
@@ -241,4 +241,13 @@ export interface LoadedPackage {
   hashes: Record<'manifest.yaml' | 'compose.yaml' | 'README.md', string>;
   // presentation assets (icon, gallery) verified against release.json `assets`
   assets: Record<string, Buffer>;
+}
+
+// Decision 227: an app that holds Harbor's backups (restic REST protocol on its endpoint, reached on 127.0.0.1).
+export interface BackupPlaceSpec {
+  endpoint: string;
+  path: string;
+  username: string;
+  passwordSecret: string;
+  delivery?: 'direct' | 'relay';
 }

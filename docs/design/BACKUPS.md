@@ -73,6 +73,12 @@ fields:
   backups stored there are **kept** unless the operator ticks "also delete the backups there" and
   types the target's name. Harbor never deletes remote data on its own.
 - Targets are settings, not plans: nothing touches Docker (same as notification channels).
+- **Apps as places** (decision 227): an installed app whose manifest declares `provides.backupPlace` is offered as
+  place type `app:<instanceId>` with no fields. Its runtime is transport `rest` with URL
+  `http://127.0.0.1:<endpoint hostPort><path>` (plain http is accepted for 127.0.0.1 only), `username` from the
+  manifest and the password read from the app's generated secret at each call (never stored in `backups.*`). A stopped
+  app makes the runtime throw: the test marks the place *unreachable*, and a run fails at that place alone. The app is
+  `ineligible` for backups, and a `purge` plan is refused while a place points at it.
 
 ## 4. Keys: the host never sees plaintext
 

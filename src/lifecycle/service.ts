@@ -2528,6 +2528,7 @@ export class ApplicationService {
         break;
       case 'purge':
         if (inst.installState === 'installing') throw new HarborError('INVALID_STATE', `cannot uninstall ${inst.name} while it is installing`);
+        this.ctx.backups?.refuseProviderPurge(inst); // decision 227: deleting a backup place app's data deletes backups
         changes.push(
           ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
           ...this.linkRemovalNotes(inst).changes,

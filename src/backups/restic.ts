@@ -111,7 +111,8 @@ export function repoAccess(t: TargetRuntime, secrets: Record<string, string>, di
     }
     case 'rest': {
       const url = (c['url'] ?? '').trim();
-      if (!/^https:\/\/[^\s@/]+(\/[^\s@]*)?$/.test(url)) throw new HarborError('INVALID_REQUEST', 'the REST server address must be https://host[:port]/path without credentials');
+      // decision 227: plain http only to an app on this machine (a backup place app), which restic already encrypts for
+      if (!/^https:\/\/[^\s@/]+(\/[^\s@]*)?$/.test(url) && !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}(\/[^\s@]*)?$/.test(url)) throw new HarborError('INVALID_REQUEST', 'the REST server address must be https://host[:port]/path without credentials');
       env['RESTIC_REPOSITORY'] = `rest:${url}`;
       if (c['username']) env['RESTIC_REST_USERNAME'] = c['username'];
       if (secrets['password']) env['RESTIC_REST_PASSWORD'] = secrets['password'];
