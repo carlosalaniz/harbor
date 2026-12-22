@@ -164,6 +164,9 @@ another machine with the recovery key, console + CLI. Next:
 - [ ] **0.27 — `check` and prune on demand** from Settings → Backups (today: weekly prune, monthly 2 %
       check, when nothing else runs).
 - [ ] Live-verify Proton Drive with a real account (needs Carlos's credentials and a 2FA code).
+- [ ] **Apps as backup places (decision 227).** `provides.backupPlace` in the manifest → a `rest` place on
+      loopback; provider apps never backed up; first app: IDrive (rest-server + IDrive's Linux client fetched at
+      first start). Check IDrive's terms and current Linux package first.
 
 ## Official catalog (decision 158): what 0.28.0 left
 
