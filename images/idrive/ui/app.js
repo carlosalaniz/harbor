@@ -135,23 +135,33 @@ function question() {
   return h('div', { class: 'narrow' }, lead(title, line(q)), busy ? waitingCard('IDrive is working on it…') : card);
 }
 
+const size = (n) => {
+  if (!n) return '0 MB';
+  const u = ['bytes', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) (n /= 1024), i++;
+  return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
+};
+
 function home() {
   const u = state.upload;
-  const [line, tone] = u.running ? ['Copying to IDrive now', 'warn'] : u.error ? ['The last copy to IDrive failed', 'bad'] : u.pending ? ['New backups wait for the next copy', 'warn'] : ['Up to date', 'ok'];
+  const [line, tone] = u.syncing ? ['Reading the backups already on IDrive', 'warn'] : u.error ? ['Sending to IDrive failed; trying again', 'bad'] : u.pending ? [`Sending ${u.pendingFiles} files to IDrive`, 'warn'] : ['Up to date', 'ok'];
+  const here = u.pendingBytes + u.fetchedBytes;
   return h('div', { class: 'narrow' },
-    lead('connected to idrive', 'Harbor backs up into this app. The app copies those backups, already encrypted, to your IDrive account.'),
+    lead('connected to idrive', 'Harbor backs up into this app. Each file, already encrypted, goes to your IDrive account and is then removed here: no second copy stays on this machine.'),
     h('div', { class: 'card' },
       h('span', { class: `status ${tone}` }, line),
       h('dl', { class: 'facts' },
         h('dt', {}, 'Account'), h('dd', {}, state.account.user),
-        h('dt', {}, 'Last copy to IDrive'), h('dd', {}, ago(u.lastAt)),
+        h('dt', {}, 'On IDrive'), h('dd', {}, `${size(u.remoteBytes)} in ${u.remoteFiles} files`),
+        h('dt', {}, 'Kept on this machine'), h('dd', {}, `${size(here)} of ${size(u.limitBytes)}`),
+        h('dt', {}, 'Last sent to IDrive'), h('dd', {}, ago(u.lastAt)),
         h('dt', {}, 'Last backup from Harbor'), h('dd', {}, ago(u.lastWriteAt)),
       ),
       u.error ? h('p', { class: 'error', role: 'alert' }, u.error) : null,
-      state.backupSetAt ? null : h('p', { class: 'small warn' }, 'Pointing IDrive at the backups… This finishes on its own.'),
       h('div', { class: 'row' }, h('button', { class: 'btn', disabled: busy, onclick: () => act(() => api('POST', '/api/signout', {})) }, busy ? 'Signing out…' : 'Sign out')),
     ),
-    h('p', { class: 'muted small' }, 'Schedules, how long backups are kept, and restores are in Harbor: Settings → Backups.'),
+    h('p', { class: 'muted small' }, 'When this machine is full, Harbor waits for IDrive before writing more. Schedules, how long backups are kept, and restores are in Harbor: Settings → Backups.'),
   );
 }
 

@@ -1,56 +1,57 @@
 // IDrive backups for Harbor (decision 227): Harbor backs up into this app (restic REST protocol on the `vault`
-// endpoint), and IDrive's own Linux client copies those encrypted backups to the operator's IDrive account.
+// endpoint); the app sends each encrypted file on to the operator's IDrive account and keeps no second copy here
+// (lib/box.mjs: an upload buffer, capped, plus restic's few small files).
 // The page on the `web` endpoint signs in to IDrive (two-factor, trusted device, private key) by driving the
 // client's text menu, one question at a time.
 import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, statSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Session } from './lib/session.mjs';
-import { header, pick, results, summary } from './lib/prompts.mjs';
+import { header, pick, results } from './lib/prompts.mjs';
 import { startVault } from './lib/vault.mjs';
+import { Box } from './lib/box.mjs';
+import { IDrive, profileUser } from './lib/idrive.mjs';
 import { BIN_DIR, CLIENT, ensureClient, installed } from './lib/installer.mjs';
 import { Store } from './lib/store.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const VAULT_PORT = Number(process.env.VAULT_PORT ?? 8000);
-const REST_PORT = 8001;
 const DATA = process.env.DATA_DIR ?? '/data';
-const REPO = path.join(DATA, 'repo');
 const UI = path.join(import.meta.dirname, 'ui');
 const VAULT_USER = process.env.VAULT_USER ?? 'harbor';
 const VAULT_PASSWORD = process.env.VAULT_PASSWORD ?? '';
-const QUIET_BEFORE_UPLOAD_MS = Number(process.env.QUIET_MINUTES ?? 10) * 60_000;
-const DAY_MS = 24 * 3600_000;
+// What this app may keep on this machine besides restic's small files: the upload buffer plus files brought back
+// for a restore. 1 GiB by default; when it is full, Harbor's next write waits for IDrive.
+const LIMIT_BYTES = Number(process.env.LOCAL_LIMIT_MB ?? 1024) * 1024 * 1024;
 
-mkdirSync(REPO, { recursive: true });
+mkdirSync(DATA, { recursive: true });
 const store = new Store(path.join(DATA, 'state.json'));
 const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
 
-// ---------------------------------------------------------------- restic's rest-server, inside the container only
+// ---------------------------------------------------------------- the backups
 
-let rest = null;
-function startRest() {
-  rest = spawn('/usr/local/bin/rest-server', ['--path', REPO, '--listen', `127.0.0.1:${REST_PORT}`, '--no-auth'], { stdio: ['ignore', 'inherit', 'inherit'] });
-  rest.on('exit', (code) => {
-    log(`rest-server ended (${code}); starting it again`);
-    setTimeout(startRest, 2000).unref();
-  });
-}
-startRest();
+const idrive = new IDrive({ folder: process.env.IDRIVE_FOLDER ?? 'harbor-backups', log });
+const box = new Box({ dir: path.join(DATA, 'box'), limitBytes: LIMIT_BYTES, remote: idrive, log, note: (t) => store.note(t) });
 if (!VAULT_PASSWORD) log('VAULT_PASSWORD is not set: Harbor cannot reach the backups');
 startVault({
   port: VAULT_PORT,
   prefix: '/restic',
   user: VAULT_USER,
   password: VAULT_PASSWORD,
-  upstreamPort: REST_PORT,
+  box,
   log,
   onWrite: () => {
     store.data.lastWriteAt = new Date().toISOString();
     store.save();
   },
 });
+// Signed in: read what IDrive already holds (once), then keep sending what waits.
+setInterval(() => {
+  box.trim();
+  if (!idrive.ready()) return;
+  if (!box.synced) void box.sync().then(() => box.flush());
+  else if (box.outbox.size || box.deleting.size) void box.flush();
+}, 60_000).unref();
 
 // ---------------------------------------------------------------- the IDrive client
 
@@ -58,7 +59,6 @@ const state = {
   client: { installed: installed(), installing: false, error: null },
   account: { user: null, storage: null, checkedAt: null },
   signIn: null, // { session, question, error }
-  upload: { running: false, error: null },
 };
 
 async function install() {
@@ -82,7 +82,7 @@ const newSession = () => new Session({ cwd: BIN_DIR, command: './idrive', log })
 
 // Who the client is signed in as, and its storage line, read from the main menu's header.
 async function refreshAccount() {
-  if (!installed() || state.signIn || state.upload.running) return;
+  if (!installed() || state.signIn) return;
   const s = newSession();
   try {
     const q = await s.next(90_000);
@@ -98,17 +98,6 @@ async function refreshAccount() {
 // Signed in = the MAIN menu offers Logout (a setup step that mentions backups is not enough).
 function signedInMenu(s, q) {
   return q.kind === 'menu' && /^main menu$/i.test(q.title ?? '') && q.options.some((o) => /^logout$/i.test(o.label));
-}
-
-// The main menu prints no account line: IDrive keeps one profile folder per signed-in account.
-function profileUser() {
-  const dir = '/opt/IDriveForLinux/idriveIt/user_profile/root';
-  try {
-    const names = readdirSync(dir).filter((n) => /^[^/\s]+@[^/\s]+$/.test(n));
-    return names.map((n) => ({ n, t: statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t)[0]?.n ?? null;
-  } catch {
-    return null;
-  }
 }
 
 // The client's output, redacted, kept for the page's log and in /data/client.log (never what was typed).
@@ -137,9 +126,9 @@ function autoAnswer(q) {
 async function signedIn(s) {
   s.close();
   state.signIn = null;
-  await pointAtRepo();
   await refreshAccount();
   store.note(`Signed in to IDrive as ${state.account.user ?? 'your account'}`);
+  void box.sync().then(() => box.flush());
 }
 
 async function settle(s, q) {
@@ -159,27 +148,6 @@ async function settle(s, q) {
     return;
   }
   state.signIn = { session: s, question: q, error: null };
-}
-
-// What IDrive backs up: only the folder Harbor writes into. Its backup set is stored encrypted and edited in an
-// "editor"; /usr/local/bin/harbor-editor is one that writes that folder and nothing else.
-async function pointAtRepo() {
-  const s = newSession();
-  try {
-    let q = await s.next(90_000);
-    const k = q.kind === 'menu' ? pick(q.options, /^edit backup set$/i) : null;
-    if (!k) throw new Error('IDrive\'s menu has no "Edit backup set"');
-    s.answer(k);
-    q = await s.next(120_000);
-    if (q.kind === 'other' && /editor/i.test(q.prompt)) (s.answer('harbor-editor'), (q = await s.next(120_000)));
-    if (!/Backupset is updated/i.test(s.output())) throw new Error(`IDrive did not take the backup folder: ${results(s.lines(12)).join(' ')}`);
-    store.data.backupSetAt = new Date().toISOString();
-    store.save();
-  } catch (e) {
-    store.note(`Could not point IDrive at the backups: ${e.message}`, 'warn');
-  } finally {
-    s.close();
-  }
 }
 
 async function signOut() {
@@ -228,76 +196,6 @@ async function answer(value) {
   await settle(s, await s.next(120_000));
 }
 
-// ---------------------------------------------------------------- uploads
-
-// IDrive's own job command (what its menu's "Start backup" runs); the job log it writes says how it went:
-// LOGS/<epoch>_<Success|Failure|…>_Manual, with a [SUMMARY:] block.
-function jobLogs() {
-  const user = profileUser();
-  if (!user) return [];
-  const dir = path.join('/opt/IDriveForLinux/idriveIt/user_profile/root', user, 'Backup/DefaultBackupSet/LOGS');
-  try {
-    return readdirSync(dir)
-      .map((n) => ({ n, file: path.join(dir, n), m: /^(\d+)_([A-Za-z]+)_/.exec(n) }))
-      .filter((x) => x.m)
-      .map((x) => ({ file: x.file, at: Number(x.m[1]) * 1000, status: x.m[2] }));
-  } catch {
-    return [];
-  }
-}
-
-function countFiles(dir) {
-  let n = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) n += countFiles(path.join(dir, e.name));
-    else if (e.isFile()) n++;
-  }
-  return n;
-}
-
-async function uploadNow(trigger) {
-  if (state.upload.running) return;
-  if (!installed() || !state.account.user) return;
-  state.upload = { running: true, error: null };
-  const started = Date.now() - 5000;
-  const s = new Session({ cwd: BIN_DIR, command: './idrive --backup', log }).start();
-  try {
-    const q = await s.next(24 * 3600_000);
-    if (q.kind !== 'exit') throw new Error(`IDrive asked something during the copy: ${q.prompt ?? q.kind}`);
-    const job = jobLogs().filter((j) => j.at >= started).sort((x, y) => y.at - x.at)[0];
-    if (!job) throw new Error(`IDrive wrote no job log. Last words: ${results(s.lines(10)).join(' ')}`);
-    const sum = summary(readFileSync(job.file, 'utf8'));
-    if (!/^success$/i.test(job.status)) throw new Error(`IDrive says the copy ended as ${job.status} (${sum.failed} files failed of ${sum.considered})`);
-    // IDrive works from its own scan of the folder, which can lag a minute behind Harbor's writes: a copy that saw
-    // fewer files than the folder holds is not done. Try again shortly.
-    const here = countFiles(REPO);
-    if (sum.considered < here) {
-      store.note(`IDrive saw ${sum.considered} of ${here} files; copying again in 2 minutes`);
-      setTimeout(() => void uploadNow('catch-up'), 2 * 60_000).unref();
-      return;
-    }
-    store.data.lastUploadAt = new Date().toISOString();
-    store.data.lastCopy = sum;
-    store.note(`Copied to IDrive: ${sum.sent} new, ${sum.present} already there`);
-  } catch (e) {
-    state.upload.error = e.message;
-    store.note(`Copy to IDrive failed: ${e.message}`, 'warn');
-  } finally {
-    s.close();
-    state.upload.running = false;
-  }
-}
-
-// Harbor decides when to back up; the bridge copies once Harbor has written and gone quiet for 10 minutes.
-setInterval(() => {
-  const d = store.data;
-  const last = d.lastUploadAt ? Date.parse(d.lastUploadAt) : 0;
-  const wrote = d.lastWriteAt ? Date.parse(d.lastWriteAt) : 0;
-  const due = Date.now() - last >= DAY_MS; // a daily pass catches anything a failed copy left behind
-  const fresh = wrote > last && Date.now() - wrote >= QUIET_BEFORE_UPLOAD_MS;
-  if (due || fresh) void uploadNow('schedule');
-}, 60_000).unref();
-
 // ---------------------------------------------------------------- the page
 
 function send(res, status, body, type = 'application/json') {
@@ -321,8 +219,7 @@ function view() {
     // only while signing in, and only what IDrive reported (no menus)
     log: state.signIn?.session ? results(state.signIn.session.lines(80)) : state.account.user ? [] : results(lastLines),
     signInError: state.signIn?.error ?? null,
-    upload: { ...state.upload, lastAt: store.data.lastUploadAt, lastWriteAt: store.data.lastWriteAt, pending: !!store.data.lastWriteAt && (!store.data.lastUploadAt || store.data.lastWriteAt > store.data.lastUploadAt) },
-    backupSetAt: store.data.backupSetAt ?? null,
+    upload: { running: box.status.uploading, syncing: box.status.syncing, error: box.status.error, lastAt: box.status.lastUploadAt, lastFetchAt: box.status.lastFetchAt, lastWriteAt: store.data.lastWriteAt, pending: box.outbox.size > 0, ...box.footprint() },
   };
 }
 const FILES = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg' };
@@ -372,5 +269,5 @@ http
   .listen(PORT, '0.0.0.0', () => log(`IDrive backups on :${PORT}, Harbor's backups on :${VAULT_PORT}`));
 
 // already installed (the client volume survives restarts): read who is signed in; otherwise install first
-if (installed()) void refreshAccount().then(() => (state.account.user && !store.data.backupSetAt ? pointAtRepo() : null));
+if (installed()) void refreshAccount().then(() => (idrive.ready() ? box.sync().then(() => box.flush()) : null));
 else void install();

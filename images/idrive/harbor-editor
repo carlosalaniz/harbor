@@ -1,4 +1,0 @@
-#!/bin/sh
-# IDrive edits its backup set in a text editor. This "editor" writes the one folder the app backs up: the
-# restic repository Harbor stores here. Nothing else on this machine is ever sent to IDrive.
-printf '%s\n' "${HARBOR_BACKUP_SET:-/data/repo}" > "$1"

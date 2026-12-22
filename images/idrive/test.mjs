@@ -1,7 +1,7 @@
 // node --test images/idrive/test.mjs — the pure parts: IDrive's prompts, the vault's door, settings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, header, menuOptions, pick, results, summary } from './lib/prompts.mjs';
+import { classify, header, menuOptions, pick, results } from './lib/prompts.mjs';
 import { authorized, upstreamPath } from './lib/vault.mjs';
 
 // Recorded from idriveforlinux.bin 3.12.0 in a container (a made-up account).
@@ -87,7 +87,233 @@ test('the sign-in log keeps what IDrive reported, not its menus', () => {
   assert.deepEqual(results(lines), ['Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', 'Setting up your backup location...', 'Online backup location for this device is set to 489770b0f395.']);
 });
 
-test('a job log summary (IDrive 3.12.0)', () => {
-  const log = '[SUMMARY:] \n---------\nFiles considered for backup : 8\nFiles backed up now : 3 [Added(3) / modified(0)] [Size of backed up files: 880 bytes]\nFiles already present in your account : 5\nFiles failed to backup : 0\n';
-  assert.deepEqual(summary(log), { considered: 8, sent: 3, present: 5, failed: 0 });
+// ---------------------------------------------------------------- the box (no second copy)
+
+import { Box, relOf } from './lib/box.mjs';
+import { parseListing, parseStatus } from './lib/idrive.mjs';
+import { parseRange, route } from './lib/vault.mjs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+
+// IDrive, as a folder: records what was uploaded, in which order.
+class FakeIDrive {
+  constructor() {
+    this.cloud = mkdtempSync(path.join(os.tmpdir(), 'cloud-'));
+    this.order = [];
+    this.gate = null; // a promise uploads wait on
+  }
+  ready() {
+    return true;
+  }
+  async upload(base, rels) {
+    if (this.gate) await this.gate;
+    for (const r of rels) {
+      mkdirSync(path.dirname(path.join(this.cloud, r)), { recursive: true });
+      cpSync(path.join(base, r), path.join(this.cloud, r));
+      this.order.push(r);
+    }
+  }
+  async exists(rels) {
+    return new Map(rels.map((r) => [r, existsSync(path.join(this.cloud, r))]));
+  }
+  async download(rels, to) {
+    for (const r of rels) {
+      mkdirSync(path.dirname(path.join(to, r)), { recursive: true });
+      cpSync(path.join(this.cloud, r), path.join(to, r));
+    }
+  }
+  async remove(rels) {
+    for (const r of rels) rmSync(path.join(this.cloud, r), { force: true });
+  }
+  async list(sub) {
+    const d = path.join(this.cloud, sub);
+    if (!existsSync(d)) return [];
+    return readdirSync(d, { withFileTypes: true }).map((e) => ({ dir: e.isDirectory(), name: e.name, size: e.isFile() ? statSync(path.join(d, e.name)).size : 0 }));
+  }
+}
+
+const blob = (n) => {
+  const b = Buffer.alloc(n);
+  for (let i = 0; i < n; i++) b[i] = (i * 31 + n) & 0xff;
+  return b;
+};
+const id = (b) => createHash('sha256').update(b).digest('hex');
+const put = (box, type, b) => box.write(type, type === 'config' ? 'config' : id(b), Readable.from([b]), b.length);
+async function newBox(limit = 1 << 20, remote = new FakeIDrive()) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'box-'));
+  const box = new Box({ dir, limitBytes: limit, remote });
+  await box.sync();
+  return { box, remote, dir };
+}
+const localBytes = (dir) => {
+  let n = 0;
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : (n += statSync(path.join(d, e.name)).size);
+  };
+  walk(path.join(dir, 'outbox'));
+  walk(path.join(dir, 'fetched'));
+  return n;
+};
+
+test('packs go to IDrive first, then index, then restore points; nothing stays here but config and keys', async () => {
+  const { box, remote, dir } = await newBox();
+  const cfg = blob(155), key = blob(450), pack = blob(5000), idx = blob(300), snap = blob(200);
+  await put(box, 'config', cfg);
+  await put(box, 'keys', key);
+  await put(box, 'data', pack);
+  await put(box, 'index', idx);
+  await put(box, 'snapshots', snap);
+  await box.flush();
+  assert.equal(remote.order[0].split('/')[0], 'data');
+  assert.equal(remote.order.at(-1).split('/')[0], 'snapshots');
+  assert.equal(box.outbox.size, 0);
+  assert.equal(localBytes(dir), 0);
+  // restic still sees every file, with its size
+  assert.deepEqual(box.list('data'), [{ name: id(pack), size: 5000 }]);
+  assert.equal(box.stat('snapshots', id(snap)), 200);
+  assert.ok(existsSync(path.join(dir, 'keep', 'config')) && existsSync(path.join(dir, 'keep', relOf('keys', id(key)))));
+  // a read brings the pack back from IDrive, checked against its name
+  const f = await box.open('data', id(pack));
+  assert.deepEqual(readFileSync(f), pack);
+  box.release('data', id(pack));
+  assert.equal(box.fetchedBytes, 5000);
+});
+
+test('the buffer is capped: a write waits until IDrive confirms what is ahead of it', async () => {
+  const { box, remote, dir } = await newBox(10_000);
+  let open;
+  remote.gate = new Promise((r) => (open = r));
+  await put(box, 'data', blob(6000));
+  void box.flush();
+  let second = false;
+  const w = put(box, 'data', blob(6001)).then(() => (second = true));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(second, false, 'the second pack waits: 6000 + 6001 is over the cap');
+  assert.ok(localBytes(dir) <= 10_000);
+  open();
+  remote.gate = null;
+  await w;
+  assert.equal(second, true);
+  await box.flush();
+  assert.equal(localBytes(dir), 0);
+});
+
+test('fetched files make room: the oldest go first', async () => {
+  const { box } = await newBox(12_000);
+  const a = blob(5000), b = blob(5001), c = blob(5002);
+  for (const x of [a, b, c]) await put(box, 'data', x);
+  await box.flush();
+  for (const x of [a, b, c]) {
+    await box.open('data', id(x));
+    box.release('data', id(x));
+  }
+  assert.ok(box.fetchedBytes <= 12_000);
+  assert.equal(box.fetched.has(relOf('data', id(a))), false);
+});
+
+test('a file whose content does not match its name is refused', async () => {
+  const { box } = await newBox();
+  await assert.rejects(box.write('data', id(blob(10)), Readable.from([blob(11)]), 11), /does not match/);
+  assert.equal(box.outbox.size, 0);
+});
+
+test('a delete reaches IDrive; locks never leave this machine', async () => {
+  const { box, remote } = await newBox();
+  const p = blob(4000);
+  await put(box, 'data', p);
+  await put(box, 'locks', blob(100));
+  await box.flush();
+  assert.ok(remote.order.every((r) => !r.startsWith('locks')));
+  box.remove('data', id(p));
+  assert.deepEqual(box.list('data'), []);
+  await box.flush();
+  assert.equal(existsSync(path.join(remote.cloud, relOf('data', id(p)))), false);
+});
+
+test('a new machine: the manifest is rebuilt from what IDrive holds', async () => {
+  const first = await newBox();
+  const p = blob(3000), s = blob(150);
+  await put(first.box, 'config', blob(155));
+  await put(first.box, 'data', p);
+  await put(first.box, 'snapshots', s);
+  await first.box.flush();
+  const second = await newBox(1 << 20, first.remote);
+  assert.deepEqual(second.box.list('snapshots'), [{ name: id(s), size: 150 }]);
+  assert.deepEqual(readFileSync(await second.box.open('data', id(p))), p);
+  assert.deepEqual(readFileSync(await second.box.open('config', 'config')), blob(155));
+});
+
+test('a restart keeps the manifest and the files still waiting', async () => {
+  const { box, remote, dir } = await newBox();
+  await put(box, 'data', blob(1000));
+  await box.flush();
+  remote.gate = new Promise(() => {});
+  await put(box, 'data', blob(1001));
+  const again = new Box({ dir, limitBytes: 1 << 20, remote: new FakeIDrive() });
+  assert.equal(again.synced, true);
+  assert.equal(again.remote.size, 1);
+  assert.equal(again.outbox.size, 1);
+});
+
+test('IDrive tool output: listings, item status, ranges, routes', () => {
+  assert.deepEqual(parseListing('[F] [        155] [  1] [2026/12/22 18:09:56] [  0] [                  NA] [  0] [                            NA] [config]\n[D] [          0] [  -] [2026/12/22 18:10:09] [  0] [                   0] [  0] [                            NA] [data]'), [{ dir: false, size: 155, name: 'config' }, { dir: true, size: 0, name: 'data' }]);
+  const st = parseStatus('<item status="No such file or directory" fname="/D01797962686000494405/harbor-backups/data/ab/x"/>\n<item status="file exists" fname="/harbor-backups/config"/>');
+  assert.equal(st.get('/harbor-backups/config'), true);
+  assert.equal(st.get('/harbor-backups/data/ab/x'), false);
+  assert.deepEqual(parseRange('bytes=10-19', 100), { start: 10, end: 19 });
+  assert.deepEqual(parseRange('bytes=-10', 100), { start: 90, end: 99 });
+  assert.deepEqual(parseRange('bytes=90-', 100), { start: 90, end: 99 });
+  assert.equal(parseRange('bytes=200-', 100), false);
+  assert.equal(parseRange(undefined, 100), null);
+  assert.deepEqual(route('/?create=true'), { kind: 'root', create: true });
+  assert.deepEqual(route('/config'), { kind: 'file', type: 'config', name: 'config' });
+  assert.deepEqual(route('/index/'), { kind: 'list', type: 'index' });
+  assert.equal(route('/../etc/passwd'), null);
+  assert.equal(route('/bogus/'), null);
+});
+
+test('parallel writes (restic sends several at once) never pass the cap together', async () => {
+  const { box, remote } = await newBox(10_000);
+  let open;
+  remote.gate = new Promise((r) => (open = r));
+  let peak = 0;
+  const watch = setInterval(() => (peak = Math.max(peak, box.pendingBytes + box.reserved)), 5);
+  const writes = [1, 2, 3, 4, 5].map((i) => put(box, 'data', blob(4000 + i)));
+  await new Promise((r) => setTimeout(r, 300));
+  open();
+  remote.gate = null;
+  await Promise.all(writes);
+  await box.flush();
+  clearInterval(watch);
+  assert.ok(peak <= 10_000, `peak ${peak}`);
+  assert.equal(box.list('data').length, 5);
+});
+
+test('parallel reads from IDrive (a restore, a check) stay under the cap too', async () => {
+  const { box } = await newBox(12_000);
+  const packs = [1, 2, 3, 4, 5, 6].map((i) => blob(5000 + i));
+  for (const p of packs) await put(box, 'data', p);
+  await box.flush();
+  let peak = 0;
+  const watch = setInterval(() => (peak = Math.max(peak, box.fetchedBytes + box.reserved)), 1);
+  const files = await Promise.all(packs.map(async (p) => { const f = await box.open('data', id(p)); box.release('data', id(p)); return f; }));
+  clearInterval(watch);
+  assert.ok(peak <= 12_000, `peak ${peak}`);
+  assert.equal(files.length, 6);
+});
+
+test('an idle box drops what it brought back from IDrive', async () => {
+  const { box } = await newBox();
+  const p = blob(3000);
+  await put(box, 'data', p);
+  await box.flush();
+  await box.open('data', id(p));
+  box.trim(0);
+  assert.equal(box.fetchedBytes, 3000, 'still being read: kept');
+  box.release('data', id(p));
+  box.trim(0);
+  assert.equal(box.fetchedBytes, 0);
 });

@@ -644,6 +644,12 @@ pieces. Rules:
   and type its name to delete the backups too). Uninstalling and keeping the data is allowed.
 - `delivery: relay` (the default) tells the operator the backups are off the machine only after the app sends
   them on. The app's own page should say when that last happened.
+- **No second copy.** A relay app must not keep the repository on this machine after sending it on: the
+  backups would cost twice their size here. Keep only restic's small files (`config`, `keys`, `index`,
+  `snapshots`, `locks`) plus the packs not yet confirmed by the cloud; delete each pack in `data/` once the cloud
+  confirms it, record it in a manifest (name, size, when), and fetch it back on demand when restic asks for it. A
+  pack's name is the SHA-256 of its content, so the app can check what it uploads and downloads without the backup
+  key. `delivery: direct` apps are the final home and keep everything.
 - The endpoint should not be the app's launch page: keep the console on another endpoint, and do not offer the
   REST endpoint for tailnet or public exposure.
 
