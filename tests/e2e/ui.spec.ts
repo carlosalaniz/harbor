@@ -795,7 +795,12 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Publishing' }).click();
   await page.getByRole('button', { name: 'Publish memos' }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('Domain', { exact: true }).fill('photos.example.com');
+  // the dialog suggests a name under the registered domain once the domain list loads; typing before that raced
+  // with it (CI 2026-12-22: "memos.example.comphotos.example.com")
+  const domain = dlg.getByLabel('Domain', { exact: true });
+  await expect(domain).toHaveValue('memos.example.com');
+  await domain.fill('photos.example.com');
+  await expect(domain).toHaveValue('photos.example.com');
   await expect(dlg.getByRole('status', { name: 'DNS check' })).toContainText('Not pointing here yet');
   await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Forget photos.example.com' }).isVisible().catch(() => false);

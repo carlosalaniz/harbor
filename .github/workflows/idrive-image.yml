@@ -8,8 +8,7 @@
 name: idrive-image
 on:
   push:
-    # backup-providers: test builds (<version>-<sha>) while the app is reviewed; drop it when the branch merges
-    branches: [main, backup-providers]
+    branches: [main]
     paths:
       - 'images/idrive/**'
       - '.github/workflows/idrive-image.yml'
