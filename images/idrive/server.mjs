@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, statSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Session } from './lib/session.mjs';
-import { header, pick, results } from './lib/prompts.mjs';
+import { header, pick, results, summary } from './lib/prompts.mjs';
 import { startVault } from './lib/vault.mjs';
 import { BIN_DIR, CLIENT, ensureClient, installed } from './lib/installer.mjs';
 import { Store } from './lib/store.mjs';
@@ -20,7 +20,7 @@ const REPO = path.join(DATA, 'repo');
 const UI = path.join(import.meta.dirname, 'ui');
 const VAULT_USER = process.env.VAULT_USER ?? 'harbor';
 const VAULT_PASSWORD = process.env.VAULT_PASSWORD ?? '';
-const QUIET_BEFORE_UPLOAD_MS = 10 * 60_000;
+const QUIET_BEFORE_UPLOAD_MS = Number(process.env.QUIET_MINUTES ?? 10) * 60_000;
 const DAY_MS = 24 * 3600_000;
 
 mkdirSync(REPO, { recursive: true });
@@ -230,28 +230,61 @@ async function answer(value) {
 
 // ---------------------------------------------------------------- uploads
 
+// IDrive's own job command (what its menu's "Start backup" runs); the job log it writes says how it went:
+// LOGS/<epoch>_<Success|Failure|…>_Manual, with a [SUMMARY:] block.
+function jobLogs() {
+  const user = profileUser();
+  if (!user) return [];
+  const dir = path.join('/opt/IDriveForLinux/idriveIt/user_profile/root', user, 'Backup/DefaultBackupSet/LOGS');
+  try {
+    return readdirSync(dir)
+      .map((n) => ({ n, file: path.join(dir, n), m: /^(\d+)_([A-Za-z]+)_/.exec(n) }))
+      .filter((x) => x.m)
+      .map((x) => ({ file: x.file, at: Number(x.m[1]) * 1000, status: x.m[2] }));
+  } catch {
+    return [];
+  }
+}
+
+function countFiles(dir) {
+  let n = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) n += countFiles(path.join(dir, e.name));
+    else if (e.isFile()) n++;
+  }
+  return n;
+}
+
 async function uploadNow(trigger) {
   if (state.upload.running) return;
   if (!installed() || !state.account.user) return;
   state.upload = { running: true, error: null };
-  const s = newSession();
+  const started = Date.now() - 5000;
+  const s = new Session({ cwd: BIN_DIR, command: './idrive --backup', log }).start();
   try {
-    let q = await s.next(90_000);
-    const k = q.kind === 'menu' ? pick(q.options, /^start backup$|backup now/i) : null;
-    if (!k) throw new Error(`IDrive's menu has no "Start backup" (it shows: ${q.kind === 'menu' ? q.options.map((o) => o.label).join(', ') : q.kind})`);
-    s.answer(k);
-    q = await s.next(12 * 3600_000);
-    if (q.kind === 'other' || q.kind === 'yesno') throw new Error(`IDrive asked: ${q.prompt}`);
+    const q = await s.next(24 * 3600_000);
+    if (q.kind !== 'exit') throw new Error(`IDrive asked something during the copy: ${q.prompt ?? q.kind}`);
+    const job = jobLogs().filter((j) => j.at >= started).sort((x, y) => y.at - x.at)[0];
+    if (!job) throw new Error(`IDrive wrote no job log. Last words: ${results(s.lines(10)).join(' ')}`);
+    const sum = summary(readFileSync(job.file, 'utf8'));
+    if (!/^success$/i.test(job.status)) throw new Error(`IDrive says the copy ended as ${job.status} (${sum.failed} files failed of ${sum.considered})`);
+    // IDrive works from its own scan of the folder, which can lag a minute behind Harbor's writes: a copy that saw
+    // fewer files than the folder holds is not done. Try again shortly.
+    const here = countFiles(REPO);
+    if (sum.considered < here) {
+      store.note(`IDrive saw ${sum.considered} of ${here} files; copying again in 2 minutes`);
+      setTimeout(() => void uploadNow('catch-up'), 2 * 60_000).unref();
+      return;
+    }
     store.data.lastUploadAt = new Date().toISOString();
-    store.note(trigger === 'manual' ? 'Copied to IDrive (Upload now)' : 'Copied to IDrive');
+    store.data.lastCopy = sum;
+    store.note(`Copied to IDrive: ${sum.sent} new, ${sum.present} already there`);
   } catch (e) {
     state.upload.error = e.message;
-    store.note(`Upload to IDrive failed: ${e.message}`, 'warn');
+    store.note(`Copy to IDrive failed: ${e.message}`, 'warn');
   } finally {
-    remember(s);
     s.close();
     state.upload.running = false;
-    void refreshAccount();
   }
 }
 

@@ -98,3 +98,9 @@ export function results(lines) {
   }
   return out;
 }
+
+// The [SUMMARY:] block of an IDrive job log.
+export function summary(text) {
+  const n = (re) => Number(re.exec(text)?.[1] ?? NaN);
+  return { considered: n(/Files considered for backup\s*:\s*(\d+)/), sent: n(/Files backed up now\s*:\s*(\d+)/), present: n(/Files already present in your account\s*:\s*(\d+)/), failed: n(/Files failed to backup\s*:\s*(\d+)/) };
+}

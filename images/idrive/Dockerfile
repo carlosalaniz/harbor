@@ -19,7 +19,7 @@ LABEL org.opencontainers.image.title="harbor-idrive" \
       org.opencontainers.image.url="https://github.com/carlosalaniz/harbor/tree/main/images/idrive"
 # What IDrive's installer checks for (curl, perl, unzip, procps); util-linux `script` gives its menu a terminal;
 # libexpat1 for the client's bundled Python (without it, signing in stops with "Error occurred … LD_LIBRARY_PATH").
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl perl unzip procps cron util-linux libexpat1 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl perl unzip procps cron util-linux libexpat1 tini \
  && rm -rf /var/lib/apt/lists/* && mkdir -p /data /opt/IDriveForLinux
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=rest /usr/local/bin/rest-server /usr/local/bin/rest-server
@@ -33,4 +33,7 @@ RUN chmod 0755 /app/lib /app/ui
 # Root inside the container: IDrive's installer writes /opt and /etc. Nothing here touches the host.
 EXPOSE 8080 8000
 VOLUME ["/data", "/opt/IDriveForLinux"]
+# tini reaps finished processes: IDrive waits for its helpers to exit, and a zombie never does (a job then
+# hangs at 100% forever). Harbor's Compose subset has no `init: true`, so the image brings its own.
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "/app/server.mjs"]
