@@ -273,4 +273,6 @@ http
   })
   .listen(PORT, '0.0.0.0', () => log(`IDrive backups on :${PORT}, Harbor's backups on :${VAULT_PORT}`));
 
-void install();
+// already installed (the client volume survives restarts): read who is signed in; otherwise install first
+if (installed()) void refreshAccount();
+else void install();
