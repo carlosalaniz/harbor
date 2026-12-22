@@ -1,0 +1,492 @@
+import { useEffect, useState } from "react";
+import type {
+  CatalogItemDto,
+  GithubAccountsDto,
+  GithubCheckDto,
+  GithubRepoDto,
+  GithubSignInDto,
+} from "../../../src/contracts/api";
+import { ApiError, api } from "../api";
+import { Copy, Pill } from "./components";
+
+type Problem = { message: string; next?: string };
+const problemOf = (e: unknown): Problem =>
+  e instanceof ApiError
+    ? { message: e.message, ...(e.nextAction ? { next: e.nextAction } : {}) }
+    : { message: String(e) };
+
+// Decision 226: add your own app from GitHub. 1 account (or add one with a device code) → 2 repository → 3 branch →
+// 4 Harbor checks the branch for a harbor/ folder → 5 redeploy on commit → 6 Next: Harbor imports it and the install
+// page opens (7, the same page as any App Store app).
+export function GithubPicker({
+  onAdded,
+}: {
+  onAdded: (item: CatalogItemDto) => void;
+}) {
+  const [accounts, setAccounts] = useState<GithubAccountsDto | null>(null);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState<GithubSignInDto | null>(null);
+  const [repos, setRepos] = useState<GithubRepoDto[] | null>(null);
+  const [repo, setRepo] = useState("");
+  const [branches, setBranches] = useState<string[] | null>(null);
+  const [branch, setBranch] = useState("");
+  const [check, setCheck] = useState<GithubCheckDto | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [auto, setAuto] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<Problem | null>(null);
+  const [reload, setReload] = useState(0);
+
+  // 1. accounts
+  useEffect(() => {
+    let live = true;
+    api.githubAccounts().then(
+      (a) => {
+        if (!live) return;
+        setAccounts(a);
+        setAccountId((cur) =>
+          cur && a.items.some((x) => x.id === cur)
+            ? cur
+            : (a.items[0]?.id ?? null),
+        );
+      },
+      (e) => live && setError(problemOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [reload]);
+
+  // the device sign-in: ask Harbor every interval until GitHub says yes or no
+  useEffect(() => {
+    if (!signIn || signIn.state !== "pending") return;
+    const t = setTimeout(
+      () => {
+        api.githubSignInState(signIn.id).then(
+          (s) => {
+            setSignIn(s);
+            if (s.state === "done" && s.account) {
+              setAccountId(s.account.id);
+              setReload((n) => n + 1);
+            }
+          },
+          (e) => {
+            setSignIn(null);
+            setError(problemOf(e));
+          },
+        );
+      },
+      Math.max(1, signIn.intervalSeconds) * 1000,
+    );
+    return () => clearTimeout(t);
+  }, [signIn]);
+
+  // 2. repositories of the chosen account
+  useEffect(() => {
+    setRepos(null);
+    setRepo("");
+    if (!accountId) return;
+    let live = true;
+    setError(null);
+    api.githubRepos(accountId).then(
+      (r) => {
+        if (!live) return;
+        setRepos(r);
+        if (r.length === 1) setRepo(r[0]!.fullName);
+      },
+      (e) => live && setError(problemOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [accountId, reload]);
+
+  // 3. branches of the chosen repository (the default branch first)
+  useEffect(() => {
+    setBranches(null);
+    setBranch("");
+    if (!accountId || !repo) return;
+    let live = true;
+    const def = repos?.find((r) => r.fullName === repo)?.defaultBranch;
+    api.githubBranches(accountId, repo).then(
+      (b) => {
+        if (!live) return;
+        const sorted = [...b].sort((x, y) =>
+          x === def ? -1 : y === def ? 1 : x.localeCompare(y),
+        );
+        setBranches(sorted);
+        setBranch(sorted[0] ?? "");
+      },
+      (e) => live && setError(problemOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [accountId, repo, repos]);
+
+  // 4. is the branch a Harbor app?
+  useEffect(() => {
+    setCheck(null);
+    setFolder(null);
+    if (!accountId || !repo || !branch) return;
+    let live = true;
+    api.githubCheck(accountId, repo, branch).then(
+      (c) => {
+        if (!live) return;
+        setCheck(c);
+        setFolder(c.apps.find((a) => !a.problem)?.folder ?? null);
+      },
+      (e) => live && setError(problemOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [accountId, repo, branch]);
+
+  const startSignIn = async () => {
+    setError(null);
+    setBusy("sign-in");
+    try {
+      setSignIn(await api.githubSignIn());
+    } catch (e) {
+      setError(problemOf(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const cancelSignIn = () => {
+    if (signIn?.state === "pending")
+      void api.cancelGithubSignIn(signIn.id).catch(() => undefined);
+    setSignIn(null);
+  };
+  const removeAccount = async (id: string) => {
+    setError(null);
+    try {
+      await api.removeGithubAccount(id);
+      setAccountId(null);
+      setReload((n) => n + 1);
+    } catch (e) {
+      setError(problemOf(e));
+    }
+  };
+  const next = async () => {
+    const r = repos?.find((x) => x.fullName === repo);
+    if (!accountId || !r || folder === null) return;
+    setError(null);
+    setBusy("add");
+    try {
+      const added = await api.addPackageSource({
+        url: r.url,
+        ref: branch,
+        ...(folder ? { subpath: folder } : {}),
+        autoRedeploy: auto,
+        accountId,
+      });
+      onAdded(added.import.item);
+    } catch (e) {
+      setError(problemOf(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const chosen = check?.apps.find((a) => a.folder === folder) ?? null;
+  const owners = [...new Set((repos ?? []).map((r) => r.owner))];
+
+  return (
+    <div className="stack">
+      <p className="muted small">
+        Sign in to GitHub, pick a repository with a <code>harbor/</code> folder
+        and a branch. Harbor reads only the repositories you give the Harbor App
+        Manager on GitHub, and every new commit becomes an update.
+      </p>
+
+      <fieldset className="gh-step">
+        <legend>GitHub account</legend>
+        {accounts === null ? (
+          <p className="muted small">Loading accounts…</p>
+        ) : (
+          <div
+            role="radiogroup"
+            aria-label="GitHub account"
+            className="gh-accounts"
+          >
+            {accounts.items.map((a) => (
+              <div
+                key={a.id}
+                className={`gh-account ${a.id === accountId ? "active" : ""}`}
+              >
+                <label className="row">
+                  <input
+                    type="radio"
+                    name="gh-account"
+                    checked={a.id === accountId}
+                    onChange={() => setAccountId(a.id)}
+                    aria-label={a.login}
+                  />
+                  <span className="gh-monogram" aria-hidden="true">
+                    {a.login.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span>{a.login}</span>
+                </label>
+                {a.usedBy.length === 0 && (
+                  <button
+                    className="btn ghost small"
+                    onClick={() => void removeAccount(a.id)}
+                    aria-label={`Remove ${a.login}`}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+            {!signIn && (
+              <button
+                className="btn"
+                onClick={() => void startSignIn()}
+                disabled={busy === "sign-in"}
+              >
+                {busy === "sign-in"
+                  ? "Asking GitHub…"
+                  : accounts.items.length
+                    ? "Add account"
+                    : "Sign in with GitHub"}
+              </button>
+            )}
+          </div>
+        )}
+        {signIn && (
+          <DeviceCode
+            s={signIn}
+            onCancel={cancelSignIn}
+            onRetry={() => void startSignIn()}
+          />
+        )}
+      </fieldset>
+
+      {accountId && (
+        <fieldset className="gh-step">
+          <legend>Repository</legend>
+          {repos === null ? (
+            <p className="muted small">Loading repositories…</p>
+          ) : repos.length === 0 ? (
+            <p className="small">
+              This account has not given the Harbor App Manager any repository
+              yet.
+            </p>
+          ) : (
+            <select
+              value={repo}
+              onChange={(e) => setRepo(e.target.value)}
+              aria-label="Repository"
+            >
+              <option value="">Choose a repository…</option>
+              {owners.map((o) => (
+                <optgroup key={o} label={o}>
+                  {repos
+                    .filter((r) => r.owner === o)
+                    .map((r) => (
+                      <option key={r.fullName} value={r.fullName}>
+                        {r.fullName.slice(o.length + 1)}
+                        {r.private ? " (private)" : ""}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          )}
+          {accounts?.installUrl && (
+            <p className="muted small">
+              Repository missing?{" "}
+              <a href={accounts.installUrl} target="_blank" rel="noreferrer">
+                Choose repositories on GitHub ↗
+              </a>{" "}
+              then{" "}
+              <button
+                className="btn ghost link-btn"
+                onClick={() => setReload((n) => n + 1)}
+              >
+                refresh the list
+              </button>
+            </p>
+          )}
+        </fieldset>
+      )}
+
+      {repo && (
+        <fieldset className="gh-step">
+          <legend>Branch</legend>
+          {branches === null ? (
+            <p className="muted small">Loading branches…</p>
+          ) : (
+            <select
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              aria-label="Branch"
+            >
+              {branches.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          )}
+        </fieldset>
+      )}
+
+      {branch && (
+        <div className="gh-check" role="status" aria-live="polite">
+          {check === null ? (
+            <p className="muted small">Checking {branch} for a Harbor app…</p>
+          ) : check.apps.length === 0 ? (
+            <p className="small">
+              <strong>No Harbor app on this branch.</strong> Harbor looks for{" "}
+              <code>harbor/manifest.yaml</code> and{" "}
+              <code>harbor/compose.yaml</code>; see “What goes in the
+              repository” below.
+            </p>
+          ) : check.apps.length === 1 ? (
+            <AppLine a={check.apps[0]!} />
+          ) : (
+            <div
+              role="radiogroup"
+              aria-label="App in the repository"
+              className="stack"
+            >
+              {check.apps.map((a) => (
+                <label key={a.folder} className="row">
+                  <input
+                    type="radio"
+                    name="gh-folder"
+                    disabled={Boolean(a.problem)}
+                    checked={folder === a.folder}
+                    onChange={() => setFolder(a.folder)}
+                    aria-label={a.name ?? (a.folder || "root")}
+                  />
+                  <AppLine a={a} />
+                </label>
+              ))}
+            </div>
+          )}
+          {check?.truncated && (
+            <p className="muted small">
+              The repository is very large: GitHub listed only part of it, so
+              apps deep inside may be missing.
+            </p>
+          )}
+        </div>
+      )}
+
+      {chosen && !chosen.problem && (
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={auto}
+            onChange={(e) => setAuto(e.target.checked)}
+            aria-label="Redeploy on commit"
+          />
+          <span className="muted small">
+            Redeploy on commit: new pushes to {branch} deploy themselves (a
+            failed deployment rolls back)
+          </span>
+        </label>
+      )}
+
+      {error && (
+        <div className="error small" role="alert">
+          <p>{error.message}</p>
+          {error.next && <p className="muted">{error.next}</p>}
+        </div>
+      )}
+
+      <div className="row end">
+        <button
+          className="btn primary"
+          disabled={!chosen || Boolean(chosen.problem) || busy === "add"}
+          onClick={() => void next()}
+        >
+          {busy === "add" ? "Getting the app from GitHub…" : "Next"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AppLine({ a }: { a: GithubCheckDto["apps"][number] }) {
+  const where = a.folder ? ` in ${a.folder}/` : "";
+  if (a.problem)
+    return (
+      <span className="small">
+        <Pill tone="warn">Not installable</Pill> {a.name ?? "An app"}
+        {where}: {a.problem}
+      </span>
+    );
+  return (
+    <span className="small">
+      <Pill tone="ok">Ready</Pill> <strong>{a.name}</strong>
+      {a.version ? ` ${a.version}` : ""}
+      {where}
+    </span>
+  );
+}
+
+function DeviceCode({
+  s,
+  onCancel,
+  onRetry,
+}: {
+  s: GithubSignInDto;
+  onCancel: () => void;
+  onRetry: () => void;
+}) {
+  if (s.state === "done")
+    return <p className="small">Signed in as {s.account?.login}.</p>;
+  if (s.state !== "pending")
+    return (
+      <div className="error small" role="alert">
+        <p>
+          {s.state === "denied"
+            ? "The sign-in was cancelled on GitHub."
+            : s.state === "expired"
+              ? "The code expired before it was typed."
+              : (s.error ?? "The GitHub sign-in failed.")}
+        </p>
+        <div className="row">
+          <button className="btn" onClick={onRetry}>
+            Try again
+          </button>
+          <button className="btn ghost" onClick={onCancel}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <div className="gh-device" role="status">
+      <p className="small">On GitHub, type this code:</p>
+      <div className="row">
+        <code className="gh-code" aria-label="Sign-in code">
+          {s.userCode}
+        </code>
+        <Copy text={s.userCode} />
+      </div>
+      <div className="row">
+        <a
+          className="btn primary"
+          href={s.verificationUri}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open GitHub ↗
+        </a>
+        <button className="btn ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      <p className="muted small">
+        Waiting for GitHub… In a browser signed in to several GitHub accounts,
+        switch to the one you want first.
+      </p>
+    </div>
+  );
+}

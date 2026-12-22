@@ -2580,3 +2580,39 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   await row.getByRole('button', { name: 'Forget', exact: true }).click();
   await expect(page.locator('.git-sources li').filter({ hasText: 'private-notes' })).toHaveCount(0);
 });
+
+// Decision 226: add your own app from GitHub: sign in with a device code, pick repository and branch, Harbor checks the
+// branch for a harbor/ folder, Next imports it and opens the install page.
+test('your own app from GitHub: account, repository, branch, check, then the install page', async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'GitHub', exact: true }).click();
+  await dlg.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click();
+  await expect(dlg.getByLabel('Sign-in code')).toHaveText(/^ABCD-\d+$/);
+  await expect(dlg.getByRole('link', { name: 'Open GitHub ↗' })).toHaveAttribute('href', 'https://github.com/login/device');
+  // the fake GitHub says yes on the second look (one interval later)
+  await expect(dlg.getByRole('radio', { name: 'octo-demo', exact: true })).toBeChecked({ timeout: 10_000 });
+  // a repository without a harbor/ folder is not installable
+  await dlg.getByLabel('Repository', { exact: true }).selectOption('example/website');
+  await expect(dlg).toContainText('No Harbor app on this branch');
+  await expect(dlg.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+  await dlg.getByLabel('Repository', { exact: true }).selectOption('example/private-notes');
+  await expect(dlg.getByLabel('Branch', { exact: true })).toHaveValue('main');
+  await expect(dlg).toContainText('Private Notes');
+  await expect(dlg).toContainText('Ready');
+  await dlg.getByLabel('Redeploy on commit').check();
+  await dlg.getByRole('button', { name: 'Next', exact: true }).click();
+  // step 7: the app's install page
+  const wiz = page.getByRole('dialog');
+  await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  await expect(wiz).toContainText('Private Notes');
+  await wiz.getByRole('button', { name: 'Close dialog' }).first().click();
+  // the source reads through the account
+  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
+  const row = page.locator('.git-sources li').filter({ hasText: 'private-notes' });
+  await expect(row).toContainText('octo-demo');
+  await row.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(row).toHaveCount(0);
+});

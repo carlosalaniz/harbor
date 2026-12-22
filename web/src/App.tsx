@@ -524,6 +524,11 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           onDone={() => {
             void c.refresh();
           }}
+          onInstall={(item) => {
+            // decision 226, step 7: the app came from GitHub; its install page opens like any App Store app's
+            setUploading(false);
+            setStoreItem(item);
+          }}
         />
       )}
       {storeItem && !c.pending && (

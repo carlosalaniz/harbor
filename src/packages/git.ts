@@ -191,6 +191,17 @@ export class FakeGit implements GitFetcher {
     if (token) r.token = token;
     else delete r.token;
   }
+  // the newest commit's files of every branch (text files only): the fake GitHub API serves the same trees
+  files(url: string): Record<string, Record<string, string>> {
+    const r = this.repos.get(url);
+    if (!r) throw new Error(`fake git: no repo ${url}`);
+    const out: Record<string, Record<string, string>> = {};
+    for (const [branch, commits] of r.branches) {
+      const last = commits[commits.length - 1];
+      if (last) out[branch] = Object.fromEntries(Object.entries(last.files).map(([k, v]) => [k, v.toString()]));
+    }
+    return out;
+  }
   push(url: string, commit: FakeCommit, ref?: string): void {
     const r = this.repos.get(url);
     const commits = r ? r.branches.get(ref ?? r.ref) : undefined;

@@ -486,6 +486,54 @@ export interface PackageSourceDto {
   updateAvailable: boolean;
   // decision 211: a private repository read with a stored access token (the token itself never leaves the daemon)
   hasToken: boolean;
+  // decision 226: read through a signed-in GitHub account instead of a token of its own (null = none)
+  account?: { id: string; login: string } | null;
+}
+
+// ---- GitHub accounts (decision 226): sign in with the Harbor GitHub App, pick a repository and a branch
+export interface GithubAccountDto {
+  id: string;
+  login: string;
+  addedAt: string;
+  // the apps whose repository Harbor reads through this account
+  usedBy: string[];
+}
+export interface GithubAccountsDto {
+  items: GithubAccountDto[];
+  // where an account installs the Harbor GitHub App or gives it more repositories (null = GitHub sign-in is off)
+  installUrl: string | null;
+}
+export interface GithubSignInDto {
+  id: string;
+  state: 'pending' | 'done' | 'expired' | 'denied' | 'failed';
+  // type this at verificationUri
+  userCode: string;
+  verificationUri: string;
+  expiresAt: string;
+  intervalSeconds: number;
+  account: GithubAccountDto | null;
+  error: string | null;
+}
+export interface GithubRepoDto {
+  fullName: string;
+  owner: string;
+  private: boolean;
+  defaultBranch: string;
+  url: string;
+}
+export interface GithubFoundAppDto {
+  // folder inside the repository ('' = the root)
+  folder: string;
+  id: string | null;
+  name: string | null;
+  version: string | null;
+  // why this folder is not an installable app (null = it is)
+  problem: string | null;
+}
+export interface GithubCheckDto {
+  apps: GithubFoundAppDto[];
+  // GitHub cut the file list of a very large repository short, so apps deep inside may be missing
+  truncated: boolean;
 }
 export interface AddSourceResult {
   source: PackageSourceDto;

@@ -41,6 +41,7 @@ import { hostname } from 'node:os';
 import { FakeRegistry, RegistryResolver, type ImageResolver } from './packages/registry.js';
 import { FakeTransport, Notifier, realTransport, type NotifyTransport } from './notify/notifier.js';
 import { FakeGit, GitCli, type GitFetcher } from './packages/git.js';
+import { FakeGithubApi, type GithubApi } from './github/client.js';
 import { MachineKeyHolder } from './auth/machine-holder.js';
 import type { CryptoProvider } from './storage/crypto-provider.js';
 import type { BackupEngine } from './backups/engine.js';
@@ -84,6 +85,7 @@ export interface DaemonOverrides {
   unitStarter?: UnitStarter;
   notifyTransport?: NotifyTransport;
   git?: GitFetcher;
+  github?: GithubApi;
   crypto?: CryptoProvider;
   // decision 184: VPN and offline apps (tests: the fake, to inspect what root would load)
   egress?: EgressProvider;
@@ -184,6 +186,10 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     // handoff): build the ctx first with a placeholder, then link both ways.
     const kernel = overrides.kernel ?? (fakeMode ? new FakeKernelProvider((['missing', 'loaded'].includes(process.env['HARBOR_DEV_BINDER'] ?? '') ? process.env['HARBOR_DEV_BINDER'] : 'available') as BinderState, process.env['HARBOR_DEV_KVM'] !== 'missing') : new RootKernelProvider(config.stateDir));
     const ctx: Ctx = { config, repo, docker, compose, ports: overrides.ports ?? realPortObserver, gpu, kernel, clock, ids, log, installationId: installation.id, version, tailscale, caddy, verify, net, packages, catalogUpdates, logBuffer, selfUpdate, notifier, git, machineKey, service: null as unknown as ApplicationService };
+    // decision 226: GitHub accounts (device sign-in to the Harbor GitHub App); a fake GitHub in fake mode
+    const { GithubAccounts } = await import('./github/accounts.js');
+    const { GithubHttpApi } = await import('./github/client.js');
+    ctx.github = new GithubAccounts({ repo, clock, ids, log, machineKey, api: overrides.github ?? (fakeMode ? demoGithub() : new GithubHttpApi(fetcher)), app: config.github, packageSourceIds: () => repo.packageSources().map((s) => ({ id: s.id, packageId: s.packageId })) });
     const service = new ApplicationService(ctx);
     ctx.service = service;
     const runner = new OperationRunner(ctx);
@@ -407,6 +413,19 @@ export function demoGit(): FakeGit {
   g.setRepo(DEMO_PRIVATE_REPO, 'main', [{ commit: '7'.repeat(40), committerDateUnix: 1_760_000_000, files: { 'harbor/manifest.yaml': manifest, 'harbor/compose.yaml': 'services:\n  web:\n    build:\n      context: ../app\n', 'app/Dockerfile': 'FROM scratch\n' } }], { token: DEMO_PRIVATE_TOKEN });
   // decision 222: a second branch to switch to (newer commit, same app)
   g.setBranch(DEMO_PRIVATE_REPO, 'next', [{ commit: '8'.repeat(40), committerDateUnix: 1_760_000_500, files: { 'harbor/manifest.yaml': manifest, 'harbor/compose.yaml': 'services:\n  web:\n    build:\n      context: ../app\n', 'app/Dockerfile': 'FROM scratch\n' } }]);
+  return g;
+}
+
+// Fake mode (decision 226): one GitHub account whose device sign-in finishes on the second look, with the demo private
+// repository (its token is the one the fake git accepts) and a repository without a harbor/ folder.
+export const DEMO_GITHUB_LOGIN = 'octo-demo';
+export function demoGithub(): FakeGithubApi {
+  const g = new FakeGithubApi();
+  g.addAccount({ token: DEMO_PRIVATE_TOKEN, user: { id: 4242, login: DEMO_GITHUB_LOGIN }, installations: [{ id: 1, owner: 'example', ownerType: 'Organization', repos: [{ fullName: 'example/private-notes', private: true, defaultBranch: 'main' }, { fullName: 'example/website', private: false, defaultBranch: 'main' }] }] });
+  const files = demoGit().files(DEMO_PRIVATE_REPO);
+  for (const [branch, f] of Object.entries(files)) g.setFiles('example/private-notes', branch, f);
+  g.setFiles('example/website', 'main', { 'README.md': '# website\n', 'index.html': '<h1>hi</h1>\n' });
+  g.next = { token: DEMO_PRIVATE_TOKEN, pendingPolls: 1 };
   return g;
 }
 

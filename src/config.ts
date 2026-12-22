@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { OFFICIAL_CATALOG_URL } from './packages/catalog-bundle.js';
+import { HARBOR_GITHUB_APP } from './github/client.js';
 import { PRODUCT } from './naming.js';
 import { compile, formatErrors } from './contracts/validate.js';
 import { HarborError } from './errors.js';
@@ -24,6 +25,8 @@ export interface DaemonConfig {
   // the official app catalog (decision 158): where bundles are published (release-asset base URL, https,
   // no trailing slash); url null = off
   catalog: { url: string | null };
+  // decision 226: the GitHub App Harbor signs in as (device flow); null turns GitHub sign-in off
+  github: { clientId: string; appSlug: string } | null;
   listen: { host: '127.0.0.1'; port: number };
   docker: DockerConfig;
   appPortRange: { from: number; to: number };
@@ -56,6 +59,12 @@ const CONFIG_SCHEMA = {
         // deprecated: config keys were removed before 0.28.0 shipped (decision 158); since 0.32.0 the pinned release keys check the catalog (decision 168); accepted and ignored
         publicKeys: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 1024 } },
       },
+    },
+    github: {
+      oneOf: [
+        { type: 'null' },
+        { type: 'object', additionalProperties: false, required: ['clientId', 'appSlug'], properties: { clientId: { type: 'string', pattern: '^[A-Za-z0-9._-]{4,64}$' }, appSlug: { type: 'string', pattern: '^[a-z0-9-]{1,64}$' } } },
+      ],
     },
     listen: {
       type: 'object',
@@ -95,6 +104,7 @@ export const CONFIG_DEFAULTS = {
   lan: { enabled: false, port: 80 },
   updates: { repo: 'carlosalaniz/harbor' },
   catalog: { url: OFFICIAL_CATALOG_URL },
+  github: { clientId: HARBOR_GITHUB_APP.clientId, appSlug: HARBOR_GITHUB_APP.slug },
 } as const;
 
 // Configuration is always explicit: a JSON file path. No dotenv, no cwd discovery, no
@@ -128,6 +138,7 @@ export function normalizeConfig(raw: unknown, baseDir: string): DaemonConfig {
     catalog: {
       url: raw.catalog === undefined || raw.catalog.url === undefined ? CONFIG_DEFAULTS.catalog.url : catalogUrl(raw.catalog.url),
     },
+    github: raw.github === undefined ? { ...CONFIG_DEFAULTS.github } : raw.github,
     listen: { host: '127.0.0.1', port: raw.listen?.port ?? CONFIG_DEFAULTS.listen.port },
     docker: raw.docker.mode === 'socket' ? { mode: 'socket', socketPath: raw.docker.socketPath, cliPluginDirs: (raw.docker as { cliPluginDirs?: string[] }).cliPluginDirs ?? [] } : { mode: 'fake' },
     appPortRange: raw.appPortRange ?? { ...CONFIG_DEFAULTS.appPortRange },

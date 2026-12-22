@@ -11,6 +11,7 @@ import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from
 import type { Action, Console } from './store';
 import { DOING, VERB, capitalize as cap, isRunning, notCancellableReason, whoOf } from './queue';
 import { SettingFields } from './settings-fields';
+import { GithubPicker } from './github-picker';
 import { changedValues, draftOf, optionsSummary, settingText, type SettingDraft } from './setting-draft';
 
 // App links (decision 126): installed apps that can satisfy one link of a package.
@@ -2126,13 +2127,13 @@ export function CustomizeDialog({ inst, onClose, onSaved }: { inst: InstanceSumm
 }
 
 // Upload your own app: a zip with manifest.yaml, compose.yaml (and README.md, icon, screenshots).
-export function UploadPackageDialog({ onClose, onDone }: { onClose: () => void; onDone: (r: PackageImportResultDto) => void }) {
+export function UploadPackageDialog({ onClose, onDone, onInstall }: { onClose: () => void; onDone: (r: PackageImportResultDto) => void; onInstall?: (item: CatalogItemDto) => void }) {
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; next?: string; details?: string[] } | null>(null);
   const [result, setResult] = useState<PackageImportResultDto | null>(null);
   const [drag, setDrag] = useState(false);
-  const [mode, setMode] = useState<'zip' | 'git'>('zip');
+  const [mode, setMode] = useState<'zip' | 'github' | 'git'>('zip');
   const [gitUrl, setGitUrl] = useState('');
   const [gitRef, setGitRef] = useState('main');
   const [gitPath, setGitPath] = useState('');
@@ -2182,8 +2183,11 @@ export function UploadPackageDialog({ onClose, onDone }: { onClose: () => void; 
             <button role="radio" aria-checked={mode === 'zip'} className={`seg-btn ${mode === 'zip' ? 'active' : ''}`} onClick={() => setMode('zip')}>
               Package zip
             </button>
+            <button role="radio" aria-checked={mode === 'github'} className={`seg-btn ${mode === 'github' ? 'active' : ''}`} onClick={() => setMode('github')}>
+              GitHub
+            </button>
             <button role="radio" aria-checked={mode === 'git'} className={`seg-btn ${mode === 'git' ? 'active' : ''}`} onClick={() => setMode('git')}>
-              Git repository
+              Other git host
             </button>
           </div>
           {mode === 'zip' && (
@@ -2207,6 +2211,14 @@ export function UploadPackageDialog({ onClose, onDone }: { onClose: () => void; 
               </div>
             </>
           )}
+          {mode === 'github' && (
+            <GithubPicker
+              onAdded={(item) => {
+                onDone({ item, pinned: [], notes: [], replacedRevision: null, updatable: [] });
+                if (onInstall) onInstall(item);
+              }}
+            />
+          )}
           {mode === 'git' && (
             <>
               <p className="muted small">
@@ -2228,7 +2240,7 @@ export function UploadPackageDialog({ onClose, onDone }: { onClose: () => void; 
                 <label>
                   Access token (private repositories only)
                   <input type="password" value={gitToken} onChange={(e) => setGitToken(e.target.value)} autoComplete="off" spellCheck={false} aria-label="Access token" />
-                  <span className="muted small">For GitHub: a fine-grained token for this one repository with Contents: read-only. Harbor keeps it encrypted and never shows it again.</span>
+                  <span className="muted small">A read-only token from your Git host. Harbor keeps it encrypted and never shows it again. For GitHub, use the GitHub tab instead.</span>
                 </label>
                 <label className="row">
                   <input type="checkbox" checked={gitAuto} onChange={(e) => setGitAuto(e.target.checked)} aria-label="Redeploy on commit" />
@@ -2246,10 +2258,10 @@ export function UploadPackageDialog({ onClose, onDone }: { onClose: () => void; 
             <summary className="muted small">{mode === 'zip' ? 'What goes in the zip' : 'What goes in the repository'}</summary>
             <ul className="steps">
               <li>
-                <code>{mode === 'git' ? 'harbor/manifest.yaml' : 'manifest.yaml'}</code>: id, name, description, <code>release.revision</code>{mode === 'zip' ? ' (raise it for every new version)' : ' (the commit date is appended for you)'}, services, the endpoint people open, a health path.
+                <code>{mode !== 'zip' ? 'harbor/manifest.yaml' : 'manifest.yaml'}</code>: id, name, description, <code>release.revision</code>{mode === 'zip' ? ' (raise it for every new version)' : ' (the commit date is appended for you)'}, services, the endpoint people open, a health path.
               </li>
               <li>
-                <code>{mode === 'git' ? 'harbor/compose.yaml' : 'compose.yaml'}</code>: services with <code>image:</code> (tags are fine, Harbor pins them){mode === 'git' ? ' or build: {context: ../app} pointing at your Dockerfile' : ''}, environment, named volumes. No host ports, no privileged flags.
+                <code>{mode !== 'zip' ? 'harbor/compose.yaml' : 'compose.yaml'}</code>: services with <code>image:</code> (tags are fine, Harbor pins them){mode !== 'zip' ? ' or build: {context: ../app} pointing at your Dockerfile' : ''}, environment, named volumes. No host ports, no privileged flags.
               </li>
               <li>
                 Optional: <code>README.md</code>, <code>icon.svg</code>/<code>.png</code>, screenshots named in <code>presentation.gallery</code>.
