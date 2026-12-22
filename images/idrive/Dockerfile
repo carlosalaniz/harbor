@@ -28,6 +28,7 @@ WORKDIR /app
 COPY --chmod=0644 package.json server.mjs /app/
 COPY --chmod=0644 lib /app/lib
 COPY --chmod=0644 ui /app/ui
+COPY --chmod=0755 harbor-editor /usr/local/bin/harbor-editor
 RUN chmod 0755 /app/lib /app/ui
 # Root inside the container: IDrive's installer writes /opt and /etc. Nothing here touches the host.
 EXPOSE 8080 8000

@@ -1,9 +1,8 @@
 // node --test images/idrive/test.mjs — the pure parts: IDrive's prompts, the vault's door, settings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, header, menuOptions, pick } from './lib/prompts.mjs';
+import { classify, header, menuOptions, pick, results } from './lib/prompts.mjs';
 import { authorized, upstreamPath } from './lib/vault.mjs';
-import { checkSettings } from './lib/store.mjs';
 
 // Recorded from idriveforlinux.bin 3.12.0 in a container (a made-up account).
 const MAIN = `\x1b[1;34m[ Main menu ]\x1b[0m
@@ -82,8 +81,8 @@ test('the vault opens only with Harbor\'s password, and only under its path', ()
   assert.equal(upstreamPath('/other', '/restic'), null);
 });
 
-test('settings are checked', () => {
-  assert.deepEqual(checkSettings({ every: '6h', speed: '50', cleanup: false }), { every: '6h', speed: 50, cleanup: false });
-  assert.throws(() => checkSettings({ every: 'minute' }));
-  assert.throws(() => checkSettings({ speed: 7 }));
+test('the sign-in log keeps what IDrive reported, not its menus', () => {
+  // recorded from a real sign-in (account name replaced)
+  const lines = ['[ Main menu ]', 'General:', '      1) Configure/Reconfigure your account', "Enter the 'S.No.' or enter 'r' to refresh the menu or enter 'e' to exit: 1", '', 'IDrive username: you@example.com       Storage used: --', 'Warning(s):', '* IDrive Cron service has stopped. Scheduled jobs will fail to execute.', 'Go to Others option in main menu and select Services to start required service.', 'Choose a method to authenticate your IDrive account:', '      1) Login using IDrive credentials', "Enter the 'S.No.' or enter 'p' to go to previous menu or 'e' to exit: 1", 'Enter your IDrive username: you@example.com', 'Enter your IDrive password:', 'Enter your encryption key:', 'Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', '      1) Create new Backup Location', 'Setting up your backup location...', 'Online backup location for this device is set to 489770b0f395.'];
+  assert.deepEqual(results(lines), ['Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', 'Setting up your backup location...', 'Online backup location for this device is set to 489770b0f395.']);
 });

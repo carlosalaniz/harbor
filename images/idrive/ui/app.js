@@ -3,6 +3,7 @@ const view = document.getElementById('view');
 const account = document.getElementById('account');
 const logEl = document.getElementById('log');
 const working = document.getElementById('working');
+const split = document.getElementById('split');
 let state = null;
 let busy = false;
 
@@ -49,6 +50,19 @@ async function act(fn) {
 
 // ---------------------------------------------------------------- screens
 
+// While IDrive works, the inputs give way to this: what it is doing, in its own last words.
+function waitingCard(what) {
+  const last = (state?.log ?? []).filter((l) => l.trim()).slice(-2).join('\n');
+  return h('div', { class: 'card waiting', role: 'status' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('strong', {}, what), last ? h('p', { class: 'last' }, last) : null);
+}
+// The menu's own question ("Multiple backup locations are configured … Enter your choice:"), from the server or the log.
+function menuHeading(q) {
+  if (q.heading) return q.heading;
+  const log = state?.log ?? [];
+  const first = log.findIndex((l) => /^\s*\d{1,2}\)\s/.test(l) && (q.options ?? []).some((o) => l.includes(o.label)));
+  return first > 0 ? log[first - 1].trim() : null;
+}
+
 function lead(title, line) {
   return h('div', { class: 'lead' }, h('h1', {}, title), line ? h('p', { class: 'muted' }, line) : null);
 }
@@ -72,7 +86,7 @@ function signInForm() {
   );
   return h('div', { class: 'narrow' },
     lead('sign in to idrive', 'Harbor keeps a copy of your backups here, and this app sends it to your IDrive account.'),
-    form,
+    busy ? waitingCard('Signing in to IDrive…') : form,
     h('div', { class: 'notes' },
       h('p', {}, 'This app is not made by IDrive. It runs IDrive\'s own Linux client, and installing it accepted ', h('a', { href: 'https://www.idrive.com/terms-and-conditions', target: '_blank', rel: 'noreferrer' }, 'IDrive\'s terms'), '.'),
       h('p', {}, 'Your password goes only to IDrive. IDrive\'s client keeps its sign-in inside this app, on this machine.'),
@@ -102,7 +116,8 @@ function question() {
   if (q.kind === 'trust' || q.kind === 'yesno') {
     card = h('div', { class: 'card' }, h('p', {}, q.prompt), ...errors, h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: busy, onclick: () => send('y') }, 'Yes'), h('button', { class: 'btn', disabled: busy, onclick: () => send('n') }, 'No'), cancel));
   } else if (q.kind === 'menu') {
-    card = h('div', { class: 'card' }, q.title ? h('h2', {}, q.title) : null, ...errors,
+    const heading = menuHeading(q);
+    card = h('div', { class: 'card' }, q.title ? h('h2', {}, q.title) : null, heading ? h('p', {}, heading) : null, ...errors,
       h('div', { class: 'options' }, (q.options ?? []).map((o) => h('button', { class: 'btn', disabled: busy, onclick: () => send(o.key) }, o.label))), h('div', { class: 'row' }, cancel));
   } else if (q.kind === 'back') {
     card = h('div', { class: 'card' }, ...(errors.length ? errors : [q.context ? h('pre', { class: 'context' }, q.context) : h('p', {}, q.prompt)]), h('div', { class: 'row' }, h('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => api('POST', '/api/cancel', {})) }, 'Try again')));
@@ -117,42 +132,33 @@ function question() {
       h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit', disabled: busy }, busy ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Waiting for IDrive…'] : 'Continue'), cancel),
     );
   }
-  return h('div', { class: 'narrow' }, lead(title, line(q)), card);
+  return h('div', { class: 'narrow' }, lead(title, line(q)), busy ? waitingCard('IDrive is working on it…') : card);
 }
 
 function home() {
   const u = state.upload;
-  const up = u.running ? ['Copying to IDrive…', 'warn'] : u.error ? ['Last copy failed', 'warn'] : u.pending ? ['New backups waiting', 'warn'] : ['Up to date', 'ok'];
-  const every = h('select', { id: 'every', onchange: (e) => act(() => api('PUT', '/api/settings', { every: e.target.value })) },
-    [['hour', 'Every hour'], ['6h', 'Every 6 hours'], ['day', 'Once a day']].map(([v, l]) => h('option', { value: v, selected: state.settings.every === v }, l)));
-  return h('div', { class: 'stack', style: 'gap:32px' },
-    h('section', { class: 'row between', style: 'align-items:flex-end' },
-      h('div', { class: 'lead' },
-        h('span', { class: `status ${up[1]}` }, up[0]),
-        h('h1', {}, u.pending || u.running ? 'backups are on their way' : 'your backups are on idrive'),
-        h('p', { class: 'muted' }, `Last copied ${ago(u.lastAt)}.`),
+  const [line, tone] = u.running ? ['Copying to IDrive now', 'warn'] : u.error ? ['The last copy to IDrive failed', 'bad'] : u.pending ? ['New backups wait for the next copy', 'warn'] : ['Up to date', 'ok'];
+  return h('div', { class: 'narrow' },
+    lead('connected to idrive', 'Harbor backs up into this app. The app copies those backups, already encrypted, to your IDrive account.'),
+    h('div', { class: 'card' },
+      h('span', { class: `status ${tone}` }, line),
+      h('dl', { class: 'facts' },
+        h('dt', {}, 'Account'), h('dd', {}, state.account.user),
+        h('dt', {}, 'Last copy to IDrive'), h('dd', {}, ago(u.lastAt)),
+        h('dt', {}, 'Last backup from Harbor'), h('dd', {}, ago(u.lastWriteAt)),
       ),
-      h('button', { class: 'btn primary', disabled: busy || u.running, onclick: () => act(() => api('POST', '/api/upload', {})) }, u.running ? 'Copying…' : 'Upload now'),
+      u.error ? h('p', { class: 'error', role: 'alert' }, u.error) : null,
+      state.backupSetAt ? null : h('p', { class: 'small warn' }, 'Pointing IDrive at the backups… This finishes on its own.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', disabled: busy, onclick: () => act(() => api('POST', '/api/signout', {})) }, busy ? 'Signing out…' : 'Sign out')),
     ),
-    u.error ? h('p', { class: 'error', role: 'alert' }, u.error) : null,
-    h('section', { class: 'tiles' },
-      h('div', { class: 'tile' }, h('span', { class: 'muted small' }, 'Last Harbor backup here'), h('span', { class: 'big' }, ago(u.lastWriteAt))),
-      h('div', { class: 'tile' }, h('span', { class: 'muted small' }, 'IDrive storage'), h('span', { class: 'big' }, state.account.storage ?? '—')),
-      h('div', { class: 'tile' }, h('span', { class: 'muted small' }, 'IDrive client'), h('span', { class: 'big' }, state.client.version)),
-    ),
-    h('section', { class: 'cols' },
-      h('div', { class: 'card' }, h('h2', {}, 'Settings'), h('label', { class: 'field', for: 'every' }, 'Copy to IDrive', every),
-        h('p', { class: 'muted small' }, 'Also right after Harbor writes new backups here and goes quiet for 10 minutes.')),
-      h('div', { class: 'card' }, h('h2', {}, 'Activity'),
-        state.activity.length ? h('ul', { class: 'activity' }, state.activity.map((a) => h('li', {}, h('span', { class: a.tone === 'warn' ? 'warn' : null }, a.text), h('span', { class: 'muted' }, time(a.at))))) : h('p', { class: 'muted small' }, 'Nothing yet.')),
-    ),
+    h('p', { class: 'muted small' }, 'Schedules, how long backups are kept, and restores are in Harbor: Settings → Backups.'),
   );
 }
 
 function renderLog() {
   working.hidden = !(busy || state?.upload?.running || state?.client?.installing);
   const lines = state?.log ?? [];
-  const text = lines.length ? lines.join('\n') : 'Nothing yet.';
+  const text = lines.length ? lines.join('\n') : busy ? 'Waiting for IDrive…' : 'IDrive\'s answers appear here while you sign in.';
   if (logEl.textContent !== text) {
     const atEnd = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8;
     logEl.textContent = text;
@@ -169,6 +175,10 @@ function render() {
   else if (state.phase === 'signed-in') screen = home();
   else if (state.phase === 'question' && state.question) screen = question();
   else screen = signInForm();
+  // the log column only while signing in
+  const signingIn = state.client.installed && state.phase !== 'signed-in';
+  split.classList.toggle('wide', !signingIn);
+  document.querySelector('.log').hidden = !signingIn;
   view.replaceChildren(screen);
   const focus = view.querySelector('#answer, #email');
   if (focus && !busy) focus.focus();

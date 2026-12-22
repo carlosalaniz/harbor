@@ -77,3 +77,24 @@ export function header(text) {
 export function pick(options, re) {
   return options.find((o) => re.test(o.label))?.key ?? null;
 }
+
+// What the client reported, without its menus, prompts and standing warnings: the sign-in's results only.
+const NOISE = [
+  /^\s*\d{1,2}\)\s/, // menu entries
+  /^\s*\[[^\]]+\]\s*$/, // [ Main menu ]
+  /^\s*[A-Za-z /&-]{2,40}:\s*$/, // section labels ("Backup options:")
+  /Enter (the 'S\.No\.'|'p' to go|your IDrive|your encryption|the verification|one-time|code)/i,
+  /^\s*(IDrive username|Warning\(s\)|\* |Go to Others option|Version|Developed by|=+|-+)/i,
+  /press_keys_to_close|Opening file to edit|Provide the name of any available editor|Unable to find any text editor/i,
+  /Choose a method to authenticate|Relaunch the terminal|Select Edit backup set option/i,
+];
+export function results(lines) {
+  const out = [];
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (!l || NOISE.some((re) => re.test(l))) continue;
+    if (/^\S+$/.test(l) && !/[.!]$/.test(l)) continue; // an echoed answer (a choice, the email)
+    if (out.at(-1) !== l) out.push(l);
+  }
+  return out;
+}

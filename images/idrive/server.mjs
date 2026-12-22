@@ -4,13 +4,13 @@
 // client's text menu, one question at a time.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, statSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Session } from './lib/session.mjs';
-import { header, pick } from './lib/prompts.mjs';
+import { header, pick, results } from './lib/prompts.mjs';
 import { startVault } from './lib/vault.mjs';
 import { BIN_DIR, CLIENT, ensureClient, installed } from './lib/installer.mjs';
-import { Store, checkSettings, everyMs } from './lib/store.mjs';
+import { Store } from './lib/store.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const VAULT_PORT = Number(process.env.VAULT_PORT ?? 8000);
@@ -21,6 +21,7 @@ const UI = path.join(import.meta.dirname, 'ui');
 const VAULT_USER = process.env.VAULT_USER ?? 'harbor';
 const VAULT_PASSWORD = process.env.VAULT_PASSWORD ?? '';
 const QUIET_BEFORE_UPLOAD_MS = 10 * 60_000;
+const DAY_MS = 24 * 3600_000;
 
 mkdirSync(REPO, { recursive: true });
 const store = new Store(path.join(DATA, 'state.json'));
@@ -86,16 +87,28 @@ async function refreshAccount() {
   try {
     const q = await s.next(90_000);
     const h = header(s.all);
-    state.account = { user: h.user, storage: h.storage, checkedAt: new Date().toISOString(), menu: q.kind === 'menu' ? q.options.map((o) => o.label) : [] };
+    const signedIn = q.kind === 'menu' && q.options.some((o) => /^logout$/i.test(o.label));
+    state.account = { user: signedIn ? (h.user ?? profileUser() ?? 'your IDrive account') : null, storage: h.storage, checkedAt: new Date().toISOString(), menu: q.kind === 'menu' ? q.options.map((o) => o.label) : [] };
   } finally {
     remember(s);
     s.close();
   }
 }
 
-// Signed in = the MAIN menu (not a setup step that mentions backups) shows backup items and the header names an account.
+// Signed in = the MAIN menu offers Logout (a setup step that mentions backups is not enough).
 function signedInMenu(s, q) {
-  return q.kind === 'menu' && /^main menu$/i.test(q.title ?? '') && header(s.all).user !== null && q.options.some((o) => /backup/i.test(o.label));
+  return q.kind === 'menu' && /^main menu$/i.test(q.title ?? '') && q.options.some((o) => /^logout$/i.test(o.label));
+}
+
+// The main menu prints no account line: IDrive keeps one profile folder per signed-in account.
+function profileUser() {
+  const dir = '/opt/IDriveForLinux/idriveIt/user_profile/root';
+  try {
+    const names = readdirSync(dir).filter((n) => /^[^/\s]+@[^/\s]+$/.test(n));
+    return names.map((n) => ({ n, t: statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t)[0]?.n ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // The client's output, redacted, kept for the page's log and in /data/client.log (never what was typed).
@@ -111,25 +124,82 @@ function remember(s) {
 
 function publicQuestion(q) {
   if (!q) return null;
-  const { kind, prompt, errors = [], options, title, totp, context } = q;
-  return { kind, prompt, errors, ...(options ? { options } : {}), ...(title ? { title } : {}), ...(totp !== undefined ? { totp } : {}), ...(context ? { context } : {}) };
+  const { kind, prompt, errors = [], options, title, heading, totp, context } = q;
+  return { kind, prompt, errors, ...(options ? { options } : {}), ...(title ? { title } : {}), ...(heading ? { heading } : {}), ...(totp !== undefined ? { totp } : {}), ...(context ? { context } : {}) };
+}
+
+// The app is a bridge: setup questions that are not the operator's to answer get answered here.
+function autoAnswer(q) {
+  if (q.kind !== 'menu') return null;
+  return pick(q.options, /IDrive credentials/i) ?? pick(q.options, /^create new backup location$/i);
+}
+
+async function signedIn(s) {
+  s.close();
+  state.signIn = null;
+  await pointAtRepo();
+  await refreshAccount();
+  store.note(`Signed in to IDrive as ${state.account.user ?? 'your account'}`);
 }
 
 async function settle(s, q) {
-  remember(s);
-  if (signedInMenu(s, q)) {
-    s.close();
-    state.signIn = null;
-    await refreshAccount();
-    store.note(`Signed in to IDrive as ${state.account.user ?? 'your account'}`);
-    return;
+  for (let i = 0; i < 4; i++) {
+    const k = autoAnswer(q);
+    if (!k) break;
+    s.answer(k);
+    q = await s.next(120_000);
   }
+  remember(s);
+  if (signedInMenu(s, q)) return signedIn(s);
+  // IDrive ends the account setup on a "back or exit" prompt, even when it worked: the backup location line says so.
+  if (q.kind === 'back' && /backup location for this device is set to|Relaunch the terminal and execute the idrive command/i.test(s.output())) return signedIn(s);
   if (q.kind === 'exit' || q.kind === 'timeout') {
     s.close();
     state.signIn = { session: null, question: null, error: q.kind === 'timeout' ? `IDrive's client stopped answering. Last words: ${q.context}` : `IDrive's client ended. Last words: ${q.context}` };
     return;
   }
   state.signIn = { session: s, question: q, error: null };
+}
+
+// What IDrive backs up: only the folder Harbor writes into. Its backup set is stored encrypted and edited in an
+// "editor"; /usr/local/bin/harbor-editor is one that writes that folder and nothing else.
+async function pointAtRepo() {
+  const s = newSession();
+  try {
+    let q = await s.next(90_000);
+    const k = q.kind === 'menu' ? pick(q.options, /^edit backup set$/i) : null;
+    if (!k) throw new Error('IDrive\'s menu has no "Edit backup set"');
+    s.answer(k);
+    q = await s.next(120_000);
+    if (q.kind === 'other' && /editor/i.test(q.prompt)) (s.answer('harbor-editor'), (q = await s.next(120_000)));
+    if (!/Backupset is updated/i.test(s.output())) throw new Error(`IDrive did not take the backup folder: ${results(s.lines(12)).join(' ')}`);
+    store.data.backupSetAt = new Date().toISOString();
+    store.save();
+  } catch (e) {
+    store.note(`Could not point IDrive at the backups: ${e.message}`, 'warn');
+  } finally {
+    s.close();
+  }
+}
+
+async function signOut() {
+  const s = newSession();
+  try {
+    let q = await s.next(90_000);
+    const k = q.kind === 'menu' ? pick(q.options, /^logout$/i) : null;
+    if (!k) return;
+    s.answer(k);
+    for (let i = 0; i < 3; i++) {
+      q = await s.next(60_000);
+      if (q.kind === 'yesno' || q.kind === 'trust') s.answer('y');
+      else break;
+    }
+  } finally {
+    s.close();
+    state.account = { user: null, storage: null, checkedAt: null };
+    store.note('Signed out of IDrive');
+    setTimeout(() => void refreshAccount(), 2000).unref();
+  }
 }
 
 async function signIn(email, password) {
@@ -185,12 +255,12 @@ async function uploadNow(trigger) {
   }
 }
 
-// Every period, or sooner once Harbor has written and gone quiet for 10 minutes.
+// Harbor decides when to back up; the bridge copies once Harbor has written and gone quiet for 10 minutes.
 setInterval(() => {
   const d = store.data;
   const last = d.lastUploadAt ? Date.parse(d.lastUploadAt) : 0;
   const wrote = d.lastWriteAt ? Date.parse(d.lastWriteAt) : 0;
-  const due = Date.now() - last >= everyMs(d.settings.every);
+  const due = Date.now() - last >= DAY_MS; // a daily pass catches anything a failed copy left behind
   const fresh = wrote > last && Date.now() - wrote >= QUIET_BEFORE_UPLOAD_MS;
   if (due || fresh) void uploadNow('schedule');
 }, 60_000).unref();
@@ -215,11 +285,11 @@ function view() {
     account: state.account,
     phase: state.account.user ? 'signed-in' : state.signIn?.question ? 'question' : 'signed-out',
     question: publicQuestion(state.signIn?.question),
-    log: state.signIn?.session ? state.signIn.session.lines(40) : lastLines,
+    // only while signing in, and only what IDrive reported (no menus)
+    log: state.signIn?.session ? results(state.signIn.session.lines(80)) : state.account.user ? [] : results(lastLines),
     signInError: state.signIn?.error ?? null,
     upload: { ...state.upload, lastAt: store.data.lastUploadAt, lastWriteAt: store.data.lastWriteAt, pending: !!store.data.lastWriteAt && (!store.data.lastUploadAt || store.data.lastWriteAt > store.data.lastUploadAt) },
-    settings: store.data.settings,
-    activity: store.data.activity.slice(0, 12),
+    backupSetAt: store.data.backupSetAt ?? null,
   };
 }
 const FILES = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg' };
@@ -256,13 +326,8 @@ http
           state.signIn = null;
           return send(res, 200, view());
         }
-        if (req.method === 'POST' && url.pathname === '/api/upload') {
-          void uploadNow('manual');
-          return send(res, 202, view());
-        }
-        if (req.method === 'PUT' && url.pathname === '/api/settings') {
-          store.data.settings = { ...store.data.settings, ...checkSettings(await body(req)) };
-          store.save();
+        if (req.method === 'POST' && url.pathname === '/api/signout') {
+          await signOut();
           return send(res, 200, view());
         }
       }
@@ -274,5 +339,5 @@ http
   .listen(PORT, '0.0.0.0', () => log(`IDrive backups on :${PORT}, Harbor's backups on :${VAULT_PORT}`));
 
 // already installed (the client volume survives restarts): read who is signed in; otherwise install first
-if (installed()) void refreshAccount();
+if (installed()) void refreshAccount().then(() => (state.account.user && !store.data.backupSetAt ? pointAtRepo() : null));
 else void install();
