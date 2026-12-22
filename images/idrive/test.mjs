@@ -1,3 +1,4 @@
+/* global setInterval, clearInterval */
 // node --test images/idrive/test.mjs — the pure parts: IDrive's prompts, the vault's door, settings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,7 +94,7 @@ import { Box, relOf } from './lib/box.mjs';
 import { parseListing, parseStatus } from './lib/idrive.mjs';
 import { parseRange, route } from './lib/vault.mjs';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -151,7 +152,10 @@ async function newBox(limit = 1 << 20, remote = new FakeIDrive()) {
 const localBytes = (dir) => {
   let n = 0;
   const walk = (d) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : (n += statSync(path.join(d, e.name)).size);
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(d, e.name));
+      else n += statSync(path.join(d, e.name)).size;
+    }
   };
   walk(path.join(dir, 'outbox'));
   walk(path.join(dir, 'fetched'));

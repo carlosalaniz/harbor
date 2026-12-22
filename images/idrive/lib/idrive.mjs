@@ -1,3 +1,4 @@
+/* global clearTimeout */
 // IDrive's own transfer tool, `idevsutil_dedup`, driven directly: upload, per-file status, download, delete and list.
 // It ships inside IDrive's client and uses the sign-in the client saved (password and private key files it wrote
 // itself, never typed here). Its arguments come in a command file; the client leaves one behind for its quota check

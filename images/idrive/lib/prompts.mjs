@@ -6,7 +6,7 @@
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>]|\r/g;
 
 export function clean(text) {
-  return String(text).replace(ANSI, '').replace(/\u0007/g, '');
+  return String(text).replace(ANSI, '').replaceAll('\u0007', '');
 }
 
 // "      1) Login using IDrive credentials" → { key: '1', label: 'Login using IDrive credentials' }

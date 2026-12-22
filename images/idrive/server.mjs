@@ -1,3 +1,4 @@
+/* global setInterval */
 // IDrive backups for Harbor (decision 227): Harbor backs up into this app (restic REST protocol on the `vault`
 // endpoint); the app sends each encrypted file on to the operator's IDrive account and keeps no second copy here
 // (lib/box.mjs: an upload buffer, capped, plus restic's few small files).
@@ -177,14 +178,26 @@ async function signIn(email, password) {
   let q = await s.next(90_000);
   if (q.kind === 'menu') {
     const k = pick(q.options, /configure|reconfigure|login|sign in/i);
-    if (k) (s.answer(k), (q = await s.next(90_000)));
+    if (k) {
+      s.answer(k);
+      q = await s.next(90_000);
+    }
   }
   if (q.kind === 'menu') {
     const k = pick(q.options, /IDrive credentials/i);
-    if (k) (s.answer(k), (q = await s.next(90_000)));
+    if (k) {
+      s.answer(k);
+      q = await s.next(90_000);
+    }
   }
-  if (q.kind === 'username') (s.answer(email), (q = await s.next(90_000)));
-  if (q.kind === 'password') (s.answer(password, { secret: true }), (q = await s.next(120_000)));
+  if (q.kind === 'username') {
+    s.answer(email);
+    q = await s.next(90_000);
+  }
+  if (q.kind === 'password') {
+    s.answer(password, { secret: true });
+    q = await s.next(120_000);
+  }
   await settle(s, q);
 }
 

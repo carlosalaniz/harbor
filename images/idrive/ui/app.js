@@ -1,3 +1,4 @@
+/* global document, Node, setInterval */
 // The IDrive app's page. Text from IDrive's client is shown with textContent only, never as HTML.
 const view = document.getElementById('view');
 const account = document.getElementById('account');
@@ -26,7 +27,6 @@ const ago = (iso) => {
   const hrs = Math.round(m / 60);
   return hrs < 48 ? `${hrs} h ago` : new Date(iso).toLocaleDateString();
 };
-const time = (iso) => new Date(iso).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
 
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -139,7 +139,10 @@ const size = (n) => {
   if (!n) return '0 MB';
   const u = ['bytes', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
-  while (n >= 1024 && i < u.length - 1) (n /= 1024), i++;
+  while (n >= 1024 && i < u.length - 1) {
+    n /= 1024;
+    i++;
+  }
   return `${n < 10 && i > 0 ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
 };
 

@@ -1,3 +1,4 @@
+/* global clearTimeout */
 // The box: Harbor's restic repository WITHOUT a second copy on this machine (decision 227, Carlos 2026-12-22: "any
 // adapter must not double the size of the backup").
 //
@@ -85,9 +86,15 @@ export class Box {
           continue; // a line cut by a crash: that file is simply asked again
         }
         if (e.op === 'synced') this.synced = true;
-        else if (e.op === 'put') (this.remote.set(e.r, { size: e.s, at: e.at }), this.deleting.delete(e.r));
+        else if (e.op === 'put') {
+          this.remote.set(e.r, { size: e.s, at: e.at });
+          this.deleting.delete(e.r);
+        }
         else if (e.op === 'del') this.deleting.add(e.r);
-        else if (e.op === 'gone') (this.remote.delete(e.r), this.deleting.delete(e.r));
+        else if (e.op === 'gone') {
+          this.remote.delete(e.r);
+          this.deleting.delete(e.r);
+        }
         else if (e.op === 'up') this.status.lastUploadAt = e.at;
       }
       if (lines > 2 * (this.remote.size + this.deleting.size) + 100) this.compact();
@@ -458,13 +465,11 @@ export class Box {
       const there = await this.idrive.exists(rels);
       const at = new Date().toISOString();
       let n = 0;
-      let bytes = 0;
       for (const e of list) {
         if (!there.get(e.rel)) continue;
         this.remote.set(e.rel, { size: e.size, at });
         this.record({ op: 'put', r: e.rel, s: e.size, at });
         n++;
-        bytes += e.size;
         if (this.dropped.has(e.rel)) {
           // restic deleted it while it was on its way: delete it on IDrive too
           this.dropped.delete(e.rel);

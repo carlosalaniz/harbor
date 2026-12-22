@@ -1,3 +1,4 @@
+/* global clearTimeout */
 // One run of IDrive's menu client on a pseudo-terminal (util-linux `script` gives it one; no native module).
 // The page talks to it one question at a time: next() waits until the client stops printing and asks something.
 import { spawn } from 'node:child_process';
