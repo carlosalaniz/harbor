@@ -2045,7 +2045,7 @@ export class OperationRunner {
     if (!egress) return;
     const mode = egress.modeOf(inst);
     await egress.sync();
-    if (mode === 'vpn') this.event(op, 'starting', `${inst.name} reaches the internet only through the VPN (no VPN connected: no internet)`);
+    if (mode === 'vpn') this.event(op, 'starting', `${inst.name} reaches the internet only through the VPN (while the VPN is down it has no internet)`);
     else if (mode === 'offline') this.event(op, 'starting', `${inst.name} is offline: it can be reached, but it opens no connection to the internet, your network or other apps`);
   }
 

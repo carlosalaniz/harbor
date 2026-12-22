@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runGuardStep, type GuardHost } from '../../src/bootstrap/guard-apply.js';
+import { GUARD_NFT_MODULES, MODPROBE_BIN } from '../../src/bootstrap/kernel-apply.js';
+
+// decision 224: every firewall load first loads the nftables modules itself (autoload may be off)
+const MODS = GUARD_NFT_MODULES.map((m) => `${MODPROBE_BIN} ${m}`);
 import { GUARD_NFT_BIN, guardFiles, parseGuardStatus, type GuardAction } from '../../src/guard/provider.js';
 import { GUARD_FAMILY, GUARD_TABLE, guardDeleteScript, guardRuleset, type GuardState } from '../../src/guard/rules.js';
 import { fakeRootExec } from './fake-transport.js';
@@ -41,6 +45,7 @@ describe('guard-step apply', () => {
     t.request('apply', { state: STATE });
     await t.run('apply');
     expect(t.fake.argv()).toEqual([
+      ...MODS,
       `${GUARD_NFT_BIN} -f ${path.join(t.host.rootDir, `load-${process.pid}.nft`)}`,
       `${GUARD_NFT_BIN} list table ${GUARD_FAMILY} ${GUARD_TABLE}`,
       `${GUARD_NFT_BIN} -j list set ${GUARD_FAMILY} ${GUARD_TABLE} seen4`,
@@ -98,7 +103,7 @@ describe('guard-step off', () => {
     writeFileSync(path.join(t.host.rootDir, 'state.json'), JSON.stringify(STATE));
     t.request('off');
     await t.run('off');
-    expect(t.fake.argv().slice(0, 2)).toEqual([`${GUARD_NFT_BIN} list table ${GUARD_FAMILY} ${GUARD_TABLE}`, `${GUARD_NFT_BIN} -f ${path.join(t.host.rootDir, `load-${process.pid}.nft`)}`]);
+    expect(t.fake.argv().slice(0, 2 + MODS.length)).toEqual([`${GUARD_NFT_BIN} list table ${GUARD_FAMILY} ${GUARD_TABLE}`, ...MODS, `${GUARD_NFT_BIN} -f ${path.join(t.host.rootDir, `load-${process.pid}.nft`)}`]);
     expect(t.loaded).toEqual([guardDeleteScript()]);
     expect(existsSync(path.join(t.host.rootDir, 'rules.nft'))).toBe(false);
     expect(existsSync(path.join(t.host.rootDir, 'state.json'))).toBe(false);

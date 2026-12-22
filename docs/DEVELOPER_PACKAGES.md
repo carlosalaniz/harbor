@@ -93,6 +93,8 @@ permissions:                     # optional (0.29.0, decision 163): per service,
                                  # see "Trusted-only permissions" below.
                                  # browser-sandbox (0.45.0, decision 201; set release.minHarbor: "0.45.0") = a
                                  # browser's own sandbox inside the container: see "The browser-sandbox permission".
+                                 # kvm (0.53.0, decision 223; set release.minHarbor: "0.53.0") = /dev/kvm, to run
+                                 # virtual machines: see "The kvm permission".
 health:
   endpoint: web
   path: /                        # must answer before any account exists; a published address of this
@@ -323,6 +325,13 @@ runs Chromium, Chrome or Firefox with its own sandbox on (a headful browser, a s
 `setns` and `chroot`. No capability is added and AppArmor stays Docker's default. Any source may ask for it; the operator
 accepts it in the review. Run the browser as a non-root user (Chromium's namespace sandbox needs nothing else) and never
 pass `--no-sandbox`. `security_opt` stays refused in `compose.yaml`: a package cannot bring its own profile.
+
+**The kvm permission** (Harbor 0.53.0, decision 223; set `release.minHarbor: "0.53.0"`). For a service that runs virtual
+machines with hardware acceleration (QEMU, for example `qemux/qemu`). Harbor renders `devices: [/dev/kvm:/dev/kvm]`,
+after `/dev/net/tun:/dev/net/tun` when the service also asks for `tun`, and nothing else: no capability, not privileged.
+Any source may ask for it; the operator accepts it in the review. On a machine without `/dev/kvm` (virtualization off
+in the firmware, or a virtual machine without nested virtualization) the install plan is refused with
+`KERNEL_MODULE_MISSING` and what to turn on. `devices` stays refused in `compose.yaml`.
 
 `privileged` stays refused as a `compose.yaml` key: only the permission renders it, and the operator accepts it in
 the review like every other permission (an update that adds it waits for a person).

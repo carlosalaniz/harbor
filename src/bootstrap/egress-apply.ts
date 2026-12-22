@@ -14,6 +14,7 @@ import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
+import { EGRESS_NFT_MODULES, loadModules, MODPROBE_BIN } from './kernel-apply.js';
 import { ROOT_EXEC, type RootExec } from './root-host.js';
 import { readFileNoFollow, writeStatusFile } from './safe-write.js';
 import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, TUNNEL_IF, tunnelRouteArgs, validateEgressState, isDnsServer, type EgressState } from '../egress/rules.js';
@@ -105,6 +106,7 @@ async function clearRouting(h: EgressHost): Promise<void> {
 // nft 1.0.9 (Ubuntu 24.04) refuses `nft -f -` from a pipe ("Not a regular file: /dev/stdin", seen live): the
 // script goes into a root-only file first.
 async function nftLoad(h: EgressHost, text: string, keepAs?: string): Promise<void> {
+  await loadModules(h, EGRESS_NFT_MODULES);
   const candidate = path.join(h.rootDir, `load-${process.pid}.nft`);
   writeRootFile(h, candidate, text, 0o600);
   try {
@@ -142,9 +144,23 @@ async function deleteInterface(h: EgressHost): Promise<void> {
   if (interfacePresent(h)) await h.exec(IP_BIN, ['link', 'del', 'dev', TUNNEL_IF], { timeoutMs: 30_000 });
 }
 
+// Decision 224: load wireguard ourselves instead of trusting the kernel's autoload. A privileged container can turn
+// autoload off for the whole machine: Android's init.rc (redroid, decision 193) writes an empty
+// /proc/sys/kernel/modprobe, and `ip link add … type wireguard` then fails with "Unknown device type".
+// modprobe is a no-op when the module is loaded or built in.
+export async function loadWireguard(h: RootExec): Promise<void> {
+  const r = await h.exec(MODPROBE_BIN, ['wireguard'], { timeoutMs: 30_000 });
+  if (r.code === 0) return;
+  const why = (r.stderr || r.stdout).trim().split('\n').pop() ?? `exit ${r.code}`;
+  throw new HarborError('KERNEL_MODULE_MISSING', `this machine's kernel has no WireGuard module (${why})`, {
+    nextAction: "Install the running kernel's modules (Ubuntu: sudo apt install linux-modules-$(uname -r)), then try again. Harbor never installs system packages itself.",
+  });
+}
+
 // (Re)create the interface from the stored files. Any failure removes it again: no half-made tunnel.
 async function tunnelUp(h: EgressHost, t: TunnelFile, log: Log): Promise<void> {
   if (!h.exists(WG_BIN)) throw new HarborError('UNSUPPORTED_CAPABILITY', 'wireguard-tools is not installed on this machine', { nextAction: 'On the machine, run: sudo apt-get install -y wireguard-tools — then try again (Harbor bootstrap installs it normally).' });
+  await loadWireguard(h);
   await deleteInterface(h);
   try {
     await h.execOk(IP_BIN, ['link', 'add', 'dev', TUNNEL_IF, 'type', 'wireguard'], { timeoutMs: 30_000 });

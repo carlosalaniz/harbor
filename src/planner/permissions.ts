@@ -13,9 +13,11 @@ export const PERMISSION_LABEL: Readonly<Record<ManifestPermission, string>> = {
   binder: "Load Android's binder driver into this machine's kernel (binder_linux, loaded again at every boot)",
   // decision 201: a narrower seccomp profile than `privileged`, so any source may ask for it
   'browser-sandbox': "Run a web browser's own sandbox: create isolated namespaces inside the app's container (Docker's default seccomp profile plus clone, unshare, setns and chroot)",
+  // decision 223: one device node, so any source may ask for it (a person still accepts it)
+  kvm: "Run virtual machines with this machine's hardware virtualization, /dev/kvm",
 };
 
-const ORDER: readonly ManifestPermission[] = ['net-admin', 'tun', 'ip-forwarding', 'gpu', 'privileged', 'binder', 'browser-sandbox'];
+const ORDER: readonly ManifestPermission[] = ['net-admin', 'tun', 'ip-forwarding', 'gpu', 'privileged', 'binder', 'browser-sandbox', 'kvm'];
 
 // Decision 193: permissions only a trusted source may ask for. The official catalog (signed, decision 168) is
 // trusted; an uploaded zip or a git source is not, unless the operator turned on developer mode.
@@ -30,6 +32,11 @@ export function untrustedPermissions(manifest: Manifest, origin: 'bundled' | 'lo
 // Pure: does any service of this package need the binder driver loaded before it starts
 export function needsBinder(manifest: Manifest): boolean {
   return Object.values(manifest.permissions ?? {}).some((perms) => perms.includes('binder'));
+}
+
+// Pure: does any service of this package need /dev/kvm (decision 223)
+export function needsKvm(manifest: Manifest): boolean {
+  return Object.values(manifest.permissions ?? {}).some((perms) => perms.includes('kvm'));
 }
 
 // Pure: every (service, permission) the manifest asks for, in a stable order

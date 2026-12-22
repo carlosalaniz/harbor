@@ -6,7 +6,7 @@ import { tagValue } from '../backups/restic.js';
 import { INTERNAL_ACTORS, QUEUEABLE_KINDS, type AppLinkDto, type FixedPortDto, type LinkChoice, type LinkDto, type QueueableKind } from '../contracts/api.js';
 import type { ComposeSourceService, LinkClaim, Manifest, ManifestPermission, ManifestSetting, SecretClaim, SettingValue } from '../contracts/types.js';
 import { appliesLive, effectiveResources, limitsOf, mainServiceOf, nextChoice, packageResources, resourceChangeLines, sameChoice, sameResources, type HostCapacity } from '../planner/resources.js';
-import { fixedPortClaim, fixedPortsOf, newPermissions, PERMISSION_LABEL, permissionDto, needsBinder, permissionsOf, untrustedPermissions } from '../planner/permissions.js';
+import { fixedPortClaim, fixedPortsOf, newPermissions, PERMISSION_LABEL, permissionDto, needsBinder, needsKvm, permissionsOf, untrustedPermissions } from '../planner/permissions.js';
 import { binderInstallHint } from '../system/kernel.js';
 import { appLoginOf, LOGIN_PASSWORD_SECRET, loginChoices, packageHasOwnLogin } from '../planner/gate.js';
 import { gpuChanges, gpuDto, gpuFromRendered, gpuServicesOf } from '../planner/gpu.js';
@@ -878,12 +878,18 @@ export class ApplicationService {
     return this.developerModeDto();
   }
   // Decision 193: refuse a package that asks for a trusted-only permission it may not get from where it came from,
-  // and (plans only, never uploads) one that needs a kernel driver this machine does not have
+  // and (plans only, never uploads) one that needs a kernel driver or device this machine does not have (binder, kvm: decision 223)
   private refuseUntrusted(manifest: Manifest, origin: 'bundled' | 'local', what: string, opts: { host?: boolean } = { host: true }): void {
     if (opts.host && needsBinder(manifest) && this.ctx.kernel?.binder() === 'missing') {
       const rel = this.ctx.kernel.kernelRelease();
       throw new HarborError('KERNEL_MODULE_MISSING', `${what} needs Android's binder driver, and this machine's kernel (${rel}) does not have it`, {
         nextAction: `Install the kernel's extra modules (${binderInstallHint(rel)}), then try again. Harbor never installs system packages itself.`,
+      });
+    }
+    // decision 223: Docker cannot pass a /dev/kvm that is not there; say why instead of failing at container start
+    if (opts.host && needsKvm(manifest) && this.ctx.kernel && !this.ctx.kernel.kvm()) {
+      throw new HarborError('KERNEL_MODULE_MISSING', `${what} runs virtual machines, and this machine has no hardware virtualization (/dev/kvm is missing)`, {
+        nextAction: "Turn on virtualization (Intel VT-x or AMD-V/SVM) in the machine's firmware settings; on a virtual machine, turn on nested virtualization. Then check that /dev/kvm exists and try again.",
       });
     }
     const bad = untrustedPermissions(manifest, origin, this.developerModeOn());

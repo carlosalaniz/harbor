@@ -9,9 +9,24 @@ import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
 import { BINDER, binderInstallHint, binderLoadConf, binderOptionsConf, kernelStatusFile, parseKernelModule, readBinderState, type KernelStatusFile } from '../system/kernel.js';
 import { exec } from './exec.js';
+import type { RootExec } from './root-host.js';
 import { writeStatusFile } from './safe-write.js';
 
 export const MODPROBE_BIN = '/usr/sbin/modprobe';
+
+// Decision 224: root steps load the modules they need themselves. A privileged app (redroid's init.rc, decision 193)
+// can empty /proc/sys/kernel/modprobe, which turns the kernel's autoload off for the whole machine; `nft -f` then
+// fails with "Could not process rule: No such file or directory" on the first expression whose module is not loaded.
+// The nftables expressions Harbor's rulesets use that are separate modules on Ubuntu/Debian kernels (route chains,
+// counters and sets are built into nf_tables):
+export const EGRESS_NFT_MODULES = ['nft_chain_nat', 'nft_ct', 'nft_fib_inet', 'nft_masq', 'nft_nat', 'nft_redir', 'nft_reject_inet'] as const;
+export const GUARD_NFT_MODULES = ['nft_ct'] as const;
+
+// Best effort, one at a time: modprobe is a no-op for a loaded or built-in module, and a module this kernel does not
+// have is left to the command that needs it, which says what is wrong.
+export async function loadModules(h: Pick<RootExec, 'exec'>, modules: readonly string[]): Promise<void> {
+  for (const m of modules) await h.exec(MODPROBE_BIN, [m], { timeoutMs: 30_000 });
+}
 
 export async function applyKernelStep(name: string, log: (m: string) => void): Promise<void> {
   const module = parseKernelModule(name);

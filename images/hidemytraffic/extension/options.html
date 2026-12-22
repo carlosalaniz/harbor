@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HideMyTraffic</title>
+<link rel="stylesheet" href="options.css">
+<script src="core.js"></script>
+<script src="options.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>HideMyTraffic</h1>
+  <p class="quiet">Private windows only. Paste the values from HideMyTraffic → Proxy &amp; browser.</p>
+  <p id="state" class="state" role="status"></p>
+  <form id="form">
+    <label for="proxy">Proxy address</label>
+    <input id="proxy" placeholder="http://harbor.local:18080" autocomplete="off" required>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="off" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="off" required>
+    <div class="row">
+      <button type="submit">Save</button>
+      <button type="button" id="clear" class="ghost">Forget</button>
+      <span id="msg" role="status"></span>
+    </div>
+  </form>
+</main>
+</body>
+</html>
