@@ -18,6 +18,23 @@ export class Session {
     this.exited = null;
     this.waiters = [];
     this.lastData = 0;
+    this.secrets = []; // answers to hide if the client ever echoes them
+  }
+
+  // The client's output with every secret answer blanked out (for the page's log and the transcript file).
+  redact(text) {
+    let t = text;
+    for (const s of this.secrets) if (s.length >= 3) t = t.split(s).join('••••');
+    return t;
+  }
+
+  // The last lines the client printed, cleaned and redacted.
+  lines(n = 30) {
+    return this.redact(clean(this.all))
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''))
+      .slice(-n);
   }
 
   start() {
@@ -70,8 +87,9 @@ export class Session {
     }
   }
 
-  answer(text) {
+  answer(text, { secret = false } = {}) {
     if (this.exited !== null) throw new Error('the IDrive client has already ended');
+    if (secret) this.secrets.push(text);
     this.since = '';
     this.child.stdin.write(`${text}\n`);
   }

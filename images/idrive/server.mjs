@@ -4,7 +4,7 @@
 // client's text menu, one question at a time.
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Session } from './lib/session.mjs';
 import { header, pick } from './lib/prompts.mjs';
@@ -88,13 +88,25 @@ async function refreshAccount() {
     const h = header(s.all);
     state.account = { user: h.user, storage: h.storage, checkedAt: new Date().toISOString(), menu: q.kind === 'menu' ? q.options.map((o) => o.label) : [] };
   } finally {
+    remember(s);
     s.close();
   }
 }
 
-// Signed in = the main menu shows the backup items and the header names an account.
+// Signed in = the MAIN menu (not a setup step that mentions backups) shows backup items and the header names an account.
 function signedInMenu(s, q) {
-  return q.kind === 'menu' && header(s.all).user !== null && q.options.some((o) => /backup/i.test(o.label));
+  return q.kind === 'menu' && /^main menu$/i.test(q.title ?? '') && header(s.all).user !== null && q.options.some((o) => /backup/i.test(o.label));
+}
+
+// The client's output, redacted, kept for the page's log and in /data/client.log (never what was typed).
+let lastLines = [];
+function remember(s) {
+  lastLines = s.lines(40);
+  try {
+    writeFileSync(path.join(DATA, 'client.log'), `${lastLines.join('\n')}\n`);
+  } catch {
+    /* the log is a convenience */
+  }
 }
 
 function publicQuestion(q) {
@@ -104,6 +116,7 @@ function publicQuestion(q) {
 }
 
 async function settle(s, q) {
+  remember(s);
   if (signedInMenu(s, q)) {
     s.close();
     state.signIn = null;
@@ -133,14 +146,15 @@ async function signIn(email, password) {
     if (k) (s.answer(k), (q = await s.next(90_000)));
   }
   if (q.kind === 'username') (s.answer(email), (q = await s.next(90_000)));
-  if (q.kind === 'password') (s.answer(password), (q = await s.next(120_000)));
+  if (q.kind === 'password') (s.answer(password, { secret: true }), (q = await s.next(120_000)));
   await settle(s, q);
 }
 
 async function answer(value) {
   const s = state.signIn?.session;
   if (!s) throw new Error('no sign-in is waiting for an answer');
-  s.answer(value);
+  const kind = state.signIn.question?.kind;
+  s.answer(value, { secret: kind === 'key' || kind === 'password' || kind === 'other' });
   await settle(s, await s.next(120_000));
 }
 
@@ -164,6 +178,7 @@ async function uploadNow(trigger) {
     state.upload.error = e.message;
     store.note(`Upload to IDrive failed: ${e.message}`, 'warn');
   } finally {
+    remember(s);
     s.close();
     state.upload.running = false;
     void refreshAccount();
@@ -200,6 +215,7 @@ function view() {
     account: state.account,
     phase: state.account.user ? 'signed-in' : state.signIn?.question ? 'question' : 'signed-out',
     question: publicQuestion(state.signIn?.question),
+    log: state.signIn?.session ? state.signIn.session.lines(40) : lastLines,
     signInError: state.signIn?.error ?? null,
     upload: { ...state.upload, lastAt: store.data.lastUploadAt, lastWriteAt: store.data.lastWriteAt, pending: !!store.data.lastWriteAt && (!store.data.lastUploadAt || store.data.lastWriteAt > store.data.lastUploadAt) },
     settings: store.data.settings,

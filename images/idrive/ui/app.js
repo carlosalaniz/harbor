@@ -1,6 +1,8 @@
 // The IDrive app's page. Text from IDrive's client is shown with textContent only, never as HTML.
 const view = document.getElementById('view');
 const account = document.getElementById('account');
+const logEl = document.getElementById('log');
+const working = document.getElementById('working');
 let state = null;
 let busy = false;
 
@@ -66,7 +68,7 @@ function signInForm() {
     h('label', { class: 'field', for: 'email' }, 'IDrive email', email),
     h('label', { class: 'field', for: 'pw' }, 'Password', pw),
     state.signInError ? h('p', { class: 'error', role: 'alert' }, state.signInError) : null,
-    h('button', { class: 'btn primary', type: 'submit', disabled: busy }, busy ? 'Signing in…' : 'Sign in'),
+    h('button', { class: 'btn primary', type: 'submit', disabled: busy }, busy ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Signing in…'] : 'Sign in'),
   );
   return h('div', { class: 'narrow' },
     lead('sign in to idrive', 'Harbor keeps a copy of your backups here, and this app sends it to your IDrive account.'),
@@ -112,7 +114,7 @@ function question() {
       q.kind === 'key' ? h('p', { class: 'small warn' }, 'The app keeps the key inside its own data so backups run on their own. Write it down too: a new machine needs it.') : null,
       q.kind === 'other' && q.context ? h('pre', { class: 'context' }, q.context) : null,
       ...errors,
-      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit', disabled: busy }, busy ? 'Sending…' : 'Continue'), cancel),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit', disabled: busy }, busy ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Waiting for IDrive…'] : 'Continue'), cancel),
     );
   }
   return h('div', { class: 'narrow' }, lead(title, line(q)), card);
@@ -147,7 +149,19 @@ function home() {
   );
 }
 
+function renderLog() {
+  working.hidden = !(busy || state?.upload?.running || state?.client?.installing);
+  const lines = state?.log ?? [];
+  const text = lines.length ? lines.join('\n') : 'Nothing yet.';
+  if (logEl.textContent !== text) {
+    const atEnd = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8;
+    logEl.textContent = text;
+    if (atEnd) logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
 function render() {
+  renderLog();
   if (!state) return;
   account.textContent = state.account.user ?? '';
   let screen;
@@ -162,14 +176,20 @@ function render() {
 
 async function load() {
   try {
-    if (!busy) {
-      state = await api('GET', '/api/state');
-      if (!document.activeElement || document.activeElement === document.body || state.phase === 'signed-in') render();
+    const next = await api('GET', '/api/state');
+    if (busy) {
+      // a request is in flight: only the log and the spinner move
+      state = { ...state, log: next.log, upload: next.upload };
+      renderLog();
+      return;
     }
+    state = next;
+    if (!document.activeElement || document.activeElement === document.body || document.activeElement === logEl || state.phase === 'signed-in') render();
+    else renderLog();
   } catch {
     /* the app is restarting; the next poll catches up */
   }
 }
 await load();
 render();
-setInterval(load, 5000);
+setInterval(load, 2000);

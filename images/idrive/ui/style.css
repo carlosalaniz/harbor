@@ -53,4 +53,11 @@ ul.activity li:last-child { border-bottom: 0; }
 .options { display: flex; flex-direction: column; gap: 8px; }
 .options .btn { text-align: left; height: auto; min-height: 44px; padding: 10px 16px; }
 pre.context { margin: 0; white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); background: var(--bg-2); border-radius: 12px; padding: 12px; max-height: 200px; overflow: auto; }
+.log { display: flex; flex-direction: column; gap: 8px; }
+.log pre.context { max-height: 260px; min-height: 120px; }
+.working { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.btn .spinner { display: inline-block; vertical-align: -2px; margin-right: 8px; border-color: rgba(255,255,255,.35); border-top-color: #fff; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--line-strong); } }
 @media (max-width: 560px) { .page { padding: 24px 16px 48px; } h1 { font-size: 26px; } }
