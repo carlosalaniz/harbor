@@ -168,7 +168,7 @@ another machine with the recovery key, console + CLI. Next:
       the tailnet or a domain; the app's `.harbor/status` (last copy off-site, signed out, its disk use, checked
       against the no-second-copy rule); an e2e test for the app place in Settings → Backups; a Harbor backup run into
       the IDrive app on a real Linux host (only restic by hand was run live); IDrive's "new update available"
-      message against the pinned client hash; a stable IDrive device name across reinstalls.
+      message against the pinned client hash.
 
 ## Official catalog (decision 158): what 0.28.0 left
 
