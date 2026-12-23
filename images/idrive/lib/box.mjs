@@ -149,7 +149,12 @@ export class Box {
   // The first time, or when the manifest is gone, IDrive's folder is the truth: list it once.
   async sync() {
     if (this.synced || this.status.syncing) return;
-    if (!this.idrive.ready()) return;
+    try {
+      if (!(await this.idrive.discover())) return;
+    } catch (e) {
+      this.status.error = e.message;
+      return;
+    }
     this.status.syncing = true;
     try {
       const at = new Date().toISOString();

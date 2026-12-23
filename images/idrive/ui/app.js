@@ -148,7 +148,7 @@ const size = (n) => {
 
 function home() {
   const u = state.upload;
-  const [line, tone] = u.syncing ? ['Reading the backups already on IDrive', 'warn'] : u.error ? ['Sending to IDrive failed; trying again', 'bad'] : u.pending ? [`Sending ${u.pendingFiles} files to IDrive`, 'warn'] : ['Up to date', 'ok'];
+  const [line, tone] = !u.ready ? ['Not ready for Harbor yet', 'warn'] : u.syncing ? ['Reading the backups already on IDrive', 'warn'] : u.error ? ['Sending to IDrive failed; trying again', 'bad'] : u.pending ? [`Sending ${u.pendingFiles} files to IDrive`, 'warn'] : ['Up to date', 'ok'];
   const here = u.pendingBytes + u.fetchedBytes;
   return h('div', { class: 'narrow' },
     lead('connected to idrive', 'Harbor backs up into this app. Each file, already encrypted, goes to your IDrive account and is then removed here: no second copy stays on this machine.'),

@@ -1,10 +1,12 @@
 /* global clearTimeout */
 // IDrive's own transfer tool, `idevsutil_dedup`, driven directly: upload, per-file status, download, delete and list.
 // It ships inside IDrive's client and uses the sign-in the client saved (password and private key files it wrote
-// itself, never typed here). Its arguments come in a command file; the client leaves one behind for its quota check
-// (utf8.cmd_getquota): line 1 the operation, line 2 `<user>@<server>::home/`, then the account's own options.
+// itself, never typed here). Its arguments come in a command file: the operation, `<user>@<server>::home/`, then the
+// account's options (`--device-id`, `--password-file`, `--pvt-key`, `--encode`). Those come from a command file the
+// client left behind when there is one, else from IDrive itself (`--getServerAddress`, `--list-device`), and are
+// saved in /data so a rebuilt container keeps the same backup location.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -39,21 +41,70 @@ export function parseStatus(text) {
   return out;
 }
 
+// IDrive's client wraps a device id before handing it to the tool (its own constants, IDrive for Linux 3.12.0).
+export const DEVICE_PREFIX = '5c0b';
+export const DEVICE_SUFFIX = '4b5z';
+const IDENTITY = /^--(device-id|password-file|pvt-key|encode|proxy)(=|$)/;
+// command files the client writes during sign-in and jobs, any of which carries the account's options
+const COMMAND_FILES = ['utf8.cmd_getquota', 'utf8.cmd_bw', 'upload_tmp/utf8.cmd', 'Backup/DefaultBackupSet/upload_tmp/utf8.cmd'];
+
+// A command file → { target, options } with only the account's own options; null when it has no target.
+export function parseCommandFile(text) {
+  const lines = String(text).split('\n').map((l) => l.trim()).filter(Boolean);
+  const target = lines.find((l) => /^[^\s-][^\s]*::home\/$/.test(l));
+  const options = lines.filter((l) => IDENTITY.test(l));
+  if (!target || !options.some((o) => o.startsWith('--device-id='))) return null;
+  return { target, options };
+}
+
+// `<item … device_id="D0…" nick_name="fixture-host1" … bucket_ctime="2026/12/23 01:22:15" …/>` → devices
+export function parseDevices(text) {
+  return [...String(text).matchAll(/<item ([^>]*)\/>/g)].map((m) => Object.fromEntries([...m[1].matchAll(/(\w+)="([^"]*)"/g)].map((a) => [a[1], a[2]]))).filter((d) => d.device_id);
+}
+
 export class IDrive {
-  // folder: where Harbor's repository lives in the account (home/<folder>/…)
-  constructor({ folder = 'harbor-backups', log = () => {} } = {}) {
+  // folder: where Harbor's repository lives in the account (home/<folder>/…); stateFile: the saved account options
+  constructor({ folder = 'harbor-backups', stateFile = null, hostname = os.hostname(), log = () => {} } = {}) {
     this.folder = folder.replace(/^\/+|\/+$/g, '');
+    this.stateFile = stateFile;
+    this.hostname = hostname;
     this.log = log;
+    this.cached = null;
   }
 
+  // The account's options, without asking IDrive: saved ones, else a command file the client left behind.
   template() {
     const user = profileUser();
-    const f = user && path.join(PROFILES, user, 'utf8.cmd_getquota');
-    if (!f || !existsSync(f)) throw new Error('IDrive is not signed in here');
-    const lines = readFileSync(f, 'utf8').split('\n').filter((l) => l.trim() !== '');
-    const target = lines[1];
-    if (!/::home\/$/.test(target ?? '')) throw new Error("IDrive's saved sign-in has an unexpected shape");
-    return { target, options: lines.slice(2) };
+    if (!user) throw new Error('IDrive is not signed in here');
+    if (this.cached?.user === user) return this.cached;
+    if (this.stateFile && existsSync(this.stateFile)) {
+      try {
+        const saved = JSON.parse(readFileSync(this.stateFile, 'utf8'));
+        if (saved.user === user && saved.target && Array.isArray(saved.options)) return (this.cached = saved);
+      } catch {
+        /* asked again below */
+      }
+    }
+    for (const f of COMMAND_FILES) {
+      const file = path.join(PROFILES, user, f);
+      if (!existsSync(file)) continue;
+      const t = parseCommandFile(readFileSync(file, 'utf8'));
+      if (t) return this.save({ user, ...t });
+    }
+    throw new Error('IDrive is signed in, but this app has not found its backup location yet');
+  }
+  save(t) {
+    this.cached = t;
+    if (this.stateFile) {
+      mkdirSync(path.dirname(this.stateFile), { recursive: true });
+      writeFileSync(`${this.stateFile}.tmp`, JSON.stringify(t, null, 2), { mode: 0o600 });
+      renameSync(`${this.stateFile}.tmp`, this.stateFile);
+    }
+    return t;
+  }
+  forget() {
+    this.cached = null;
+    if (this.stateFile) rmSync(this.stateFile, { force: true });
   }
   ready() {
     try {
@@ -62,6 +113,25 @@ export class IDrive {
     } catch {
       return false;
     }
+  }
+
+  // Asks IDrive for the server and this device's backup location (the one IDrive's setup named after this
+  // container) when no command file has them.
+  async discover() {
+    if (this.ready()) return true;
+    const user = profileUser();
+    if (!user) return false;
+    const info = path.join(PROFILES, user, '.userInfo');
+    const auth = [`--password-file=${path.join(info, 'IDPWD')}`, ...(existsSync(path.join(info, 'IDPVT')) ? [`--pvt-key=${path.join(info, 'IDPVT')}`] : []), '--encode'];
+    const srv = await this.run(['--getServerAddress', user, auth[0], '--encode'], { timeoutMs: 120_000 });
+    const server = /cmdUtilityServer="([^"]+)"/.exec(srv.out)?.[1];
+    if (!server) throw new Error(`IDrive did not name its server: ${tail(srv.out)}`);
+    const target = `${user}@${server}::home/`;
+    const dev = await this.run(['--list-device', target, ...auth], { timeoutMs: 120_000 });
+    const mine = parseDevices(dev.out).filter((d) => d.nick_name === this.hostname && d.in_trash !== 'Y');
+    if (mine.length !== 1) throw new Error(mine.length ? `IDrive has ${mine.length} backup locations named ${this.hostname}` : `IDrive has no backup location named ${this.hostname} yet: sign in again from this page`);
+    this.save({ user, target, options: [`--device-id=${DEVICE_PREFIX}${mine[0].device_id}${DEVICE_SUFFIX}`, ...auth] });
+    return true;
   }
 
   // One run of the tool with a command file; resolves with its exit code and output (never logged whole: it can
