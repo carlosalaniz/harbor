@@ -124,6 +124,11 @@ describe('LAN HTTPS (local CA + secure addresses)', () => {
 
   it('a config Caddy rejects is sent once, not re-pushed every tick (repeated rejects wedged a real Caddy)', async () => {
     if (!hasOpenssl()) return;
+    // The test before turned HTTPS on and off again. Wait until Caddy really holds the "off" config: if the
+    // observer had not ticked in between, Harbor still counts the "on" config as applied, and turning it on
+    // again below would send nothing (the flake CI saw: 0 attempts instead of 1).
+    for (let t0 = Date.now(); JSON.stringify(h.caddy.config ?? {}).includes('server.crt') && Date.now() - t0 < 10_000; ) await new Promise((r) => setTimeout(r, 100));
+    expect(JSON.stringify(h.caddy.config ?? {})).not.toContain('server.crt');
     h.caddy.reject = 'loading certificates: open server.crt: permission denied';
     h.caddy.loadAttempts = 0;
     await h.api.expect<NetworkHttpsDto>(200, 'PUT', '/v1/network/https', { enabled: true });
