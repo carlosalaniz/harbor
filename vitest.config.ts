@@ -1,7 +1,10 @@
 import { defineConfig } from 'vitest/config';
+import WeightedShardSequencer from './tests/integration/shard-sequencer.js';
 
 export default defineConfig({
   test: {
+    // --shard splits by measured time, not file count (decision 229; CI's integration job)
+    sequence: { sequencer: WeightedShardSequencer },
     projects: [
       {
         test: {
