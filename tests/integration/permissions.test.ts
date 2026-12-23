@@ -24,6 +24,9 @@ async function freeUdpPort(): Promise<number> {
   await new Promise<void>((r) => s.bind(0, '0.0.0.0', () => r()));
   const port = s.address().port;
   await new Promise<void>((r) => s.close(() => r()));
+  // the OS may hand out a port inside the harness's app range, which Harbor refuses as its own (a CI flake)
+  const { from, to } = h.config.appPortRange;
+  if ((port >= from && port <= to) || port === h.config.listen.port) return freeUdpPort();
   return port;
 }
 
