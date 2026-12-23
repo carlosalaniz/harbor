@@ -3487,3 +3487,145 @@ input.narrow {
   display: grid;
   gap: 2px;
 }
+
+/* Settings → Backups (decision 228): status line, total progress, one row per app */
+.bk-status .places .place {
+  justify-items: stretch;
+  padding: 8px 0;
+}
+.bk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.bk-headline {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+}
+.bk-headline strong {
+  font-size: 16px;
+}
+.bk-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-weight: 700;
+}
+.bk-icon.tone-ok {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+}
+.bk-icon.tone-busy {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.bk-icon.tone-warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+.bk-total {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bk-bar {
+  display: block;
+  flex: 1;
+  min-width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  overflow: hidden;
+}
+.bk-bar.big {
+  height: 10px;
+  border-radius: 5px;
+}
+.bk-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.4s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bk-bar > span {
+    transition: none;
+  }
+}
+.bk-num {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.backup-apps li.bk-app {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 40px;
+}
+.bk-name {
+  flex: 0 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-state {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bk-state .ok-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bk-act {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  justify-content: flex-end;
+}
+.bk-policy fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.bk-policy legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.bk-keep {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.bk-keep-btn {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.bk-keep-btn.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}

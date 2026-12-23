@@ -310,12 +310,29 @@ let bkTargets: BackupTargetDto[] = [
 const bkApps: Record<string, BackupAppPolicyDto> = {};
 // design mode: these packages count as encrypted, and immich already backs up to both places
 const BK_SEALED = new Set(['immich', 'memos', 'vaultwarden']);
+// design mode: Back up now runs a pretend backup, one app at a time (12 s each: copying, then the last pass)
+const bkQueue: { id: string; at: number }[] = [];
+const BK_RUN_MS = 12_000;
+function bkActivity(): BackupsOverviewDto['activity'] {
+  const now = Date.now();
+  while (bkQueue.length && now - bkQueue[0]!.at > BK_RUN_MS) {
+    const done = bkQueue.shift()!;
+    bkDone.set(done.id, new Date(done.at + BK_RUN_MS).toISOString());
+    if (bkQueue[0]) bkQueue[0].at = Math.max(bkQueue[0].at, done.at + BK_RUN_MS);
+  }
+  return bkQueue.map((q, i) => {
+    const inst = instances.find((x) => x.id === q.id)!;
+    const f = i === 0 ? (now - q.at) / BK_RUN_MS : 0;
+    return { instanceId: q.id, name: inst.displayName ?? inst.name, phase: i > 0 ? 'queued' : f > 0.85 ? 'cold' : 'warm', percent: i > 0 ? null : Math.min(100, Math.round((f / 0.85) * 100)), since: new Date(q.at).toISOString() };
+  });
+}
+const bkDone = new Map<string, string>();
 const bkImmich = instances.find((i) => i.packageId === 'immich');
 if (bkImmich) bkApps[bkImmich.id] = { enabled: true, targets: ['aaaaaaaa-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000002'], window: null, cadence: null, weekday: null };
 function bkFor(id: string): AppBackupsDto {
   const inst = instances.find((i) => i.id === id) ?? instances[0]!;
   const policy = bkApps[id] ?? { enabled: false, targets: [], window: null, cadence: null, weekday: null };
-  const days = policy.enabled ? 7 : 0;
+  const days = policy.enabled ? (bkDone.has(id) || inst.packageId === 'immich' ? 7 : 0) : 0;
   const points = Array.from({ length: days }, (_, d) => ({ runId: `bbbbbbbb-0000-4000-8000-00000000000${d}`, time: new Date(Date.UTC(2026, 9, 10 - d, 2, 3)).toISOString(), instanceId: id, packageId: inst.packageId, totalBytes: 2_400_000_000 - d * 12_000_000, places: bkTargets.filter((t) => policy.targets.includes(t.id)).map((t) => ({ targetId: t.id, name: t.name, snapshotId: `c0ffee0${d}` })) }));
   const run = (d: number) => ({ id: `cccccccc-0000-4000-8000-00000000000${d}`, instanceId: id, instanceName: inst.displayName ?? inst.name, kind: 'backup' as const, trigger: 'schedule' as const, state: 'succeeded' as const, startedAt: new Date(Date.UTC(2026, 9, 10 - d, 2, 0)).toISOString(), finishedAt: new Date(Date.UTC(2026, 9, 10 - d, 2, 3)).toISOString(), downtimeSeconds: 14 + d, bytesAdded: 48_000_000, totalBytes: 2_400_000_000, message: 'Backblaze B2: ok · USB disk: ok', operationId: null, targets: [] });
   return { instanceId: id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: Boolean(inst.home) || BK_SEALED.has(inst.packageId), reason: inst.home || BK_SEALED.has(inst.packageId) ? null : `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up. Encrypt it first.`, policy, nextAt: policy.enabled ? '2026-10-11T02:00:00Z' : null, lastRun: days ? run(0) : null, lastSuccessAt: days ? run(0).finishedAt : null, runs: Array.from({ length: Math.min(days, 5) }, (_, d) => run(d)), points, previous: null };
@@ -325,7 +342,7 @@ function bkOverview(): BackupsOverviewDto {
     const { runs: _r, points: _p, previous: _x, ...a } = bkFor(i.id);
     return a;
   });
-  return { available: true, reason: null, engine: 'fake', keyReady: true, policy: bkPolicy, packages: BK_PACKAGES, targets: bkTargets.map((t) => ({ ...t, usedBy: apps.filter((a) => a.policy.targets.includes(t.id)).map((a) => ({ instanceId: a.instanceId, name: a.name })) })), apps, activity: [], recent: apps.flatMap((a) => (a.lastRun ? [a.lastRun] : [])) };
+  return { available: true, reason: null, engine: 'fake', keyReady: true, policy: bkPolicy, packages: BK_PACKAGES, targets: bkTargets.map((t) => ({ ...t, usedBy: apps.filter((a) => a.policy.targets.includes(t.id)).map((a) => ({ instanceId: a.instanceId, name: a.name })) })), apps, activity: bkActivity(), recent: apps.flatMap((a) => (a.lastRun ? [a.lastRun] : [])) };
 }
 
 export const mockApi = {
@@ -635,7 +652,11 @@ export const mockApi = {
     bkApps[id] = { ...(bkApps[id] ?? { enabled: false, targets: [], window: null, cadence: null, weekday: null }), ...p };
     return bkFor(id);
   },
-  backupNow: async (id: string) => (await beat(200), bkFor(id)),
+  backupNow: async (id: string) => {
+    await beat(200);
+    if (!bkQueue.some((q) => q.id === id)) bkQueue.push({ id, at: Date.now() });
+    return bkFor(id);
+  },
   setStoragePolicy: async (p: { autoMount?: boolean; autoStart?: boolean }): Promise<{ autoMount: boolean; autoStart: boolean }> => {
     await beat(150);
     storage = { ...storage, storagePolicy: { autoMount: p.autoMount ?? storage.storagePolicy.autoMount, autoStart: p.autoStart ?? storage.storagePolicy.autoStart } };
