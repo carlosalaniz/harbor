@@ -3629,3 +3629,12 @@ input.narrow {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+/* time of day: hour : minute AM/PM (decision 232) */
+.time-picker {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.time-picker select {
+  width: auto;
+}

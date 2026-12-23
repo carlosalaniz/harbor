@@ -1327,7 +1327,13 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(page.getByRole('status')).toContainText('Another disk is ready');
   await expect(page.locator('.place').first()).toContainText('Ready');
   // the schedule is there with its defaults, in words (decision 228)
-  await expect(page.getByLabel('Backup window start')).toHaveValue('02:00');
+  // the time in the browser's format (en-US here: 12-hour with AM/PM, decision 232)
+  await expect(page.getByLabel('Backup window start: hour')).toHaveValue('2');
+  await expect(page.getByLabel('Backup window start: minute')).toHaveValue('0');
+  await expect(page.getByRole('radio', { name: 'AM', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('radio', { name: 'PM', exact: true }).click();
+  await expect(page.getByText('Every night at 2:00 PM, your time.')).toBeVisible();
+  await page.getByRole('radio', { name: 'AM', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Every night' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('radio', { name: /^6 months/ })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('radio', { name: /^1 month/ }).click();

@@ -406,7 +406,7 @@ can give it its own start time.
 
 **3. The schedule** (Settings → Backups → Schedule): *How often* (*Every night*, *Once a week* with its
 day, or *Only when I ask*, which pauses scheduled backups; the start time sits on the same row, default
-02:00, in **your own time**: the time zone of the browser you save it from, whatever zone the machine runs in;
+02:00, picked as hour, minute and *AM/PM* (or a 24-hour clock where your browser reads time that way), in **your own time**: the time zone of the browser you save it from, whatever zone the machine runs in;
 a schedule saved before 0.55.1 is shown at the same moment in your time until you save it), **how far back you can restore** (*1 week* = 7 nightly points, *1 month* = 7 nightly + 4 weekly,
 *6 months* = 7 + 4 + 6 monthly, the default, or *Custom* with your own numbers; a sentence says what
 that means), and under *Advanced* the **longest pause per app** (default 5 min). *Save schedule*

@@ -4,6 +4,7 @@ import { copiesOf, copyName, storeAction } from './copies';
 import type { CatalogItemDto, FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
 import { api } from '../api';
 import { fmtBytes, fmtTime, fmtVersion, monogram, plainStatus, updateLine } from './format';
+import { from12, minuteChoices, to12, uses12h, withHour24, withMinute } from './time-text';
 
 export { copiesOf, copyName };
 
@@ -650,5 +651,52 @@ export function RecoveryCard({ words, note, title, onDismiss }: { words: string;
         </button>
       </div>
     </div>
+  );
+}
+
+// A time of day: hour, minute and, where the browser's locale reads 12-hour time, AM/PM (decision 232). value and
+// onChange use "HH:MM" (24-hour), as the API does.
+export function TimePicker({ value, onChange, label, disabled = false }: { value: string; onChange: (v: string) => void; label: string; disabled?: boolean }) {
+  const twelve = uses12h();
+  const c = to12(value);
+  const minute = Number(value.split(':')[1] ?? 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    <span className="row time-picker" role="group" aria-label={label}>
+      {twelve ? (
+        <select value={c.hour} disabled={disabled} onChange={(e) => onChange(from12({ ...c, hour: Number(e.target.value) }))} aria-label={`${label}: hour`}>
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((h) => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <select value={Number(value.split(':')[0])} disabled={disabled} onChange={(e) => onChange(withHour24(value, Number(e.target.value)))} aria-label={`${label}: hour`}>
+          {Array.from({ length: 24 }, (_, h) => (
+            <option key={h} value={h}>
+              {pad(h)}
+            </option>
+          ))}
+        </select>
+      )}
+      <span aria-hidden="true">:</span>
+      <select value={minute} disabled={disabled} onChange={(e) => onChange(withMinute(value, Number(e.target.value)))} aria-label={`${label}: minute`}>
+        {minuteChoices(minute).map((m) => (
+          <option key={m} value={m}>
+            {pad(m)}
+          </option>
+        ))}
+      </select>
+      {twelve && (
+        <span role="radiogroup" aria-label={`${label}: AM or PM`} className="seg">
+          {(['AM', 'PM'] as const).map((x) => (
+            <button key={x} type="button" role="radio" disabled={disabled} aria-checked={c.pm === (x === 'PM')} className={`seg-btn ${c.pm === (x === 'PM') ? 'active' : ''}`} onClick={() => onChange(from12({ ...c, pm: x === 'PM' }))}>
+              {x}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
   );
 }

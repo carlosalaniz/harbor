@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AppBackupsDto, BackupAppDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
-import { Dialog, Pill, RecoveryCard } from '../components';
+import { Dialog, Pill, RecoveryCard, TimePicker } from '../components';
 import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, plural, type KeepPreset } from '../backup-text';
 import { fmtAgo, fmtBytes, fmtWhen as fmtTime } from '../format';
 import type { Action, Console } from '../store';
@@ -493,9 +493,9 @@ function PolicyCard({ policy, onSaved }: { policy: BackupPolicyDto; onSaved: () 
                     </select>
                   </label>
                 )}
-                <label className="row">
-                  at <input type="time" value={p.window} onChange={(e) => setP({ ...p, window: e.target.value })} aria-label="Backup window start" />
-                </label>
+                <span className="row">
+                  at <TimePicker value={p.window} onChange={(v) => setP({ ...p, window: v })} label="Backup window start" />
+                </span>
               </span>
             )}
           </div>
@@ -743,9 +743,16 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
               <input type="checkbox" checked={enabled} disabled={working || chosen.size === 0} onChange={(e) => (setDraft({ targets: [...chosen], enabled: e.target.checked }), void save({ enabled: e.target.checked, targets: [...chosen] }))} aria-label={`Back up ${inst.name} every night`} />
               Back up on the schedule
             </label>
-            <label className="small">
-              Own start time <input type="time" value={b.policy.window ? windowIn(b.policy.window, b.timeZone, browserTimeZone()) : ''} onChange={(e) => void save({ window: e.target.value ? windowIn(e.target.value, browserTimeZone(), b.timeZone) : null })} aria-label={`Own backup time for ${inst.name}`} />
-            </label>
+            <span className="row small">
+              Own start time{' '}
+              {b.policy.window ? (
+                <TimePicker value={windowIn(b.policy.window, b.timeZone, browserTimeZone())} disabled={working} onChange={(v) => void save({ window: windowIn(v, browserTimeZone(), b.timeZone) })} label={`Own backup time for ${inst.name}`} />
+              ) : (
+                <button type="button" className="btn ghost small" disabled={working} onClick={() => void save({ window: windowIn('02:00', browserTimeZone(), b.timeZone) })}>
+                  Pick one
+                </button>
+              )}
+            </span>
             {b.policy.window && (
               <button className="btn ghost small" onClick={() => void save({ window: null })}>
                 Use the global time

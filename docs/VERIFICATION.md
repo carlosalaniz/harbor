@@ -1375,6 +1375,16 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.55.2 (decision 232)
+
+| Check | Result |
+|---|---|
+| `pnpm gate`, macOS arm64, 2026-12-23 | all 6 groups green in 245 s |
+| Unit (`web-time.test.ts`) | en-US 12-hour, en-GB and de-DE 24-hour; HH:MM to hour/minute/AM-PM and back (midnight, noon, 20:00); minutes every 5 plus an odd one |
+| e2e (`ui.spec.ts`, locale fixed to en-US) | the schedule reads 2 : 00 AM; PM changes the sentence to *Every night at 2:00 PM, your time.* |
+| `pnpm dev:ui`, Playwright screenshots 1280 and 390 wide, dark | hour, minute and AM/PM on one row; on the phone they wrap together under the *How often* buttons |
+| Not checked | Carlos's box in his browser |
+
 ## 0.55.1 (decisions 230–231)
 
 | Check | Result |

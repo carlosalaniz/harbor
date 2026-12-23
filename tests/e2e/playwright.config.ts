@@ -26,6 +26,7 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    locale: 'en-US', // the time picker follows the locale (decision 232); fixed so the suite reads the same everywhere
   },
   webServer: [
     {
