@@ -1375,6 +1375,14 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.55.0 (decision 228)
+
+| Check | Result |
+|---|---|
+| Local gate, macOS arm64, Node 24.12.0, 2026-12-23 | lint, typecheck, openapi --check; unit 890 passed + 2 skipped (`web-backups.test.ts`: presets, the restore sentence, a run's total by size); integration 488 passed + 4 skipped; build + e2e 53 passed (the backups test now checks the schedule in words, a preset saved, the per-app switch); catalog verify/hash pass |
+| `pnpm dev:ui`, Playwright screenshots at 1280 and 390 wide, dark | status line with the check; *Back up now* with two apps switched on: total bar by size, one app copying with its own bar, two *Waiting its turn*; weekly with its day and the time on one row; Custom shows the three numbers; phone width stacks without overflow |
+| Not checked | against a real daemon with a real backup run (the console reads the same `activity` and `lastRun` it did before) |
+
 ## 0.54.2 (IDrive app 0.1.2)
 
 | Check | Result |

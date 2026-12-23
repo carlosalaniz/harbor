@@ -1,0 +1,45 @@
+// Decision 228, Settings → Backups in words (web/src/app/backup-text.ts, pure): the retention presets, the sentence
+// that says how far back you can restore, and the run's total progress by size.
+import { describe, expect, it } from 'vitest';
+import type { BackupActivityDto } from '../../src/contracts/api.js';
+import { appShare, keepPresetOf, keepSentence, runTotal } from '../../web/src/app/backup-text.js';
+
+const act = (phase: BackupActivityDto['phase'], percent: number | null = null): BackupActivityDto => ({ instanceId: 'x', name: 'x', phase, percent, since: '2026-12-23T00:00:00Z' });
+
+describe('retention in words', () => {
+  it('names the preset the numbers match, else custom', () => {
+    expect(keepPresetOf({ daily: 7, weekly: 4, monthly: 6 })).toBe('half');
+    expect(keepPresetOf({ daily: 7, weekly: 0, monthly: 0 })).toBe('week');
+    expect(keepPresetOf({ daily: 7, weekly: 4, monthly: 0 })).toBe('month');
+    expect(keepPresetOf({ daily: 14, weekly: 4, monthly: 6 })).toBe('custom');
+  });
+  it('says what you can restore, leaving out what is kept 0 times', () => {
+    expect(keepSentence({ daily: 7, weekly: 4, monthly: 6 })).toBe('You can restore any of the last 7 backups, one a week for 4 weeks, one a month for 6 months.');
+    expect(keepSentence({ daily: 1, weekly: 0, monthly: 1 })).toBe('You can restore any of the last 1 backup, one a month for 1 month.');
+    expect(keepSentence({ daily: 0, weekly: 0, monthly: 0 })).toBe('Keep at least one restore point.');
+  });
+});
+
+describe('progress', () => {
+  it('one app: copying is most of it, the last pass near the end, finished = whole', () => {
+    expect(appShare(act('queued'))).toBe(0);
+    expect(appShare(act('warm', 50))).toBeCloseTo(0.45);
+    expect(appShare(act('warm', 100))).toBeCloseTo(0.9);
+    expect(appShare(act('cold'))).toBe(0.95);
+    expect(appShare(undefined)).toBe(1);
+  });
+  it('the run is weighed by size: a big app halfway outweighs a small one done', () => {
+    const t = runTotal([
+      { bytes: 1000, activity: act('warm', 50) },
+      { bytes: 100, activity: undefined },
+      { bytes: null, activity: act('queued') },
+    ]);
+    expect(t.totalBytes).toBe(1000 + 100 + 550);
+    expect(t.doneBytes).toBeCloseTo(450 + 100);
+    expect(t.percent).toBe(33);
+  });
+  it('nothing known: each app counts the same', () => {
+    expect(runTotal([{ bytes: null, activity: undefined }, { bytes: null, activity: act('queued') }]).percent).toBe(50);
+    expect(runTotal([]).percent).toBe(0);
+  });
+});

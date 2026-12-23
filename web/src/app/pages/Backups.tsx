@@ -1,11 +1,12 @@
 // App backups in the console (decisions 149–154): Settings → Backups (places, the nightly policy, every
 // app at a glance, restoring another Harbor's apps), the app drawer's Backups panel, and the place types
 // in the App Store. Everything here calls the daemon; plans (restore) go through the usual review.
-import { useEffect, useState, type FormEvent } from 'react';
-import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { AppBackupsDto, BackupAppDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
 import { Dialog, Pill, RecoveryCard } from '../components';
-import { fmtBytes, fmtWhen as fmtTime } from '../format';
+import { BACKUP_PHASES, KEEP_PRESETS, appShare, runTotal, keepPresetOf, keepSentence, plural, type KeepPreset } from '../backup-text';
+import { fmtAgo, fmtBytes, fmtWhen as fmtTime } from '../format';
 import type { Action, Console } from '../store';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -142,6 +143,18 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
 
 // ---------------------------------------------------------------- Settings → Backups
 
+type How = 'daily' | 'weekly' | 'manual';
+const HOW: { id: How; label: string }[] = [
+  { id: 'daily', label: 'Every night' },
+  { id: 'weekly', label: 'Once a week' },
+  { id: 'manual', label: 'Only when I ask' },
+];
+const CheckIcon = ({ size = 16 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </svg>
+);
+
 export function BackupsSettings({ c }: { c: Console }) {
   const [o, setO] = useState<BackupsOverviewDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -150,10 +163,18 @@ export function BackupsSettings({ c }: { c: Console }) {
   const [editing, setEditing] = useState<BackupTargetDto | null>(null);
   const [card, setCard] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const load = () => api.backups().then(setO, (e) => setError(errText(e)));
+  // the apps of the run in progress (finished ones leave `activity`, but still count toward its total)
+  const job = useRef<Set<string>>(new Set());
+  const load = () =>
+    api.backups().then((x) => {
+      const live = x.activity.filter((a) => BACKUP_PHASES.has(a.phase));
+      if (!live.length) job.current.clear();
+      for (const a of live) job.current.add(a.instanceId);
+      setO(x);
+    }, (e) => setError(errText(e)));
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(), 5000);
+    const t = setInterval(() => void load(), 3000);
     return () => clearInterval(t);
   }, []);
   const act = async (id: string, fn: () => Promise<unknown>, done?: string) => {
@@ -171,19 +192,88 @@ export function BackupsSettings({ c }: { c: Console }) {
     }
   };
   if (!o) return <section className="card">{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</section>;
+
+  const ready = o.targets.filter((t) => t.repo === 'ready');
+  const live = new Map(o.activity.filter((a) => BACKUP_PHASES.has(a.phase)).map((a) => [a.instanceId, a]));
+  const on = o.apps.filter((a) => a.eligible && a.policy.enabled);
+  const eligible = o.apps.filter((a) => a.eligible);
+  const running = live.size > 0;
+  const jobApps = o.apps.filter((a) => job.current.has(a.instanceId) || live.has(a.instanceId));
+  const { doneBytes, totalBytes, percent: overall } = runTotal(jobApps.map((a) => ({ bytes: a.lastRun?.totalBytes ?? null, activity: live.get(a.instanceId) })));
+  const doneApps = jobApps.filter((a) => !live.has(a.instanceId)).length;
+  const current = [...live.values()].find((a) => a.phase !== 'queued');
+  const failing = on.filter((a) => a.lastRun && (a.lastRun.state === 'failed' || a.lastRun.state === 'partial'));
+  const never = on.filter((a) => !a.lastSuccessAt);
+  const lastAt = on.map((a) => a.lastSuccessAt).filter((x): x is string => Boolean(x)).sort().at(-1) ?? null;
+  const nextAt = on.map((a) => a.nextAt).filter((x): x is string => Boolean(x)).sort()[0] ?? null;
+  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length ? 'ok' : 'warn';
+  const headline = running
+    ? `Backing up ${current?.name ?? '…'}`
+    : !o.targets.length
+      ? 'No place to back up to yet'
+      : !on.length
+        ? 'No app is backed up yet'
+        : failing.length
+          ? `${plural(failing.length, 'app')} did not back up`
+          : never.length
+            ? 'Not backed up yet'
+            : 'Up to date';
+  const subline = running
+    ? 'apps keep running until their last pass'
+    : !o.targets.length
+      ? 'add a disk, a cloud bucket or an app to send backups to'
+      : !on.length
+        ? 'turn backups on for an app below'
+        : failing.length
+          ? failing.map((a) => a.name).join(', ')
+          : never.length
+            ? o.policy.paused
+              ? 'scheduled backups are paused: use Back up now'
+              : `first backup ${fmtTime(nextAt)}`
+            : `${plural(on.length, 'app')} · last ${fmtAgo(lastAt)}${o.policy.paused ? ' · scheduled backups paused' : nextAt ? ` · next ${fmtTime(nextAt)}` : ''}`;
+  const runAll = () =>
+    act('all', async () => {
+      for (const a of on) if (!live.has(a.instanceId)) await api.backupNow(a.instanceId);
+    });
+  const toggle = (a: BackupAppDto, enabled: boolean) =>
+    act(a.instanceId, () => api.setAppBackups(a.instanceId, enabled ? { enabled: true, targets: a.policy.targets.length ? a.policy.targets : ready.map((t) => t.id) } : { enabled: false }), enabled ? `${a.name} is backed up from now on.` : `${a.name} is no longer backed up. Its restore points stay.`);
+  const allOn = () =>
+    act('all-on', async () => {
+      for (const a of eligible) if (!a.policy.enabled) await api.setAppBackups(a.instanceId, { enabled: true, targets: a.policy.targets.length ? a.policy.targets : ready.map((t) => t.id) });
+    }, 'Every app that can be backed up is on.');
+
   return (
     <>
       {card && <RecoveryCard words={card} title="Your Harbor recovery key" note="Write these 12 words down and keep them away from this machine. They open every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
-      <section className="card" aria-labelledby="bk-places-h">
-        <div className="row between wrap">
-          <div>
-            <h2 id="bk-places-h">Backups</h2>
-            <p className="muted small">Encrypted on this machine, sent only as changes, to every place you pick. The places cannot read what they store; your Harbor recovery key opens it on any machine.</p>
-          </div>
-          <button className="btn primary" onClick={() => setAdding(true)} disabled={!o.available}>
-            Add a place
-          </button>
+      <section className="card bk-status" aria-labelledby="bk-places-h">
+        <h2 id="bk-places-h">Backups</h2>
+        <div className="bk-head">
+          <span className={`bk-icon tone-${tone}`} aria-hidden="true">
+            {tone === 'ok' ? <CheckIcon size={18} /> : tone === 'busy' ? '↑' : '!'}
+          </span>
+          <p className="bk-headline">
+            <strong>{headline}</strong> <span className="muted">· {subline}</span>
+          </p>
+          {on.length > 0 && !running && (
+            <button className="btn primary" disabled={busy === 'all' || !o.available} onClick={() => void runAll()}>
+              Back up now
+            </button>
+          )}
         </div>
+        {running && (
+          <div className="bk-total">
+            <div className="bk-bar big" role="progressbar" aria-label="All backups" aria-valuemin={0} aria-valuemax={100} aria-valuenow={overall}>
+              <span style={{ width: `${overall}%` }} />
+            </div>
+            <span className="small bk-num">
+              <strong>{overall}%</strong>
+              <span className="muted">
+                {' '}
+                · {fmtBytes(doneBytes)} of {fmtBytes(totalBytes)} · {doneApps}/{jobApps.length} apps
+              </span>
+            </span>
+          </div>
+        )}
         {!o.available && <p className="error small">{o.reason}</p>}
         {error && (
           <p className="error" role="alert">
@@ -195,60 +285,108 @@ export function BackupsSettings({ c }: { c: Console }) {
             {msg}
           </p>
         )}
-        {o.targets.length === 0 ? (
-          <p className="muted">No places yet. Add a disk, an S3 bucket, an SFTP server or Proton Drive.</p>
-        ) : (
-          <ul className="plain places">
-            {o.targets.map((t) => (
-              <li key={t.id} className="place">
-                <div className="row between wrap">
-                  <span>
-                    <strong>{t.name}</strong> <span className="muted small">· {t.app ? `${t.packageName} app` : t.packageName}</span> <Pill tone={placeTone(t)}>{placeState(t)}</Pill> {t.status === 'beta' && <Pill tone="warn">Beta</Pill>}
-                  </span>
-                  <span className="row wrap">
-                    <button className="btn small" disabled={busy === t.id} onClick={() => void act(t.id, () => api.testBackupTarget(t.id), `${t.name} tested.`)} aria-label={`Test ${t.name}`}>
-                      Test
-                    </button>
-                    <button className="btn small ghost" disabled={busy === t.id} onClick={() => setEditing(t)} aria-label={`Change ${t.name}`}>
-                      Change…
-                    </button>
-                  </span>
-                </div>
-                {t.app && !t.app.running && <p className="small warn-text">{`${t.packageName} is stopped: start it so backups can go there.`}</p>}
+        <ul className="plain places">
+          {o.targets.map((t) => (
+            <li key={t.id} className="place">
+              <div className="row between wrap">
+                <span>
+                  <span className="muted small">to </span>
+                  <strong>{t.name}</strong> <span className="muted small">· {t.app ? `${t.packageName} app` : t.packageName}</span> <Pill tone={placeTone(t)}>{placeState(t)}</Pill> {t.status === 'beta' && <Pill tone="warn">Beta</Pill>}
+                </span>
+                <span className="row wrap">
+                  <button className="btn small" disabled={busy === t.id} onClick={() => void act(t.id, () => api.testBackupTarget(t.id), `${t.name} tested.`)} aria-label={`Test ${t.name}`}>
+                    Test
+                  </button>
+                  <button className="btn small ghost" disabled={busy === t.id} onClick={() => setEditing(t)} aria-label={`Change ${t.name}`}>
+                    Change…
+                  </button>
+                </span>
+              </div>
+              {t.app && !t.app.running && <p className="small warn-text">{`${t.packageName} is stopped: start it so backups can go there.`}</p>}
+              {t.note && <p className="small warn-text">{t.note}</p>}
+              {t.repo === 'foreign' && <OpenForeign target={t} onOpened={() => void load()} />}
+              <details className="quiet">
+                <summary className="small">More about {t.name}</summary>
                 {t.app?.delivery === 'relay' && <p className="muted small">{RELAY_NOTE(t.packageName)}</p>}
                 <p className="muted small">
                   {t.usedBy.length ? `Backs up ${t.usedBy.map((u) => u.name).join(', ')}` : 'No app backs up here yet'}
                   {t.checkedAt ? ` · tested ${fmtTime(t.checkedAt)}` : ''}
                   {t.lastCheckAt ? ` · verified ${fmtTime(t.lastCheckAt)}` : ''}
                 </p>
-                {t.note && <p className="small warn-text">{t.note}</p>}
-                {t.repo === 'foreign' && <OpenForeign target={t} onOpened={() => void load()} />}
                 {t.repo === 'ready' && <FoundApps target={t} instances={c.data.instances} onAction={(a) => void c.start(a)} />}
                 <RemovePlace target={t} onRemoved={(n) => (setMsg(n), void load())} />
-              </li>
-            ))}
-          </ul>
-        )}
+              </details>
+            </li>
+          ))}
+        </ul>
+        <div className="row between wrap">
+          <p className="muted small">Encrypted on this machine first. Places only store what they cannot read; your recovery key opens it on any machine.</p>
+          <button className="btn small" onClick={() => setAdding(true)} disabled={!o.available}>
+            Add a place
+          </button>
+        </div>
       </section>
-      <PolicyCard policy={o.policy} onSaved={() => void load()} />
+
       <section className="card" aria-labelledby="bk-apps-h">
-        <h2 id="bk-apps-h">Apps</h2>
-        <p className="muted small">Turn backups on for an app from its window on Home (Backups). Apps go one at a time; each is down only for its last pass.</p>
+        <div className="row between wrap">
+          <h2 id="bk-apps-h">
+            Apps <span className="muted small">{`${on.length} of ${eligible.length} backed up`}</span>
+          </h2>
+          {eligible.some((a) => !a.policy.enabled) && ready.length > 0 && (
+            <button className="btn small" disabled={busy === 'all-on'} onClick={() => void allOn()}>
+              Back up every app
+            </button>
+          )}
+        </div>
+        {!ready.length && o.apps.length > 0 && <p className="muted small">Add a place first: apps need somewhere to back up to.</p>}
         <ul className="plain backup-apps">
           {o.apps.map((a) => {
-            const live = o.activity.find((x) => x.instanceId === a.instanceId);
+            const l = live.get(a.instanceId);
+            const enabled = a.eligible && a.policy.enabled;
+            const last = a.lastRun;
+            const pct = Math.round(appShare(l) * 100);
             return (
-              <li key={a.instanceId} className="row between wrap">
-                <span>
-                  <strong>{a.name}</strong>{' '}
-                  <span className="muted small">
-                    {!a.eligible ? 'Not encrypted: cannot be backed up' : a.policy.enabled ? `To ${a.policy.targets.length} place${a.policy.targets.length === 1 ? '' : 's'} · next ${fmtTime(a.nextAt)}` : 'Backups off'}
-                  </span>
+              <li key={a.instanceId} className="bk-app">
+                <label className="switch">
+                  <input type="checkbox" role="switch" checked={enabled} disabled={!a.eligible || busy === a.instanceId || (!enabled && !ready.length && !a.policy.targets.length)} onChange={(e) => void toggle(a, e.target.checked)} aria-label={`Back up ${a.name}`} />
+                  <span className="switch-track" aria-hidden="true" />
+                </label>
+                <span className="bk-name">
+                  <strong>{a.name}</strong> {last?.totalBytes ? <span className="muted small">{fmtBytes(last.totalBytes)}</span> : null}
                 </span>
-                <span className="row wrap">
-                  {live ? <Pill tone="busy">{live.phase === 'cold' ? 'Last pass (app paused)' : live.phase === 'warm' ? `Copying${live.percent !== null ? ` ${live.percent}%` : ''}` : 'Queued'}</Pill> : a.lastRun ? <Pill tone={runTone(a.lastRun.state)}>{`${RUN_LABEL[a.lastRun.state] ?? a.lastRun.state} ${fmtTime(a.lastRun.finishedAt ?? a.lastRun.startedAt)}`}</Pill> : null}
-                  {a.eligible && a.policy.enabled && (
-                    <button className="btn small" disabled={busy === a.instanceId || Boolean(live)} onClick={() => void act(a.instanceId, () => api.backupNow(a.instanceId), `${a.name} queued.`)} aria-label={`Back up ${a.name} now`}>
+                <span className="bk-state small">
+                  {!a.eligible ? (
+                    <span className="muted" title={a.reason ?? undefined}>
+                      Not encrypted · encrypt it from its window to back it up
+                    </span>
+                  ) : l ? (
+                    l.phase === 'queued' ? (
+                      <span className="muted">Waiting its turn</span>
+                    ) : (
+                      <>
+                        <span className="bk-bar" role="progressbar" aria-label={`${a.name} backup`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+                          <span style={{ width: `${pct}%` }} />
+                        </span>
+                        <span className="muted bk-num">{l.phase === 'cold' ? 'Paused for the last pass' : `${l.percent ?? 0}% · copying while it runs`}</span>
+                      </>
+                    )
+                  ) : !enabled ? (
+                    <span className="muted">Not backed up</span>
+                  ) : last && last.state === 'succeeded' ? (
+                    <span className="ok-text">
+                      <CheckIcon /> Up to date <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
+                    </span>
+                  ) : last && last.state !== 'running' ? (
+                    <span title={last.message ?? undefined}>
+                      <Pill tone={runTone(last.state)}>{RUN_LABEL[last.state] ?? last.state}</Pill> <span className="muted">{fmtTime(last.finishedAt ?? last.startedAt)}</span>
+                    </span>
+                  ) : (
+                    <span className="warn-text">{o.policy.paused ? 'On · first backup when you press Back up now' : `On · first backup ${fmtTime(a.nextAt)}`}</span>
+                  )}
+                </span>
+                <span className="bk-act">
+                  {enabled && !l && (
+                    <button className="btn small" disabled={busy === a.instanceId} onClick={() => void act(a.instanceId, () => api.backupNow(a.instanceId), `${a.name} queued.`)} aria-label={`Back up ${a.name} now`}>
                       Back up now
                     </button>
                   )}
@@ -273,6 +411,7 @@ export function BackupsSettings({ c }: { c: Console }) {
           </details>
         )}
       </section>
+      <PolicyCard policy={o.policy} onSaved={() => void load()} />
       {(adding || editing) && (
         <AddPlaceDialog
           packages={editing ? o.packages : offered(o)}
@@ -293,10 +432,14 @@ export function BackupsSettings({ c }: { c: Console }) {
 
 function PolicyCard({ policy, onSaved }: { policy: BackupPolicyDto; onSaved: () => void }) {
   const [p, setP] = useState(policy);
+  const [custom, setCustom] = useState(keepPresetOf(policy.retention) === 'custom');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setP(policy), [JSON.stringify(policy)]);
+  useEffect(() => (setP(policy), setCustom(keepPresetOf(policy.retention) === 'custom')), [JSON.stringify(policy)]);
+  const dirty = JSON.stringify(p) !== JSON.stringify(policy);
+  const how: How = p.paused ? 'manual' : p.cadence;
+  const keep: KeepPreset = custom ? 'custom' : keepPresetOf(p.retention);
   const save = async (next: BackupPolicyDto) => {
     setBusy(true);
     setMsg(null);
@@ -311,60 +454,93 @@ function PolicyCard({ policy, onSaved }: { policy: BackupPolicyDto; onSaved: () 
       setBusy(false);
     }
   };
+  const [hh, mm] = p.window.split(':').map(Number) as [number, number];
+  const at = new Date(2000, 0, 1, hh, mm).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const sentence = how === 'manual' ? 'Nothing runs on its own. Use Back up now above.' : how === 'weekly' ? `Every ${WEEKDAYS[p.weekday]} at ${at}.` : `Every night at ${at}.`;
   return (
     <section className="card" aria-labelledby="bk-policy-h">
       <h2 id="bk-policy-h">Schedule</h2>
-      <p className="muted small">Every app with backups on is copied while it runs, then paused only for its last pass. If that pass would take longer than the limit, the app keeps running and you get a notification.</p>
       <form
-        className="row wrap"
+        className="stack bk-policy"
         onSubmit={(e) => {
           e.preventDefault();
           void save(p);
         }}
       >
-        <label>
-          Starts at <input type="time" value={p.window} onChange={(e) => setP({ ...p, window: e.target.value })} aria-label="Backup window start" />
-        </label>
-        <label>
-          How often{' '}
-          <select value={p.cadence} onChange={(e) => setP({ ...p, cadence: e.target.value as BackupPolicyDto['cadence'] })}>
-            <option value="daily">Every night</option>
-            <option value="weekly">Once a week</option>
-          </select>
-        </label>
-        {p.cadence === 'weekly' && (
-          <label>
-            On{' '}
-            <select value={p.weekday} onChange={(e) => setP({ ...p, weekday: Number(e.target.value) })}>
-              {WEEKDAYS.map((d, i) => (
-                <option key={d} value={i}>
-                  {d}
-                </option>
+        <fieldset>
+          <legend>How often</legend>
+          <div className="row wrap">
+            <div role="radiogroup" aria-label="How often" className="seg">
+              {HOW.map((h) => (
+                <button key={h.id} type="button" role="radio" aria-checked={how === h.id} className={`seg-btn ${how === h.id ? 'active' : ''}`} onClick={() => setP(h.id === 'manual' ? { ...p, paused: true } : { ...p, paused: false, cadence: h.id })}>
+                  {h.label}
+                </button>
               ))}
-            </select>
-          </label>
-        )}
-        <label>
-          Longest pause per app (minutes) <input className="narrow" type="number" min={1} max={120} value={p.maxDowntimeMinutes} onChange={(e) => setP({ ...p, maxDowntimeMinutes: Number(e.target.value) })} />
-        </label>
-        <fieldset className="retention">
-          <legend>Restore points to keep</legend>
-          {(['daily', 'weekly', 'monthly'] as const).map((k) => (
-            <label key={k} className="row">
-              <input type="number" min={0} max={400} value={p.retention[k]} onChange={(e) => setP({ ...p, retention: { ...p.retention, [k]: Number(e.target.value) } })} aria-label={`Keep ${k} restore points`} />
-              {k}
-            </label>
-          ))}
+            </div>
+            {how !== 'manual' && (
+              <span className="row">
+                {how === 'weekly' && (
+                  <label className="row">
+                    on
+                    <select value={p.weekday} onChange={(e) => setP({ ...p, weekday: Number(e.target.value) })} aria-label="Day of the week">
+                      {WEEKDAYS.map((d, i) => (
+                        <option key={d} value={i}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="row">
+                  at <input type="time" value={p.window} onChange={(e) => setP({ ...p, window: e.target.value })} aria-label="Backup window start" />
+                </label>
+              </span>
+            )}
+          </div>
+          <p className="muted small">{sentence}</p>
         </fieldset>
-        <label className="row">
-          <input type="checkbox" checked={p.paused} onChange={(e) => setP({ ...p, paused: e.target.checked })} /> Pause all scheduled backups
-        </label>
-        <button type="submit" className="btn" disabled={busy}>
-          Save schedule
-        </button>
+        <fieldset>
+          <legend>How far back you can restore</legend>
+          <div role="radiogroup" aria-label="How far back you can restore" className="bk-keep">
+            {[...KEEP_PRESETS, { id: 'custom' as const, label: 'Custom', hint: 'Pick the numbers', retention: p.retention }].map((k) => (
+              <button key={k.id} type="button" role="radio" aria-checked={keep === k.id} className={`bk-keep-btn ${keep === k.id ? 'active' : ''}`} onClick={() => (setCustom(k.id === 'custom'), setP({ ...p, retention: k.retention }))}>
+                <strong>{k.label}</strong>
+                <span className="muted small">{k.hint}</span>
+              </button>
+            ))}
+          </div>
+          {keep === 'custom' && (
+            <div className="row wrap">
+              {(['daily', 'weekly', 'monthly'] as const).map((k) => (
+                <label key={k} className="row">
+                  <input className="narrow" type="number" min={0} max={400} value={p.retention[k]} onChange={(e) => setP({ ...p, retention: { ...p.retention, [k]: Number(e.target.value) } })} aria-label={`Keep ${k} restore points`} />
+                  {k}
+                </label>
+              ))}
+            </div>
+          )}
+          <p className="muted small">{keepSentence(p.retention)}</p>
+        </fieldset>
+        <details className="quiet">
+          <summary className="small">Advanced</summary>
+          <label className="row wrap">
+            Pause each app at most <input className="narrow" type="number" min={1} max={120} value={p.maxDowntimeMinutes} onChange={(e) => setP({ ...p, maxDowntimeMinutes: Number(e.target.value) })} aria-label="Longest pause per app (minutes)" /> minutes
+          </label>
+          <p className="muted small">Apps keep running while they are copied, then stop briefly for a last pass. If that pass would take longer, the app keeps running and you get a notification.</p>
+        </details>
+        {dirty && (
+          <div className="row">
+            <button type="submit" className="btn primary" disabled={busy}>
+              Save schedule
+            </button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => (setP(policy), setCustom(keepPresetOf(policy.retention) === 'custom'))}>
+              Undo changes
+            </button>
+          </div>
+        )}
       </form>
       {error && <p className="error small">{error}</p>}
-      {msg && (
+      {msg && !dirty && (
         <p className="notice small" role="status">
           {msg}
         </p>

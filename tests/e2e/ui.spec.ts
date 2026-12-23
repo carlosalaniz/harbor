@@ -1326,8 +1326,17 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await add.getByRole('button', { name: 'Test and add' }).click();
   await expect(page.getByRole('status')).toContainText('Another disk is ready');
   await expect(page.locator('.place').first()).toContainText('Ready');
-  // the schedule is there with its defaults
+  // the schedule is there with its defaults, in words (decision 228)
   await expect(page.getByLabel('Backup window start')).toHaveValue('02:00');
+  await expect(page.getByRole('radio', { name: 'Every night' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('radio', { name: /^6 months/ })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('radio', { name: /^1 month/ }).click();
+  await expect(page.getByText('You can restore any of the last 7 backups, one a week for 4 weeks.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save schedule' }).click();
+  await expect(page.getByRole('radio', { name: /^1 month/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
+  // the app list: memos can be backed up, and is off until it is switched on
+  await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).not.toBeChecked();
 
   await page.getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
@@ -1355,6 +1364,12 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(after).toContainText('before the last restore', { timeout: 15_000 });
   await after.getByRole('button', { name: 'Delete it' }).click();
   await expect(after).not.toContainText('before the last restore', { timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  // Settings → Backups shows the app switched on, with its own Back up now
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
 });
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {

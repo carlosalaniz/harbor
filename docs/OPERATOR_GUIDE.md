@@ -393,13 +393,23 @@ Harbor tests a place before it saves it. An empty place is set up there and then
 holds this Harbor's backups is simply ready; a place holding **another Harbor's** backups says so
 (see 4 below). Add as many places as you like ("B2", "USB disk", "Mom's NAS").
 
-**2. Turn backups on per app.** Open the app from Home → *Backups*: tick the places (it is sent to every
-one of them), tick *Back up on the schedule*, optionally give it its own start time. *Back up now* runs
-it right away.
+**At a glance** (Settings → Backups, since 0.55): the top line says *Up to date* with a check, what did
+not back up, or *Backing up <app>* with one bar for the whole run (by size: each app weighs what its
+last backup held) and *Back up now* for every app that is on. The places are listed under it; *More
+about …* holds restoring from a place and removing it.
 
-**3. The schedule** (Settings → Backups → Schedule): start time (default 02:00), every night or once a
-week, **longest pause per app** (default 5 min), how many restore points to keep (7 daily, 4 weekly,
-6 monthly), and a pause switch. Apps go **one at a time**. Each one is first copied while it keeps
+**2. Turn backups on per app.** Settings → Backups → *Apps*: one switch per app (it goes to every place
+that is ready, or to the places it already had), its own bar while it runs, *Up to date* once its last
+backup succeeded, *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
+and has no switch. The app's own window (Home → the app → *Backups*) still picks places one by one and
+can give it its own start time.
+
+**3. The schedule** (Settings → Backups → Schedule): *How often* (*Every night*, *Once a week* with its
+day, or *Only when I ask*, which pauses scheduled backups; the start time sits on the same row, default
+02:00), **how far back you can restore** (*1 week* = 7 nightly points, *1 month* = 7 nightly + 4 weekly,
+*6 months* = 7 + 4 + 6 monthly, the default, or *Custom* with your own numbers; a sentence says what
+that means), and under *Advanced* the **longest pause per app** (default 5 min). *Save schedule*
+shows up once something changed. Apps go **one at a time**. Each one is first copied while it keeps
 running (the slow part), then paused only to send what changed in the last minutes, then started
 again. The pause depends on how much changed, not on how big the app is: a 100 GB database usually
 pauses for seconds. If the last pass would take longer than your limit, the app keeps running, the
