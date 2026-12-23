@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AppBackupsDto, BackupAppDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
 import { Dialog, Pill, RecoveryCard } from '../components';
-import { BACKUP_PHASES, KEEP_PRESETS, appShare, runTotal, keepPresetOf, keepSentence, plural, type KeepPreset } from '../backup-text';
+import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, plural, type KeepPreset } from '../backup-text';
 import { fmtAgo, fmtBytes, fmtWhen as fmtTime } from '../format';
 import type { Action, Console } from '../store';
 
@@ -431,13 +431,15 @@ export function BackupsSettings({ c }: { c: Console }) {
 }
 
 function PolicyCard({ policy, onSaved }: { policy: BackupPolicyDto; onSaved: () => void }) {
-  const [p, setP] = useState(policy);
+  // the form is in the viewer's time zone; saving stores that zone with it (decision 230)
+  const shown = policyIn(policy, browserTimeZone());
+  const [p, setP] = useState(shown);
   const [custom, setCustom] = useState(keepPresetOf(policy.retention) === 'custom');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => (setP(policy), setCustom(keepPresetOf(policy.retention) === 'custom')), [JSON.stringify(policy)]);
-  const dirty = JSON.stringify(p) !== JSON.stringify(policy);
+  useEffect(() => (setP(shown), setCustom(keepPresetOf(policy.retention) === 'custom')), [JSON.stringify(policy)]);
+  const dirty = JSON.stringify(p) !== JSON.stringify(shown);
   const how: How = p.paused ? 'manual' : p.cadence;
   const keep: KeepPreset = custom ? 'custom' : keepPresetOf(p.retention);
   const save = async (next: BackupPolicyDto) => {
@@ -456,7 +458,7 @@ function PolicyCard({ policy, onSaved }: { policy: BackupPolicyDto; onSaved: () 
   };
   const [hh, mm] = p.window.split(':').map(Number) as [number, number];
   const at = new Date(2000, 0, 1, hh, mm).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const sentence = how === 'manual' ? 'Nothing runs on its own. Use Back up now above.' : how === 'weekly' ? `Every ${WEEKDAYS[p.weekday]} at ${at}.` : `Every night at ${at}.`;
+  const sentence = how === 'manual' ? 'Nothing runs on its own. Use Back up now above.' : how === 'weekly' ? `Every ${WEEKDAYS[p.weekday]} at ${at}, your time.` : `Every night at ${at}, your time.`;
   return (
     <section className="card" aria-labelledby="bk-policy-h">
       <h2 id="bk-policy-h">Schedule</h2>
@@ -533,7 +535,7 @@ function PolicyCard({ policy, onSaved }: { policy: BackupPolicyDto; onSaved: () 
             <button type="submit" className="btn primary" disabled={busy}>
               Save schedule
             </button>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => (setP(policy), setCustom(keepPresetOf(policy.retention) === 'custom'))}>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => (setP(shown), setCustom(keepPresetOf(policy.retention) === 'custom'))}>
               Undo changes
             </button>
           </div>
@@ -742,7 +744,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
               Back up on the schedule
             </label>
             <label className="small">
-              Own start time <input type="time" value={b.policy.window ?? ''} onChange={(e) => void save({ window: e.target.value || null })} aria-label={`Own backup time for ${inst.name}`} />
+              Own start time <input type="time" value={b.policy.window ? windowIn(b.policy.window, b.timeZone, browserTimeZone()) : ''} onChange={(e) => void save({ window: e.target.value ? windowIn(e.target.value, browserTimeZone(), b.timeZone) : null })} aria-label={`Own backup time for ${inst.name}`} />
             </label>
             {b.policy.window && (
               <button className="btn ghost small" onClick={() => void save({ window: null })}>

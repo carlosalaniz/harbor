@@ -1281,8 +1281,8 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     {
       preHandler: requireAuth,
       schema: {
-        description: 'Change the global backup policy: window start (local HH:MM), cadence, weekday, maximum downtime per app, retention, pause.',
-        body: { type: 'object', additionalProperties: false, properties: { window: WINDOW, cadence: { enum: ['daily', 'weekly'] }, weekday: { type: 'integer', minimum: 0, maximum: 6 }, maxDowntimeMinutes: { type: 'integer', minimum: 1, maximum: 120 }, paused: { type: 'boolean' }, retention: { type: 'object', additionalProperties: false, properties: { daily: { type: 'integer', minimum: 0, maximum: 400 }, weekly: { type: 'integer', minimum: 0, maximum: 400 }, monthly: { type: 'integer', minimum: 0, maximum: 400 } } } } },
+        description: 'Change the global backup policy: window start (HH:MM) and weekday in timeZone (an IANA zone; the console sends the browser\'s), cadence, maximum downtime per app, retention, pause.',
+        body: { type: 'object', additionalProperties: false, properties: { window: WINDOW, cadence: { enum: ['daily', 'weekly'] }, weekday: { type: 'integer', minimum: 0, maximum: 6 }, maxDowntimeMinutes: { type: 'integer', minimum: 1, maximum: 120 }, paused: { type: 'boolean' }, timeZone: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_+/-]+$' }, retention: { type: 'object', additionalProperties: false, properties: { daily: { type: 'integer', minimum: 0, maximum: 400 }, weekly: { type: 'integer', minimum: 0, maximum: 400 }, monthly: { type: 'integer', minimum: 0, maximum: 400 } } } } },
       },
     },
     async (req) => backups().setPolicy(req.body as Partial<BackupPolicyDto>),

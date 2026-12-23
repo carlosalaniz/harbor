@@ -2,7 +2,8 @@
 // that says how far back you can restore, and the run's total progress by size.
 import { describe, expect, it } from 'vitest';
 import type { BackupActivityDto } from '../../src/contracts/api.js';
-import { appShare, keepPresetOf, keepSentence, runTotal } from '../../web/src/app/backup-text.js';
+import { appShare, keepPresetOf, keepSentence, policyIn, runTotal, windowIn } from '../../web/src/app/backup-text.js';
+import { DEFAULT_BACKUP_POLICY } from '../../src/backups/schedule.js';
 
 const act = (phase: BackupActivityDto['phase'], percent: number | null = null): BackupActivityDto => ({ instanceId: 'x', name: 'x', phase, percent, since: '2026-12-23T00:00:00Z' });
 
@@ -41,5 +42,18 @@ describe('progress', () => {
   it('nothing known: each app counts the same', () => {
     expect(runTotal([{ bytes: null, activity: undefined }, { bytes: null, activity: act('queued') }]).percent).toBe(50);
     expect(runTotal([]).percent).toBe(0);
+  });
+});
+
+describe('times in the viewer\'s zone (decision 230)', () => {
+  const now = new Date(Date.UTC(2026, 11, 23, 12, 0));
+  it('shows a policy kept in UTC at the same moment in the browser\'s zone', () => {
+    const utc = { ...DEFAULT_BACKUP_POLICY, timeZone: 'UTC', window: '02:00', weekday: 0 };
+    expect(policyIn(utc, 'America/Mexico_City', now)).toMatchObject({ window: '20:00', weekday: 6, timeZone: 'America/Mexico_City' });
+    expect(policyIn(utc, 'UTC', now)).toBe(utc);
+  });
+  it('turns an app\'s own start time both ways', () => {
+    expect(windowIn('03:30', 'UTC', 'America/Mexico_City', now)).toBe('21:30');
+    expect(windowIn('21:30', 'America/Mexico_City', 'UTC', now)).toBe('03:30');
   });
 });

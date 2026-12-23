@@ -3817,7 +3817,7 @@
     },
     "/v1/backups/policy": {
       "put": {
-        "description": "Change the global backup policy: window start (local HH:MM), cadence, weekday, maximum downtime per app, retention, pause.",
+        "description": "Change the global backup policy: window start (HH:MM) and weekday in timeZone (an IANA zone; the console sends the browser's), cadence, maximum downtime per app, retention, pause.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3848,6 +3848,12 @@
                   },
                   "paused": {
                     "type": "boolean"
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_+/-]+$"
                   },
                   "retention": {
                     "type": "object",

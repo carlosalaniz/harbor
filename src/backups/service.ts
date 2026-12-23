@@ -18,7 +18,7 @@ import type { BackupPlaceSpec } from '../contracts/types.js';
 import { backupErrorCode, type BackupEngine, type TargetCall } from './engine.js';
 import { cardKeyLabel, cardPassword, KEY_LABEL_BACKUP, snapshotTags, tagValue, type SnapshotInfo, type TargetRuntime } from './restic.js';
 import { checkTargetValues, loadTargetPackages, REDACTED, type LoadedTargetPackage } from './targets.js';
-import { checkPolicy, DEFAULT_APP_POLICY, DEFAULT_BACKUP_POLICY, effectiveSchedule, fitsCap, isDue, isStale, MAX_WARM_PASSES, nextWindowStart, WINDOW_RE } from './schedule.js';
+import { checkPolicy, DEFAULT_APP_POLICY, DEFAULT_BACKUP_POLICY, effectiveSchedule, fitsCap, isDue, isStale, MAX_WARM_PASSES, moveWindow, nextWindowStart, WINDOW_RE } from './schedule.js';
 import { isStagePath, type InstanceRecord, type StageFile } from './step.js';
 
 const S = {
@@ -196,6 +196,21 @@ export class BackupService {
     const merged = { ...this.policy(), ...next, retention: { ...this.policy().retention, ...(next.retention ?? {}) } };
     const err = checkPolicy(merged);
     if (err) throw new HarborError('INVALID_REQUEST', err);
+    const prev = this.policy();
+    if (merged.timeZone !== prev.timeZone) {
+      // an app's own window keeps its moment in the new zone (decision 230); on a weekly schedule its day moves with
+      // it, so an app on the global day gets its own day when the move crosses midnight differently
+      const all = this.appPolicies();
+      const now = this.ctx.clock.now();
+      for (const a of Object.values(all)) {
+        if (a.window === null) continue;
+        const weekly = (a.cadence ?? merged.cadence) === 'weekly';
+        const m = moveWindow(a.window, weekly ? (a.weekday ?? prev.weekday) : null, prev.timeZone, merged.timeZone, now);
+        a.window = m.window;
+        if (weekly && (a.weekday !== null || m.weekday !== merged.weekday)) a.weekday = m.weekday;
+      }
+      this.ctx.repo.setSetting(S.apps, all);
+    }
     this.ctx.repo.setSetting(S.policy, merged);
     return merged;
   }
@@ -628,7 +643,7 @@ export class BackupService {
   }
   private appBackupsSync(inst: InstanceRow): AppBackupsDto {
     const prev = (this.ctx.repo.setting<Record<string, { path: string; createdAt: string }>>(S.previous) ?? {})[inst.id] ?? null;
-    return { ...this.appDto(inst), runs: this.ctx.repo.backupRuns({ instanceId: inst.id, limit: 30 }).map((r) => this.runDto(r)), points: this.restorePoints(inst.id), previous: prev && existsSync(prev.path) ? prev : null };
+    return { ...this.appDto(inst), timeZone: this.policy().timeZone, runs: this.ctx.repo.backupRuns({ instanceId: inst.id, limit: 30 }).map((r) => this.runDto(r)), points: this.restorePoints(inst.id), previous: prev && existsSync(prev.path) ? prev : null };
   }
   async appBackups(instanceId: string, refresh = false): Promise<AppBackupsDto> {
     const inst = this.instanceOr404(instanceId);

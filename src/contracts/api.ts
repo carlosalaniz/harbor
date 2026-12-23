@@ -1101,7 +1101,7 @@ export interface BackupRetentionDto {
   monthly: number;
 }
 export type BackupCadence = 'daily' | 'weekly';
-// Settings → Backups. window = local time the nightly run starts ("02:00"); weekday 0 = Sunday.
+// Settings → Backups. window = when the nightly run starts ("02:00") and weekday (0 = Sunday), both in timeZone.
 export interface BackupPolicyDto {
   window: string;
   cadence: BackupCadence;
@@ -1109,6 +1109,9 @@ export interface BackupPolicyDto {
   maxDowntimeMinutes: number;
   retention: BackupRetentionDto;
   paused: boolean;
+  // IANA zone of window/weekday, e.g. "America/Mexico_City" (decision 230): the console sends the browser's when it
+  // saves; a policy saved before 0.55.1 reads as the machine's own zone, which is what it meant then
+  timeZone: string;
 }
 // Drawer → Backups. null window/cadence/weekday = the global policy's.
 export interface BackupAppPolicyDto {
@@ -1225,6 +1228,8 @@ export interface BackupsOverviewDto {
   recent: BackupRunDto[];
 }
 export interface AppBackupsDto extends BackupAppDto {
+  // the zone policy.window is in: the global policy's (decision 230)
+  timeZone: string;
   runs: BackupRunDto[];
   points: RestorePointDto[];
   // the copy kept by the last in-place restore, until you delete it
