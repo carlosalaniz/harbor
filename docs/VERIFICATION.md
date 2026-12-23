@@ -1375,6 +1375,16 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.54.0 (decision 227)
+
+| Check | Result |
+|---|---|
+| CI on `backup-providers`, 2026-12-22 | lint, typecheck; unit 886 passed + 1 skipped; integration 488 passed + 4 skipped (`lan-https` failed once, as in earlier runs; `auto-updates` failed twice: the test read notifications before the observer tick that saw the manual app's new revision, it now waits for that row); e2e: *public addresses wizard* raced with the Domain field's suggestion (`memos.example.comphotos.example.com`), test now waits for the suggestion |
+| `tests/integration/backup-place-app.test.ts` (6) | format refuses an unknown endpoint or an operator-typed secret; offered once after install; added with a loopback URL, the app's password not stored; never backs itself up; purge refused while the place exists, allowed after removing it; a stopped app tests as unreachable |
+| `images/idrive/test.mjs` (19, node --test) | prompt parsing, the vault's auth and path; the box against a fake IDrive: packs first then index/keys/config then restore points; nothing kept but config and keys; reads fetched and checked against their SHA-256 names; parallel writes and reads never pass the cap; a delete reaches IDrive, locks never leave; a wiped box rebuilds its manifest from IDrive; a restart keeps the manifest and the files still waiting |
+| Live, Docker Desktop (Apple silicon, amd64 under Rosetta), Carlos's IDrive personal account, 2026-12-22 | `idevsutil_dedup` direct: upload, `--items-status`, download (same SHA-256), `--delete-items` (quota back). The app with a 64 MiB cap and restic 0.18.0 as a separate container: 192 MiB backup peaked at 65 MB here, idle box 604 bytes, IDrive held all 17 files; second backup added 19 MiB; `check --read-data` with an empty cache: no errors (peak 53 MB); full restore with an empty cache identical (525 files); `forget --prune` deleted 3 files on IDrive; a wiped box rebuilt its manifest (19 files) and restic found the restore point. Test folders removed from the account afterwards |
+| Not checked | a Harbor backup run into the app on a real Linux host (macOS uses the fake backup engine); the console's app place in e2e |
+
 ## 0.53.0 (decision 223)
 
 | Check | Result |

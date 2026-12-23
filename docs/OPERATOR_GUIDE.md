@@ -387,6 +387,7 @@ password).
 | S3-compatible | endpoint, bucket, folder, access key ID + secret | Backblaze B2, Cloudflare R2, Wasabi, AWS, MinIO; a bucket with object lock keeps backups even a hacked machine cannot delete |
 | SFTP server | server, port, user, folder, a private key (no passphrase) | put the key's public half in the server's `authorized_keys`; Harbor shows the server key's fingerprint and pins it only after you click **Trust this key** (compare it first: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server). CLI: `harbor backup add sftp NAS … --host-key SHA256:…`, or answer *yes* at the prompt |
 | Proton Drive (beta) | Proton email, password, the current 2FA code | through rclone's unofficial Proton backend: it can break when Proton changes things, pair it with another place |
+| An app that holds backups (since 0.54, e.g. IDrive) | nothing: install the app from the App Store, sign in on its own page, then *Add a place* → the app → *Test and add* | the app keeps the encrypted backups on this machine and sends them to its cloud; they are off this machine once it has (its page says when). The app itself is not backed up: after a dead disk, install it again and sign in, and it fetches them. Delete its data only after removing the place |
 
 Harbor tests a place before it saves it. An empty place is set up there and then; a place that already
 holds this Harbor's backups is simply ready; a place holding **another Harbor's** backups says so

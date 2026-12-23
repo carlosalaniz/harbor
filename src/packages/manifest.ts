@@ -195,6 +195,13 @@ export function validateManifestReferences(manifest: Manifest, compose: ComposeS
   // Decision 209: a provided service is answered on a declared endpoint.
   const lookup = manifest.provides?.ipLookup;
   if (lookup && !(lookup.endpoint in manifest.endpoints)) problems.push(`provides.ipLookup.endpoint references unknown endpoint ${lookup.endpoint}`);
+  const place = manifest.provides?.backupPlace;
+  if (place) {
+    if (!(place.endpoint in manifest.endpoints)) problems.push(`provides.backupPlace.endpoint references unknown endpoint ${place.endpoint}`);
+    const secret = (manifest.secrets ?? []).find((x) => x.id === place.passwordSecret);
+    if (!secret) problems.push(`provides.backupPlace.passwordSecret references unknown secret ${place.passwordSecret}`);
+    else if ((secret.source ?? 'generated') !== 'generated') problems.push(`provides.backupPlace.passwordSecret ${place.passwordSecret} must be a generated secret, not one the operator types`);
+  }
 
   const hook = manifest.hooks?.afterStart;
   if (hook && !(hook.service in manifest.deployment.services)) problems.push(`hooks.afterStart references unknown service ${hook.service}`);

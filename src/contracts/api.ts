@@ -1136,6 +1136,8 @@ export interface BackupTargetPackageDto {
   transport: 'local' | 's3' | 'sftp' | 'rclone' | 'rest';
   fields: BackupTargetFieldDto[];
   readme: string | null;
+  // decision 227: an installed app that holds backups (id app:<instanceId>, no fields). relay = it sends them on.
+  app?: { instanceId: string; running: boolean; delivery: 'direct' | 'relay' };
 }
 // An installed place. values: the operator's answers, secrets as "••••".
 // repo: ready = Harbor's backups open here; foreign = another Harbor's backups are here (open them with
@@ -1154,6 +1156,8 @@ export interface BackupTargetDto {
   lastPruneAt: string | null;
   lastCheckAt: string | null;
   usedBy: { instanceId: string; name: string }[];
+  // decision 227: the place is an app on this machine
+  app?: { instanceId: string; running: boolean; delivery: 'direct' | 'relay' };
 }
 export interface BackupRunTargetDto {
   targetId: string;

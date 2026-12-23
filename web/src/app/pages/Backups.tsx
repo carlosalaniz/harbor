@@ -20,6 +20,9 @@ function placeState(t: BackupTargetDto): string {
 function runTone(state: string): 'ok' | 'warn' | 'bad' | 'muted' | 'busy' {
   return state === 'succeeded' ? 'ok' : state === 'partial' || state === 'skipped' ? 'warn' : state === 'failed' ? 'bad' : state === 'running' ? 'busy' : 'muted';
 }
+// Decision 227: an app that holds backups is offered once; after that it is a place like any other.
+const offered = (o: BackupsOverviewDto) => o.packages.filter((p) => !p.app || !o.targets.some((t) => t.packageId === p.id));
+const RELAY_NOTE = (name: string) => `Backups land in ${name} on this machine first, and are off this machine once ${name} has sent them on.`;
 const RUN_LABEL: Record<string, string> = { succeeded: 'Backed up', partial: 'Some places', skipped: 'Skipped', failed: 'Failed', running: 'Running' };
 
 // ---------------------------------------------------------------- add / edit a place
@@ -64,9 +67,9 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
         <ul className="plain place-types">
           {packages.map((p) => (
             <li key={p.id}>
-              <button className="place-type" onClick={() => (setType(p.id), setName(p.name))} aria-label={`Choose ${p.name}`}>
-                <strong>{p.name}</strong> {p.status === 'beta' && <Pill tone="warn">Beta</Pill>}
-                <span className="muted small">{p.description}</span>
+              <button className="place-type" onClick={() => (setType(p.id), setName(p.name))} disabled={p.app ? !p.app.running : false} aria-label={`Choose ${p.name}`}>
+                <strong>{p.name}</strong> {p.app && <Pill tone="muted">App</Pill>} {p.status === 'beta' && <Pill tone="warn">Beta</Pill>}
+                <span className="muted small">{p.app && !p.app.running ? `Start ${p.name} first.` : p.description}</span>
               </button>
             </li>
           ))}
@@ -74,6 +77,7 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
       ) : (
         <form onSubmit={submit} className="stack">
           <p className="muted small">{pkg.description}</p>
+          {pkg.app?.delivery === 'relay' && <p className="muted small">{RELAY_NOTE(pkg.name)}</p>}
           <label>
             Name <input value={name} onChange={(e) => setName(e.target.value)} placeholder={pkg.name} maxLength={64} />
           </label>
@@ -199,7 +203,7 @@ export function BackupsSettings({ c }: { c: Console }) {
               <li key={t.id} className="place">
                 <div className="row between wrap">
                   <span>
-                    <strong>{t.name}</strong> <span className="muted small">· {t.packageName}</span> <Pill tone={placeTone(t)}>{placeState(t)}</Pill> {t.status === 'beta' && <Pill tone="warn">Beta</Pill>}
+                    <strong>{t.name}</strong> <span className="muted small">· {t.app ? `${t.packageName} app` : t.packageName}</span> <Pill tone={placeTone(t)}>{placeState(t)}</Pill> {t.status === 'beta' && <Pill tone="warn">Beta</Pill>}
                   </span>
                   <span className="row wrap">
                     <button className="btn small" disabled={busy === t.id} onClick={() => void act(t.id, () => api.testBackupTarget(t.id), `${t.name} tested.`)} aria-label={`Test ${t.name}`}>
@@ -210,6 +214,8 @@ export function BackupsSettings({ c }: { c: Console }) {
                     </button>
                   </span>
                 </div>
+                {t.app && !t.app.running && <p className="small warn-text">{`${t.packageName} is stopped: start it so backups can go there.`}</p>}
+                {t.app?.delivery === 'relay' && <p className="muted small">{RELAY_NOTE(t.packageName)}</p>}
                 <p className="muted small">
                   {t.usedBy.length ? `Backs up ${t.usedBy.map((u) => u.name).join(', ')}` : 'No app backs up here yet'}
                   {t.checkedAt ? ` · tested ${fmtTime(t.checkedAt)}` : ''}
@@ -269,7 +275,7 @@ export function BackupsSettings({ c }: { c: Console }) {
       </section>
       {(adding || editing) && (
         <AddPlaceDialog
-          packages={o.packages}
+          packages={editing ? o.packages : offered(o)}
           {...(editing ? { existing: editing } : {})}
           onClose={() => (setAdding(false), setEditing(null))}
           onDone={(r) => {
@@ -651,14 +657,14 @@ export function BackupPlaces({ onAdded }: { onAdded?: () => void }) {
         </p>
       )}
       <ul className="plain place-types">
-        {o.packages.map((p) => (
+        {offered(o).map((p) => (
           <li key={p.id} className="row between wrap">
             <span>
-              <strong>{p.name}</strong> {p.status === 'beta' && <Pill tone="warn">Beta</Pill>} {installed(p.id) > 0 && <Pill tone="ok">{`${installed(p.id)} added`}</Pill>}
+              <strong>{p.name}</strong> {p.app && <Pill tone="muted">App</Pill>} {p.status === 'beta' && <Pill tone="warn">Beta</Pill>} {installed(p.id) > 0 && <Pill tone="ok">{`${installed(p.id)} added`}</Pill>}
               <br />
               <span className="muted small">{p.description}</span>
             </span>
-            <button className="btn small" disabled={!o.available} onClick={() => setType(p.id)} aria-label={`Add ${p.name}`}>
+            <button className="btn small" disabled={!o.available || (p.app ? !p.app.running : false)} onClick={() => setType(p.id)} aria-label={`Add ${p.name}`}>
               Add
             </button>
           </li>

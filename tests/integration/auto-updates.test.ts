@@ -91,7 +91,11 @@ describe('automatic updates and update-all (decision 78)', () => {
     const op = await h.api.expect<{ actor?: string; kind: string }>(200, 'GET', `/v1/operations/${auto.operationId}`);
     expect(op.kind).toBe('update');
     // decision 176: it says it happened; the manual app gets the usual "update available" row instead
-    const n = await h.api.expect<{ items: { kind: string; title: string; body: string }[] }>(200, 'GET', '/v1/notifications');
+    // the manual app's row comes from an observer tick that may run after the auto-update finished (CI 2026-12-22:
+    // the auto app was done before the tick that saw manualapp's new revision)
+    type Notes = { items: { kind: string; title: string; body: string }[] };
+    await waitFor(async () => (await h.api.expect<Notes>(200, 'GET', '/v1/notifications')).items.some((x) => x.kind === 'update-available'));
+    const n = await h.api.expect<Notes>(200, 'GET', '/v1/notifications');
     expect(n.items.find((x) => x.kind === 'app-updated')).toMatchObject({ title: 'autoapp was updated automatically', body: expect.stringContaining('from 0.1.0 to 0.2.0') });
     expect(n.items.filter((x) => x.kind === 'update-available').map((x) => x.title)).toEqual(['Update for manualapp']);
   });

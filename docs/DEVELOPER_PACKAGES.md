@@ -195,6 +195,12 @@ provides:                        # optional, Harbor ≥ 0.48.0: services this ap
   ipLookup:                      # Settings → Allowed addresses → Ask online calls it (see §8 "Address lookups")
     endpoint: web                # a declared endpoint
     path: /v1/lookup             # Harbor sends GET <path>?ip=<address> on 127.0.0.1
+  backupPlace:                   # optional, Harbor ≥ 0.54.0: the app holds Harbor's backups (decision 227, see §8 "Backup place apps")
+    endpoint: vault              # a declared endpoint serving restic's REST protocol
+    path: /restic                # the repository's path on that endpoint
+    username: harbor             # HTTP basic auth user
+    passwordSecret: rest-password  # a generated secret of this app (Harbor reads it; never typed)
+    delivery: relay              # relay = it sends the backups on elsewhere (default); direct = it is the final home
 configuration:                   # optional: hand the app its main address (links it sends out)
   - service: web
     environment: PUBLIC_URL
@@ -619,6 +625,36 @@ Harbor keeps only these fields (at most 8 results; strings cut to size; `abuseSc
 `vpn`, `proxy`, `tor`, `relay`, `bogon`; `source` letters, digits, `._-`) and shows them as text. Such an app sends
 the operator's visitors' addresses to third parties, so it should also declare `network.requireVpn: true`. The
 official one is **IP Lookup** (harbor-apps `apps/ip-lookup`, image source in Harbor's `images/ip-lookup/`).
+
+### Backup place apps (`provides.backupPlace`, Harbor 0.54.0)
+
+An app may **hold Harbor's backups** (decision 227), for a cloud that has no S3, SFTP or rclone access (IDrive's
+personal plan) or anything else that needs its own client and sign-in. The app serves restic's REST protocol
+(restic's `rest-server`) on a declared endpoint; Harbor reaches it at `http://127.0.0.1:<its port><path>` with
+`username` and the app's generated secret `passwordSecret` (Harbor reads it from the app; it never enters
+Harbor's settings, plans or logs). restic encrypts everything first, so the app only ever holds encrypted
+pieces. Rules:
+
+- Once installed, the app appears in Settings → Backups → *Add a place* (no form: *Test and add*). It is one place;
+  adding it twice is refused. While it is stopped, the place reads *Unreachable* and each run fails at that place
+  only.
+- The app itself is **never backed up**: not into itself, not elsewhere. After a dead disk, install it again,
+  sign in, let it fetch the backups, then open them with the recovery key.
+- Uninstalling it **with its data** is refused while a place points at it: remove the place first (tick *delete*
+  and type its name to delete the backups too). Uninstalling and keeping the data is allowed.
+- `delivery: relay` (the default) tells the operator the backups are off the machine only after the app sends
+  them on. The app's own page should say when that last happened.
+- **No second copy.** A relay app must not keep the repository on this machine after sending it on: the
+  backups would cost twice their size here. Keep only restic's small files (`config`, `keys`, `index`,
+  `snapshots`, `locks`) plus the packs not yet confirmed by the cloud; delete each pack in `data/` once the cloud
+  confirms it, record it in a manifest (name, size, when), and fetch it back on demand when restic asks for it. A
+  pack's name is the SHA-256 of its content, so the app can check what it uploads and downloads without the backup
+  key. `delivery: direct` apps are the final home and keep everything.
+- The endpoint should not be the app's launch page: keep the console on another endpoint, and do not offer the
+  REST endpoint for tailnet or public exposure.
+
+Declare `release.minHarbor: "0.54.0"`. The first one is **IDrive** (harbor-apps `apps/idrive`, image source in
+Harbor's `images/idrive/`).
 
 ## 9. Backup place packages (`kind: BackupTarget`)
 

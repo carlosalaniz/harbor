@@ -61,6 +61,11 @@ describe('restic access per transport (decision 149)', () => {
     expect(repoAccess(T('rest', { url: 'https://friend.ts.net:8000/carlos', username: 'carlos' }), { password: 'p' }, dirs).env).toMatchObject({ RESTIC_REPOSITORY: 'rest:https://friend.ts.net:8000/carlos', RESTIC_REST_USERNAME: 'carlos', RESTIC_REST_PASSWORD: 'p' });
     expect(() => repoAccess(T('rest', { url: 'https://u:p@x/y' }), {}, dirs)).toThrow(/without credentials/);
     expect(() => repoAccess(T('rest', { url: 'http://x/y' }), {}, dirs)).toThrow();
+    // decision 227: a backup place app is reached on loopback without TLS; nowhere else
+    expect(repoAccess(T('rest', { url: 'http://127.0.0.1:38123/restic', username: 'harbor' }), { password: 'p' }, dirs).env).toMatchObject({ RESTIC_REPOSITORY: 'rest:http://127.0.0.1:38123/restic', RESTIC_REST_USERNAME: 'harbor' });
+    expect(() => repoAccess(T('rest', { url: 'http://127.0.0.1.evil.example:80/x' }), {}, dirs)).toThrow();
+    expect(() => repoAccess(T('rest', { url: 'http://u:p@127.0.0.1:80/x' }), {}, dirs)).toThrow();
+    expect(() => repoAccess(T('rest', { url: 'http://192.168.1.5:8000/x' }), {}, dirs)).toThrow();
   });
 });
 

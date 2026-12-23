@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDrive backups</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<main class="page">
+  <header class="brand">
+    <span class="mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 0 1-.6-9.96A6 6 0 0 1 18 9a4 4 0 0 1 0 9z"/><path d="M12 12v6"/><path d="m9.5 14.5 2.5-2.5 2.5 2.5"/></svg></span>
+    <span class="who"><strong>IDrive backups</strong><span id="account" class="muted small"></span></span>
+  </header>
+  <div id="split" class="split">
+  <div id="view" aria-live="polite"><p class="muted">Loading…</p></div>
+  <section class="log" aria-labelledby="log-h">
+    <div class="row between"><h2 id="log-h">What IDrive says</h2><span id="working" class="working" hidden><span class="spinner" aria-hidden="true"></span>Talking to IDrive…</span></div>
+    <pre id="log" class="context" tabindex="0">Nothing yet.</pre>
+    <p class="muted small">Passwords and keys you type never appear here.</p>
+  </section>
+  </div>
+</main>
+</body>
+</html>

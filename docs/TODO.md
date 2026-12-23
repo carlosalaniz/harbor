@@ -164,6 +164,11 @@ another machine with the recovery key, console + CLI. Next:
 - [ ] **0.27 — `check` and prune on demand** from Settings → Backups (today: weekly prune, monthly 2 %
       check, when nothing else runs).
 - [ ] Live-verify Proton Drive with a real account (needs Carlos's credentials and a 2FA code).
+- [ ] **Backup place apps, what 0.54.0 left (decision 227).** Refuse publishing a `provides.backupPlace` endpoint on
+      the tailnet or a domain; the app's `.harbor/status` (last copy off-site, signed out, its disk use, checked
+      against the no-second-copy rule); an e2e test for the app place in Settings → Backups; a Harbor backup run into
+      the IDrive app on a real Linux host (only restic by hand was run live); IDrive's "new update available"
+      message against the pinned client hash; a stable IDrive device name across reinstalls.
 
 ## Official catalog (decision 158): what 0.28.0 left
 

@@ -1293,7 +1293,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       preHandler: requireAuth,
       schema: {
         description: 'Install a backup place from a target package: test it, set it up (an empty place gets Harbor\'s backup key and your recovery key), or recognise backups of another Harbor there. The first place may issue the Harbor recovery key; it is returned once.',
-        body: { type: 'object', additionalProperties: false, required: ['packageId', 'name', 'values'], properties: { packageId: { type: 'string', pattern: ID_PATTERN }, name: { type: 'string', minLength: 1, maxLength: 64 }, values: VALUES } },
+        body: { type: 'object', additionalProperties: false, required: ['packageId', 'name', 'values'], properties: { packageId: { type: 'string', pattern: '^([a-z][a-z0-9-]{0,62}|app:[0-9a-f-]{36})$' }, name: { type: 'string', minLength: 1, maxLength: 64 }, values: VALUES } },
       },
     },
     async (req) => {

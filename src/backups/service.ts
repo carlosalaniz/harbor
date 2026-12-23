@@ -13,7 +13,8 @@ import { UUID_RE } from '../contracts/patterns.js';
 import { unwrapMasterKeyForMachine, unwrapSecretForMachine, wrapSecretForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.js';
-import { instanceDir, readSettingsBytes, SETTINGS_FILE } from '../lifecycle/instance-dir.js';
+import { instanceDir, loadReleaseSnapshot, readSecret, readSettingsBytes, SETTINGS_FILE } from '../lifecycle/instance-dir.js';
+import type { BackupPlaceSpec } from '../contracts/types.js';
 import { backupErrorCode, type BackupEngine, type TargetCall } from './engine.js';
 import { cardKeyLabel, cardPassword, KEY_LABEL_BACKUP, snapshotTags, tagValue, type SnapshotInfo, type TargetRuntime } from './restic.js';
 import { checkTargetValues, loadTargetPackages, REDACTED, type LoadedTargetPackage } from './targets.js';
@@ -48,6 +49,17 @@ interface StoredAppPolicy extends BackupAppPolicyDto {
   enabledAt?: string;
 }
 type SnapshotCache = Record<string, { at: string; items: SnapshotInfo[] }>;
+
+// Decision 227: an installed app that holds backups (provides.backupPlace) is a place type `app:<instanceId>`.
+export const APP_PLACE_PREFIX = 'app:';
+interface ProviderApp {
+  instanceId: string;
+  name: string;
+  installed: boolean;
+  running: boolean;
+  port: number | null;
+  spec: BackupPlaceSpec;
+}
 
 // One app's run while it is in flight: the key and state slice live in memory only.
 interface RunContext {
@@ -121,7 +133,57 @@ export class BackupService {
     if (!this.packagesCache) this.packagesCache = loadTargetPackages(this.packagesDir);
     return this.packagesCache;
   }
+  // ---------------------------------------------------------------- apps that hold backups (decision 227)
+
+  private providerSpec(inst: InstanceRow): BackupPlaceSpec | null {
+    try {
+      return loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId).manifest.provides?.backupPlace ?? null;
+    } catch {
+      return null;
+    }
+  }
+  providerApps(): ProviderApp[] {
+    const out: ProviderApp[] = [];
+    for (const inst of this.ctx.repo.listInstances()) {
+      if (inst.purgedAt) continue;
+      const spec = this.providerSpec(inst);
+      if (!spec) continue;
+      const port = inst.endpoints.find((e) => e.id === spec.endpoint)?.hostPort ?? null;
+      const installed = inst.installState === 'installed';
+      out.push({ instanceId: inst.id, name: inst.displayName ?? inst.name, installed, running: installed && inst.runtime === 'running' && port !== null, port, spec });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  private providerApp(packageId: string): ProviderApp | null {
+    if (!packageId.startsWith(APP_PLACE_PREFIX)) return null;
+    const id = packageId.slice(APP_PLACE_PREFIX.length);
+    const app = this.providerApps().find((a) => a.instanceId === id);
+    if (!app) throw new HarborError('NOT_FOUND', 'the app that held this backup place is no longer installed', { nextAction: 'Install it again, or remove this place in Settings → Backups.' });
+    return app;
+  }
+  private appPackage(app: ProviderApp): LoadedTargetPackage {
+    const relay = app.spec.delivery !== 'direct';
+    return {
+      manifest: {
+        apiVersion: 'harbor/v1alpha1',
+        kind: 'BackupTarget',
+        metadata: { id: `${APP_PLACE_PREFIX}${app.instanceId}`, name: app.name, description: relay ? `Backups go to the ${app.name} app on this machine, which sends them on.` : `Backups go to the ${app.name} app on this machine.`, status: 'beta' },
+        release: { revision: '1' },
+        transport: 'rest',
+        fields: [],
+      },
+      readme: null,
+    };
+  }
+  /** A backup place app never backs itself up, and is not uninstalled with its data while a place points at it. */
+  refuseProviderPurge(inst: InstanceRow): void {
+    const t = this.targetsStored().find((x) => x.packageId === `${APP_PLACE_PREFIX}${inst.id}`);
+    if (t) throw new HarborError('INVALID_STATE', `${inst.displayName ?? inst.name} holds the backup place "${t.name}"; deleting its data deletes those backups`, { nextAction: `Remove the place "${t.name}" in Settings → Backups first (tick delete and type its name to delete the backups too), or uninstall the app and keep its data.` });
+  }
+
   private pkg(id: string): LoadedTargetPackage {
+    const app = this.providerApp(id);
+    if (app) return this.appPackage(app);
     const p = this.packages().find((x) => x.manifest.metadata.id === id);
     if (!p) throw new HarborError('NOT_FOUND', `no backup place type ${id}`);
     return p;
@@ -193,6 +255,13 @@ export class BackupService {
   private secretsFor(id: string): Record<string, string> {
     return (this.ctx.repo.setting<Record<string, Record<string, string>>>(S.secrets) ?? {})[id] ?? {};
   }
+  // What restic needs to reach a place: the operator's stored secrets, or a place app's own generated password
+  // (read when needed, never copied into Harbor's settings).
+  private placeSecrets(t: Pick<StoredTarget, 'id' | 'packageId'>): Record<string, string> {
+    const app = this.providerApp(t.packageId);
+    if (!app) return this.secretsFor(t.id);
+    return { password: readSecret(path.join(instanceDir(this.ctx.config.stateDir, app.instanceId), 'secrets'), app.spec.passwordSecret) };
+  }
   private setSecretsFor(id: string, v: Record<string, string> | null): void {
     const all = this.ctx.repo.setting<Record<string, Record<string, string>>>(S.secrets) ?? {};
     if (v) all[id] = v;
@@ -201,6 +270,11 @@ export class BackupService {
   }
 
   private runtime(t: StoredTarget): TargetRuntime {
+    const app = this.providerApp(t.packageId);
+    if (app) {
+      if (!app.running || app.port === null) throw new HarborError('INVALID_STATE', `${app.name} is not running, so its backup place cannot be reached`, { nextAction: `Start ${app.name}; backups go there again once it runs.` });
+      return { id: t.id, transport: 'rest', config: { url: `http://127.0.0.1:${app.port}${app.spec.path}`, username: app.spec.username }, fields: [{ id: 'url' }, { id: 'username' }, { id: 'password', secret: true }] };
+    }
     const m = this.pkg(t.packageId).manifest;
     return { id: t.id, transport: m.transport, ...(m.rclone ? { backend: m.rclone.backend } : {}), config: { ...t.config }, fields: m.fields.map((f) => ({ id: f.id, ...(f.rclone ? { rclone: f.rclone } : {}), ...(f.obscure ? { obscure: true } : {}), ...(f.type === 'secret' ? { secret: true } : {}) })) };
   }
@@ -244,7 +318,7 @@ export class BackupService {
     return { ...c, issuedAt };
   }
   private call(t: StoredTarget, password?: string): TargetCall {
-    return { target: this.runtime(t), password: password ?? this.backupPassword(false), secrets: this.secretsFor(t.id) };
+    return { target: this.runtime(t), password: password ?? this.backupPassword(false), secrets: this.placeSecrets(t) };
   }
 
   // Rotation (decision 150): the place gets the current card as a key and loses the previous one.
@@ -271,7 +345,8 @@ export class BackupService {
     const password = this.backupPassword(true);
     // a new place's first prune is in a week and its first check in a month (nothing to clean or verify yet)
     const t: StoredTarget = { id: this.ctx.ids.uuid(), packageId, revision: p.manifest.release.revision, name: label, config, createdAt: this.ctx.repo.now(), repo: 'unknown', note: null, checkedAt: null, lastPruneAt: this.ctx.repo.now(), lastCheckAt: this.ctx.repo.now(), cardIssuedAt: null };
-    const call: TargetCall = { target: this.runtime(t), password, secrets };
+    if (this.targetsStored().some((x) => x.packageId === packageId && packageId.startsWith(APP_PLACE_PREFIX))) throw new HarborError('NAME_CONFLICT', `${p.manifest.metadata.name} is already a backup place`);
+    const call: TargetCall = { target: this.runtime(t), password, secrets: packageId.startsWith(APP_PLACE_PREFIX) ? this.placeSecrets(t) : secrets };
     const tested = await this.engine.test(call); // unreachable/invalid → throws, nothing is stored
     if (tested.hostKey) t.config['hostKey'] = tested.hostKey;
     if (tested.repo === 'missing') {
@@ -411,6 +486,12 @@ export class BackupService {
         return i ? { instanceId, name: i.displayName ?? i.name } : null;
       })
       .filter((x): x is { instanceId: string; name: string } => x !== null);
+    let app: BackupTargetDto['app'];
+    if (t.packageId.startsWith(APP_PLACE_PREFIX)) {
+      const a = this.providerApps().find((x) => `${APP_PLACE_PREFIX}${x.instanceId}` === t.packageId);
+      app = { instanceId: t.packageId.slice(APP_PLACE_PREFIX.length), running: a?.running ?? false, delivery: a?.spec.delivery ?? 'relay' };
+      return { id: t.id, packageId: t.packageId, packageName: a?.name ?? 'Removed app', status: 'beta', name: t.name, values: {}, createdAt: t.createdAt, repo: t.repo, note: t.note, checkedAt: t.checkedAt, lastPruneAt: t.lastPruneAt, lastCheckAt: t.lastCheckAt, usedBy, app };
+    }
     return { id: t.id, packageId: t.packageId, packageName: p?.manifest.metadata.name ?? t.packageId, status: p?.manifest.metadata.status ?? 'stable', name: t.name, values, createdAt: t.createdAt, repo: t.repo, note: t.note, checkedAt: t.checkedAt, lastPruneAt: t.lastPruneAt, lastCheckAt: t.lastCheckAt, usedBy };
   }
 
@@ -424,7 +505,14 @@ export class BackupService {
       transport: m.transport,
       fields: m.fields.map((f) => ({ id: f.id, label: f.label, type: f.type, required: f.required === true, default: f.default ?? null, hint: f.hint ?? null })),
       readme,
-    }));
+    })).concat(
+      this.providerApps()
+        .filter((a) => a.installed)
+        .map((a) => {
+          const m = this.appPackage(a).manifest;
+          return { id: m.metadata.id, name: m.metadata.name, description: m.metadata.description, status: m.metadata.status, revision: m.release.revision, transport: m.transport, fields: [], readme: null, app: { instanceId: a.instanceId, running: a.running, delivery: a.spec.delivery ?? 'relay' } };
+        }),
+    );
   }
 
   // ---------------------------------------------------------------- snapshots / restore points
@@ -496,6 +584,7 @@ export class BackupService {
   }
   ineligible(inst: InstanceRow): { message: string; next: string } | null {
     if (inst.installState !== 'installed') return { message: `${inst.name} is ${inst.installState}`, next: 'Backups resume once it is installed again.' };
+    if (this.providerSpec(inst)) return { message: `${inst.name} holds Harbor's backups itself`, next: 'Back up the apps it protects instead; a new machine gets them back by installing it again and signing in.' };
     if (!this.homeRow(inst.id)) return { message: `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up`, next: `Encrypt it first (app drawer → Encrypt, or: harbor seal ${inst.name}); its data then lives in a home Harbor can back up.` };
     return null;
   }
@@ -741,13 +830,21 @@ export class BackupService {
       runId,
       inst,
       home,
-      calls: stored.map((t) => ({ stored: t, call: { target: this.runtime(t), password, secrets: this.secretsFor(t.id) } })),
+      calls: [],
       stage,
       results: new Map(),
       warmSnapshots: new Map(),
       totalBytes: 0,
       capSeconds: g.maxDowntimeMinutes * 60,
     };
+    // a place that cannot be reached right now (a backup place app that is stopped) fails alone
+    for (const t of stored) {
+      try {
+        run.calls.push({ stored: t, call: { target: this.runtime(t), password, secrets: this.placeSecrets(t) } });
+      } catch (e) {
+        run.results.set(t.id, { targetId: t.id, name: t.name, state: 'failed', snapshotId: null, bytesAdded: null, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
     this.runs.set(runId, run);
     try {
       // keys first: a rotated recovery card is added before anything new is written there
@@ -759,7 +856,7 @@ export class BackupService {
           run.calls = run.calls.filter((x) => x !== c);
         }
       }
-      if (!run.calls.length) return this.finish(runId, inst, 'failed', 'no place could be reached', { ctx: run });
+      if (!run.calls.length) return this.finish(runId, inst, 'failed', [...run.results.values()].map((t) => `${t.name}: ${t.error}`).join(' · ') || 'no place could be reached', { ctx: run });
       const running = inst.runtime === 'running' && inst.desired === 'running';
       if (!running) {
         // already stopped: one pass is consistent, nothing to stop or start

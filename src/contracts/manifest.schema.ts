@@ -205,6 +205,22 @@ export const MANIFEST_SCHEMA = {
           required: ['endpoint', 'path'],
           properties: { endpoint: idString, path: { type: 'string', pattern: RELATIVE_PATH_PATTERN, maxLength: 256 } },
         },
+        // Decision 227: the app holds backups for Harbor. Its endpoint speaks restic's REST protocol at <path>;
+        // Harbor reaches it on 127.0.0.1 with `username` and the app's generated secret `passwordSecret`, and
+        // restic encrypts everything first. delivery relay = the app sends the backups on somewhere else later
+        // (IDrive), so they are off this machine only once it has.
+        backupPlace: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['endpoint', 'path', 'username', 'passwordSecret'],
+          properties: {
+            endpoint: idString,
+            path: { type: 'string', pattern: RELATIVE_PATH_PATTERN, maxLength: 256 },
+            username: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' },
+            passwordSecret: idString,
+            delivery: { enum: ['direct', 'relay'] },
+          },
+        },
       },
     },
     health: {
