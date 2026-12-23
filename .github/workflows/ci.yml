@@ -1,4 +1,5 @@
-# CI: lint, typecheck, unit + integration (fake adapter), build, UI e2e (job verify); this commit against the
+# CI: lint, typecheck, unit (job verify), integration with the fake adapter (job integration, 4 shards), build + UI e2e
+# (job e2e); this commit against the
 # latest published official app catalog (job official-catalog, decision 159). Frozen lockfile.
 # Never touches a Docker socket and never reboots anything; live VM tests are run separately with pnpm test:vm.
 name: ci
@@ -6,9 +7,12 @@ on:
   push:
   pull_request:
 jobs:
+  # The gate is split in parallel jobs (decision 229): the quick checks, the integration suite in 4 shards (each
+  # shard is its own machine, so the files still run one at a time inside it), and build + e2e. Same commands as
+  # before, about a third of the wall time. Release waits for all of them (release.yml, workflow_run).
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -22,12 +26,43 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm test:integration
-      - run: pnpm build
       # the frozen test copies; the real catalog is verified by the carlosalaniz/harbor-apps CI (decision 158)
       - run: pnpm catalog:verify tests/fixtures/catalog --quiet
       - run: pnpm catalog:hash --catalog tests/fixtures/catalog --check
       - run: pnpm openapi -- --check
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: integration (${{ matrix.shard }}/4)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:integration --shard=${{ matrix.shard }}/4
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.16.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@v4

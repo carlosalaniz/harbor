@@ -1,10 +1,12 @@
+# Release (decision 229): runs once ci has passed on a push to main, on that very commit, and only packages and
+# publishes (ci is the gate: lint, typecheck, unit, integration, build, e2e). A commit whose version is already
+# released from an earlier commit (docs, a test fix, no bump) releases nothing and says so.
 name: release
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
   workflow_dispatch:
 
 permissions:
@@ -12,10 +14,16 @@ permissions:
 
 jobs:
   release:
+    # workflow_run fires for every finished ci run on main: only a passed run of a push releases
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10.16.1
@@ -26,22 +34,16 @@ jobs:
       - name: Read version
         id: version
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-      # Never re-publish under an old tag: an existing v<version> must point at this very commit (a re-run).
-      # Checked first (fail fast) and again right before publishing (a tag pushed meanwhile).
-      - name: Refuse a version already released from another commit
-        run: bash scripts/release-tag-guard.sh "v${{ steps.version.outputs.version }}" "$GITHUB_SHA"
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm test:integration
-      - run: pnpm build
-      # the frozen test copies; the real catalog is verified by the carlosalaniz/harbor-apps CI (decision 158)
-      - run: pnpm catalog:verify tests/fixtures/catalog --quiet
-      - run: pnpm catalog:hash --catalog tests/fixtures/catalog --check
-      - run: pnpm openapi -- --check
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
+      # Never re-publish under an old tag: an existing v<version> must point at this very commit (a re-run). A tag
+      # from an earlier commit means this push did not bump the version: nothing to release (skip, not a failure).
+      # Checked again, strictly, right before publishing (a tag pushed meanwhile).
+      - name: Anything to release?
+        id: guard
+        run: bash scripts/release-tag-guard.sh "v${{ steps.version.outputs.version }}" "$SHA" --skip-if-released
+      - if: steps.guard.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.guard.outputs.skip != 'true'
+        run: pnpm build
       # Downloads the latest app catalog from carlosalaniz/harbor-apps over HTTPS, checks its catalog.json.sig
       # (when the release has one; required once HARBOR_REQUIRE_SIGNED_CATALOG is 1), the zip against its
       # catalog.json and every app, and ships it as the offline seed (decision 158). Fails the release when
@@ -49,23 +51,27 @@ jobs:
       # Signs SHA256SUMS into SHA256SUMS.sig with the release key (decision 168, docs/design/SIGNING.md):
       # --require-signature fails without the secret, or with a key Harbor does not pin.
       - name: Build release archive
+        if: steps.guard.outputs.skip != 'true'
         env:
           HARBOR_SIGNING_KEY: ${{ secrets.HARBOR_SIGNING_KEY }}
         run: pnpm package --require-signature
       # Hand-written notes live in docs/releases/v<version>.md (what to expect, what not to trust
       # yet). When the file exists it becomes the release body; the generated changelog is appended.
       - name: Pick release notes
+        if: steps.guard.outputs.skip != 'true'
         id: notes
         run: |
           f="docs/releases/v${{ steps.version.outputs.version }}.md"
           if [ -f "$f" ]; then echo "path=$f" >> "$GITHUB_OUTPUT"; else echo "path=" >> "$GITHUB_OUTPUT"; fi
       - name: Refuse a version already released from another commit (again, before publishing)
-        run: bash scripts/release-tag-guard.sh "v${{ steps.version.outputs.version }}" "$GITHUB_SHA"
+        if: steps.guard.outputs.skip != 'true'
+        run: bash scripts/release-tag-guard.sh "v${{ steps.version.outputs.version }}" "$SHA"
       - name: Publish GitHub Release
+        if: steps.guard.outputs.skip != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ env.SHA }}
           name: Harbor ${{ steps.version.outputs.version }}
           body_path: ${{ steps.notes.outputs.path }}
           files: |
