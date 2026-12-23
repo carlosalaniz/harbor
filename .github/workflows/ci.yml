@@ -48,7 +48,12 @@ jobs:
           node-version: 24.22.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # state in memory: a freshly booted runner's disk can stall an fsync for seconds (decision 229). A tmpfs under
+      # /tmp, not /dev/shm: Harbor refuses folders under /dev as system locations.
+      - run: sudo mkdir -p /tmp/ram && sudo mount -t tmpfs -o size=6g,mode=1777 tmpfs /tmp/ram
       - run: pnpm test:integration --shard=${{ matrix.shard }}/4
+        env:
+          TMPDIR: /tmp/ram
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -64,7 +69,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
+      # The daemon's state in memory (a tmpfs under /tmp; /dev is a system location to Harbor): on a freshly booted runner
+      # a SQLite commit (synchronous = FULL) once stalled 10 s on the disk, the server answered nothing meanwhile and a
+      # test timed out (decision 229). Same code, no disk.
+      - run: sudo mkdir -p /tmp/ram && sudo mount -t tmpfs -o size=6g,mode=1777 tmpfs /tmp/ram
       - run: pnpm test:e2e
+        env:
+          TMPDIR: /tmp/ram
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
