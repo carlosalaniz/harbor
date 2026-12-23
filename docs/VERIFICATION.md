@@ -1375,6 +1375,14 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.54.2 (IDrive app 0.1.2)
+
+| Check | Result |
+|---|---|
+| Found on Carlos's production box, 2026-12-23 | after updating the IDrive app to 0.1.1, *Test and add* still answered 503: the update recreated the container under a new hostname, and no IDrive device carried it |
+| `images/idrive/test.mjs` (22) | a made-up `CONFIGURATION_FILE`, scrambled as the client's `encryptString` does: read back, `BACKUPLOCATION`'s device id unwrapped; none when the field is empty or missing |
+| Live, Docker Desktop, the IDrive test account, 2026-12-23 | a copy of the signed-in client volume, every `utf8.cmd*` deleted, a fresh `/data`, a new container hostname that matches no device: the box read the device from `CONFIGURATION_FILE`, was ready, restic `init` + `backup` + `check --read-data`: no errors, 5 files on IDrive. Test folder removed |
+
 ## 0.54.1 (IDrive app 0.1.1)
 
 | Check | Result |

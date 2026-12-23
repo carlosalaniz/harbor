@@ -91,7 +91,7 @@ test('the sign-in log keeps what IDrive reported, not its menus', () => {
 // ---------------------------------------------------------------- the box (no second copy)
 
 import { Box, relOf } from './lib/box.mjs';
-import { DEVICE_PREFIX, DEVICE_SUFFIX, parseCommandFile, parseDevices, parseListing, parseStatus } from './lib/idrive.mjs';
+import { DEVICE_PREFIX, DEVICE_SUFFIX, backupDevice, parseCommandFile, parseDevices, parseListing, parseStatus, readClientConfig } from './lib/idrive.mjs';
 import { parseRange, route } from './lib/vault.mjs';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -338,4 +338,22 @@ test('the device list names this container\'s backup location; IDrive\'s wrapper
   assert.equal(d.length, 2);
   assert.equal(d.find((x) => x.nick_name === 'fixture-host1').device_id, 'D00000000000000000002');
   assert.equal(`${DEVICE_PREFIX}D01${DEVICE_SUFFIX}`, '5c0bD014b5z');
+});
+
+// IDrive's own scrambling (encryptString in its client), to build a made-up CONFIGURATION_FILE
+function scramble(json) {
+  const pad = { a: 'a2a', e: 'e3e3e', i: 'i2i', o: 'o3o3o', u: 'u2u', w: 'www', W: 'WWW', A: 'A2A', E: 'E3E3E', I: 'I2I', O: 'O3O3O3', U: 'U2U' };
+  let s = Buffer.from(JSON.stringify(json)).toString('base64');
+  for (const [k, v] of Object.entries(pad)) s = s.split(k).join(v);
+  const q = (s.length - (s.length % 4)) / 4;
+  return s.slice(3 * q, 4 * q) + s.slice(q, 3 * q) + s.slice(0, q) + s.slice(4 * q);
+}
+
+test('the client\'s own settings name the backup location, whatever the hostname is now', () => {
+  const file = scramble({ BACKUPLOCATION: { VALUE: '5c0bD000000000000000000024b5z#fixture-host0' }, EMAILADDRESS: { VALUE: 'me-FIXTURE@example.com' } });
+  const cfg = readClientConfig(`${file}\n`);
+  assert.equal(cfg.EMAILADDRESS.VALUE, 'me-FIXTURE@example.com');
+  assert.equal(backupDevice(cfg), 'D00000000000000000002');
+  assert.equal(backupDevice({ BACKUPLOCATION: { VALUE: '' } }), null);
+  assert.equal(backupDevice({}), null);
 });

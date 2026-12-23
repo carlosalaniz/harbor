@@ -57,6 +57,24 @@ export function parseCommandFile(text) {
   return { target, options };
 }
 
+// IDrive's client keeps its settings in CONFIGURATION_FILE, lightly scrambled (its own scheme: base64, letters
+// padded, first and last quarters swapped). BACKUPLOCATION in it is `5c0b<device id>4b5z#<name>`: the backup
+// location this sign-in chose, whatever the container's hostname is now.
+const PADDING = { a: 'a2a', e: 'e3e3e', i: 'i2i', o: 'o3o3o', u: 'u2u', w: 'www', W: 'WWW', A: 'A2A', E: 'E3E3E', I: 'I2I', O: 'O3O3O3', U: 'U2U' };
+export function readClientConfig(text) {
+  let s = String(text).trim();
+  const q = (s.length - (s.length % 4)) / 4;
+  s = s.slice(3 * q, 4 * q) + s.slice(q, 3 * q) + s.slice(0, q) + s.slice(4 * q);
+  for (const [k, v] of Object.entries(PADDING)) s = s.split(v).join(k);
+  return JSON.parse(Buffer.from(s, 'base64').toString('utf8'));
+}
+// the device id (`D0…`) of BACKUPLOCATION, or null
+export function backupDevice(config) {
+  const v = config?.BACKUPLOCATION?.VALUE ?? config?.BACKUPLOCATION;
+  const id = typeof v === 'string' ? v.split('#')[0] : '';
+  return id.startsWith(DEVICE_PREFIX) && id.endsWith(DEVICE_SUFFIX) && id.length > 8 ? id.slice(DEVICE_PREFIX.length, -DEVICE_SUFFIX.length) : null;
+}
+
 // `<item … device_id="D0…" nick_name="fixture-host1" … bucket_ctime="2026/12/23 01:22:15" …/>` → devices
 export function parseDevices(text) {
   return [...String(text).matchAll(/<item ([^>]*)\/>/g)].map((m) => Object.fromEntries([...m[1].matchAll(/(\w+)="([^"]*)"/g)].map((a) => [a[1], a[2]]))).filter((d) => d.device_id);
@@ -115,8 +133,8 @@ export class IDrive {
     }
   }
 
-  // Asks IDrive for the server and this device's backup location (the one IDrive's setup named after this
-  // container) when no command file has them.
+  // Asks IDrive for the server and this device's backup location when no command file has them: the location the
+  // client's sign-in chose (CONFIGURATION_FILE), else the one IDrive's setup named after this container.
   async discover() {
     if (this.ready()) return true;
     const user = profileUser();
@@ -128,10 +146,22 @@ export class IDrive {
     if (!server) throw new Error(`IDrive did not name its server: ${tail(srv.out)}`);
     const target = `${user}@${server}::home/`;
     const dev = await this.run(['--list-device', target, ...auth], { timeoutMs: 120_000 });
-    const mine = parseDevices(dev.out).filter((d) => d.nick_name === this.hostname && d.in_trash !== 'Y');
-    if (mine.length !== 1) throw new Error(mine.length ? `IDrive has ${mine.length} backup locations named ${this.hostname}` : `IDrive has no backup location named ${this.hostname} yet: sign in again from this page`);
+    const devices = parseDevices(dev.out).filter((d) => d.in_trash !== 'Y');
+    // the location the client's sign-in chose (survives a recreated container); else the one named after this host
+    const chosen = this.clientDevice(user);
+    let mine = chosen ? devices.filter((d) => d.device_id === chosen) : [];
+    if (!mine.length) mine = devices.filter((d) => d.nick_name === this.hostname);
+    if (mine.length !== 1) throw new Error(mine.length ? `IDrive has ${mine.length} backup locations named ${this.hostname}` : `IDrive has no backup location for this app yet: sign in again from this page`);
     this.save({ user, target, options: [`--device-id=${DEVICE_PREFIX}${mine[0].device_id}${DEVICE_SUFFIX}`, ...auth] });
     return true;
+  }
+
+  clientDevice(user) {
+    try {
+      return backupDevice(readClientConfig(readFileSync(path.join(PROFILES, user, 'CONFIGURATION_FILE'), 'utf8')));
+    } catch {
+      return null;
+    }
   }
 
   // One run of the tool with a command file; resolves with its exit code and output (never logged whole: it can
