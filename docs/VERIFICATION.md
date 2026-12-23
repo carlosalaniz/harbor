@@ -1375,6 +1375,16 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.55.1 (decisions 230–231)
+
+| Check | Result |
+|---|---|
+| Local gate, serial, macOS arm64, Node 24.12.0, 2026-12-23 | lint, typecheck; unit 899 passed + 2 skipped; integration 489 passed + 4 skipped (490 s); build + e2e 53 passed (3.8 min); catalog verify + hash; openapi --check |
+| `pnpm gate`, same machine, twice | 250 s and 257 s, all 6 groups green (quick 42 s, shards 115–153 s, e2e ~255 s). Before the port bands: 7 failures in 3 shards (EADDRINUSE on overlapping app ranges) |
+| Unit (`backups.test.ts`, `web-backups.test.ts`) | windows in America/Mexico_City and UTC from the same instant, the weekday in the zone, New York's spring-forward gap and fall-back, moving a window between zones with its day, zone names refused; the console's `policyIn` / `windowIn` |
+| Integration (`backups.test.ts`) | a policy saved in UTC then in America/Mexico_City: an app's own 03:30 becomes 21:30; a bad zone is 422 |
+| Not checked | the page in a browser against Carlos's box (UTC machine, UTC-6 browser): after the update the form should read 20:00 and *Every night at 8:00 PM, your time.* until saved |
+
 ## 0.55.0 (decision 228)
 
 | Check | Result |

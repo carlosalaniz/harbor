@@ -138,6 +138,18 @@ export class Api {
   }
 }
 
+// `pnpm gate` runs integration shards side by side (decision 231): each shard gets its own band of app ports
+// (HARBOR_IT_PORT_BAND="20000-21999"), handed out 40 at a time, so two shards never draw overlapping ranges. Without
+// it a range starts after a free port, which is only safe while one process runs the files.
+let bandNext = 0;
+function bandRange(): { from: number; to: number } | null {
+  const m = /^(\d+)-(\d+)$/.exec(process.env['HARBOR_IT_PORT_BAND'] ?? '');
+  if (!m) return null;
+  const [lo, hi] = [Number(m[1]), Number(m[2])];
+  const slots = Math.floor((hi - lo + 1) / 40);
+  const from = lo + (bandNext++ % slots) * 40;
+  return { from, to: from + 39 };
+}
 export async function startHarness(opts: { catalogDir?: string; overrides?: DaemonOverrides; portRange?: { from: number; to: number }; noAdmin?: boolean; config?: Record<string, unknown> } = {}): Promise<Harness> {
   const root = mkdtempSync(path.join(tmpdir(), 'harbor-it-'));
   const stateDir = path.join(root, 'state');
@@ -153,8 +165,8 @@ export async function startHarness(opts: { catalogDir?: string; overrides?: Daem
   // …and inside the valid port space: freePort() can hand out anything up to
   // 65535, and a range running past it fails config validation outright
   // (flaky "appPortRange/to must be <= 65535" on unlucky draws).
-  let range = opts.portRange ?? { from: base + 1, to: base + 40 };
-  if (!opts.portRange) {
+  let range = opts.portRange ?? bandRange() ?? { from: base + 1, to: base + 40 };
+  if (!opts.portRange && !process.env['HARBOR_IT_PORT_BAND']) {
     const reserved = [port, 18999];
     const fits = (r: { from: number; to: number }) => r.to <= 65_000 && !reserved.some((p) => p >= r.from && p <= r.to);
     let seed = base;

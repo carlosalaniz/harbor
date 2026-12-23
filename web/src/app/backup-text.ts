@@ -1,5 +1,6 @@
 // Settings → Backups in words and numbers (decision 228). PURE: no React, no fetch.
-import type { BackupActivityDto, BackupRetentionDto } from '../../../src/contracts/api.js';
+import type { BackupActivityDto, BackupPolicyDto, BackupRetentionDto } from '../../../src/contracts/api.js';
+import { moveWindow } from '../../../src/backups/schedule.js';
 
 // The retention choices, in words (decision 228). Custom keeps whatever numbers the operator typed.
 export type KeepPreset = 'week' | 'month' | 'half' | 'custom';
@@ -31,4 +32,19 @@ export function runTotal(items: { bytes: number | null; activity: BackupActivity
   const totalBytes = items.reduce((s, i) => s + w(i.bytes), 0);
   const doneBytes = items.reduce((s, i) => s + w(i.bytes) * appShare(i.activity), 0);
   return { doneBytes, totalBytes, percent: totalBytes ? Math.min(100, Math.round((doneBytes / totalBytes) * 100)) : 0 };
+}
+
+// Times on this page are the viewer's own (decision 230). The browser's zone; a policy in another zone (one saved
+// before 0.55.1 reads as the machine's, often UTC) is shown at the same moment in this one, and saving stores it so.
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+export function policyIn(p: BackupPolicyDto, tz: string, now = new Date()): BackupPolicyDto {
+  if (p.timeZone === tz) return p;
+  const m = moveWindow(p.window, p.weekday, p.timeZone, tz, now);
+  return { ...p, window: m.window, weekday: m.weekday ?? p.weekday, timeZone: tz };
+}
+// An app's own start time, from one zone to another (same moment).
+export function windowIn(window: string, from: string, to: string, now = new Date()): string {
+  return from === to ? window : moveWindow(window, null, from, to, now).window;
 }

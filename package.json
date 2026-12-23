@@ -1,6 +1,6 @@
 {
   "name": "harbor",
-  "version": "0.55.0",
+  "version": "0.55.1",
   "private": true,
   "description": "Harbor — simple self-hosted application manager (local preview)",
   "type": "module",
@@ -25,6 +25,7 @@
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "playwright test -c tests/e2e/playwright.config.ts",
+    "gate": "node scripts/gate.mjs",
     "test:vm": "node scripts/vm/run-vm-tests.mjs",
     "package": "node scripts/package.mjs",
     "catalog:verify": "tsx scripts/catalog-verify.ts",

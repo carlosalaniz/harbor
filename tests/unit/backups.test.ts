@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { withLockWait, snapshotsArgs, catConfigArgs, backupArgs, cardPassword, checkArgs, classifyExit, forgetArgs, isAllowedLocalTarget, knownHostsFor, parseBackupLine, parseKeyList, parseSnapshots, rcloneConfig, repoAccess, restoreArgs, snapshotTags, sshCommand, tagValue, type TargetRuntime } from '../../src/backups/restic.js';
 import { checkTargetValues, loadTargetPackages, targetsDirFor, validateTargetManifest } from '../../src/backups/targets.js';
-import { effectiveSchedule, fitsCap, isDue, isStale, lastWindowStart, nextWindowStart, checkPolicy, DEFAULT_BACKUP_POLICY } from '../../src/backups/schedule.js';
+import { effectiveSchedule, fitsCap, isDue, isStale, isTimeZone, lastWindowStart, moveWindow, nextWindowStart, checkPolicy, DEFAULT_BACKUP_POLICY, machineTimeZone } from '../../src/backups/schedule.js';
 import { rcloneBinary } from '../../src/bootstrap/backup-tools.js';
 import { writeZip, readZip } from '../../src/packages/zip.js';
 import { backupUnit, checkRequestShape, isSafeStagePath, isStagePath, parseBackupSpec, stageDirFor } from '../../src/backups/step.js';
@@ -155,13 +155,50 @@ describe('backup schedule (decision 151)', () => {
     expect(isStale(new Date(2026, 9, 11, 3, 0), daily, new Date(2026, 9, 10, 2, 0), new Date(2026, 0, 1))).toBe(false);
   });
   it('app overrides win over the global policy; the cap estimate converges on small or quick passes', () => {
-    expect(effectiveSchedule(DEFAULT_BACKUP_POLICY, { enabled: true, targets: [], window: '04:00', cadence: null, weekday: null })).toEqual({ window: '04:00', cadence: 'daily', weekday: 0 });
+    expect(effectiveSchedule(DEFAULT_BACKUP_POLICY, { enabled: true, targets: [], window: '04:00', cadence: null, weekday: null })).toEqual({ window: '04:00', cadence: 'daily', weekday: 0, timeZone: machineTimeZone() });
     expect(fitsCap(10 * 1024 * 1024, 9999, 300)).toBe(true);
     expect(fitsCap(5e9, 3600, 300)).toBe(false);
     expect(fitsCap(5e9, 100, 300)).toBe(true);
     expect(checkPolicy({ ...DEFAULT_BACKUP_POLICY, window: '25:00' })).toMatch(/HH:MM/);
     expect(checkPolicy({ ...DEFAULT_BACKUP_POLICY, maxDowntimeMinutes: 0 })).toMatch(/downtime/);
     expect(checkPolicy(DEFAULT_BACKUP_POLICY)).toBeNull();
+  });
+});
+
+describe('backup schedule in the operator\'s time zone (decision 230)', () => {
+  const mx = { window: '02:00', cadence: 'daily' as const, weekday: 0, timeZone: 'America/Mexico_City' }; // UTC-6, no DST
+  it('runs at the window in that zone, whatever the machine\'s zone is', () => {
+    // 2026-12-23 20:30 UTC = 14:30 in Mexico City: the next 02:00 there is 08:00 UTC on the 24th
+    const now = new Date(Date.UTC(2026, 11, 23, 20, 30));
+    expect(nextWindowStart(now, mx).toISOString()).toBe('2026-12-24T08:00:00.000Z');
+    expect(lastWindowStart(now, mx).toISOString()).toBe('2026-12-23T08:00:00.000Z');
+    expect(nextWindowStart(now, { ...mx, timeZone: 'UTC' }).toISOString()).toBe('2026-12-24T02:00:00.000Z');
+  });
+  it('takes the weekday in that zone too', () => {
+    // Sunday 01:00 in Mexico City is Sunday 07:00 UTC; 23:30 there on Saturday is already Sunday in UTC
+    const weekly = { ...mx, cadence: 'weekly' as const, weekday: 0, window: '01:00' };
+    expect(nextWindowStart(new Date(Date.UTC(2026, 11, 27, 5, 30)), weekly).toISOString()).toBe('2026-12-27T07:00:00.000Z');
+  });
+  it('keeps the wall-clock time across a DST switch', () => {
+    const ny = { window: '02:30', cadence: 'daily' as const, weekday: 0, timeZone: 'America/New_York' };
+    // 8 Mar 2026: 02:00 jumps to 03:00, so 02:30 does not exist; it runs just after the jump, then 02:30 EDT again
+    const night = nextWindowStart(new Date(Date.UTC(2026, 2, 8, 5, 0)), ny);
+    expect(night.toISOString()).toBe('2026-03-08T07:30:00.000Z');
+    expect(nextWindowStart(night, ny).toISOString()).toBe('2026-03-09T06:30:00.000Z');
+    expect(nextWindowStart(new Date(Date.UTC(2026, 10, 1, 12, 0)), ny).toISOString()).toBe('2026-11-02T07:30:00.000Z'); // EST
+  });
+  it('moves a window to another zone at the same moment, with its day', () => {
+    const ref = new Date(Date.UTC(2026, 11, 23, 12, 0));
+    expect(moveWindow('02:00', null, 'UTC', 'America/Mexico_City', ref)).toEqual({ window: '20:00', weekday: null });
+    expect(moveWindow('02:00', 0, 'UTC', 'America/Mexico_City', ref)).toEqual({ window: '20:00', weekday: 6 });
+    expect(moveWindow('20:00', 6, 'America/Mexico_City', 'UTC', ref)).toEqual({ window: '02:00', weekday: 0 });
+  });
+  it('accepts only zone names Intl knows', () => {
+    expect(isTimeZone('America/Mexico_City')).toBe(true);
+    expect(isTimeZone('UTC')).toBe(true);
+    expect(isTimeZone('Mars/Olympus')).toBe(false);
+    expect(isTimeZone('../etc')).toBe(false);
+    expect(checkPolicy({ ...DEFAULT_BACKUP_POLICY, timeZone: 'Mars/Olympus' })).toMatch(/time zone/);
   });
 });
 

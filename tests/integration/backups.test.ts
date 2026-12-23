@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AppBackupsDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, InstanceSummary, PlanDto } from '../../src/contracts/api.js';
+import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, InstanceSummary, PlanDto } from '../../src/contracts/api.js';
 import { FAKE_SFTP_HOST_KEY, FakeBackupEngine } from '../../src/backups/engine.js';
 import { hostKeyFingerprint } from '../../src/backups/restic.js';
 import { startHarness, type Harness } from './harness.js';
@@ -197,6 +197,20 @@ describe('backup places (decision 152)', () => {
     expect(runs).toHaveLength(1);
     expect(runs[0]!.state, JSON.stringify(runs[0])).toBe('succeeded');
     await h.api.expectError(422, 'INVALID_REQUEST', 'PUT', '/v1/backups/policy', { retention: { daily: 0, weekly: 0, monthly: 0 } });
+  });
+
+  it('keeps the policy in the operator\'s time zone and moves an app\'s own window with it (decision 230)', async () => {
+    await h.api.expect(200, 'PUT', '/v1/backups/policy', { timeZone: 'UTC', window: '02:00' });
+    await h.api.expect(200, 'PUT', `/v1/instances/${memos.id}/backups`, { window: '03:30' });
+    const p = await h.api.expect<BackupPolicyDto>(200, 'PUT', '/v1/backups/policy', { timeZone: 'America/Mexico_City', window: '20:00' });
+    expect(p).toMatchObject({ timeZone: 'America/Mexico_City', window: '20:00' });
+    const b = await backups(h, memos.id);
+    expect(b.timeZone).toBe('America/Mexico_City');
+    expect(b.policy.window).toBe('21:30'); // 03:30 UTC
+    await h.api.expectError(422, 'INVALID_REQUEST', 'PUT', '/v1/backups/policy', { timeZone: '../etc/passwd' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'PUT', '/v1/backups/policy', { timeZone: 'Mars/Olympus' });
+    await h.api.expect(200, 'PUT', `/v1/instances/${memos.id}/backups`, { window: null });
+    await h.api.expect(200, 'PUT', '/v1/backups/policy', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, window: '02:00' });
   });
 
   it('restores the app on another machine with the first Harbor\'s recovery key', async () => {

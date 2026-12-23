@@ -1411,7 +1411,7 @@ backupCmd
     if (opts.pause) body['paused'] = true;
     if (opts.resume) body['paused'] = false;
     const p = Object.keys(body).length ? await api.post<BackupPolicyDto>('/v1/backups/policy', body, {}, 'PUT') : (await api.get<BackupsOverviewDto>('/v1/backups')).policy;
-    out(p, () => `window ${p.window} ${p.cadence}${p.cadence === 'weekly' ? ` (day ${p.weekday})` : ''}, max downtime ${p.maxDowntimeMinutes} min, keep ${p.retention.daily}/${p.retention.weekly}/${p.retention.monthly}${p.paused ? ', PAUSED' : ''}`);
+    out(p, () => `window ${p.window} ${p.timeZone} ${p.cadence}${p.cadence === 'weekly' ? ` (day ${p.weekday})` : ''}, max downtime ${p.maxDowntimeMinutes} min, keep ${p.retention.daily}/${p.retention.weekly}/${p.retention.monthly}${p.paused ? ', PAUSED' : ''}`);
   });
 backupCmd
   .command('enable <instance>')
