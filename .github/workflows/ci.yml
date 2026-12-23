@@ -48,7 +48,10 @@ jobs:
           node-version: 24.22.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # state in memory: a freshly booted runner's disk can stall an fsync for seconds (decision 229)
       - run: pnpm test:integration --shard=${{ matrix.shard }}/4
+        env:
+          TMPDIR: /dev/shm
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -64,7 +67,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
+      # The daemon's state in memory: on a freshly booted runner a SQLite commit (synchronous = FULL) once stalled 10 s
+      # on the disk, the server answered nothing meanwhile and a test timed out (decision 229). Same code, no disk.
       - run: pnpm test:e2e
+        env:
+          TMPDIR: /dev/shm
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
