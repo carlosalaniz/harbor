@@ -1375,6 +1375,14 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.54.1 (IDrive app 0.1.1)
+
+| Check | Result |
+|---|---|
+| Found on Carlos's production box, 2026-12-23 | IDrive app installed from the catalog and signed in, page *Up to date*, but Settings → Backups *Test and add*: `unexpected HTTP response (503)`. The client writes `utf8.cmd_getquota` only during its own backup jobs, which the new app never runs |
+| `images/idrive/test.mjs` (21) | command files: account options only, none without a target or a device; the device list parsed; IDrive's `5c0b`/`4b5z` wrapper |
+| Live, Docker Desktop, the IDrive test account, 2026-12-23 | every `utf8.cmd*` deleted and the box wiped, container hostname = the device IDrive's setup created: the box asked IDrive for its server and devices, saved the same device id the client had used, and was ready; restic `init` + `backup` through it, 6 files on IDrive, `check --read-data` with an empty cache: no errors. Test folder removed |
+
 ## 0.54.0 (decision 227)
 
 | Check | Result |

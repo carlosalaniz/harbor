@@ -84,14 +84,14 @@ test('the vault opens only with Harbor\'s password, and only under its path', ()
 
 test('the sign-in log keeps what IDrive reported, not its menus', () => {
   // recorded from a real sign-in (account name replaced)
-  const lines = ['[ Main menu ]', 'General:', '      1) Configure/Reconfigure your account', "Enter the 'S.No.' or enter 'r' to refresh the menu or enter 'e' to exit: 1", '', 'IDrive username: you@example.com       Storage used: --', 'Warning(s):', '* IDrive Cron service has stopped. Scheduled jobs will fail to execute.', 'Go to Others option in main menu and select Services to start required service.', 'Choose a method to authenticate your IDrive account:', '      1) Login using IDrive credentials', "Enter the 'S.No.' or enter 'p' to go to previous menu or 'e' to exit: 1", 'Enter your IDrive username: you@example.com', 'Enter your IDrive password:', 'Enter your encryption key:', 'Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', '      1) Create new Backup Location', 'Setting up your backup location...', 'Online backup location for this device is set to 489770b0f395.'];
-  assert.deepEqual(results(lines), ['Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', 'Setting up your backup location...', 'Online backup location for this device is set to 489770b0f395.']);
+  const lines = ['[ Main menu ]', 'General:', '      1) Configure/Reconfigure your account', "Enter the 'S.No.' or enter 'r' to refresh the menu or enter 'e' to exit: 1", '', 'IDrive username: you@example.com       Storage used: --', 'Warning(s):', '* IDrive Cron service has stopped. Scheduled jobs will fail to execute.', 'Go to Others option in main menu and select Services to start required service.', 'Choose a method to authenticate your IDrive account:', '      1) Login using IDrive credentials', "Enter the 'S.No.' or enter 'p' to go to previous menu or 'e' to exit: 1", 'Enter your IDrive username: you@example.com', 'Enter your IDrive password:', 'Enter your encryption key:', 'Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', '      1) Create new Backup Location', 'Setting up your backup location...', 'Online backup location for this device is set to fixture-host0.'];
+  assert.deepEqual(results(lines), ['Verifying your encryption key...', 'Verification of encryption key is successful.', 'Setting up IDrive Cron service...', 'IDrive Cron service started', 'Identifying backup location for your IDrive account...', 'Multiple backup locations are configured with this account. Enter your choice:', 'Setting up your backup location...', 'Online backup location for this device is set to fixture-host0.']);
 });
 
 // ---------------------------------------------------------------- the box (no second copy)
 
 import { Box, relOf } from './lib/box.mjs';
-import { parseListing, parseStatus } from './lib/idrive.mjs';
+import { DEVICE_PREFIX, DEVICE_SUFFIX, parseCommandFile, parseDevices, parseListing, parseStatus } from './lib/idrive.mjs';
 import { parseRange, route } from './lib/vault.mjs';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -107,6 +107,9 @@ class FakeIDrive {
     this.gate = null; // a promise uploads wait on
   }
   ready() {
+    return true;
+  }
+  async discover() {
     return true;
   }
   async upload(base, rels) {
@@ -264,7 +267,7 @@ test('a restart keeps the manifest and the files still waiting', async () => {
 
 test('IDrive tool output: listings, item status, ranges, routes', () => {
   assert.deepEqual(parseListing('[F] [        155] [  1] [2026/12/22 18:09:56] [  0] [                  NA] [  0] [                            NA] [config]\n[D] [          0] [  -] [2026/12/22 18:10:09] [  0] [                   0] [  0] [                            NA] [data]'), [{ dir: false, size: 155, name: 'config' }, { dir: true, size: 0, name: 'data' }]);
-  const st = parseStatus('<item status="No such file or directory" fname="/D01797962686000494405/harbor-backups/data/ab/x"/>\n<item status="file exists" fname="/harbor-backups/config"/>');
+  const st = parseStatus('<item status="No such file or directory" fname="/D00000000000000000001/harbor-backups/data/ab/x"/>\n<item status="file exists" fname="/harbor-backups/config"/>');
   assert.equal(st.get('/harbor-backups/config'), true);
   assert.equal(st.get('/harbor-backups/data/ab/x'), false);
   assert.deepEqual(parseRange('bytes=10-19', 100), { start: 10, end: 19 });
@@ -320,4 +323,19 @@ test('an idle box drops what it brought back from IDrive', async () => {
   box.release('data', id(p));
   box.trim(0);
   assert.equal(box.fetchedBytes, 0);
+});
+
+test('the account options come from any command file the client left, and only the account options', () => {
+  const bw = '--xml-output\n--type\nme-FIXTURE@example.com@evs1.idrive.com::home/\n--trf-uprate\n--trf-time=30\n--device-id=5c0bD01FIXTURE4b5z\n--password-file=/p/IDPWD\n--pvt-key=/p/IDPVT\n--encode\n';
+  assert.deepEqual(parseCommandFile(bw), { target: 'me-FIXTURE@example.com@evs1.idrive.com::home/', options: ['--device-id=5c0bD01FIXTURE4b5z', '--password-file=/p/IDPWD', '--pvt-key=/p/IDPVT', '--encode'] });
+  assert.equal(parseCommandFile('--get-quota\n--encode\n'), null, 'no target');
+  assert.equal(parseCommandFile('--get-quota\nx@evs1.idrive.com::home/\n--encode\n'), null, 'no device: IDrive refuses without one');
+});
+
+test('the device list names this container\'s backup location; IDrive\'s wrapper is its own constant', () => {
+  const out = 'connection established\n<item server_root="D01" device_id="D00000000000000000002" nick_name="fixture-host1" os="Linux" loc="root" in_trash="NA"/>\n<item device_id="D02" nick_name="fixture-laptop" os="Mac OS X 26.2.0"/>';
+  const d = parseDevices(out);
+  assert.equal(d.length, 2);
+  assert.equal(d.find((x) => x.nick_name === 'fixture-host1').device_id, 'D00000000000000000002');
+  assert.equal(`${DEVICE_PREFIX}D01${DEVICE_SUFFIX}`, '5c0bD014b5z');
 });

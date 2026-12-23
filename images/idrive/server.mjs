@@ -31,7 +31,7 @@ const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
 
 // ---------------------------------------------------------------- the backups
 
-const idrive = new IDrive({ folder: process.env.IDRIVE_FOLDER ?? 'harbor-backups', log });
+const idrive = new IDrive({ folder: process.env.IDRIVE_FOLDER ?? 'harbor-backups', stateFile: path.join(DATA, 'box', 'idrive.json'), log });
 const box = new Box({ dir: path.join(DATA, 'box'), limitBytes: LIMIT_BYTES, remote: idrive, log, note: (t) => store.note(t) });
 if (!VAULT_PASSWORD) log('VAULT_PASSWORD is not set: Harbor cannot reach the backups');
 startVault({
@@ -49,7 +49,10 @@ startVault({
 // Signed in: read what IDrive already holds (once), then keep sending what waits.
 setInterval(() => {
   box.trim();
-  if (!idrive.ready()) return;
+  if (!idrive.ready()) {
+    if (state.account.user) void box.sync();
+    return;
+  }
   if (!box.synced) void box.sync().then(() => box.flush());
   else if (box.outbox.size || box.deleting.size) void box.flush();
 }, 60_000).unref();
@@ -166,6 +169,7 @@ async function signOut() {
   } finally {
     s.close();
     state.account = { user: null, storage: null, checkedAt: null };
+    idrive.forget();
     store.note('Signed out of IDrive');
     setTimeout(() => void refreshAccount(), 2000).unref();
   }
@@ -232,7 +236,7 @@ function view() {
     // only while signing in, and only what IDrive reported (no menus)
     log: state.signIn?.session ? results(state.signIn.session.lines(80)) : state.account.user ? [] : results(lastLines),
     signInError: state.signIn?.error ?? null,
-    upload: { running: box.status.uploading, syncing: box.status.syncing, error: box.status.error, lastAt: box.status.lastUploadAt, lastFetchAt: box.status.lastFetchAt, lastWriteAt: store.data.lastWriteAt, pending: box.outbox.size > 0, ...box.footprint() },
+    upload: { ready: idrive.ready(), running: box.status.uploading, syncing: box.status.syncing, error: box.status.error, lastAt: box.status.lastUploadAt, lastFetchAt: box.status.lastFetchAt, lastWriteAt: store.data.lastWriteAt, pending: box.outbox.size > 0, ...box.footprint() },
   };
 }
 const FILES = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/icon.svg': 'icon.svg' };
@@ -282,5 +286,5 @@ http
   .listen(PORT, '0.0.0.0', () => log(`IDrive backups on :${PORT}, Harbor's backups on :${VAULT_PORT}`));
 
 // already installed (the client volume survives restarts): read who is signed in; otherwise install first
-if (installed()) void refreshAccount().then(() => (idrive.ready() ? box.sync().then(() => box.flush()) : null));
+if (installed()) void refreshAccount().then(() => (state.account.user ? box.sync().then(() => box.flush()) : null));
 else void install();
