@@ -4,7 +4,7 @@
 // VPN, the kill-switch notification, remove/uninstall and an update that moves the default.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { InstanceSummary, PackageImportResultDto, VpnDto } from '../../src/contracts/api.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { FakeEgressProvider } from '../../src/egress/provider.js';
@@ -242,6 +242,15 @@ describe('VPN and offline apps (decision 184)', () => {
 
   it('the tunnel stops answering: a notification while an app needs it, gone once it is back', async () => {
     const svc = h.daemon.ctx.egress!;
+    // the daemon's observer also calls observe() every 500 ms with the real clock, which reads as "minutes before" the
+    // times below and resolves the notification between our call and the GET (a CI flake): only explicit times count here
+    const real = svc.observe.bind(svc);
+    svc.observe = (now?: number) => {
+      if (now !== undefined) real(now);
+    };
+    onTestFinished(() => {
+      svc.observe = real;
+    });
     const t0 = Date.now();
     svc.observe(t0);
     egress.connected = false;
