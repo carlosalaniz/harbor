@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { FoundAppDto, InstanceDetail, InstanceSummary, PlanDto, RecoveryKeyRotationDto, SecurityDto, SystemDto } from '../../src/contracts/api.js';
+import type { FoundAppDto, InstanceDetail, InstanceSummary, PassphraseCheckDto, PlanDto, RecoveryKeyCheckDto, RecoveryKeyRotationDto, SecurityDto, SystemDto } from '../../src/contracts/api.js';
 import Database from 'better-sqlite3';
 import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { unsealMachineKey } from '../../src/auth/machine-key.js';
+import { generateRecoveryKey } from '../../src/storage/app-home.js';
 import { ADMIN, startHarness, type Harness } from './harness.js';
 
 // Whole-app install locations: the app (including its database) lives
@@ -697,6 +698,34 @@ describe('the Harbor recovery key', () => {
     // A wrong password never rotates.
     await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
     harborCard = rot.recoveryKey;
+  });
+
+  it('decision 233: checking the card or a passphrase answers, points at typos and changes nothing', async () => {
+    const inst = (await h.api.instances()).find((i) => i.packageId === 'homevol')!;
+    const manifest = path.join(inst.home!.path, 'manifest.json');
+    const before = readFileSync(manifest, 'utf8');
+    // written down by hand: any case, any spacing
+    const yes = await h.api.expect<RecoveryKeyCheckDto>(200, 'POST', '/v1/account/recovery-key/check', { words: `  ${harborCard.toUpperCase().split(' ').join('   ')}\n` });
+    expect(yes).toMatchObject({ wordCount: 12, unknownWords: [], current: true });
+    expect(yes.apps.find((a) => a.instanceId === inst.id)?.opens).toBe(true);
+    expect(JSON.stringify(yes)).not.toContain(harborCard);
+    const words = harborCard.split(' ');
+    const typo = await h.api.expect<RecoveryKeyCheckDto>(200, 'POST', '/v1/account/recovery-key/check', { words: [...words.slice(0, 2), 'harborzz', ...words.slice(3)].join(' ') });
+    expect(typo).toMatchObject({ wordCount: 12, unknownWords: [3], current: null, apps: [] });
+    expect((await h.api.expect<RecoveryKeyCheckDto>(200, 'POST', '/v1/account/recovery-key/check', { words: words.slice(0, 11).join(' ') })).wordCount).toBe(11);
+    const other = await h.api.expect<RecoveryKeyCheckDto>(200, 'POST', '/v1/account/recovery-key/check', { words: generateRecoveryKey() });
+    expect(other.current).toBe(false);
+    expect(other.apps.find((a) => a.instanceId === inst.id)?.opens).toBe(false);
+    // one app: its passphrase and the card open it, anything else does not
+    const check = (passphrase: string) => h.api.expect<PassphraseCheckDto>(200, 'POST', `/v1/instances/${inst.id}/passphrase/check`, { passphrase });
+    expect(await check(PASS)).toEqual({ opens: true });
+    expect(await check(harborCard)).toEqual({ opens: true });
+    expect(await check('not the passphrase')).toEqual({ opens: false });
+    expect(readFileSync(manifest, 'utf8')).toBe(before);
+    // wrong answers are limited: ten in ten minutes (two used above), then RATE_LIMITED even for the right one
+    for (let i = 0; i < 8; i++) await check(`wrong ${i}`);
+    await h.api.expectError(429, 'RATE_LIMITED', 'POST', `/v1/instances/${inst.id}/passphrase/check`, { passphrase: PASS });
+    await h.api.expectError(429, 'RATE_LIMITED', 'POST', '/v1/account/recovery-key/check', { words: harborCard });
   });
 });
 

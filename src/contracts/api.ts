@@ -1078,6 +1078,20 @@ export interface RecoveryKeyRotationDto {
   restamped: string[];
   unreachable: string[];
 }
+// Decision 233: a read-only check of a recovery key. Nothing changes and the words are never kept.
+export interface RecoveryKeyCheckDto {
+  wordCount: number; // how many words were typed (a card has 12)
+  unknownWords: number[]; // 1-based positions of words that are not on the list: typos
+  // Is this the Harbor recovery key Harbor holds now? Null when it cannot tell: restarted since the last login,
+  // or no card was issued yet.
+  current: boolean | null;
+  // Every encrypted app and whether these words open it (as its Harbor card, or as its own 12 words).
+  // opens null = its folder cannot be read right now (drive unplugged). Empty when the words are malformed.
+  apps: { instanceId: string; name: string; opens: boolean | null }[];
+}
+export interface PassphraseCheckDto {
+  opens: boolean; // the secret opens this app: its passphrase, its own 12 words or the Harbor recovery key
+}
 export interface TotpSetupDto {
   secret: string; // base32, for typing into an authenticator
   otpauthUrl: string; // for the QR code

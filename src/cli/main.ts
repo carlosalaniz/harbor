@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
-import type { SpaceDto, SpacesDto } from '../contracts/api.js';
+import type { PassphraseCheckDto, RecoveryKeyCheckDto, SpaceDto, SpacesDto } from '../contracts/api.js';
+import { recoveryCheckLines } from '../recovery-check-text.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
 import type { AddSourceResult, CatalogItemDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
 import { loadConfig } from '../config.js';
@@ -1233,9 +1234,18 @@ program
   .description("change an encrypted app's passphrase, or switch it to Harbor's own key (--harbor-key); its data is not re-encrypted")
   .option('--harbor-key', "use Harbor's own key instead of a passphrase (unlocks when you log in on this machine)", false)
   .option('--stdin', 'read the current passphrase (line 1, empty when this machine opens the app by itself) and the new one (line 2) from stdin', false)
-  .action(async (ref: string, opts: { harborKey: boolean; stdin: boolean }) => {
+  .option('--check', 'only check a passphrase, its 12 words or the Harbor recovery key against the app (changes nothing; exit 1 when it does not open)', false)
+  .action(async (ref: string, opts: { harborKey: boolean; stdin: boolean; check: boolean }) => {
     const api = client();
     const inst = await resolveInstance(api, ref);
+    if (opts.check) {
+      // decision 233
+      const secret = opts.stdin ? ((await readStdinAll()).split('\n')[0] ?? '').replace(/\r$/, '') : await promptHidden('Passphrase, its 12 words or your Harbor recovery key: ');
+      const r = await api.post<PassphraseCheckDto>(`/v1/instances/${inst.id}/passphrase/check`, { passphrase: secret });
+      if (!r.opens) process.exitCode = 1;
+      out(r, () => (r.opens ? `Yes: that opens ${inst.name}.` : `No: that does not open ${inst.name}. Nothing was changed.`));
+      return;
+    }
     let current: string | undefined;
     let next: string | null = null;
     if (opts.stdin) {
@@ -2400,6 +2410,19 @@ program
 // (envelopes — the vault payload travels on the drive). Application data
 // volumes are never included; the operator guide says so out loud.
 const recoveryCmd = program.command('recovery').description('disaster recovery: export or import a passphrase-wrapped bundle of Harbor state (daemon stopped)');
+// Decision 233: check the 12 words of a recovery key against the running Harbor (changes nothing).
+recoveryCmd
+  .command('check')
+  .description('check 12 words: are they your Harbor recovery key, and which encrypted apps do they open (changes nothing; exit 1 when they open nothing)')
+  .option('--stdin', 'read the words from stdin instead of a hidden prompt', false)
+  .action(async (opts: { stdin: boolean }) => {
+    const api = client();
+    const words = opts.stdin ? (await readStdinAll()).trim() : await promptHidden('The 12 words: ');
+    const r = await api.post<RecoveryKeyCheckDto>('/v1/account/recovery-key/check', { words });
+    const opened = r.apps.filter((a) => a.opens === true);
+    if (r.current !== true && opened.length === 0) process.exitCode = 1;
+    out(r, () => recoveryCheckLines(r).map((l) => l.text).join('\n'));
+  });
 recoveryCmd
   .command('export')
   .description('write a passphrase-wrapped recovery file (state DB, secrets, releases, uploaded packages, app-home envelopes)')

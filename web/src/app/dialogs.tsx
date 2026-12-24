@@ -1782,6 +1782,46 @@ export function PassphrasePanel({ inst, defaultKey: given, onChanged }: { inst: 
   );
 }
 
+// Decision 233: check a passphrase, the app's own 12 words or the Harbor card against one app. Changes nothing;
+// shown for a locked app too, which is when it matters most.
+export function CheckPassphrasePanel({ inst }: { inst: InstanceSummary }) {
+  const [secret, setSecret] = useState('');
+  const [working, setWorking] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  return (
+    <details className="quiet-panel">
+      <summary className="small">Check passphrase…</summary>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!secret || working) return;
+          setWorking(true);
+          setMsg(null);
+          void api
+            .checkPassphrase(inst.id, secret)
+            .then((r) => {
+              setSecret('');
+              setMsg(r.opens ? { ok: true, text: `Yes: that opens ${inst.name}.` } : { ok: false, text: `No: that does not open ${inst.name}. Nothing was changed.` });
+            })
+            .catch((err: Error) => setMsg({ ok: false, text: err.message }))
+            .finally(() => setWorking(false));
+        }}
+      >
+        <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" aria-label={`Passphrase to check for ${inst.name}`} placeholder="Its passphrase, its 12 words or your Harbor recovery key" />
+        <button className="btn" type="submit" disabled={!secret || working} aria-label={`Check passphrase of ${inst.name}`}>
+          {working ? 'Checking…' : 'Check'}
+        </button>
+      </form>
+      {msg && (
+        <p className={`small ${msg.ok ? 'ok-text' : 'warn'}`} role="status">
+          {msg.text}
+        </p>
+      )}
+    </details>
+  );
+}
+
 // Decision 184: Direct, Through the VPN, Offline, or back to the app's own default; Review makes a configure plan.
 export function InternetDialog({ inst, title, onClose, onReview }: { inst: InstanceSummary; title: string; onClose: () => void; onReview: (m: InternetMode | 'default') => void }) {
   const current: InternetMode | 'default' = inst.internet.choice ?? 'default';

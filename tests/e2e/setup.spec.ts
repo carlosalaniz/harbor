@@ -22,6 +22,7 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(card).toContainText('Your Harbor recovery key.');
   await expect(card).toContainText('opens every app this Harbor encrypts');
   await expect(card.locator('code')).toHaveText(/^(\S+ ){11}\S+$/);
+  const words = (await card.locator('code').textContent())!;
   const done = page.getByRole('button', { name: 'Dismiss recovery key' });
   await expect(done).toBeDisabled();
   await page.getByLabel('I wrote down the recovery key').check();
@@ -47,6 +48,15 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(rec).toContainText('Issued');
   await expect(rec.locator('code')).toHaveCount(0);
   await expect(rec.getByRole('button', { name: 'Replace the recovery key' })).toBeVisible();
+  // decision 233: check the paper without changing anything — a typo is pointed at, the right words are the current key
+  await rec.getByRole('button', { name: 'Check a recovery key' }).click();
+  await rec.getByLabel('Recovery key words to check').fill(words.split(' ').slice(0, 11).join(' ') + ' notaword');
+  await rec.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(rec.getByRole('status', { name: 'Recovery key check result' })).toContainText('Word 12 is not on the word list');
+  await rec.getByLabel('Recovery key words to check').fill(words.toUpperCase());
+  await rec.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(rec.getByRole('status', { name: 'Recovery key check result' })).toContainText('Yes: this is your current Harbor recovery key.');
+  await expect(rec.getByLabel('Recovery key words to check')).toHaveValue('');
   // decision 158: this daemon runs with catalog updates off (catalog.url null): the Store says so, no button
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.getByText(/^App catalog (from|bundled with this Harbor)/)).toBeVisible();

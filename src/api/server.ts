@@ -458,6 +458,12 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       return service.changeAppPassphrase((req.params as { id: string }).id, b.current, b.next);
     },
   );
+  // Decision 233: does this secret open the app? Read-only; wrong answers are rate limited.
+  app.post(
+    '/v1/instances/:id/passphrase/check',
+    { preHandler: requireAuth, schema: { description: "Check, without changing anything, whether a secret opens an encrypted app: its passphrase, its own 12 words or the Harbor recovery key. Answers {opens}. Ten wrong checks per ten minutes, then RATE_LIMITED.", params: { type: 'object', properties: { id: { type: 'string', maxLength: 64 } }, required: ['id'] }, body: { type: 'object', additionalProperties: false, required: ['passphrase'], properties: { passphrase: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    async (req) => service.checkAppPassphrase((req.params as { id: string }).id, (req.body as { passphrase: string }).passphrase),
+  );
   app.post(
     '/v1/instances/:id/lock',
     { preHandler: requireAuth, schema: { description: 'Lock one encrypted app again (drop this boot\'s key; running containers keep running until stopped).', params: { type: 'object', properties: { id: { type: 'string', maxLength: 64 } }, required: ['id'] } } },
@@ -610,6 +616,13 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       await sessions.verifyAdminPassword((req.body as { password: string }).password);
       return service.rotateInstallationRecoveryKey();
     },
+  );
+
+  // Decision 233: is this the Harbor recovery key, and which apps do these words open? Read-only.
+  app.post(
+    '/v1/account/recovery-key/check',
+    { preHandler: requireAuth, schema: { description: 'Check 12 words without changing anything: whether they are the Harbor recovery key Harbor holds now (current, null when it cannot tell), which encrypted apps they open, and which words are not on the list (typos). Ten wrong checks per ten minutes, then RATE_LIMITED.', body: { type: 'object', additionalProperties: false, required: ['words'], properties: { words: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    async (req) => service.checkRecoveryKey((req.body as { words: string }).words),
   );
 
   // --- device name

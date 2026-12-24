@@ -678,6 +678,16 @@ passphrase equal to your Harbor password unlocks at login, any other one must be
 reboot. Switching back to Harbor's own key removes the app's own words. The data is never re-encrypted —
 only the key that opens it is wrapped anew, so it takes a second.
 
+**Check a passphrase or your recovery key** (decision 233). Nothing changes; Harbor only answers.
+- App details → *Check passphrase…*, or `harbor passphrase <app> --check`: does this passphrase, the app's own
+  12 words or your Harbor recovery key open the app? It works while the app is locked, too.
+- Settings → Account → Recovery key → *Check it…*, or `harbor recovery check`: are these 12 words your current
+  Harbor recovery key, and which encrypted apps do they open? Case and spacing do not matter; a word that is
+  not on the list is named by its position, so a misspelling is easy to find.
+- After ten wrong answers in ten minutes Harbor waits before checking again.
+- An app with its own passphrase keeps running across Harbor restarts but locks at every reboot: check its
+  paper before you need it.
+
 CLI: `harbor install <package>` installs sealed in the Harbor data folder with Harbor's own key, exactly
 like the console's **Local** (decision 130; `--unencrypted` for plain Docker volumes), and
 `harbor install <package> --location /mnt/photos/harbor-apps/immich --passphrase-stdin < passphrase.txt`

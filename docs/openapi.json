@@ -1225,6 +1225,48 @@
         }
       }
     },
+    "/v1/instances/{id}/passphrase/check": {
+      "post": {
+        "description": "Check, without changing anything, whether a secret opens an encrypted app: its passphrase, its own 12 words or the Harbor recovery key. Answers {opens}. Ten wrong checks per ten minutes, then RATE_LIMITED.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "passphrase"
+                ],
+                "properties": {
+                  "passphrase": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/v1/instances/{id}/lock": {
       "post": {
         "description": "Lock one encrypted app again (drop this boot's key; running containers keep running until stopped).",
@@ -1808,6 +1850,37 @@
                 ],
                 "properties": {
                   "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/account/recovery-key/check": {
+      "post": {
+        "description": "Check 12 words without changing anything: whether they are the Harbor recovery key Harbor holds now (current, null when it cannot tell), which encrypted apps they open, and which words are not on the list (typos). Ten wrong checks per ten minutes, then RATE_LIMITED.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "words"
+                ],
+                "properties": {
+                  "words": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 1024

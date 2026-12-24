@@ -891,6 +891,14 @@ test('customize an app: name and emoji icon show on the launcher and in search; 
   await expect(drawer.locator('.recovery-card')).toBeVisible(); // its own 12 words, once
   await dismissRecovery(page);
   await expect(drawer.getByText('It opens with its own passphrase now.')).toBeVisible();
+  // decision 233: check a passphrase without changing anything
+  await drawer.getByText('Check passphrase…', { exact: true }).click();
+  await drawer.getByLabel('Passphrase to check for memos', { exact: true }).fill('not the passphrase');
+  await drawer.getByRole('button', { name: 'Check passphrase of memos' }).click();
+  await expect(drawer.getByRole('status').filter({ hasText: 'No: that does not open memos. Nothing was changed.' })).toBeVisible();
+  await drawer.getByLabel('Passphrase to check for memos', { exact: true }).fill('memos own passphrase');
+  await drawer.getByRole('button', { name: 'Check passphrase of memos' }).click();
+  await expect(drawer.getByRole('status').filter({ hasText: 'Yes: that opens memos.' })).toBeVisible();
   await drawer.getByRole('radio', { name: /Harbor's own key/ }).check();
   await drawer.getByLabel('Current passphrase of memos', { exact: true }).fill('memos own passphrase');
   await drawer.getByRole('button', { name: 'Change passphrase of memos' }).click();

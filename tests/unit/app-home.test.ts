@@ -8,6 +8,9 @@ import {
   createAppHome,
   describeAppHome,
   openPayload,
+  opensAppHome,
+  opensWithInstallationCard,
+  parseRecoveryWords,
   rotateAppHomeRecoveryKey,
   scanAppHomes,
   sealPayload,
@@ -417,4 +420,29 @@ describe('rewrapAppHome', () => {
     await expect(unlockAppHome(made.descriptor.home, first.recoveryKey!)).rejects.toThrow();
     expect(describeAppHome(made.descriptor.home).manifest.encryption.recovery).toBeUndefined();
   }, 30_000);
+});
+
+// Decision 233: read-only checks.
+describe('checking a recovery key or a passphrase', () => {
+  const CARD = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+  it('tidies spacing and case, and points at words not on the list', () => {
+    expect(parseRecoveryWords(`  ${CARD.toUpperCase().replace(/ /g, '\n\t ')} `)).toEqual({ words: CARD, count: 12, unknown: [] });
+    expect(parseRecoveryWords('abandon abilty able')).toEqual({ words: 'abandon abilty able', count: 3, unknown: [2] });
+    expect(parseRecoveryWords('   ').count).toBe(0);
+  });
+  it('the card opens the installation envelope; the passphrase, the own words and the card open the home', async () => {
+    const parent = tempDir('harbor-check-');
+    const { descriptor, masterKey, recoveryKey } = await createAppHome({ parentDir: parent, name: 'app', instanceId: INSTANCE, packageId: 'immich', packageRevision: '1', displayName: 'Immich', passphrase: 'a good long passphrase', installationRecoveryKey: CARD, harborVersion: 'test' });
+    zeroKey(masterKey);
+    const before = readFileSync(path.join(descriptor.home, 'manifest.json'), 'utf8');
+    expect(await opensWithInstallationCard(descriptor.home, CARD)).toBe(true);
+    expect(await opensWithInstallationCard(descriptor.home, recoveryKey!)).toBe(false);
+    expect(await opensAppHome(descriptor.home, 'a good long passphrase')).toBe(true);
+    expect(await opensAppHome(descriptor.home, recoveryKey!.toUpperCase().replace(/ /g, '  '))).toBe(true);
+    expect(await opensAppHome(descriptor.home, CARD)).toBe(true);
+    expect(await opensAppHome(descriptor.home, 'not it at all')).toBe(false);
+    expect(readFileSync(path.join(descriptor.home, 'manifest.json'), 'utf8')).toBe(before);
+    rmSync(path.join(descriptor.home, 'manifest.json'));
+    await expect(opensWithInstallationCard(descriptor.home, CARD)).rejects.toBeInstanceOf(HarborError);
+  });
 });
