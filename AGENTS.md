@@ -57,6 +57,8 @@ src/            daemon (TypeScript strict ESM, Node 24.22, pnpm 10.16)
   guard/        Access Guard (decision 207): rules.ts + mmdb.ts + online.ts are PURE (addresses, nft ruleset, counters,
               MaxMind DB reader, lookup answers); provider.ts = root handoff (`harbor-guard@<action>`,
               bootstrap/guard-apply.ts loads nft) + FAKE provider; geo.ts = DB-IP Lite; service.ts = list, counters, tags
+  github/       GitHub accounts (decision 226): client.ts = GitHub's API + FAKE; accounts.ts = sign-in, repositories, check;
+              seal.ts + relay-handler.ts are PURE (the getharbor.app Worker in relay/ runs relay-handler.ts)
   cli/          commander CLI (mirrors every console action)
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
 web/src/        React 19 + Vite, plain CSS tokens, strict CSP; App.tsx, app/pages/*, app/icons.tsx,
@@ -157,9 +159,9 @@ Key separations (do not blur them):
    ```sh
    pnpm gate    # ~4.5 min: the CI commands in parallel groups, like CI's jobs (decision 231)
    ```
-   It runs, side by side: lint, typecheck, unit (906 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
-   `tests/fixtures/catalog`, `openapi -- --check`; integration (491 + 4 live-Docker skipped) in 4 shards, files
-   serial inside each; `build` + e2e (53 Playwright, ports 18500/18700; HARBOR_E2E_PORT moves them). Each group
+   It runs, side by side: lint, typecheck, unit (920 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
+   `tests/fixtures/catalog`, `openapi -- --check`; integration (507 + 4 live-Docker skipped) in 4 shards, files
+   serial inside each; `build` + e2e (54 Playwright, ports 18500/18700; HARBOR_E2E_PORT moves them). Each group
    logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine. A single step still
    runs alone (`pnpm test:integration tests/integration/x.test.ts`).
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
