@@ -522,6 +522,9 @@ export interface GithubRepoDto {
   private: boolean;
   defaultBranch: string;
   url: string;
+  // harbor/manifest.yaml at the root of the default branch (null = GitHub did not say); an app in a subfolder or on
+  // another branch is not seen here, only by the check
+  harborApp: boolean | null;
 }
 export interface GithubFoundAppDto {
   // folder inside the repository ('' = the root)

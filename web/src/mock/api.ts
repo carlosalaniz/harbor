@@ -766,9 +766,9 @@ export const mockApi = {
     return accountId === 'gh-mona'
       ? []
       : [
-          { fullName: 'carlosalaniz/dritmo', owner: 'carlosalaniz', private: true, defaultBranch: 'main', url: 'https://github.com/carlosalaniz/dritmo' },
-          { fullName: 'carlosalaniz/flarum-next-chat', owner: 'carlosalaniz', private: true, defaultBranch: 'main', url: 'https://github.com/carlosalaniz/flarum-next-chat' },
-          { fullName: 'swatch-lab/website', owner: 'swatch-lab', private: false, defaultBranch: 'trunk', url: 'https://github.com/swatch-lab/website' },
+          { fullName: 'carlosalaniz/dritmo', owner: 'carlosalaniz', private: true, defaultBranch: 'main', url: 'https://github.com/carlosalaniz/dritmo', harborApp: true },
+          { fullName: 'carlosalaniz/flarum-next-chat', owner: 'carlosalaniz', private: true, defaultBranch: 'main', url: 'https://github.com/carlosalaniz/flarum-next-chat', harborApp: true },
+          { fullName: 'swatch-lab/website', owner: 'swatch-lab', private: false, defaultBranch: 'trunk', url: 'https://github.com/swatch-lab/website', harborApp: false },
         ];
   },
   githubBranches: async (_a: string, repo: string) => {

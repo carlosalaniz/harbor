@@ -327,7 +327,16 @@ export class GithubAccounts {
     return this.withToken(accountId, async (token) => {
       const out = new Map<string, GithubRepoDto>();
       for (const inst of await this.deps.api.installations(token)) {
-        for (const r of await this.deps.api.installationRepos(token, inst.id)) out.set(r.fullName, { fullName: r.fullName, owner: r.fullName.split('/')[0]!, private: r.private, defaultBranch: r.defaultBranch, url: repoCloneUrl(r.fullName) });
+        for (const r of await this.deps.api.installationRepos(token, inst.id)) out.set(r.fullName, { fullName: r.fullName, owner: r.fullName.split('/')[0]!, private: r.private, defaultBranch: r.defaultBranch, url: repoCloneUrl(r.fullName), harborApp: null });
+      }
+      if (out.size) {
+        try {
+          for (const [name, yes] of await this.deps.api.harborApps(token, [...out.keys()])) out.get(name)!.harborApp = yes;
+        } catch (e) {
+          // the filter is a help, not a gate: without it the whole list still works
+          if (e instanceof HarborError && e.code === 'SOURCE_REFUSED') throw e;
+          this.deps.log.warn(`github: could not look for harbor/ folders: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
       return [...out.values()].sort((a, b) => a.fullName.localeCompare(b.fullName, undefined, { sensitivity: 'base' }));
     });

@@ -574,7 +574,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   );
   app.get(
     '/v1/github/accounts/:id/repositories',
-    { preHandler: requireAuth, schema: { description: 'The repositories this account gave the Harbor GitHub App (every account and organization it is installed on).', params: accountParams } },
+    { preHandler: requireAuth, schema: { description: 'The repositories this account gave the Harbor GitHub App (every account and organization it is installed on). harborApp: whether the default branch has harbor/manifest.yaml at its root (null = not known).', params: accountParams } },
     async (req) => ({ items: await github().repositories((req.params as { id: string }).id) }),
   );
   app.get(

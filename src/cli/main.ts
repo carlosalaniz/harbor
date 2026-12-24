@@ -1213,7 +1213,7 @@ githubCmd
   .action(async (login: string) => {
     const a = await githubAccount(login);
     const { items } = await client().get<{ items: GithubRepoDto[] }>(`/v1/github/accounts/${a.id}/repositories`);
-    out(items, () => (items.length ? table([['REPOSITORY', 'VISIBILITY', 'DEFAULT BRANCH'], ...items.map((x) => [x.fullName, x.private ? 'private' : 'public', x.defaultBranch])]) : `${a.login} gave the Harbor app no repositories yet.`));
+    out(items, () => (items.length ? table([['REPOSITORY', 'VISIBILITY', 'DEFAULT BRANCH', 'HARBOR APP'], ...items.map((x) => [x.fullName, x.private ? 'private' : 'public', x.defaultBranch, x.harborApp === null ? '?' : x.harborApp ? 'yes' : '-'])]) : `${a.login} gave the Harbor app no repositories yet.`));
   });
 githubCmd
   .command('branches <login> <owner/name>')

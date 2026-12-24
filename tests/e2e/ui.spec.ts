@@ -2603,11 +2603,25 @@ test('your own app from GitHub: account, repository, branch, check, then the ins
   await expect(dlg.getByRole('link', { name: 'Open GitHub ↗' })).toHaveAttribute('href', 'https://github.com/login/device');
   // the fake GitHub says yes on the second look (one interval later)
   await expect(dlg.getByRole('radio', { name: 'octo-demo', exact: true })).toBeChecked({ timeout: 10_000 });
-  // a repository without a harbor/ folder is not installable
-  await dlg.getByLabel('Repository', { exact: true }).selectOption('example/website');
+  // only repositories with a harbor/ folder are offered, and the single one is picked
+  const repo = dlg.getByRole('combobox', { name: 'Repository', exact: true });
+  await expect(repo).toHaveValue('example/private-notes');
+  await repo.click();
+  await expect(dlg.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  // Escape closes the list, not the dialog
+  await repo.press('Escape');
+  await expect(dlg.getByRole('listbox')).toHaveCount(0);
+  await expect(dlg).toBeVisible();
+  // every repository on request; one without a harbor/ folder is not installable
+  await dlg.getByLabel('Only Harbor apps').uncheck();
+  await repo.fill('web');
+  await expect(dlg.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  await repo.press('Enter');
+  await expect(repo).toHaveValue('example/website');
   await expect(dlg).toContainText('No Harbor app on this branch');
   await expect(dlg.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
-  await dlg.getByLabel('Repository', { exact: true }).selectOption('example/private-notes');
+  await repo.fill('notes');
+  await dlg.getByRole('option', { name: /private-notes/ }).click();
   await expect(dlg.getByLabel('Branch', { exact: true })).toHaveValue('main');
   // the newer branch: the private-repository test above may have imported it, and Harbor never goes back to an older commit
   await dlg.getByLabel('Branch', { exact: true }).selectOption('next');

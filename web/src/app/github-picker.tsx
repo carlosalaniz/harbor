@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   CatalogItemDto,
   GithubAccountsDto,
@@ -7,6 +7,7 @@ import type {
   GithubSignInDto,
 } from "../../../src/contracts/api";
 import { ApiError, api } from "../api";
+import { Combobox } from "./combobox";
 import { Copy, Pill } from "./components";
 import { onGithubDone } from "./github-done";
 
@@ -29,6 +30,8 @@ export function GithubPicker({
   const [signIn, setSignIn] = useState<GithubSignInDto | null>(null);
   const [repos, setRepos] = useState<GithubRepoDto[] | null>(null);
   const [repo, setRepo] = useState("");
+  const [onlyApps, setOnlyApps] = useState(true);
+  const listOf = useRef<string | null>(null);
   const [branches, setBranches] = useState<string[] | null>(null);
   const [branch, setBranch] = useState("");
   const [check, setCheck] = useState<GithubCheckDto | null>(null);
@@ -95,10 +98,13 @@ export function GithubPicker({
     };
   }, []);
 
-  // 2. repositories of the chosen account
+  // 2. repositories of the chosen account; reading the same account again keeps what was picked
   useEffect(() => {
-    setRepos(null);
-    setRepo("");
+    if (listOf.current !== accountId) {
+      listOf.current = accountId;
+      setRepos(null);
+      setRepo("");
+    }
     if (!accountId) return;
     let live = true;
     setError(null);
@@ -106,7 +112,11 @@ export function GithubPicker({
       (r) => {
         if (!live) return;
         setRepos(r);
-        if (r.length === 1) setRepo(r[0]!.fullName);
+        const apps = r.filter((x) => x.harborApp !== false);
+        const only = apps.length === 1 ? apps : r.length === 1 ? r : [];
+        setRepo((cur) =>
+          r.some((x) => x.fullName === cur) ? cur : (only[0]?.fullName ?? ""),
+        );
       },
       (e) => live && setError(problemOf(e)),
     );
@@ -116,12 +126,12 @@ export function GithubPicker({
   }, [accountId, reload]);
 
   // 3. branches of the chosen repository (the default branch first)
+  const def = repos?.find((r) => r.fullName === repo)?.defaultBranch;
   useEffect(() => {
     setBranches(null);
     setBranch("");
     if (!accountId || !repo) return;
     let live = true;
-    const def = repos?.find((r) => r.fullName === repo)?.defaultBranch;
     api.githubBranches(accountId, repo).then(
       (b) => {
         if (!live) return;
@@ -136,26 +146,30 @@ export function GithubPicker({
     return () => {
       live = false;
     };
-  }, [accountId, repo, repos]);
+  }, [accountId, repo, def]);
 
   // 4. is the branch a Harbor app?
   useEffect(() => {
     setCheck(null);
-    setFolder(null);
     if (!accountId || !repo || !branch) return;
     let live = true;
     api.githubCheck(accountId, repo, branch).then(
       (c) => {
         if (!live) return;
         setCheck(c);
-        setFolder(c.apps.find((a) => !a.problem)?.folder ?? null);
+        const ready = c.apps.filter((a) => !a.problem);
+        setFolder((cur) =>
+          ready.some((a) => a.folder === cur)
+            ? cur
+            : (ready[0]?.folder ?? null),
+        );
       },
       (e) => live && setError(problemOf(e)),
     );
     return () => {
       live = false;
     };
-  }, [accountId, repo, branch]);
+  }, [accountId, repo, branch, reload]);
 
   // decision 226: GitHub's own sign-in page in a new tab, finished at getharbor.app. The tab is opened inside the
   // click (popup blockers allow nothing later) and pointed at GitHub once Harbor has opened the relay session. If the
@@ -232,7 +246,11 @@ export function GithubPicker({
   };
 
   const chosen = check?.apps.find((a) => a.folder === folder) ?? null;
-  const owners = [...new Set((repos ?? []).map((r) => r.owner))];
+  // decision 226: only repositories with a harbor/ folder, unless asked; one GitHub did not answer for stays listed
+  const listed = (repos ?? []).filter(
+    (r) => !onlyApps || r.harborApp !== false || r.fullName === repo,
+  );
+  const without = (repos ?? []).filter((r) => r.harborApp === false).length;
 
   return (
     <div className="stack">
@@ -320,25 +338,46 @@ export function GithubPicker({
               yet.
             </p>
           ) : (
-            <select
-              value={repo}
-              onChange={(e) => setRepo(e.target.value)}
-              aria-label="Repository"
-            >
-              <option value="">Choose a repository…</option>
-              {owners.map((o) => (
-                <optgroup key={o} label={o}>
-                  {repos
-                    .filter((r) => r.owner === o)
-                    .map((r) => (
-                      <option key={r.fullName} value={r.fullName}>
-                        {r.fullName.slice(o.length + 1)}
-                        {r.private ? " (private)" : ""}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
+            <>
+              {listed.length > 0 ? (
+                <Combobox
+                  label="Repository"
+                  placeholder="Type to find a repository…"
+                  options={listed.map((r) => ({
+                    value: r.fullName,
+                    label: r.fullName,
+                    note: [
+                      r.private ? "Private" : "",
+                      r.harborApp === false ? "No harbor/ folder" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  }))}
+                  value={repo}
+                  onChange={setRepo}
+                />
+              ) : (
+                <p className="small">
+                  No repository has a <code>harbor/</code> folder on its default
+                  branch.
+                </p>
+              )}
+              {without > 0 && (
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={onlyApps}
+                    onChange={(e) => setOnlyApps(e.target.checked)}
+                    aria-label="Only Harbor apps"
+                  />
+                  <span className="muted small">
+                    Only Harbor apps ({without} of {repos.length} repositories{" "}
+                    {without === 1 ? "has" : "have"} no <code>harbor/</code>{" "}
+                    folder at the top of the default branch)
+                  </span>
+                </label>
+              )}
+            </>
           )}
           {accounts?.installUrl && (
             <p className="muted small">

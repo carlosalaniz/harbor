@@ -128,9 +128,14 @@ describe('GitHub accounts (decision 226)', () => {
   it('lists the repositories the app was given, and their branches', async () => {
     const repos = (await h.api.expect<{ items: GithubRepoDto[] }>(200, 'GET', `/v1/github/accounts/${accountId}/repositories`)).items;
     expect(repos).toEqual([
-      { fullName: 'octo/notes', owner: 'octo', private: true, defaultBranch: 'main', url: REPO_URL },
-      { fullName: 'octo/site', owner: 'octo', private: false, defaultBranch: 'trunk', url: 'https://github.com/octo/site' },
+      { fullName: 'octo/notes', owner: 'octo', private: true, defaultBranch: 'main', url: REPO_URL, harborApp: true },
+      { fullName: 'octo/site', owner: 'octo', private: false, defaultBranch: 'trunk', url: 'https://github.com/octo/site', harborApp: false },
     ]);
+    // the harbor/ question failing never hides a repository
+    github.harborAppsDown = true;
+    const plain = (await h.api.expect<{ items: GithubRepoDto[] }>(200, 'GET', `/v1/github/accounts/${accountId}/repositories`)).items;
+    expect(plain.map((r) => r.harborApp)).toEqual([null, null]);
+    github.harborAppsDown = false;
     const branches = (await h.api.expect<{ items: string[] }>(200, 'GET', `/v1/github/accounts/${accountId}/branches?repo=octo/notes`)).items;
     expect(branches.sort()).toEqual(['main', 'next']);
     await h.api.expectError(422, 'INVALID_REQUEST', 'GET', `/v1/github/accounts/${accountId}/branches?repo=../etc`);

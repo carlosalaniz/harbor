@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FakeFetcher, json } from '../../src/appearance/fetcher.js';
-import { GithubHttpApi, harborFolders, parseDeviceCode, parseDevicePoll, parseInstallations, parseRepos, parseTree, repoFullNameOf, validateRepoFullName } from '../../src/github/client.js';
+import { GithubHttpApi, harborAppsQuery, harborFolders, parseDeviceCode, parseDevicePoll, parseInstallations, parseRepos, parseTree, repoFullNameOf, validateRepoFullName } from '../../src/github/client.js';
 import { HarborError } from '../../src/errors.js';
 
 // Decision 226: GitHub's answers → values, and what the real client sends.
@@ -40,6 +40,21 @@ describe('github client', () => {
     expect(repoFullNameOf('https://github.com/octo/notes')).toBe('octo/notes');
     expect(repoFullNameOf('https://github.com/octo/notes.git')).toBe('octo/notes');
     expect(repoFullNameOf('https://gitlab.com/octo/notes')).toBeNull();
+  });
+
+  it('asks for every harbor/ folder in one question; a repository GitHub does not answer for stays unknown', async () => {
+    const f = new FakeFetcher();
+    f.on('https://api.github.com/graphql', json({ data: { r0: { object: { __typename: 'Blob' } }, r1: { object: null }, r2: null }, errors: [{ type: 'NOT_FOUND' }] }));
+    const got = await new GithubHttpApi(f).harborApps('ghu_FIXTURE_1', ['octo/notes', 'octo/site', 'octo/gone', 'octo/.github']);
+    expect([...got]).toEqual([['octo/notes', true], ['octo/site', false]]);
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]!.method).toBe('POST');
+    expect(f.requests[0]!.headers['authorization']).toBe('Bearer ghu_FIXTURE_1');
+    expect(harborAppsQuery(['octo/notes'])).toBe('query{r0:repository(owner:"octo",name:"notes"){object(expression:"HEAD:harbor/manifest.yaml"){__typename}}}');
+    expect(() => harborAppsQuery(['octo/a"b'])).toThrow(HarborError);
+    f.requests.length = 0;
+    await new GithubHttpApi(f).harborApps('ghu_FIXTURE_1', Array.from({ length: 101 }, (_, i) => `octo/r${i}`));
+    expect(f.requests).toHaveLength(5);
   });
 
   it('sends the token only as a bearer header to api.github.com, and a 401 is a signed-out refusal', async () => {

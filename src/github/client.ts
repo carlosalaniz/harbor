@@ -48,6 +48,8 @@ export interface GithubApi {
   user(token: string): Promise<GithubUser>;
   installations(token: string): Promise<GithubInstallation[]>;
   installationRepos(token: string, installationId: number): Promise<GithubRepo[]>;
+  // which repositories have harbor/manifest.yaml at the root of their default branch; one GitHub did not answer for is absent
+  harborApps(token: string, fullNames: string[]): Promise<Map<string, boolean>>;
   branches(token: string, fullName: string): Promise<string[]>;
   // every path of the branch (recursive tree); truncated = GitHub cut a very large tree short
   tree(token: string, fullName: string, branch: string): Promise<{ entries: GithubTreeEntry[]; truncated: boolean }>;
@@ -137,6 +139,26 @@ export function parseRepos(body: unknown): GithubRepo[] {
   });
 }
 
+/** One GraphQL question for many repositories: is harbor/manifest.yaml on the default branch? (names are validated, so quoting is safe) */
+export function harborAppsQuery(fullNames: string[]): string {
+  return `query{${fullNames
+    .map((n, i) => {
+      validateRepoFullName(n);
+      const [owner, name] = n.split('/');
+      return `r${i}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){object(expression:"HEAD:harbor/manifest.yaml"){__typename}}`;
+    })
+    .join(' ')}}`;
+}
+export function parseHarborApps(body: unknown, fullNames: string[]): Map<string, boolean> {
+  const data = (((body ?? {}) as Json)['data'] ?? {}) as Json;
+  const out = new Map<string, boolean>();
+  fullNames.forEach((n, i) => {
+    const r = data[`r${i}`] as Json | null | undefined;
+    if (r && 'object' in r) out.set(n, ((r['object'] ?? {}) as Json)['__typename'] === 'Blob');
+  });
+  return out;
+}
+
 export function parseBranches(body: unknown): string[] {
   if (!Array.isArray(body)) return [];
   return body.flatMap((b: Json) => (str(b['name']) ? [str(b['name'])!] : []));
@@ -169,25 +191,29 @@ export function harborFolders(entries: GithubTreeEntry[]): string[] {
 // ---- the real client: Harbor's Fetcher (public https only, size and time limits, no redirects to private hosts)
 const PER_PAGE = 100;
 const MAX_PAGES = 10;
+// GitHub works through one GraphQL question in order: 100 repositories took 4-6 s, 4 x 25 side by side 1.5 s
+const APPS_PER_QUERY = 25;
+const APPS_QUERIES_AT_ONCE = 8;
 
 export class GithubHttpApi implements GithubApi {
   readonly description = 'api.github.com';
   constructor(private readonly fetcher: Fetcher) {}
 
-  private async call(url: string, opts: { token?: string; method?: 'GET' | 'POST'; form?: Record<string, string>; maxBytes?: number } = {}): Promise<FetchResult> {
+  private async call(url: string, opts: { token?: string; method?: 'GET' | 'POST'; form?: Record<string, string>; json?: unknown; maxBytes?: number } = {}): Promise<FetchResult> {
     const headers: Record<string, string> = { accept: opts.form ? 'application/json' : 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' };
     if (opts.token) headers['authorization'] = `Bearer ${opts.token}`;
     if (opts.form) headers['content-type'] = 'application/x-www-form-urlencoded';
+    if (opts.json !== undefined) headers['content-type'] = 'application/json';
     let r: FetchResult;
     try {
-      r = await this.fetcher.fetch(url, { headers, method: opts.method ?? 'GET', ...(opts.form ? { body: new URLSearchParams(opts.form).toString() } : {}), maxBytes: opts.maxBytes ?? 4 * 1024 * 1024, timeoutMs: 20_000 });
+      r = await this.fetcher.fetch(url, { headers, method: opts.method ?? 'GET', ...(opts.form ? { body: new URLSearchParams(opts.form).toString() } : opts.json !== undefined ? { body: JSON.stringify(opts.json) } : {}), maxBytes: opts.maxBytes ?? 4 * 1024 * 1024, timeoutMs: 20_000 });
     } catch (e) {
       throw new HarborError('OPERATION_FAILED', `${UNREACHABLE}: ${(e as Error).message.slice(0, 160)}${(e as { cause?: { code?: string } }).cause?.code ? ` (${(e as { cause: { code: string } }).cause.code})` : ''}`, { nextAction: 'Check that this machine is online, then try again.' });
     }
     return r;
   }
-  private async json(url: string, token: string): Promise<unknown> {
-    const r = await this.call(url, { token });
+  private async json(url: string, token: string, post?: unknown): Promise<unknown> {
+    const r = await this.call(url, { token, ...(post !== undefined ? { method: 'POST' as const, json: post } : {}) });
     if (r.status === 401) throw signedOut();
     if (r.status === 403 && /rate limit/i.test(r.body.toString('utf8'))) throw new HarborError('RATE_LIMITED', 'GitHub\'s rate limit for this account is used up', { nextAction: 'Wait a few minutes, then try again.' });
     if (r.status === 404) throw new HarborError('NOT_FOUND', 'GitHub does not show this to the Harbor app', { nextAction: 'Check that the Harbor App Manager is installed on the account that owns the repository, with access to it.' });
@@ -236,6 +262,17 @@ export class GithubHttpApi implements GithubApi {
   }
   async installationRepos(token: string, installationId: number): Promise<GithubRepo[]> {
     return this.pages(`${GITHUB_API}/user/installations/${installationId}/repositories`, token, parseRepos);
+  }
+  async harborApps(token: string, fullNames: string[]): Promise<Map<string, boolean>> {
+    const names = fullNames.filter((n) => !n.split('/')[1]!.startsWith('.'));
+    const batches: string[][] = [];
+    for (let i = 0; i < names.length; i += APPS_PER_QUERY) batches.push(names.slice(i, i + APPS_PER_QUERY));
+    const out = new Map<string, boolean>();
+    for (let i = 0; i < batches.length; i += APPS_QUERIES_AT_ONCE) {
+      const answers = await Promise.all(batches.slice(i, i + APPS_QUERIES_AT_ONCE).map(async (b) => parseHarborApps(await this.json(`${GITHUB_API}/graphql`, token, { query: harborAppsQuery(b) }), b)));
+      for (const m of answers) for (const [n, yes] of m) out.set(n, yes);
+    }
+    return out;
   }
   async branches(token: string, fullName: string): Promise<string[]> {
     validateRepoFullName(fullName);
@@ -325,6 +362,13 @@ export class FakeGithubApi implements GithubApi {
     const i = this.acc(token).installations.find((x) => x.id === installationId);
     if (!i) throw new HarborError('NOT_FOUND', 'no such installation');
     return i.repos;
+  }
+  // simulates GitHub's GraphQL failing: the list must still come, unfiltered
+  harborAppsDown = false;
+  async harborApps(token: string, fullNames: string[]): Promise<Map<string, boolean>> {
+    this.calls.push(`harborApps ${fullNames.length}`);
+    if (this.harborAppsDown) throw new HarborError('OPERATION_FAILED', 'GitHub answered 502');
+    return new Map(fullNames.map((n) => [n, 'harbor/manifest.yaml' in (this.files.get(`${n}@${this.repo(token, n).defaultBranch}`) ?? {})]));
   }
   async branches(token: string, fullName: string): Promise<string[]> {
     this.calls.push(`branches ${fullName}`);

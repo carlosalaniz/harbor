@@ -1611,7 +1611,7 @@
     },
     "/v1/github/accounts/{id}/repositories": {
       "get": {
-        "description": "The repositories this account gave the Harbor GitHub App (every account and organization it is installed on).",
+        "description": "The repositories this account gave the Harbor GitHub App (every account and organization it is installed on). harborApp: whether the default branch has harbor/manifest.yaml at its root (null = not known).",
         "parameters": [
           {
             "schema": {
