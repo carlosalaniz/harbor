@@ -10,7 +10,10 @@ import { zeroMachineKey } from '../auth/machine-key.js';
 import { unwrapSecretForMachine, wrapSecretForMachine, type MachineWrappedKey } from '../storage/app-home.js';
 import { parseRestrictedYaml } from '../packages/yaml.js';
 import { validateManifestShape } from '../packages/manifest.js';
-import { UNREACHABLE, harborFolders, installUrl, repoCloneUrl, signedOut, validateRepoFullName, type GithubApi } from './client.js';
+import { randomBytes } from 'node:crypto';
+import { b64url, newSealKeys, openSealed } from './seal.js';
+import type { GithubRelay } from './relay-client.js';
+import { GITHUB_WEB, UNREACHABLE, harborFolders, installUrl, repoCloneUrl, signedOut, validateRepoFullName, type GithubApi } from './client.js';
 
 // GitHub accounts (decision 226). Each account is one GitHub user signed in through the Harbor GitHub App's device
 // flow; its user token is wrapped under the machine key (AES-256-GCM, like source tokens, decision 211) in the
@@ -25,11 +28,14 @@ interface StoredAccount {
   addedAt: string;
   token: MachineWrappedKey;
 }
+type SealKey = Awaited<ReturnType<typeof newSealKeys>>['privateKey'];
 interface Flow {
   id: string;
-  deviceCode: string;
-  userCode: string;
-  verificationUri: string;
+  // device: a code typed at github.com/login/device; relay: GitHub's web sign-in finished at getharbor.app
+  via: { method: 'device'; deviceCode: string } | { method: 'relay'; relayId: string; privateKey: SealKey };
+  userCode: string | null;
+  verificationUri: string | null;
+  authorizeUrl: string | null;
   expiresAt: number; // ms
   intervalSeconds: number;
   nextPollAt: number; // ms
@@ -42,6 +48,8 @@ interface Flow {
 export interface GithubSettings {
   clientId: string;
   appSlug: string;
+  // decision 226: the sign-in relay (https://getharbor.app); null = sign in with a code only
+  relayUrl: string | null;
 }
 
 const ACCOUNTS = 'github.accounts';
@@ -52,7 +60,7 @@ const MAX_FOLDERS = 10;
 export class GithubAccounts {
   private flows = new Map<string, Flow>();
   constructor(
-    private readonly deps: { repo: Repo; clock: Clock; ids: Ids; log: Logger; machineKey: MachineKeyHolder; api: GithubApi; app: GithubSettings | null; packageSourceIds: () => { id: string; packageId: string }[] },
+    private readonly deps: { repo: Repo; clock: Clock; ids: Ids; log: Logger; machineKey: MachineKeyHolder; api: GithubApi; relay?: GithubRelay | null; app: GithubSettings | null; packageSourceIds: () => { id: string; packageId: string }[] },
   ) {}
 
   // ---- storage
@@ -139,17 +147,46 @@ export class GithubAccounts {
   }
 
   // ---- device sign-in: the console shows the code; GitHub is asked at most once per interval, when someone looks
-  async startSignIn(): Promise<GithubSignInDto> {
+  // method relay (the default when a relay is set): GitHub's own sign-in page, finished at the relay, which seals the
+  // token to a key pair made here for this one sign-in. method device: a code typed at github.com/login/device.
+  async startSignIn(method?: 'relay' | 'device', returnTo: string | null = null): Promise<GithubSignInDto> {
     const app = this.enabled();
-    // before a code is shown: a locked key could not keep the token the person is about to grant
+    // before anything is shown: a locked key could not keep the token the person is about to grant
     if (!this.deps.machineKey.unlocked) throw this.locked();
     this.prune();
     if (this.flows.size >= MAX_FLOWS) throw new HarborError('RATE_LIMITED', 'too many GitHub sign-ins are waiting', { nextAction: 'Finish or wait out the open ones (15 minutes), then try again.' });
-    const d = await this.deps.api.startDevice(app.clientId);
+    const useRelay = (method ?? (app.relayUrl && this.deps.relay ? 'relay' : 'device')) === 'relay';
     const now = this.deps.clock.now().getTime();
-    const flow: Flow = { id: this.deps.ids.uuid(), deviceCode: d.deviceCode, userCode: d.userCode, verificationUri: d.verificationUri, expiresAt: now + d.expiresInSeconds * 1000, intervalSeconds: d.intervalSeconds, nextPollAt: now + d.intervalSeconds * 1000, state: 'pending', accountId: null, error: null, polling: null };
+    let flow: Flow;
+    if (useRelay) {
+      if (!app.relayUrl || !this.deps.relay) throw new HarborError('INVALID_STATE', 'this Harbor has no GitHub sign-in relay', { nextAction: 'Sign in with a code instead.' });
+      const relayId = b64url(randomBytes(24));
+      const keys = await newSealKeys();
+      await this.deps.relay.open(relayId, keys.publicKey, returnTo);
+      const authorizeUrl = `${GITHUB_WEB}/login/oauth/authorize?${new URLSearchParams({ client_id: app.clientId, redirect_uri: `${app.relayUrl}/github/callback`, state: relayId }).toString()}`;
+      flow = { id: this.deps.ids.uuid(), via: { method: 'relay', relayId, privateKey: keys.privateKey }, userCode: null, verificationUri: null, authorizeUrl, expiresAt: now + 15 * 60_000, intervalSeconds: 2, nextPollAt: now + 2000, state: 'pending', accountId: null, error: null, polling: null };
+    } else {
+      const d = await this.deps.api.startDevice(app.clientId);
+      flow = { id: this.deps.ids.uuid(), via: { method: 'device', deviceCode: d.deviceCode }, userCode: d.userCode, verificationUri: d.verificationUri, authorizeUrl: null, expiresAt: now + d.expiresInSeconds * 1000, intervalSeconds: d.intervalSeconds, nextPollAt: now + d.intervalSeconds * 1000, state: 'pending', accountId: null, error: null, polling: null };
+    }
     this.flows.set(flow.id, flow);
     return this.flowDto(flow);
+  }
+
+  // GitHub's page to install the app or choose repositories. With a relay, the link carries a session that knows this
+  // Harbor's address, so GitHub's return ends here; without one (or with it down) it is the plain page.
+  async installLink(returnTo: string | null): Promise<{ url: string }> {
+    const app = this.enabled();
+    const plain = installUrl(app.appSlug);
+    if (!returnTo || !app.relayUrl || !this.deps.relay) return { url: plain };
+    const id = b64url(randomBytes(24));
+    try {
+      await this.deps.relay.open(id, (await newSealKeys()).publicKey, returnTo);
+    } catch (e) {
+      this.deps.log.warn(`github install link: ${(e as Error).message}; using the plain one`);
+      return { url: plain };
+    }
+    return { url: `${plain}?state=${id}` };
   }
 
   async signIn(flowId: string): Promise<GithubSignInDto> {
@@ -172,8 +209,9 @@ export class GithubAccounts {
   private async poll(flow: Flow): Promise<void> {
     const app = this.enabled();
     const now = () => this.deps.clock.now().getTime();
+    if (flow.via.method === 'relay') return this.pollRelay(flow, flow.via);
     try {
-      const r = await this.deps.api.pollDevice(app.clientId, flow.deviceCode);
+      const r = await this.deps.api.pollDevice(app.clientId, flow.via.deviceCode);
       switch (r.kind) {
         case 'pending':
           flow.nextPollAt = now() + flow.intervalSeconds * 1000;
@@ -210,6 +248,44 @@ export class GithubAccounts {
     }
   }
 
+  private async pollRelay(flow: Flow, via: { relayId: string; privateKey: SealKey }): Promise<void> {
+    const now = () => this.deps.clock.now().getTime();
+    try {
+      const r = await this.deps.relay!.collect(via.relayId);
+      switch (r.state) {
+        case 'pending':
+          flow.nextPollAt = now() + flow.intervalSeconds * 1000;
+          return;
+        case 'gone':
+          flow.state = 'expired';
+          return;
+        case 'failed':
+          flow.state = 'failed';
+          flow.error = r.error;
+          return;
+        case 'done': {
+          const opened = (await openSealed(via.privateKey, via.relayId, r.sealed)) as { token?: unknown };
+          if (typeof opened.token !== 'string' || !opened.token) throw new HarborError('OPERATION_FAILED', 'the relay answered without a token');
+          const user = await this.deps.api.user(opened.token);
+          flow.accountId = this.keep(user.id, user.login, opened.token);
+          flow.state = 'done';
+          return;
+        }
+        default:
+          assertNever(r, 'relay answer');
+      }
+    } catch (e) {
+      // the relay or GitHub briefly out of reach: ask again (the session lives 15 minutes)
+      if (e instanceof HarborError && (e.message.startsWith(UNREACHABLE) || e.message.startsWith('Harbor\'s GitHub sign-in relay could not be reached'))) {
+        flow.nextPollAt = now() + flow.intervalSeconds * 1000;
+        return;
+      }
+      flow.state = 'failed';
+      flow.error = e instanceof HarborError ? e.message : 'GitHub sign-in failed';
+      this.deps.log.warn(`github sign-in failed: ${flow.error}`);
+    }
+  }
+
   private keep(githubId: number, login: string, token: string): string {
     const list = this.stored();
     const wrapped = this.wrap(token);
@@ -229,7 +305,7 @@ export class GithubAccounts {
 
   private flowDto(f: Flow): GithubSignInDto {
     const a = f.accountId ? this.stored().find((x) => x.id === f.accountId) : undefined;
-    return { id: f.id, state: f.state, userCode: f.userCode, verificationUri: f.verificationUri, expiresAt: rfc3339(new Date(f.expiresAt)), intervalSeconds: f.intervalSeconds, account: a ? this.dto(a) : null, error: f.error };
+    return { id: f.id, method: f.via.method, state: f.state, userCode: f.userCode, verificationUri: f.verificationUri, authorizeUrl: f.authorizeUrl, expiresAt: rfc3339(new Date(f.expiresAt)), intervalSeconds: f.intervalSeconds, account: a ? this.dto(a) : null, error: f.error };
   }
   private prune(): void {
     const now = this.deps.clock.now().getTime();

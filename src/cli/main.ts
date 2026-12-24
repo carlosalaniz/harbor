@@ -1191,11 +1191,15 @@ githubCmd.action(async () => {
 });
 githubCmd
   .command('sign-in')
-  .description('sign in to a GitHub account: type the code Harbor shows at github.com/login/device')
-  .action(async () => {
+  .description('sign in to a GitHub account: open the address Harbor prints (or, with --code, type a code at github.com/login/device)')
+  .option('--code', 'sign in with a code typed at github.com/login/device instead of the getharbor.app relay', false)
+  .action(async (opts: { code: boolean }) => {
     const api = client();
-    let r = await api.post<GithubSignInDto>('/v1/github/sign-in', {});
-    if (!globals().json) process.stdout.write(`Open ${r.verificationUri} and type the code ${r.userCode}\nWaiting for GitHub (Ctrl-C to stop)…\n`);
+    let r = await api.post<GithubSignInDto>('/v1/github/sign-in', opts.code ? { method: 'device' } : {});
+    if (!globals().json)
+      process.stdout.write(
+        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
+      );
     while (r.state === 'pending') {
       await new Promise((res) => setTimeout(res, Math.max(1, r.intervalSeconds) * 1000));
       r = await api.get<GithubSignInDto>(`/v1/github/sign-in/${r.id}`);

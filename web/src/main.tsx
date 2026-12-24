@@ -1,13 +1,17 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { GITHUB_DONE_HASH, GithubDone } from './app/github-done';
 import { moveToHttpsIfTrusted } from './app/https';
 import './styles.css';
 
+const root = createRoot(document.getElementById('root')!);
+// decision 226: the tab that comes back from GitHub needs no login and must stay on the address it came to
+if (window.location.hash === GITHUB_DONE_HASH) root.render(<GithubDone />);
 // decision 164: a trusted https address wins over plain http (escape hatch: ?skiphttps)
-void moveToHttpsIfTrusted().then((leaving) => {
+else void moveToHttpsIfTrusted().then((leaving) => {
   if (leaving) return;
-  createRoot(document.getElementById('root')!).render(
+  root.render(
     <StrictMode>
       <App />
     </StrictMode>,

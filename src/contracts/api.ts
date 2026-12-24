@@ -505,10 +505,12 @@ export interface GithubAccountsDto {
 }
 export interface GithubSignInDto {
   id: string;
+  // relay: open authorizeUrl (GitHub's own page, finished at getharbor.app); device: type userCode at verificationUri
+  method: 'relay' | 'device';
   state: 'pending' | 'done' | 'expired' | 'denied' | 'failed';
-  // type this at verificationUri
-  userCode: string;
-  verificationUri: string;
+  userCode: string | null;
+  verificationUri: string | null;
+  authorizeUrl: string | null;
   expiresAt: string;
   intervalSeconds: number;
   account: GithubAccountDto | null;

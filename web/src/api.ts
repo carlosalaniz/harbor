@@ -236,7 +236,8 @@ const realApi = {
   // decision 226: GitHub accounts (device sign-in to the Harbor GitHub App)
   githubAccounts: () => call<GithubAccountsDto>('GET', '/v1/github/accounts'),
   removeGithubAccount: (id: string) => call<void>('DELETE', `/v1/github/accounts/${id}`),
-  githubSignIn: () => call<GithubSignInDto>('POST', '/v1/github/sign-in', {}),
+  githubSignIn: (method?: 'relay' | 'device') => call<GithubSignInDto>('POST', '/v1/github/sign-in', method ? { method } : {}),
+  githubInstallLink: () => call<{ url: string }>('POST', '/v1/github/install-link', {}),
   githubSignInState: (id: string) => call<GithubSignInDto>('GET', `/v1/github/sign-in/${id}`),
   cancelGithubSignIn: (id: string) => call<void>('DELETE', `/v1/github/sign-in/${id}`),
   githubRepos: (accountId: string) => call<{ items: GithubRepoDto[] }>('GET', `/v1/github/accounts/${accountId}/repositories`).then((r) => r.items),

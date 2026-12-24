@@ -3712,3 +3712,10 @@ fieldset.gh-step legend {
   color: var(--accent);
   text-decoration: underline;
 }
+
+/* decision 226: the tab that comes back from GitHub */
+.gh-done {
+  max-width: 32rem;
+  margin: 15vh auto;
+  padding: 0 24px;
+}

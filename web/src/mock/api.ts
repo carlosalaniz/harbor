@@ -750,14 +750,15 @@ export const mockApi = {
   githubSignIn: async () => {
     await beat(300);
     mockGithub.looks = 0;
-    return { id: 'mock-flow', state: 'pending' as const, userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: null, error: null };
+    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, state: 'pending' as const, userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: null, error: null };
   },
+  githubInstallLink: async () => ({ url: 'https://github.com/apps/harbor-app-manager/installations/new' }),
   githubSignInState: async () => {
     await beat(150);
     const done = ++mockGithub.looks >= 3;
     const account = { id: 'gh-mona', login: 'mona', addedAt: new Date().toISOString(), usedBy: [] };
     if (done && !mockGithub.accounts.some((a) => a.id === account.id)) mockGithub.accounts = [...mockGithub.accounts, account];
-    return { id: 'mock-flow', state: done ? ('done' as const) : ('pending' as const), userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: done ? account : null, error: null };
+    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, state: done ? ('done' as const) : ('pending' as const), userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: done ? account : null, error: null };
   },
   cancelGithubSignIn: async (): Promise<void> => {},
   githubRepos: async (accountId: string) => {

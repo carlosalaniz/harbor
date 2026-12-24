@@ -42,6 +42,7 @@ import { FakeRegistry, RegistryResolver, type ImageResolver } from './packages/r
 import { FakeTransport, Notifier, realTransport, type NotifyTransport } from './notify/notifier.js';
 import { FakeGit, GitCli, type GitFetcher } from './packages/git.js';
 import { FakeGithubApi, type GithubApi } from './github/client.js';
+import { FakeRelay, type GithubRelay } from './github/relay-client.js';
 import { MachineKeyHolder } from './auth/machine-holder.js';
 import type { CryptoProvider } from './storage/crypto-provider.js';
 import type { BackupEngine } from './backups/engine.js';
@@ -86,6 +87,7 @@ export interface DaemonOverrides {
   notifyTransport?: NotifyTransport;
   git?: GitFetcher;
   github?: GithubApi;
+  githubRelay?: GithubRelay;
   crypto?: CryptoProvider;
   // decision 184: VPN and offline apps (tests: the fake, to inspect what root would load)
   egress?: EgressProvider;
@@ -189,7 +191,8 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     // decision 226: GitHub accounts (device sign-in to the Harbor GitHub App); a fake GitHub in fake mode
     const { GithubAccounts } = await import('./github/accounts.js');
     const { GithubHttpApi } = await import('./github/client.js');
-    ctx.github = new GithubAccounts({ repo, clock, ids, log, machineKey, api: overrides.github ?? (fakeMode ? demoGithub() : new GithubHttpApi(fetcher)), app: config.github, packageSourceIds: () => repo.packageSources().map((s) => ({ id: s.id, packageId: s.packageId })) });
+    const { HttpRelay } = await import('./github/relay-client.js');
+    ctx.github = new GithubAccounts({ repo, clock, ids, log, machineKey, api: overrides.github ?? (fakeMode ? demoGithub() : new GithubHttpApi(fetcher)), relay: overrides.githubRelay ?? (fakeMode ? demoRelay() : config.github?.relayUrl ? new HttpRelay(fetcher, config.github.relayUrl) : null), app: config.github, packageSourceIds: () => repo.packageSources().map((s) => ({ id: s.id, packageId: s.packageId })) });
     const service = new ApplicationService(ctx);
     ctx.service = service;
     const runner = new OperationRunner(ctx);
@@ -427,6 +430,13 @@ export function demoGithub(): FakeGithubApi {
   g.setFiles('example/website', 'main', { 'README.md': '# website\n', 'index.html': '<h1>hi</h1>\n' });
   g.next = { token: DEMO_PRIVATE_TOKEN, pendingPolls: 1 };
   return g;
+}
+
+// Fake mode (decision 226): the relay finishes a sign-in by itself on the second look, as the demo GitHub account.
+export function demoRelay(): FakeRelay {
+  const r = new FakeRelay();
+  r.auto = { token: DEMO_PRIVATE_TOKEN, afterLooks: 1 };
+  return r;
 }
 
 // Fake mode: "a newer Harbor exists" so the update flow can be exercised without GitHub.

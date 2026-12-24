@@ -8,6 +8,7 @@ import type {
 } from "../../../src/contracts/api";
 import { ApiError, api } from "../api";
 import { Copy, Pill } from "./components";
+import { onGithubDone } from "./github-done";
 
 type Problem = { message: string; next?: string };
 const problemOf = (e: unknown): Problem =>
@@ -81,6 +82,19 @@ export function GithubPicker({
     return () => clearTimeout(t);
   }, [signIn]);
 
+  // back from GitHub (installing the app, choosing repositories): read the list again
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") setReload((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", back);
+    const off = onGithubDone(() => setReload((n) => n + 1));
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      off();
+    };
+  }, []);
+
   // 2. repositories of the chosen account
   useEffect(() => {
     setRepos(null);
@@ -143,16 +157,43 @@ export function GithubPicker({
     };
   }, [accountId, repo, branch]);
 
-  const startSignIn = async () => {
+  // decision 226: GitHub's own sign-in page in a new tab, finished at getharbor.app. The tab is opened inside the
+  // click (popup blockers allow nothing later) and pointed at GitHub once Harbor has opened the relay session. If the
+  // relay cannot be reached, the device code is used instead.
+  const startSignIn = async (method?: "relay" | "device") => {
     setError(null);
     setBusy("sign-in");
+    const tab = method === "device" ? null : window.open("", "_blank");
     try {
-      setSignIn(await api.githubSignIn());
+      let s: GithubSignInDto;
+      try {
+        s = await api.githubSignIn(method);
+      } catch (e) {
+        if (method === "device") throw e;
+        s = await api.githubSignIn("device");
+      }
+      if (s.authorizeUrl && tab) {
+        tab.opener = null;
+        tab.location.href = s.authorizeUrl;
+      } else tab?.close();
+      setSignIn(s);
     } catch (e) {
+      tab?.close();
       setError(problemOf(e));
     } finally {
       setBusy(null);
     }
+  };
+  // the tab opens inside the click; the link then carries the way back to this Harbor
+  const openInstall = async (fallback: string) => {
+    const tab = window.open("", "_blank");
+    if (!tab) return;
+    const url = await api.githubInstallLink().then(
+      (r) => r.url,
+      () => fallback,
+    );
+    tab.opener = null;
+    tab.location.href = url;
   };
   const cancelSignIn = () => {
     if (signIn?.state === "pending")
@@ -260,6 +301,10 @@ export function GithubPicker({
             s={signIn}
             onCancel={cancelSignIn}
             onRetry={() => void startSignIn()}
+            onCode={() => {
+              cancelSignIn();
+              void startSignIn("device");
+            }}
           />
         )}
       </fieldset>
@@ -298,7 +343,15 @@ export function GithubPicker({
           {accounts?.installUrl && (
             <p className="muted small">
               Repository missing?{" "}
-              <a href={accounts.installUrl} target="_blank" rel="noreferrer">
+              <a
+                href={accounts.installUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openInstall(accounts.installUrl!);
+                }}
+              >
                 Choose repositories on GitHub ↗
               </a>{" "}
               then{" "}
@@ -434,10 +487,12 @@ function DeviceCode({
   s,
   onCancel,
   onRetry,
+  onCode,
 }: {
   s: GithubSignInDto;
   onCancel: () => void;
   onRetry: () => void;
+  onCode: () => void;
 }) {
   if (s.state === "done")
     return <p className="small">Signed in as {s.account?.login}.</p>;
@@ -448,7 +503,7 @@ function DeviceCode({
           {s.state === "denied"
             ? "The sign-in was cancelled on GitHub."
             : s.state === "expired"
-              ? "The code expired before it was typed."
+              ? "The sign-in expired before it was finished."
               : (s.error ?? "The GitHub sign-in failed.")}
         </p>
         <div className="row">
@@ -461,6 +516,37 @@ function DeviceCode({
         </div>
       </div>
     );
+  if (s.method === "relay")
+    return (
+      <div className="gh-device" role="status">
+        <p className="small">
+          Finish on GitHub, in the tab that just opened: approve Harbor App
+          Manager, then press Connect.
+        </p>
+        <div className="row">
+          {s.authorizeUrl && (
+            <a
+              className="btn"
+              href={s.authorizeUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open GitHub again ↗
+            </a>
+          )}
+          <button className="btn ghost" onClick={onCode}>
+            Use a code instead
+          </button>
+          <button className="btn ghost" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+        <p className="muted small">
+          Waiting for GitHub… In a browser signed in to several GitHub accounts,
+          switch to the one you want first.
+        </p>
+      </div>
+    );
   return (
     <div className="gh-device" role="status">
       <p className="small">On GitHub, type this code:</p>
@@ -468,12 +554,12 @@ function DeviceCode({
         <code className="gh-code" aria-label="Sign-in code">
           {s.userCode}
         </code>
-        <Copy text={s.userCode} />
+        <Copy text={s.userCode ?? ""} />
       </div>
       <div className="row">
         <a
           className="btn primary"
-          href={s.verificationUri}
+          href={s.verificationUri ?? "https://github.com/login/device"}
           target="_blank"
           rel="noreferrer"
         >

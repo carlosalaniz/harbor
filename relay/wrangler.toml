@@ -1,0 +1,19 @@
+# Harbor's GitHub sign-in relay (decision 226). Deploy: see README.md.
+name = "harbor-github-relay"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "getharbor.app", custom_domain = true }]
+
+[vars]
+GITHUB_CLIENT_ID = "Iv23liMOvswbWxiayVy2"
+CALLBACK_URL = "https://getharbor.app/github/callback"
+# GITHUB_CLIENT_SECRET is a secret: wrangler secret put GITHUB_CLIENT_SECRET
+
+[[durable_objects.bindings]]
+name = "SESSIONS"
+class_name = "RelaySession"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelaySession"]

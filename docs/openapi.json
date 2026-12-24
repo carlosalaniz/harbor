@@ -1706,7 +1706,48 @@
     },
     "/v1/github/sign-in": {
       "post": {
-        "description": "Start a GitHub sign-in: returns the code to type at github.com/login/device. Poll GET /v1/github/sign-in/{id} until it is done.",
+        "description": "Start a GitHub sign-in. relay (default when configured): open authorizeUrl, GitHub's own page, finished at the getharbor.app relay; device: type userCode at verificationUri. Poll GET /v1/github/sign-in/{id} until it is done.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "method": {
+                    "enum": [
+                      "relay",
+                      "device"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/github/install-link": {
+      "post": {
+        "description": "GitHub's page to install the Harbor GitHub App or choose its repositories; from a browser, GitHub then sends it back to this Harbor through the relay.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Default Response"

@@ -590,7 +590,23 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       return github().check((req.params as { id: string }).id, q.repo, q.branch);
     },
   );
-  app.post('/v1/github/sign-in', { preHandler: requireAuth, schema: { description: 'Start a GitHub sign-in: returns the code to type at github.com/login/device. Poll GET /v1/github/sign-in/{id} until it is done.' } }, async (_req, reply) => reply.status(201).send(await github().startSignIn()));
+  app.post(
+    '/v1/github/sign-in',
+    {
+      preHandler: requireAuth,
+      schema: {
+        description: 'Start a GitHub sign-in. relay (default when configured): open authorizeUrl, GitHub\'s own page, finished at the getharbor.app relay; device: type userCode at verificationUri. Poll GET /v1/github/sign-in/{id} until it is done.',
+        body: { type: 'object', additionalProperties: false, properties: { method: { enum: ['relay', 'device'] } } },
+      },
+    },
+    async (req, reply) => reply.status(201).send(await github().startSignIn((req.body as { method?: 'relay' | 'device' } | undefined)?.method, req.headers.origin ?? null)),
+  );
+  app.post(
+    '/v1/github/install-link',
+    { preHandler: requireAuth, schema: { description: 'GitHub\'s page to install the Harbor GitHub App or choose its repositories; from a browser, GitHub then sends it back to this Harbor through the relay.', body: { type: 'object', additionalProperties: false, properties: {} } } },
+    // the Origin header is the address the browser uses, already checked by the request guard; the CLI sends none
+    async (req) => github().installLink(req.headers.origin ?? null),
+  );
   app.get(
     '/v1/github/sign-in/:id',
     { preHandler: requireAuth, schema: { description: 'Where a GitHub sign-in stands (Harbor asks GitHub at most once per interval). Done: the account is added, or its sign-in renewed.', params: accountParams } },
