@@ -884,7 +884,9 @@ export class OperationRunner {
   // Full Caddy reconcile from state: every public exposure becomes one route (+ the LAN console server in LAN mode).
   private async reconcileCaddy(op: OperationRow, sink: string[]): Promise<void> {
     const routes = caddyRoutesFromState(this.ctx, sink);
-    await this.ctx.caddy.load(renderCaddyConfig(routes, { lan: caddyLanConsole(this.ctx.config, httpsOnlyOn(this.ctx)) }));
+    // decision 234: the same config the observer loads, LAN HTTPS included (without it every expose or unexpose
+    // dropped https://harbor.local until the observer's next change)
+    await this.ctx.caddy.load(renderCaddyConfig(routes, { lan: caddyLanConsole(this.ctx.config, httpsOnlyOn(this.ctx)), lanHttps: caddyLanHttps(this.ctx) }));
     this.event(op, 'applying', `reconciled ${routes.length} public route(s) in Caddy`);
   }
 

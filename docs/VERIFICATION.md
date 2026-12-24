@@ -1375,6 +1375,15 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
 
+## 0.56.1 (decision 234)
+
+| Check | Result |
+|---|---|
+| Found on .192, 2026-12-24 | after `harbor expose immich-new …` Caddy's `apps.tls` was `{}` and `harbor.local` failed the TLS handshake (alert 80); the observer's next reconcile at 04:54:06 brought it back |
+| Integration (`https-only.test.ts`) | new test fails without the fix (`lan-https-console` missing from the runner's load) and passes with it: every Caddy config loaded during a public expose and unexpose keeps the LAN HTTPS route and `server.crt` |
+| `pnpm gate`, macOS arm64, 2026-12-24 | all 6 groups green in 248 s: unit 906 + 2 skipped, integration 491 + 4 skipped, e2e 53 |
+| Not checked | the fixed release on .192 (update, then move an address and check `https://harbor.local/`) |
+
 ## 0.56.0 (decision 233)
 
 | Check | Result |

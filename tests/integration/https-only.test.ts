@@ -147,6 +147,23 @@ describe('HTTPS only', () => {
     expect(inst.endpoints[0]!.urls.lanSecure).toMatch(/^https:\/\//);
   }, 60_000);
 
+  it('decision 234: publishing or withdrawing an address keeps the LAN HTTPS console in Caddy (found on .192)', async () => {
+    if (!ok) return;
+    const routeIds = (c: Record<string, unknown>) => ((c as { apps: { http: { servers: Record<string, { routes: { '@id': string }[] }> } } }).apps.http.servers['harbor']?.routes ?? []).map((r) => r['@id']);
+    const from = h.caddy.loads.length;
+    const exposed = await h.api.run({ kind: 'expose', instanceId: app.id, via: 'public', hostname: 'lan-keep.example.com' });
+    expect(exposed.op.state, JSON.stringify(exposed.op.error)).toBe('succeeded');
+    const withdrawn = await h.api.run({ kind: 'unexpose', instanceId: app.id, via: 'public', hostname: 'lan-keep.example.com' });
+    expect(withdrawn.op.state, JSON.stringify(withdrawn.op.error)).toBe('succeeded');
+    const loads = h.caddy.loads.slice(from);
+    expect(loads.some((c) => routeIds(c).some((id) => id.startsWith('exposure-')))).toBe(true); // the runner's own load is among them
+    // every config loaded since (the runner's and the observer's) still serves harbor.local over https
+    for (const c of loads) {
+      expect(routeIds(c)).toContain('lan-https-console');
+      expect(JSON.stringify((c as { apps: { tls?: unknown } }).apps.tls ?? {})).toContain('server.crt');
+    }
+  }, 60_000);
+
   it('turning it off is allowed and names the apps a restart moves back; secure addresses off ends it too', async () => {
     if (!ok) return;
     const off = await h.api.expect<NetworkHttpsDto>(200, 'PUT', '/v1/network/https', { enabled: true, httpsOnly: false });

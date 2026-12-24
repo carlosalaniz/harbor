@@ -212,6 +212,7 @@ export class FakeCaddyAdmin implements CaddyAdmin {
   down = false;
   reject: string | null = null; // simulate Caddy refusing a config (HTTP 400)
   loadAttempts = 0;
+  loads: Record<string, unknown>[] = []; // every accepted config, in order (a test can see one the next load replaced)
   async available(): Promise<boolean> {
     return !this.down;
   }
@@ -224,6 +225,7 @@ export class FakeCaddyAdmin implements CaddyAdmin {
     this.loadAttempts++;
     if (this.reject) throw new HarborError('OPERATION_FAILED', `Caddy rejected the configuration (HTTP 400): ${this.reject}`);
     this.config = config;
+    this.loads.push(config);
   }
   routes(): string[] {
     const servers = ((this.config?.['apps'] as Record<string, unknown> | undefined)?.['http'] as Record<string, unknown> | undefined)?.['servers'] as Record<string, { routes?: { match?: { host?: string[] }[] }[] }> | undefined;
