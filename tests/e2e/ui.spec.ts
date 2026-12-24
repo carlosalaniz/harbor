@@ -2534,7 +2534,7 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
-  await dlg.getByRole('radio', { name: 'Git repository' }).click();
+  await dlg.getByRole('radio', { name: 'Other git host' }).click();
   await dlg.getByLabel('Repository URL', { exact: true }).fill(repo);
   const add = dlg.getByRole('button', { name: 'Add from the repository', exact: true });
   await add.click();
@@ -2579,4 +2579,65 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   await expect(row).not.toContainText('private (token stored)');
   await row.getByRole('button', { name: 'Forget', exact: true }).click();
   await expect(page.locator('.git-sources li').filter({ hasText: 'private-notes' })).toHaveCount(0);
+});
+
+// Decision 226: add your own app from GitHub: sign in (GitHub's page through the relay, or a device code), pick repository and branch, Harbor checks the
+// branch for a harbor/ folder, Next imports it and opens the install page.
+test('your own app from GitHub: account, repository, branch, check, then the install page', async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'GitHub', exact: true }).click();
+  // GitHub itself is never contacted: the new tab gets a stand-in page
+  await page.context().route('https://github.com/**', (r) => r.fulfill({ contentType: 'text/html', body: 'GitHub stand-in' }));
+  const opened = page.context().waitForEvent('page');
+  await dlg.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click();
+  const tab = await opened;
+  await tab.waitForURL(/github\.com\/login\/oauth\/authorize/);
+  // back from the relay: Harbor's own page wakes this console and closes the tab
+  await tab.goto(`${new URL(page.url()).origin}/#/github-done`).catch(() => undefined);
+  await expect.poll(() => tab.isClosed()).toBe(true);
+  await dlg.getByRole('button', { name: 'Use a code instead', exact: true }).click();
+  await expect(dlg.getByLabel('Sign-in code')).toHaveText(/^ABCD-\d+$/);
+  await expect(dlg.getByRole('link', { name: 'Open GitHub ↗' })).toHaveAttribute('href', 'https://github.com/login/device');
+  // the fake GitHub says yes on the second look (one interval later)
+  await expect(dlg.getByRole('radio', { name: 'octo-demo', exact: true })).toBeChecked({ timeout: 10_000 });
+  // only repositories with a harbor/ folder are offered, and the single one is picked
+  const repo = dlg.getByRole('combobox', { name: 'Repository', exact: true });
+  await expect(repo).toHaveValue('example/private-notes');
+  await repo.click();
+  await expect(dlg.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  // Escape closes the list, not the dialog
+  await repo.press('Escape');
+  await expect(dlg.getByRole('listbox')).toHaveCount(0);
+  await expect(dlg).toBeVisible();
+  // every repository on request; one without a harbor/ folder is not installable
+  await dlg.getByLabel('Only Harbor apps').uncheck();
+  await repo.fill('web');
+  await expect(dlg.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  await repo.press('Enter');
+  await expect(repo).toHaveValue('example/website');
+  await expect(dlg).toContainText('No Harbor app on this branch');
+  await expect(dlg.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+  await repo.fill('notes');
+  await dlg.getByRole('option', { name: /private-notes/ }).click();
+  await expect(dlg.getByLabel('Branch', { exact: true })).toHaveValue('main');
+  // the newer branch: the private-repository test above may have imported it, and Harbor never goes back to an older commit
+  await dlg.getByLabel('Branch', { exact: true }).selectOption('next');
+  await expect(dlg).toContainText('Private Notes');
+  await expect(dlg).toContainText('Ready');
+  await dlg.getByLabel('Redeploy on commit').check();
+  await dlg.getByRole('button', { name: 'Next', exact: true }).click();
+  // step 7: the app's install page
+  const wiz = page.getByRole('dialog');
+  await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  await expect(wiz).toContainText('Private Notes');
+  await wiz.getByRole('button', { name: 'Close dialog' }).first().click();
+  // the source reads through the account
+  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
+  const row = page.locator('.git-sources li').filter({ hasText: 'private-notes' });
+  await expect(row).toContainText('octo-demo');
+  await row.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(row).toHaveCount(0);
 });

@@ -3638,3 +3638,120 @@ input.narrow {
 .time-picker select {
   width: auto;
 }
+
+/* ---- decision 226: add your own app from GitHub ---- */
+fieldset.gh-step {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+fieldset.gh-step legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.gh-accounts {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.gh-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.gh-account.active {
+  border-color: var(--accent);
+}
+.gh-account label {
+  margin: 0;
+  cursor: pointer;
+}
+.gh-monogram {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+.gh-device {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+}
+.gh-device p {
+  margin: 0;
+}
+.gh-code {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  padding: 4px 8px;
+}
+.gh-check p {
+  margin: 0;
+}
+.btn.ghost.link-btn {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* decision 226: the tab that comes back from GitHub */
+.gh-done {
+  max-width: 32rem;
+  margin: 15vh auto;
+  padding: 0 24px;
+}
+
+/* a text field that filters a list (combobox.tsx) */
+.combo {
+  display: grid;
+  gap: 4px;
+}
+.combo-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+}
+.combo-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.combo-option[data-active='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.combo-option[aria-selected='true'] {
+  font-weight: 600;
+}
+.combo-empty {
+  padding: 8px 10px;
+}

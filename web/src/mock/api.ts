@@ -345,6 +345,8 @@ function bkOverview(): BackupsOverviewDto {
   return { available: true, reason: null, engine: 'fake', keyReady: true, policy: bkPolicy, packages: BK_PACKAGES, targets: bkTargets.map((t) => ({ ...t, usedBy: apps.filter((a) => a.policy.targets.includes(t.id)).map((a) => ({ instanceId: a.instanceId, name: a.name })) })), apps, activity: bkActivity(), recent: apps.flatMap((a) => (a.lastRun ? [a.lastRun] : [])) };
 }
 
+const mockGithub = { looks: 0, accounts: [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }] as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
+
 export const mockApi = {
   async login(): Promise<{ token: string; expiresAt: string }> {
     await beat(150);
@@ -739,6 +741,49 @@ export const mockApi = {
   },
   applyAllUpdates: async () => ({ started: [{ instanceId: 'inst-immich', name: 'immich', operationId: 'op-mock-update' }], skipped: [] }),
   packageSources: async () => [],
+  // decision 226: one signed-in account; a new sign-in finishes on the third look
+  githubAccounts: async () => ({ items: mockGithub.accounts, installUrl: 'https://github.com/apps/harbor-app-manager/installations/new' }),
+  removeGithubAccount: async (id: string): Promise<void> => {
+    await beat(150);
+    mockGithub.accounts = mockGithub.accounts.filter((a) => a.id !== id);
+  },
+  githubSignIn: async () => {
+    await beat(300);
+    mockGithub.looks = 0;
+    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, state: 'pending' as const, userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: null, error: null };
+  },
+  githubInstallLink: async () => ({ url: 'https://github.com/apps/harbor-app-manager/installations/new' }),
+  githubSignInState: async () => {
+    await beat(150);
+    const done = ++mockGithub.looks >= 3;
+    const account = { id: 'gh-mona', login: 'mona', addedAt: new Date().toISOString(), usedBy: [] };
+    if (done && !mockGithub.accounts.some((a) => a.id === account.id)) mockGithub.accounts = [...mockGithub.accounts, account];
+    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, state: done ? ('done' as const) : ('pending' as const), userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: done ? account : null, error: null };
+  },
+  cancelGithubSignIn: async (): Promise<void> => {},
+  githubRepos: async (accountId: string) => {
+    await beat(400);
+    return accountId === 'gh-mona'
+      ? []
+      : [
+          { fullName: 'carlosalaniz/dritmo', owner: 'carlosalaniz', private: true, defaultBranch: 'main', url: 'https://github.com/carlosalaniz/dritmo', harborApp: true },
+          { fullName: 'carlosalaniz/flarum-next-chat', owner: 'carlosalaniz', private: true, defaultBranch: 'main', url: 'https://github.com/carlosalaniz/flarum-next-chat', harborApp: true },
+          { fullName: 'swatch-lab/website', owner: 'swatch-lab', private: false, defaultBranch: 'trunk', url: 'https://github.com/swatch-lab/website', harborApp: false },
+        ];
+  },
+  githubBranches: async (_a: string, repo: string) => {
+    await beat(250);
+    return repo.endsWith('website') ? ['trunk'] : ['main', 'next', 'release/1.2'];
+  },
+  githubCheck: async (_a: string, repo: string, branch: string) => {
+    await beat(500);
+    if (repo.endsWith('website')) return { apps: [], truncated: false };
+    if (branch === 'next') return { apps: [{ folder: '', id: 'dritmo', name: 'Dritmo', version: '0.9.0', problem: 'manifest.yaml: /release must have required property \'revision\'' }], truncated: false };
+    return { apps: [{ folder: '', id: repo.split('/')[1]!, name: repo.endsWith('dritmo') ? 'Dritmo' : 'Swatch Lab', version: '1.2.0', problem: null }, ...(repo.endsWith('dritmo') ? [{ folder: 'tools/admin', id: 'dritmo-admin', name: 'Dritmo Admin', version: '0.1.0', problem: null }] : [])], truncated: false };
+  },
+  setSourceAccount: async () => {
+    throw new Error('Design mode: git sources are read-only here.');
+  },
   addPackageSource: async () => {
     throw new Error('Design mode: git sources are read-only here.');
   },

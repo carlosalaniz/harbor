@@ -262,7 +262,7 @@ describe('private git sources (decision 211)', () => {
     const added = await cli(['sources', 'add', url, '--token-stdin'], `${TOKEN}\n`);
     expect(added.code, added.stderr).toBe(0);
     const list = await cli(['sources']);
-    expect(list.stdout).toMatch(/cli-notes.*stored/);
+    expect(list.stdout).toMatch(/cli-notes.*\btoken\b/);
     h.git.setToken(url, ROTATED);
     const wrong = await cli(['sources', 'token', 'cli-notes', '--token-stdin'], WRONG);
     expect(wrong.code).toBe(5);

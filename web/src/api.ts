@@ -1,4 +1,5 @@
 import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue } from '../../src/contracts/api';
+import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
 import type { AddressOptionsDto, ApiErrorBody, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
   RecoveryKeyCheckDto,
   PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
@@ -230,7 +231,18 @@ const realApi = {
   adoptDrive: (instanceId: string, storageId: string) => call<InstanceSummary>('POST', `/v1/instances/${instanceId}/adopt-drive`, { storageId }),
   applyAllUpdates: () => call<{ started: { instanceId: string; name: string; operationId: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', {}),
   packageSources: () => call<{ items: PackageSourceDto[] }>('GET', '/v1/package-sources').then((r) => r.items),
-  addPackageSource: (req: { url: string; ref?: string; subpath?: string; autoRedeploy?: boolean; token?: string }) => call<AddSourceResult>('POST', '/v1/package-sources', req),
+  addPackageSource: (req: { url: string; ref?: string; subpath?: string; autoRedeploy?: boolean; token?: string; accountId?: string }) => call<AddSourceResult>('POST', '/v1/package-sources', req),
+  setSourceAccount: (id: string, accountId: string | null) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/account`, { accountId }),
+  // decision 226: GitHub accounts (device sign-in to the Harbor GitHub App)
+  githubAccounts: () => call<GithubAccountsDto>('GET', '/v1/github/accounts'),
+  removeGithubAccount: (id: string) => call<void>('DELETE', `/v1/github/accounts/${id}`),
+  githubSignIn: (method?: 'relay' | 'device') => call<GithubSignInDto>('POST', '/v1/github/sign-in', method ? { method } : {}),
+  githubInstallLink: () => call<{ url: string }>('POST', '/v1/github/install-link', {}),
+  githubSignInState: (id: string) => call<GithubSignInDto>('GET', `/v1/github/sign-in/${id}`),
+  cancelGithubSignIn: (id: string) => call<void>('DELETE', `/v1/github/sign-in/${id}`),
+  githubRepos: (accountId: string) => call<{ items: GithubRepoDto[] }>('GET', `/v1/github/accounts/${accountId}/repositories`).then((r) => r.items),
+  githubBranches: (accountId: string, repo: string) => call<{ items: string[] }>('GET', `/v1/github/accounts/${accountId}/branches?repo=${encodeURIComponent(repo)}`).then((r) => r.items),
+  githubCheck: (accountId: string, repo: string, branch: string) => call<GithubCheckDto>('GET', `/v1/github/accounts/${accountId}/check?repo=${encodeURIComponent(repo)}&branch=${encodeURIComponent(branch)}`),
   // decision 211: replace (tried against the branch first) or remove a private repository's access token
   setSourceToken: (id: string, token: string) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/token`, { token }),
   clearSourceToken: (id: string) => call<PackageSourceDto>('DELETE', `/v1/package-sources/${id}/token`),
