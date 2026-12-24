@@ -11,6 +11,7 @@ import { Guard } from './Guard';
 import { BackupsSettings } from './Backups';
 import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
+import { recoveryCheckLines, type RecoveryCheckLine } from '../../../../src/recovery-check-text';
 import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
 import { DEFAULT_SURFACES_OPACITY, WALLPAPERS, applySurfacesOpacity, applyTheme, applyWallpaper, hasExplicitWallpaper, readSurfacesOpacity, readTheme, readWallpaper, syncWallpaperPicture, type Theme, type Wallpaper } from '../theme';
@@ -669,7 +670,64 @@ function RecoveryKey() {
           </button>
         </div>
       )}
+      <RecoveryCheck />
     </section>
+  );
+}
+
+// Decision 233: type the paper's 12 words and see whether they are the current card and which apps they open.
+// Read-only; the words leave the field as soon as the answer is back.
+function RecoveryCheck() {
+  const [open, setOpen] = useState(false);
+  const [words, setWords] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState<RecoveryCheckLine[] | null>(null);
+  const check = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setLines(null);
+    try {
+      setLines(recoveryCheckLines(await api.checkRecoveryKey(words)));
+      setWords('');
+    } catch (err) {
+      setLines([{ tone: 'bad', text: err instanceof ApiError ? `${err.message}. ${err.nextAction}` : String(err) }]);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open)
+    return (
+      <div className="row">
+        <button className="btn ghost" onClick={() => setOpen(true)} aria-label="Check a recovery key">
+          Check it…
+        </button>
+      </div>
+    );
+  return (
+    <form className="stack" onSubmit={check}>
+      <label>
+        The 12 words on your paper
+        <textarea value={words} onChange={(e) => setWords(e.target.value)} rows={2} autoComplete="off" autoCapitalize="off" spellCheck={false} required aria-label="Recovery key words to check" />
+      </label>
+      <p className="muted small">Nothing changes: Harbor only says whether they are your current key and which apps they open.</p>
+      {lines && (
+        <ul className="plain small" role="status" aria-label="Recovery key check result">
+          {lines.map((l) => (
+            <li key={l.text} className={l.tone === 'ok' ? 'ok-text' : l.tone === 'bad' ? 'warn' : 'muted'}>
+              {l.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="row">
+        <button className="btn primary" type="submit" disabled={busy || !words.trim()}>
+          {busy ? 'Checking…' : 'Check'}
+        </button>
+        <button className="btn ghost" type="button" onClick={() => (setOpen(false), setWords(''), setLines(null))}>
+          Close
+        </button>
+      </div>
+    </form>
   );
 }
 

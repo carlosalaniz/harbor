@@ -18,7 +18,7 @@ ships the latest one as an offline seed.
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
   LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **232**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **234**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Session map: `docs/AI_CONTEXT.md` (where things are, versions, gotchas, live droplets).
 
 ## 2. Where things live
@@ -157,14 +157,14 @@ Key separations (do not blur them):
    ```sh
    pnpm gate    # ~4.5 min: the CI commands in parallel groups, like CI's jobs (decision 231)
    ```
-   It runs, side by side: lint, typecheck, unit (881 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
-   `tests/fixtures/catalog`, `openapi -- --check`; integration (480 + 4 live-Docker skipped) in 4 shards, files
+   It runs, side by side: lint, typecheck, unit (906 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
+   `tests/fixtures/catalog`, `openapi -- --check`; integration (490 + 4 live-Docker skipped) in 4 shards, files
    serial inside each; `build` + e2e (53 Playwright, ports 18500/18700; HARBOR_E2E_PORT moves them). Each group
    logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine. A single step still
    runs alone (`pnpm test:integration tests/integration/x.test.ts`).
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - Non-obvious choice → new row in `docs/DECISIONS.md` (next number **232**).
+   - Non-obvious choice → new row in `docs/DECISIONS.md` (next number **234**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant

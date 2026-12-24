@@ -891,6 +891,14 @@ test('customize an app: name and emoji icon show on the launcher and in search; 
   await expect(drawer.locator('.recovery-card')).toBeVisible(); // its own 12 words, once
   await dismissRecovery(page);
   await expect(drawer.getByText('It opens with its own passphrase now.')).toBeVisible();
+  // decision 233: check a passphrase without changing anything
+  await drawer.getByText('Check passphrase…', { exact: true }).click();
+  await drawer.getByLabel('Passphrase to check for memos', { exact: true }).fill('not the passphrase');
+  await drawer.getByRole('button', { name: 'Check passphrase of memos' }).click();
+  await expect(drawer.getByRole('status').filter({ hasText: 'No: that does not open memos. Nothing was changed.' })).toBeVisible();
+  await drawer.getByLabel('Passphrase to check for memos', { exact: true }).fill('memos own passphrase');
+  await drawer.getByRole('button', { name: 'Check passphrase of memos' }).click();
+  await expect(drawer.getByRole('status').filter({ hasText: 'Yes: that opens memos.' })).toBeVisible();
   await drawer.getByRole('radio', { name: /Harbor's own key/ }).check();
   await drawer.getByLabel('Current passphrase of memos', { exact: true }).fill('memos own passphrase');
   await drawer.getByRole('button', { name: 'Change passphrase of memos' }).click();
@@ -1327,7 +1335,13 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(page.getByRole('status')).toContainText('Another disk is ready');
   await expect(page.locator('.place').first()).toContainText('Ready');
   // the schedule is there with its defaults, in words (decision 228)
-  await expect(page.getByLabel('Backup window start')).toHaveValue('02:00');
+  // the time in the browser's format (en-US here: 12-hour with AM/PM, decision 232)
+  await expect(page.getByLabel('Backup window start: hour')).toHaveValue('2');
+  await expect(page.getByLabel('Backup window start: minute')).toHaveValue('0');
+  await expect(page.getByRole('radio', { name: 'AM', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('radio', { name: 'PM', exact: true }).click();
+  await expect(page.getByText('Every night at 2:00 PM, your time.')).toBeVisible();
+  await page.getByRole('radio', { name: 'AM', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Every night' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('radio', { name: /^6 months/ })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('radio', { name: /^1 month/ }).click();

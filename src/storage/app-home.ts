@@ -547,6 +547,41 @@ export async function verifyPassphrase(home: string, passphrase: string): Promis
   }
 }
 
+// Decision 233: read-only checks. Nothing is written and no key leaves this module.
+
+// The typed words, tidied the way a person writes them down (any spacing, any case), with the positions (1-based)
+// of the words that are not on the list, so the console can point at a typo instead of only saying "no".
+export function parseRecoveryWords(text: string): { words: string; count: number; unknown: number[] } {
+  const list = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const unknown: number[] = [];
+  list.forEach((w, i) => {
+    if (!RECOVERY_WORDS.includes(w)) unknown.push(i + 1);
+  });
+  return { words: list.join(' '), count: list.length, unknown };
+}
+
+// Does this Harbor card open the home's `installation` envelope? False when the home carries none.
+// Throws (DATA_MISSING, INVALID_PACKAGE) when the folder cannot be read, so the caller can say "cannot check".
+export async function opensWithInstallationCard(home: string, words: string): Promise<boolean> {
+  const envelope = describeAppHome(home).manifest.encryption.installation;
+  if (!envelope) return false;
+  try {
+    (await unwrapMasterKey(envelope, words)).fill(0);
+    return true;
+  } catch (e) {
+    if (HarborError.is(e, 'INVALID_REQUEST')) return false;
+    throw e;
+  }
+}
+
+// Does this secret open the home: its passphrase, its own 12 words or the Harbor card (as typed, then as tidied
+// words when it looks like 12 of them)?
+export async function opensAppHome(home: string, secret: string): Promise<boolean> {
+  if (await verifyPassphrase(home, secret)) return true;
+  const parsed = parseRecoveryWords(secret);
+  return parsed.count === RECOVERY_WORD_COUNT && parsed.unknown.length === 0 && parsed.words !== secret ? verifyPassphrase(home, parsed.words) : false;
+}
+
 // Scan a parent directory for app homes: every immediate child carrying a
 // readable manifest.json. Unreadable children are reported, never thrown — one
 // bad folder must not hide the rest of the drive.

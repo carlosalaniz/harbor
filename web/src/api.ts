@@ -1,5 +1,7 @@
 import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue } from '../../src/contracts/api';
-import type { AddressOptionsDto, ApiErrorBody, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
+import type { AddressOptionsDto, ApiErrorBody, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
+  RecoveryKeyCheckDto,
+  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
 export interface SpaceChange {
   name?: string;
@@ -176,6 +178,7 @@ const realApi = {
   foundApps: () => call<{ items: FoundAppDto[] }>('GET', '/v1/found-apps').then((r) => r.items),
   adoptFoundApp: (home: string, passphrase: string, name?: string, acceptPermissions?: boolean) => call<InstanceSummary>('POST', '/v1/found-apps/adopt', { home, passphrase, ...(name ? { name } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) }),
   unlockApp: (id: string, passphrase: string) => call<InstanceSummary>('POST', `/v1/instances/${id}/unlock`, { passphrase }),
+  checkPassphrase: (id: string, passphrase: string) => call<PassphraseCheckDto>('POST', `/v1/instances/${id}/passphrase/check`, { passphrase }),
   lockApp: (id: string) => call<InstanceSummary>('POST', `/v1/instances/${id}/lock`, {}),
   // decision 143: next null = Harbor's own key
   changePassphrase: (id: string, current: string, next: string | null) => call<{ instance: InstanceSummary; recoveryKey: string | null }>('POST', `/v1/instances/${id}/passphrase`, { ...(current ? { current } : {}), next }),
@@ -280,6 +283,7 @@ const realApi = {
   security: () => call<SecurityDto>('GET', '/v1/account/security'),
   setDisplayName: (name: string | null) => call<{ username: string; displayName: string | null }>('PUT', '/v1/account/name', { name }),
   rotateRecoveryKey: (password: string) => call<RecoveryKeyRotationDto>('POST', '/v1/account/recovery-key', { password }),
+  checkRecoveryKey: (words: string) => call<RecoveryKeyCheckDto>('POST', '/v1/account/recovery-key/check', { words }),
   // decision 164: after a daemon restart, the password unlocks this machine's key in place
   unlockMachine: (password: string) => call<{ unlocked: boolean }>('POST', '/v1/account/unlock', { password }),
   totpSetup: () => call<TotpSetupDto>('POST', '/v1/account/totp/setup', {}),

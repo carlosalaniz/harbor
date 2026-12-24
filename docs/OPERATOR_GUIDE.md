@@ -406,7 +406,7 @@ can give it its own start time.
 
 **3. The schedule** (Settings → Backups → Schedule): *How often* (*Every night*, *Once a week* with its
 day, or *Only when I ask*, which pauses scheduled backups; the start time sits on the same row, default
-02:00, in **your own time**: the time zone of the browser you save it from, whatever zone the machine runs in;
+02:00, picked as hour, minute and *AM/PM* (or a 24-hour clock where your browser reads time that way), in **your own time**: the time zone of the browser you save it from, whatever zone the machine runs in;
 a schedule saved before 0.55.1 is shown at the same moment in your time until you save it), **how far back you can restore** (*1 week* = 7 nightly points, *1 month* = 7 nightly + 4 weekly,
 *6 months* = 7 + 4 + 6 monthly, the default, or *Custom* with your own numbers; a sentence says what
 that means), and under *Advanced* the **longest pause per app** (default 5 min). *Save schedule*
@@ -677,6 +677,16 @@ are logged in. Choosing your own passphrase issues the app's own 12 words once (
 passphrase equal to your Harbor password unlocks at login, any other one must be typed after each
 reboot. Switching back to Harbor's own key removes the app's own words. The data is never re-encrypted —
 only the key that opens it is wrapped anew, so it takes a second.
+
+**Check a passphrase or your recovery key** (decision 233). Nothing changes; Harbor only answers.
+- App details → *Check passphrase…*, or `harbor passphrase <app> --check`: does this passphrase, the app's own
+  12 words or your Harbor recovery key open the app? It works while the app is locked, too.
+- Settings → Account → Recovery key → *Check it…*, or `harbor recovery check`: are these 12 words your current
+  Harbor recovery key, and which encrypted apps do they open? Case and spacing do not matter; a word that is
+  not on the list is named by its position, so a misspelling is easy to find.
+- After ten wrong answers in ten minutes Harbor waits before checking again.
+- An app with its own passphrase keeps running across Harbor restarts but locks at every reboot: check its
+  paper before you need it.
 
 CLI: `harbor install <package>` installs sealed in the Harbor data folder with Harbor's own key, exactly
 like the console's **Local** (decision 130; `--unencrypted` for plain Docker volumes), and

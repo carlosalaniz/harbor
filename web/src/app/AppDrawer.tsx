@@ -3,7 +3,7 @@ import type { AppBackupsDto, CatalogItemDto, ExposureDto, InstanceDetail, Instan
 import { api } from '../api';
 import { AppBackupsPanel } from './pages/Backups';
 import { Copy, Dialog, EventList, InstanceIcon, Pill, StatusPill, appLabel, openUrl } from './components';
-import { DefaultLogin, InternetDialog, MovePanel, PassphrasePanel, ResourcesDialog, RevealLoginDialog, RevealSecretsDialog, UnlockForm, limitsSummary, linkCandidates } from './dialogs';
+import { DefaultLogin, InternetDialog, MovePanel, PassphrasePanel, CheckPassphrasePanel, ResourcesDialog, RevealLoginDialog, RevealSecretsDialog, UnlockForm, limitsSummary, linkCandidates } from './dialogs';
 import { fmtBytes, fmtTime, fmtVersion, updateLine } from './format';
 import { gpuAppText } from './gpu-text';
 import { internetHint, internetSummary } from './internet-text';
@@ -718,6 +718,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
           </Row>
         )}
         {home && !locked && <PassphrasePanel inst={inst} defaultKey={Boolean(home.defaultKey)} onChanged={onChanged} />}
+        {home && <CheckPassphrasePanel inst={inst} />}
         {home && !locked && inst.installState === 'installed' && <MovePanel inst={inst} current={home.path} onMove={(dir) => onAction({ kind: 'move', instance: inst, dir })} />}
       </Section>
       {detail?.storage && detail.storage.length > 0 && (

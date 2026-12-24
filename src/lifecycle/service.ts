@@ -34,7 +34,7 @@ import { renderCompose } from '../planner/render.js';
 import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../storage/host-path.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { installCandidates } from '../storage/install-location.js';
-import { describeAppHome, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
+import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { verifyPassword } from '../auth/password.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { protectorFor, type AppHomeRef } from '../storage/crypto-provider.js';
@@ -50,7 +50,8 @@ import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
-import type { ExposureDto, ExposureVia } from '../contracts/api.js';
+import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
 import { instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
@@ -60,6 +61,13 @@ import { isNotificationKind } from '../notify/notifier.js';
 
 // Decision 176: an automatic update waits for its backup this long, and after a failed backup tries again this much later.
 const AUTO_UPDATE_BACKUP_DEADLINE_MS = 6 * 60 * 60_000;
+// decision 233: wrong recovery-key / passphrase checks allowed per window
+const SECRET_CHECK_LIMIT = 10;
+const SECRET_CHECK_WINDOW_MS = 10 * 60_000;
+// constant-time equality of two secrets of any length
+function sameSecret(a: string, b: string): boolean {
+  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
+}
 const AUTO_UPDATE_BACKUP_RETRY_MS = 4 * 60 * 60_000;
 import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
 
@@ -1700,6 +1708,52 @@ export class ApplicationService {
     }
     this.ctx.log.info('replaced the Harbor recovery key', { restamped: restamped.length, unreachable: unreachable.length });
     return { recoveryKey: words, restamped, unreachable };
+  }
+  // ---- decision 233: check a recovery key or a passphrase without changing anything
+  // Wrong answers count against a small window (10 per 10 minutes) so a stolen session cannot use the checks
+  // to guess an app's passphrase quickly; malformed words (a typo the console points at) do not count.
+  private readonly checkMisses: number[] = [];
+  private guardSecretCheck(): void {
+    const now = this.ctx.clock.now().getTime();
+    while (this.checkMisses.length && this.checkMisses[0]! <= now - SECRET_CHECK_WINDOW_MS) this.checkMisses.shift();
+    if (this.checkMisses.length >= SECRET_CHECK_LIMIT) throw new HarborError('RATE_LIMITED', 'too many wrong checks', { nextAction: 'Wait ten minutes and check again.' });
+  }
+  private missedSecretCheck(): void {
+    this.checkMisses.push(this.ctx.clock.now().getTime());
+  }
+  async checkRecoveryKey(text: string): Promise<RecoveryKeyCheckDto> {
+    this.guardSecretCheck();
+    const parsed = parseRecoveryWords(text);
+    if (parsed.count !== RECOVERY_WORD_COUNT || parsed.unknown.length) return { wordCount: parsed.count, unknownWords: parsed.unknown, current: null, apps: [] };
+    const stored = this.installationRecoveryKey();
+    const current = stored === null ? null : sameSecret(stored, parsed.words);
+    const apps: RecoveryKeyCheckDto['apps'] = [];
+    for (const inst of this.ctx.repo.listInstances()) {
+      if (inst.purgedAt) continue;
+      const home = this.homeRow(inst.id);
+      if (!home) continue;
+      let opens: boolean | null;
+      try {
+        // the Harbor card first (one scrypt); the app's own words only when that misses
+        opens = (await opensWithInstallationCard(home.name, parsed.words)) || (await opensAppHome(home.name, parsed.words));
+      } catch {
+        opens = null;
+      }
+      apps.push({ instanceId: inst.id, name: inst.displayName ?? inst.name, opens });
+    }
+    if (current !== true && !apps.some((a) => a.opens)) this.missedSecretCheck();
+    this.ctx.log.info('checked a recovery key', { current, opens: apps.filter((a) => a.opens).length, apps: apps.length });
+    return { wordCount: parsed.count, unknownWords: [], current, apps };
+  }
+  async checkAppPassphrase(instanceId: string, secret: string): Promise<PassphraseCheckDto> {
+    const inst = this.instanceRow(instanceId);
+    const home = this.homeRow(inst.id);
+    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: 'Only encrypted apps have a passphrase.' });
+    this.guardSecretCheck();
+    const opens = await opensAppHome(home.name, secret);
+    if (!opens) this.missedSecretCheck();
+    this.ctx.log.info('checked an app passphrase', { instanceId: inst.id, opens });
+    return { opens };
   }
   /** Protector name for one app (stable per instance; shown by `fscrypt status`). */
   protectorNameFor(inst: InstanceRow): string {
