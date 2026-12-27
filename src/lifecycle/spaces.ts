@@ -74,7 +74,7 @@ export class SpacesService {
       next.apps = apps;
     }
     if (change.shared !== undefined) {
-      if (change.shared && !target.shared && !change.confirmShared) throw new HarborError('PERMISSION_REQUIRED', `sharing a network needs your confirmation: ${SHARED_WARNING}`, { nextAction: 'Send the same change with confirmShared: true (CLI: --yes).' });
+      if (change.shared && !target.shared && !change.confirmShared) throw new HarborError('PERMISSION_REQUIRED', `sharing a network needs your confirmation: ${SHARED_WARNING}`, { nextAction: 'Send the same change with confirmShared: true (CLI: --yes; API: confirmShared).' });
       next.shared = change.shared;
     }
     if (next.shared) {

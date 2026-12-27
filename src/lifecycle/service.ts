@@ -1359,7 +1359,7 @@ export class ApplicationService {
       if (!c.optional && candidates.length === 1) return { ...base, provider: toProvider(candidates[0]!.inst, candidates[0]!.alloc), change: 'set' };
       if (c.optional) return { ...base, provider: null, change: row ? 'keep' : 'set' };
       throw new HarborError('INVALID_REQUEST', `${manifest.metadata.name} needs ${c.purpose} (link ${c.id})`, {
-        nextAction: candidates.length ? `Choose which app it uses: --link ${c.id}=<${candidates.map((x) => x.inst.name).join('|')}> (console: the picker in the install dialog).` : `Install ${c.provider?.packages ? c.provider.packages.join(' or ') : 'the app it talks to'} first, then this one.`,
+        nextAction: candidates.length ? `Choose which app it uses: --link ${c.id}=<${candidates.map((x) => x.inst.name).join('|')}> (console: the picker in the install dialog; API: links.${c.id}.instanceId).` : `Install ${c.provider?.packages ? c.provider.packages.join(' or ') : 'the app it talks to'} first, then this one.`,
       });
     });
   }
@@ -1996,7 +1996,7 @@ export class ApplicationService {
       this.refuseUntrusted(pkg.manifest, pkg.origin, manifest.displayName);
       const asked = permissionsOf(pkg.manifest);
       if (asked.length && opts?.acceptPermissions !== true) {
-        throw new HarborError('PERMISSION_REQUIRED', `${manifest.displayName} asks for permissions you have not accepted: ${asked.map((p) => `${p.service} ${p.permission}`).join(', ')}`, { nextAction: 'Adopt it with them accepted (console: tick the box under Adopt; CLI: harbor adopt --accept-permissions).' });
+        throw new HarborError('PERMISSION_REQUIRED', `${manifest.displayName} asks for permissions you have not accepted: ${asked.map((p) => `${p.service} ${p.permission}`).join(', ')}`, { nextAction: 'Adopt it with them accepted (console: tick the box under Adopt; CLI: harbor adopt --accept-permissions; API: acceptPermissions: true).' });
       }
       const instances = this.ctx.repo.listInstances();
       const taken = new Set(instances.map((i) => i.name));
@@ -2816,7 +2816,7 @@ export class ApplicationService {
       if (req.resources) throw new HarborError('INVALID_REQUEST', 'nothing to change: the app already has these limits', { nextAction: 'Choose a different priority or limit.' });
       if (req.internet !== undefined) throw new HarborError('INVALID_REQUEST', 'nothing to change: the app already uses that internet access', { nextAction: 'Choose a different one.' });
       if (req.settings && Object.keys(req.settings).length) throw new HarborError('INVALID_REQUEST', `nothing to change: ${Object.keys(req.settings).length === 1 ? 'that setting already has this value' : 'those settings already have these values'}`, { nextAction: 'Choose a different value.' });
-      throw new HarborError('INVALID_REQUEST', 'nothing to change', { nextAction: 'Name a secret to replace (--secret id=@file), a link provider (--link id=<app>), a setting (--set id=value) and/or internet access (--internet direct|vpn|offline|default).' });
+      throw new HarborError('INVALID_REQUEST', 'nothing to change', { nextAction: 'Name a secret to replace (--secret id=@file), a link provider (--link id=<app>), a setting (--set id=value) and/or internet access (--internet direct|vpn|offline|default). API: secrets, links, settings, internet, login or resources.' });
     }
     const identity = identityFor(this.ctx.installationId, inst.id);
     const keep = new Set((pkg.manifest.secrets ?? []).filter((s) => !wanted.includes(s.id)).map((s) => s.id));
@@ -2893,7 +2893,7 @@ export class ApplicationService {
       changes.push(`Set a new password for ${inst.name}; every browser signed in with the old one has to sign in again`);
     }
     if (change.on !== undefined && change.on !== login.on) {
-      if (change.on && !change.password && loginSecretId(secretsDir, manifest) === null) throw new HarborError('INVALID_REQUEST', `turning on the password of ${inst.name} needs a password`, { nextAction: 'Give one with it (console: type or generate it; CLI: --password-stdin or --generate).' });
+      if (change.on && !change.password && loginSecretId(secretsDir, manifest) === null) throw new HarborError('INVALID_REQUEST', `turning on the password of ${inst.name} needs a password`, { nextAction: 'Give one with it (console: type or generate it; CLI: --password-stdin or --generate; API: login.password: true, then secrets["harbor.login"] in POST /v1/operations).' });
       changes.push(change.on ? `Ask for ${inst.name}'s password first: every address shows Harbor's login page; ${inst.name} restarts once (its port moves to the login)` : `Stop asking for ${inst.name}'s password: anyone who reaches its addresses can open it; ${inst.name} restarts once`);
     }
     if (!willBeOn && change.password) changes.push('The password stays off; the new one is used when it is turned on');
@@ -3289,7 +3289,7 @@ export class ApplicationService {
     const endpointId = req.endpointId ?? this.packageMeta(inst).primaryEndpoint;
     const kept = (retainedExposures(repo, inst.id)?.items ?? []).filter((x) => x.endpointId === endpointId && x.via === req.via && (req.hostname === undefined || x.hostname === req.hostname));
     if (!kept.length) throw new HarborError('NOT_FOUND', `${inst.name} is removed and keeps no ${req.via} address${req.hostname ? ` at ${req.hostname}` : ''} for Reinstall`);
-    if (kept.length > 1) throw new HarborError('INVALID_REQUEST', `${inst.name} keeps ${kept.length} ${req.via} addresses (${kept.map((x) => x.hostname).join(', ')})`, { nextAction: `Name the one to forget: harbor unexpose ${inst.name} --via ${req.via} --host <hostname>` });
+    if (kept.length > 1) throw new HarborError('INVALID_REQUEST', `${inst.name} keeps ${kept.length} ${req.via} addresses (${kept.map((x) => x.hostname).join(', ')})`, { nextAction: `Name the one to forget: harbor unexpose ${inst.name} --via ${req.via} --host <hostname> (API: hostname)` });
     const x = kept[0]!;
     const proposal: PlanProposal = {
       packageId: inst.packageId,
@@ -3343,7 +3343,7 @@ export class ApplicationService {
       let label: string = req.primary;
       if (req.hostname !== undefined) {
         if (req.primary !== 'public') throw new HarborError('INVALID_REQUEST', 'a hostname picks the main address only among public addresses');
-        if (!existing.some((e) => e.via === 'public' && e.endpointId === meta.primaryEndpoint && e.hostname === req.hostname)) throw new HarborError('INVALID_REQUEST', `${inst.name} is not published at ${req.hostname}`, { nextAction: `Publish it there first: harbor expose ${inst.name} --via public --host ${req.hostname}` });
+        if (!existing.some((e) => e.via === 'public' && e.endpointId === meta.primaryEndpoint && e.hostname === req.hostname)) throw new HarborError('INVALID_REQUEST', `${inst.name} is not published at ${req.hostname}`, { nextAction: `Publish it there first: harbor expose ${inst.name} --via public --host ${req.hostname} (API: hostname)` });
       }
       if (req.primary === 'public') {
         const current = inst.primaryExposure === 'public' ? mainPublicExposure(existing, meta.primaryEndpoint, inst.primaryHost) : null;
@@ -3365,7 +3365,7 @@ export class ApplicationService {
       const candidates = existing.filter((x) => x.endpointId === endpointId && x.via === req.via && (req.hostname === undefined || x.hostname === req.hostname));
       if (!candidates.length) throw new HarborError('NOT_FOUND', req.hostname ? `${inst.name}/${endpointId} is not exposed via ${req.via} at ${req.hostname}` : `${inst.name}/${endpointId} is not exposed via ${req.via}`);
       // Decision 127: several public hostnames — never guess which one to withdraw.
-      if (candidates.length > 1) throw new HarborError('INVALID_REQUEST', `${inst.name}/${endpointId} is published under ${candidates.length} ${req.via} hostnames (${candidates.map((x) => x.hostname).join(', ')})`, { nextAction: `Name the one to withdraw: harbor unexpose ${inst.name} --via ${req.via} --host <hostname>` });
+      if (candidates.length > 1) throw new HarborError('INVALID_REQUEST', `${inst.name}/${endpointId} is published under ${candidates.length} ${req.via} hostnames (${candidates.map((x) => x.hostname).join(', ')})`, { nextAction: `Name the one to withdraw: harbor unexpose ${inst.name} --via ${req.via} --host <hostname> (API: hostname)` });
       const e = candidates[0]!;
       base.exposure = { endpointId, via: e.via, hostname: e.hostname, port: e.port, protection: e.protection, makePrimary: false };
       base.changes.push(req.via === 'proxy' ? `Forget the address ${exposureUrl(e)} of "${inst.name}" (remove it from your proxy yourself)` : `Remove the ${req.via} address ${exposureUrl(e)} of "${inst.name}" (${req.via === 'public' ? 'Caddy route and its certificate' : 'tailscale serve entry'})`);
@@ -3395,7 +3395,7 @@ export class ApplicationService {
     // the tailnet has one node name and your own proxy one record, so those stay one per endpoint.
     const sameVia = existing.filter((x) => x.endpointId === endpointId && x.via === req.via);
     if (req.via === 'public') {
-      if (req.hostname && sameVia.some((x) => x.hostname === req.hostname)) throw new HarborError('INVALID_STATE', `${inst.name}/${endpointId} is already published at https://${req.hostname}/`, { nextAction: `To change its protection, withdraw it first: harbor unexpose ${inst.name} --via public --host ${req.hostname}` });
+      if (req.hostname && sameVia.some((x) => x.hostname === req.hostname)) throw new HarborError('INVALID_STATE', `${inst.name}/${endpointId} is already published at https://${req.hostname}/`, { nextAction: `To change its protection, withdraw it first: harbor unexpose ${inst.name} --via public --host ${req.hostname} (API: hostname)` });
     } else if (sameVia.length) throw new HarborError('INVALID_STATE', `${inst.name}/${endpointId} is already exposed via ${req.via}`, { nextAction: 'Unexpose it first to change hostname or protection.' });
     if (req.via === 'public' && req.hostname && repo.exposures().some((x) => x.via === 'proxy' && x.hostname === req.hostname)) throw new HarborError('NAME_CONFLICT', `https://${req.hostname}/ is already recorded as an address on your own proxy`);
     const endpoint = pkg.manifest.endpoints[endpointId]!;
@@ -3693,7 +3693,7 @@ export class ApplicationService {
     const opened = plan.proposal.opensPorts ?? [];
     if ((asked.length || opened.length) && opts.acceptPermissions !== true) {
       const what = [...asked.map((p) => `${p.service} ${p.permission}`), ...opened.map((p) => `open port ${p}`)].join(', ');
-      throw new HarborError('PERMISSION_REQUIRED', `${plan.proposal.name} asks for permissions you have not accepted: ${what}`, { nextAction: 'Review them in the plan and approve with them accepted (console: tick the box; CLI: --accept-permissions).' });
+      throw new HarborError('PERMISSION_REQUIRED', `${plan.proposal.name} asks for permissions you have not accepted: ${what}`, { nextAction: 'Review them in the plan and approve with them accepted (console: tick the box; CLI: --accept-permissions; API: acceptPermissions: true in POST /v1/operations).' });
     }
     // fixed ports (decision 163): the planner checked them; claim them now, unless this instance already holds one
     const fixedClaims = (instanceId: string) => {
