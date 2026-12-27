@@ -716,7 +716,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     { preHandler: requireAuth, schema: { description: "Harbor's own recent log lines (systemd journal on a real host).", querystring: { type: 'object', additionalProperties: false, properties: { lines: { type: 'string', pattern: '^([1-9][0-9]|[1-9][0-9]{2}|1[0-9]{3}|2000)$' } } } } },
     async (req) => service.harborLogs(Number((req.query as { lines?: string }).lines ?? 300)),
   );
-  app.get('/v1/system/diagnostics', { preHandler: requireAuth, schema: { description: 'Redacted diagnostics bundle for bug reports (versions, host facts, instance states, disks, log tail; no secrets).' } }, async () => service.diagnostics());
+  app.get('/v1/system/diagnostics', { preHandler: requireAuth, schema: { description: 'Diagnostics bundle for bug reports (versions, host facts, instance states, disks, log tail). Names, addresses, repositories, own folders and secrets are replaced by labels; `privacy` says what is still in it.' } }, async () => service.diagnostics());
   app.get(
     '/v1/instances/:id/logs',
     { preHandler: requireAuth, schema: { description: 'Recent container logs of one app.', params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID_PATTERN } } }, querystring: { type: 'object', additionalProperties: false, properties: { lines: { type: 'string', pattern: '^([1-9][0-9]|[1-9][0-9]{2}|1[0-9]{3}|2000)$' } } } } },

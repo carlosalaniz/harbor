@@ -24,15 +24,15 @@ const opt = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
 const FRESH = flag('--fresh');
 const SKIP_REBOOT = flag('--skip-reboot');
 const EXPOSURE = flag('--exposure');
-const PUBLIC_ZONE = process.env.HARBOR_PUBLIC_ZONE ?? 'apein.space';
+const PUBLIC_ZONE = process.env.HARBOR_PUBLIC_ZONE ?? null;
 const TS_AUTHKEY = process.env.HARBOR_TS_AUTHKEY ?? null;
 const ONLY = opt('--only', null)?.split(',').map((s) => s.trim());
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const ARCHIVE = path.resolve(opt('--archive', path.join(ROOT, 'release', `harbor-${pkg.version}-linux-x64.tar.gz`)));
 const ARCHIVE_DIR = path.basename(ARCHIVE).replace(/\.tar\.gz$/, '');
-// Test fixtures only — not real credentials. Override the admin password with
-// HARBOR_VM_ADMIN_PASSWORD when targeting a box enrolled with a different one.
-const ADMIN = { username: 'admin', password: process.env.HARBOR_VM_ADMIN_PASSWORD ?? 'vm-suite-FIXTURE-password' };
+// Test fixtures only — not real credentials. The administrator's password comes from HARBOR_VM_ADMIN_PASSWORD: the
+// machine can be reached from outside, so its password must not be in this public file.
+const ADMIN = { username: 'admin', password: process.env.HARBOR_VM_ADMIN_PASSWORD ?? '' };
 const N8N_OWNER = { email: 'harbor-test@example.invalid', firstName: 'Harbor', lastName: 'Tester', password: 'n8n-owner-FIXTURE-password' };
 const PORTAINER_ADMIN = { username: 'admin', password: 'portainer-FIXTURE-password' };
 const OS_TEST_USER = { name: 'harbor-cockpit-test', password: 'cockpit-FIXTURE-password' };
@@ -40,6 +40,8 @@ const OS_TEST_USER = { name: 'harbor-cockpit-test', password: 'cockpit-FIXTURE-p
 const PORTS = [18000, 9090, 9443, ...Array.from({ length: 20 }, (_, i) => 18080 + i)];
 const UI = 'http://localhost:18000';
 
+if (ADMIN.password.length < 8) fail('set HARBOR_VM_ADMIN_PASSWORD (at least 8 characters) to the password of the administrator on the test machine', 2);
+if (EXPOSURE && !PUBLIC_ZONE) fail('--exposure needs HARBOR_PUBLIC_ZONE: a domain whose DNS the test may change', 2);
 if (!existsSync(ARCHIVE)) fail(`release archive not found: ${ARCHIVE} (run pnpm package)`, 2);
 const target = resolveTarget();
 const runId = `vm-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
@@ -1204,6 +1206,6 @@ main().catch(async (e) => {
 });
 
 // ================================================================ B-matrix: exposure (docs/design/EXPOSURE.md §7)
-// Run with --exposure. Public path uses a real hostname in a DigitalOcean-managed zone (HARBOR_PUBLIC_ZONE,
-// default apein.space) and opens 80/443 on the test firewall for the duration. Tailnet path needs a
+// Run with --exposure. Public path uses a real hostname in a DigitalOcean-managed zone (HARBOR_PUBLIC_ZONE)
+// and opens 80/443 on the test firewall for the duration. Tailnet path needs a
 // Tailscale auth key (HARBOR_TS_AUTHKEY) — without it, tailnet steps are recorded as BLOCKED.

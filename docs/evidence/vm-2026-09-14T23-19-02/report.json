@@ -853,13 +853,13 @@
       "status": "pass",
       "at": "2026-09-14T23:31:32.040Z",
       "details": {
-        "host": "harbor-pdf-mu1vmmc3.apein.space",
+        "host": "harbor-pdf-mu1vmmc3.example.net",
         "anonStatus": 401,
         "authedStatus": 200,
         "mergedPages": 2
       },
       "notes": [
-        "https://harbor-pdf-mu1vmmc3.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
+        "https://harbor-pdf-mu1vmmc3.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
         "credentials appeared once in the operation result and not in later DTOs"
       ]
     },
@@ -871,14 +871,14 @@
       "details": {
         "degraded": [
           [
-            "harbor-pdf-mu1vmmc3.apein.space",
+            "harbor-pdf-mu1vmmc3.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ]
         ],
         "recovered": [
           [
-            "harbor-pdf-mu1vmmc3.apein.space",
+            "harbor-pdf-mu1vmmc3.example.net",
             "active"
           ]
         ],

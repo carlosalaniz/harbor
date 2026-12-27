@@ -723,7 +723,7 @@ The console's **Settings** page covers what a household operator needs after boo
 | Remote access (details) | tailnet addresses, node key expiry, link to the Tailscale admin console; the auth key you used is single-use and is not stored |
 | Storage | disks with free space, removable drives (mount/eject, auto-mount/auto-start toggles), the Harbor data folder (`/srv/harbor`, where Harbor may create folders for you), folders currently used by apps, and a folder browser with *Create folder here* |
 | Overview | the landing page: the **Harbor version first**, with *Update to x.y.z* when a release is out, then your machine's name, what it runs on, uptime, storage/memory/temperature, *Restart* and *Shut down* (each asks first), the Look picker and the automatic app-update default |
-| Appearance | **Look**: Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Bing or Wikimedia Commons (no account) or from your favourite subreddits (needs a free Reddit "script" app key; Settings walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
+| Appearance | **Look**: Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Wikimedia Commons or Bing (no account) or from your favourite subreddits (needs a free Reddit "script" app key; Settings walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
 | Advanced access | a **terminal** on the machine (shell of the Harbor service account: `docker`, `harbor …`), the SSH forwarding lines with copy buttons, and the CLI equivalents. An open terminal closes when its session ends: logging out, *Log out other sessions*, a password change (every other session) or the session expiring |
 | Troubleshoot | Harbor's own log (systemd journal) and each app's container logs, copyable |
 | Account (two-factor) | turn on a 6-digit authenticator code at login (QR code or typed key); turn off with the password; lost the app? on the machine: `sudo /opt/harbor/bin/harbor account totp reset --local --config /etc/harbor/harbor.json` |
@@ -765,11 +765,12 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   document server) leave the launcher; Home shows a quiet *N hidden apps* to reach them, and they stay in
   the App Store, Publishing, Platform, `harbor list` and notifications. A package can suggest it
   (`presentation.hideFromHome`); your choice wins. API-only apps have no *Open* button, only addresses.
-- **Wallpaper**: a fresh install starts with Bing's picture of the day (keyless, daily, credit on Home);
-  offline it keeps the last picture or flat Harbor. The other backgrounds are flat *Harbor* (light or dark,
+- **Wallpaper**: a new Harbor starts with the flat *Harbor* look and downloads no picture. Choose *Picture of the
+  day* in the setup wizard or in Settings → Appearance and Harbor gets a new picture every day (Wikimedia Commons
+  unless you pick another source; credit on Home); offline it keeps the last picture or flat Harbor. The other backgrounds are flat *Harbor* (light or dark,
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
   shows the picture).
-- CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source bing|wikimedia|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
+- CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
 - **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
@@ -1415,13 +1416,16 @@ internet:
 | Tailnet address stays `degraded` | `tailscale status` must show the node online; enable HTTPS certificates in the admin console; `tailscale serve status` lists Harbor's entries. |
 | Portainer login page loads but no admin form, or the form refuses to submit | The 5-minute window expired (restart its container, above) or the setup token is missing (read it from the container log). |
 
-**Report a problem:** run `harbor diagnostics` on the machine and paste the whole block into
-your bug report (see `SECURITY.md` for what it contains — versions, host facts, app states,
-disks, log tail; never secrets). File it at
-`https://github.com/carlosalaniz/harbor/issues/new?template=bug.md`.
+**Report a problem:** run `harbor diagnostics` on the machine and paste the whole block into the
+[bug form](https://github.com/carlosalaniz/harbor/issues/new?template=bug.yml). User names, machine and app names,
+domains, IP and email addresses, repositories, your own folders and secrets are replaced by labels such as `[app-1]`;
+the first lines of the output say what it still contains. Harbor cannot recognise every private word in a log line, so
+read the block before you paste it. A security problem does not go there: see `SECURITY.md`.
 
 ## 8. Trust boundary and limits (read this)
 
+- Harbor has no telemetry. `docs/PRIVACY.md` lists every service it calls, what is sent and how to turn each one off.
+  The history of operations is kept for 12 months.
 - The `harbor` service user is in the `docker` group and is therefore root-equivalent. The API is
   not a sandbox against anyone with Docker or root access.
 - Loopback by default; LAN mode, tailnet and public HTTPS are opt-in providers (section 6a).

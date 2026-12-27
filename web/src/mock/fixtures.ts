@@ -540,7 +540,7 @@ export function mockAppearance(): AppearanceDto {
     wallpaper: { kind: 'none', version: null, current: null },
     rotation: {
       enabled: false,
-      source: 'bing',
+      source: 'wikimedia',
       subreddits: [],
       everyHours: 24,
       nextAt: null,

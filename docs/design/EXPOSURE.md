@@ -213,7 +213,7 @@ created by Harbor are never touched. Uninstalling a provider requires no active 
 | B01 | Fresh bootstrap with `--with-tailscale --with-public-proxy`; both tool cards honest (`setup_required` until enrolled / DNS ready); re-run idempotent |
 | B02 | Expose Excalidraw on the tailnet; open `https://<node>.<tailnet>.ts.net:18080` from a tailnet client and draw/export |
 | B03 | Expose Harbor UI on the tailnet; log in from a tailnet client; public exposure of the UI is refused |
-| B04 | Expose n8n publicly on `<name>.apein.space` as primary; owner login and workflow run through the public URL (Secure cookie works); webhook URL reflects the public address |
+| B04 | Expose n8n publicly on `<name>.example.net` as primary; owner login and workflow run through the public URL (Secure cookie works); webhook URL reflects the public address |
 | B05 | Expose BentoPDF publicly with `basic` protection; unauthenticated request gets 401; authenticated merge works |
 | B06 | Unexpose and remove: routes/serve entries/DNS records Harbor created are gone; entries it did not create remain |
 | B07 | Provider down (stop caddy / tailscaled): exposures show `degraded`, apps still fine on loopback |

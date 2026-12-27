@@ -942,7 +942,7 @@ test('arrange the launcher: drag an icon to the front, the order survives a relo
   await page.getByRole('button', { name: 'Done' }).click();
 });
 
-test('rotating wallpapers: on from the first start, a picture with credit appears, next picture works; Reddit asks for a key', async ({ page }) => {
+test('rotating wallpapers: off until switched on, a picture with credit appears, next picture works; Reddit asks for a key', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/appearance');
   await expect(page.getByRole('heading', { name: 'Readability over pictures' })).toBeVisible();
@@ -954,8 +954,12 @@ test('rotating wallpapers: on from the first start, a picture with credit appear
   await page.getByRole('button', { name: 'Reset' }).click();
   expect(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--surfaces-opacity').trim()")).toBe('0.94');
   await expect(page.getByRole('heading', { name: 'Rotating wallpapers' })).toBeVisible();
-  // decision 132: a fresh install starts with the picture of the day already on
-  await expect(page.getByRole('switch', { name: 'Rotating wallpapers' })).toBeChecked();
+  // #64: a new Harbor downloads no picture until somebody asks for one, and suggests Wikimedia
+  await expect(page.getByRole('switch', { name: 'Rotating wallpapers' })).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: /Wikimedia/ })).toBeChecked();
+  await page.getByRole('switch', { name: 'Rotating wallpapers' }).check();
+  await expect(page.getByRole('status')).toContainText(/Now showing .* \(Wikimedia Commons\)/);
+  await page.getByRole('radio', { name: /Bing/ }).check();
   await expect(page.getByRole('status')).toContainText(/Now showing .* \(Bing\)/);
   const first = await page.getByRole('status').textContent();
   await page.getByRole('button', { name: 'Next picture' }).click();

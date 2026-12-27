@@ -27,7 +27,7 @@ Fake-adapter results prove the engine, API and UI contracts. They are not eviden
 
 ## 3a. Removable media on physical hardware (2026-09-19, Harbor 0.11.0 → 0.12.0 via console self-update)
 
-Physical Ubuntu 24.04.3 x86_64 box (`harbor`, 94 GB RAM), PNY USB stick `sdb1` 14.4 GB vfat label `USB20FD`, unmounted. All calls loopback `http://127.0.0.1:18000` over SSH with the administrator password.
+Physical Ubuntu 24.04.3 x86_64 machine, USB stick `sdb1` 14.4 GB vfat label `USB20FD`, unmounted. All calls loopback `http://127.0.0.1:18000` over SSH with the administrator password.
 
 | Step | Result |
 |---|---|
@@ -53,7 +53,7 @@ Same box and stick as §3a, now with Immich installed and its `library` claim at
 
 ## 3c. Format-first + FUSE-safe mount unit on physical hardware (2026-09-21, Harbor 0.15.0 → 0.15.1 via local archive self-update)
 
-Same box as §3a (`home-server`, Ubuntu 24.04.3 x86_64), USB stick `sdb1` 14.4 GB **ntfs** label `USB20FD`, unmounted, no apps installed. Deployed with `pnpm package` → `scp` tarball + `SHA256SUMS` to `/tmp/` → `sudo /opt/harbor/bin/harbor self-update apply --to 0.15.1` (checksum verified, bootstrap re-run, daemon back `ok`).
+Same machine as §3a (Ubuntu 24.04.3 x86_64), USB stick `sdb1` 14.4 GB **ntfs** label `USB20FD`, unmounted, no apps installed. Deployed with `pnpm package` → `scp` tarball + `SHA256SUMS` to `/tmp/` → `sudo /opt/harbor/bin/harbor self-update apply --to 0.15.1` (checksum verified, bootstrap re-run, daemon back `ok`).
 
 | Step | Result |
 |---|---|
@@ -105,11 +105,11 @@ Docker-bypass output).
   it up (`installed: true`, admin + data in the folder) and four minutes later it still ran healthy with
   zero drive-guard stops.
 
-## 3f. Drives that need you on physical hardware (2026-10-04, Harbor 0.19.0, Kubuntu home box)
+## 3f. Drives that need you on physical hardware (2026-10-04, Harbor 0.19.0, a physical machine)
 
 - ext4 USB stick plugged in but not mounted: Home card + bell "USB20FD is plugged in but not mounted" after the
   60 s grace.
-- KDE mounted it from Dolphin at `/media/carlos/USB20FD` → card turned into "mounted by your desktop";
+- KDE mounted it from Dolphin at `/media/<user>/USB20FD` → card turned into "mounted by your desktop";
   **Let Harbor manage it** remounted it at `/mnt/usb20fd` (harbor:harbor), wrote
   `/etc/udev/rules.d/90-harbor-drive-<uuid>.rules` (`UDISKS_AUTO=0`), and the warning resolved.
 - Re-plugged (came back as `sdd1`): KDE no longer automounted it; Harbor auto-mounted it at `/mnt/usb20fd`.
@@ -117,8 +117,8 @@ Docker-bypass output).
 
 ## 3g. A real app moved into Harbor: custom ERPNext from a git source (2026-10-04, Harbor 0.20.0 → 0.20.1)
 
-Carlos's ERPNext (Compose stack on another home server: custom image, 10 services, site `erp2.local`)
-packaged as a public git source (`carlosalaniz/harbor-erpnext2`) using `command:` (decision 123).
+A custom ERPNext (an existing Compose stack: custom image, 10 services)
+packaged as a git source using `command:` (decision 123).
 
 - Disposable droplet (0.20.0): the first install failed in 11 s — `Permission denied` on a file the
   Dockerfile `COPY`s for `USER frappe` → **decision 124** (build contexts keep git's modes, 0.20.1).
@@ -129,15 +129,12 @@ packaged as a public git source (`carlosalaniz/harbor-erpnext2`) using `command:
 - Final commit on the droplet: fresh install **206 s** (build cached; first build ~4 min), Administrator
   login with the provisioned password, scheduler active, socket.io 200, zero container restarts;
   `harbor update` to a new commit 131 s with data kept.
-- Home server (LAN mode, Nextcloud with real data untouched): self-update 0.19.0 → 0.20.0 → 0.20.1,
+- A real machine (LAN mode, its other apps untouched): self-update 0.19.0 → 0.20.0 → 0.20.1,
   git source added, install **204 s**, stopped; the old stack stopped for **2 min 41 s** while its four
-  volumes streamed in with numeric owners (`tar --numeric-owner` through `alpine`): mariadb 343 MB 49 s,
-  sites 100 MB 15 s, assets 410 MB 56 s, logs 2 MB 1 s; old stack started again (rollback intact).
+  volumes streamed in with numeric owners (`tar --numeric-owner` through `alpine`; under 1 GB in all); old stack started again (rollback intact).
 - Start on the copied data: **12 s**, readiness 200 on the third attempt, hook set `host_name` to the main
   address, assets refreshed from the image, the existing site kept (no new site, theme left as the site
-  had it). Same counts on both: 237 Sales Invoices, 40 Customers, 37 Items, 768 Files (203 public +
-  428 private on disk), 8 enabled users, 35 Print Formats, same last invoice timestamp, website theme
-  `Standard`. LAN address and `harbor.local:<port>` answer; socket.io 200; 6 workers online; no restarts.
+  had it). Same record and file counts on both, same timestamp on the newest record. LAN address and `harbor.local:<port>` answer; socket.io 200; 6 workers online; no restarts.
 - MariaDB root moved to Harbor's generated secret (`ALTER USER`, the old password piped box-to-box through
   an environment variable, never printed).
 
@@ -192,11 +189,11 @@ Fake-adapter evidence only (contracts; no live Caddy/Let's Encrypt run yet):
   the Publishing page and in the drawer, *Withdraw draw.example.com* keeps `draw.example.org`, then
   withdraw that one too).
 
-**Real host, 2026-10-06** (home-LAN host, self-updated 0.21.0 → 0.22.0, schema v9 → v10 with the live
-state DB of five running apps): a second `harbor expose erpnext2 --via public --host <second domain>` on an
+**Real host, 2026-10-06** (a physical machine, self-updated 0.21.0 → 0.22.0, schema v9 → v10 with the live
+state DB): a second `harbor expose <app> --via public --host <second domain>` on an
 endpoint already public succeeded; `harbor exposures` listed both names `active`, the first still main.
 From the internet both answered `/api/method/ping` 200, each with its own Let's Encrypt certificate
-(CN = each name; issuers YE2 and YE1), and the other four apps' public names stayed 200.
+(CN = each name; issuers YE2 and YE1), and the other apps' public names stayed 200.
 
 ## 3j. Three fixes from a real host (2026-10-05, Harbor 0.22.1, decisions 128–129)
 
@@ -365,7 +362,7 @@ published 0.28.1, 598c7f2, is the ufw change of decision 160 and has neither the
   (`1) minHarbor=0.30.0 (x` → no "needs Harbor") and shell metacharacters print them literally; the same on a
   real bundle of the 17 apps.
 
-**Live, GitHub + harbor-old (2026-10-12), 0.28.2 / 0.28.3:**
+**Live, GitHub + the test machine (2026-10-12), 0.28.2 / 0.28.3:**
 - GitHub: Harbor v0.28.2 released (release + CI green, `official-catalog` job green). harbor-apps' new
   CI ran for the first time: plan → *check with Harbor 0.28.0 (17 apps)* + *check with Harbor 0.28.2
   (all 17 apps)* → bundle → publish, release `c1791820303`. Two throwaway PRs (closed, branches deleted):
@@ -373,7 +370,7 @@ published 0.28.1, 598c7f2, is the ufw change of decision 160 and has neither the
   Harbor 9.9.9 is newer than the latest Harbor release (0.28.2)…" on `apps/memos/manifest.yaml`;
   memos declaring `"0.28.2"` passed (*check with Harbor 0.28.0 (16 apps)*, *check with Harbor 0.28.2
   (all 17 apps)*; bundle/publish skipped on a PR).
-- harbor-old: `sudo harbor self-update apply --to 0.28.2`; the 12 containers stayed up. 60 s after start
+- The test machine: `sudo harbor self-update apply --to 0.28.2`; the 12 containers stayed up. 60 s after start
   the daemon itself downloaded `c1791820303` (published after the 0.28.2 tarball was built) and switched
   to it (`harbor catalog status`: downloaded, serial 1791820303); `harbor catalog refresh` → "Up to date".
 - Update through a catalog, end to end: Excalidraw installed as `catalogtest` (unencrypted; an encrypted
@@ -388,7 +385,7 @@ published 0.28.1, 598c7f2, is the ufw change of decision 160 and has neither the
 - Found live: 0.28.2's `/usr/local/bin/harbor` link failed ("exec: /usr/local/node/bin/node: not found"):
   the launchers resolved their runtime next to the link. Fixed in 0.28.3 (both launchers follow the link;
   `tests/unit/launcher.test.ts` runs them through a symlink and fails on the old launcher).
-- 0.28.3 on harbor-old (self-update from the GitHub release): plain `harbor --version` → 0.28.3 and
+- 0.28.3 on the test machine (self-update from the GitHub release): plain `harbor --version` → 0.28.3 and
   `harbor catalog status` work through `/usr/local/bin/harbor`; the archive's seed is `c1791820303`; the 12
   containers stayed up.
 - Not exercised live: the Store's *Check for new apps* button in a browser (the same route the CLI
@@ -396,7 +393,7 @@ published 0.28.1, 598c7f2, is the ufw change of decision 160 and has neither the
 
 ## 3r. LAN mode opens its ports in ufw (2026-10-12, Harbor 0.28.1, decision 160)
 
-- **Found live on the home server (0.27.1):** an app's secure LAN address (`https://<hostname>.local:38085`)
+- **Found live on a real machine (0.27.1):** an app's secure LAN address (`https://<hostname>.local:38085`)
   timed out from another device while its plain LAN address (`:18085`) answered 200. On the box the daemon
   was listening on 38080–38087 and a loopback `curl` to 38085 returned 200; ufw was active with default deny
   incoming. Docker-published ports skip ufw's INPUT chain, the daemon's LAN HTTPS listeners do not.
@@ -511,7 +508,7 @@ Signing removed (local, fake adapter):
 
 Not verified at that point: the harbor-apps workflow on GitHub Actions, a download from GitHub on a
 real box, and an upgrade from 0.27.x picking up the seed — all done live afterwards (see "Live, GitHub +
-harbor-old (2026-10-12)" below); the 6-hour timer is still unexercised.
+the test machine (2026-10-12)" below); the 6-hour timer is still unexercised.
 
 Catalog compatibility (decision 159), local only (no UI, route or schema change; e2e not re-run):
 - `pnpm lint`, `pnpm typecheck` pass; `pnpm test` 311 passed (new `package-features`: the walk finds 189
@@ -558,12 +555,12 @@ Console + presentation only; no engine, route or schema change. Local, fake adap
 - `pnpm test` 262 passed (data-folder free space, `sizeHint` through import); `pnpm catalog:verify`
   with 17 `sizeHint`s (hashes refreshed; qualification unchanged — presentation only).
 - Viewed in `pnpm dev:ui` at 1280 and 390 px wide.
-**Live, GitHub + harbor-old (2026-10-12), 0.28.0:** harbor-apps CI ran on GitHub Actions for the first
+**Live, GitHub + the test machine (2026-10-12), 0.28.0:** harbor-apps CI ran on GitHub Actions for the first
 time (verify 18 s, release 22 s) and published `c1791783123` (17 apps, `catalog.zip` 151844 bytes +
 `catalog.json`, no signature). Harbor's own release job then built v0.28.0 with that catalog as the seed
 (the `official-catalog` CI job failed once before the first catalog existed, as expected, and passed on
 re-run). `pnpm catalog:fetch` on a laptop resolved the tag, checked the zip against `catalog.json`, and
-`catalog:verify` loaded all 17. On harbor-old: `sudo harbor self-update apply --to 0.28.0` from the
+`catalog:verify` loaded all 17. On the test machine: `sudo harbor self-update apply --to 0.28.0` from the
 GitHub release; the same 12 containers stayed up throughout ("Up 37 hours" before and after); the seed
 in `/opt/harbor/catalog` is `c1791783123` (17 apps + `index.json` + `catalog.json`, no `.sig`) and
 `release.json` records it as official. 61 s after start the daemon asked GitHub and logged "app catalog
@@ -576,12 +573,12 @@ apps* button and `harbor catalog status|refresh` (the box's CLI session had expi
 password is the owner's), an app update arriving through a downloaded catalog (covered by the
 integration test), and the 6-hour timer.
 
-**Live, harbor-old (2026-10-11):** self-update 0.26.0 → 0.27.0 → 0.27.1 from the GitHub releases,
+**Live, the test machine (2026-10-11):** self-update 0.26.0 → 0.27.0 → 0.27.1 from the GitHub releases,
 the same 12 containers running throughout. Driven with Playwright at 1280 and 390 px: with the ext4
 USB stick mounted from the page, 0.27.0 made the 14 GB stick Immich's default; 0.27.1 keeps *This
 machine* (234 GB free) and lists the stick as a choice. A real Excalidraw install from the page (review
 → operation → ready; HTTP 200; `volumes/` fscrypt v2 AES-256) and a full uninstall, once per version.
-0.27.1's review reads "Devices on your home network · http://harbor-old.local:18083/" and "This
+0.27.1's review reads "Devices on your home network · http://test-machine.local:18083/" and "This
 machine" (0.27.0 said "localhost … this machine only, until you publish"); Immich is no longer
 offered the domain Nextcloud uses. Three independent review passes over the 0.27.0 screenshots
 produced the nine fixes of decision 157. Not kept in the repo (screenshots show a private LAN).
@@ -596,12 +593,12 @@ openapi checks. Live: see 3o.
 
 ## 3n. App backups (2026-10-10, Harbor 0.26.0, decisions 149–154)
 
-**Live, harbor-old (physical test box) + droplet `harbor-test`** ([evidence](evidence/live-2026-10-10-backups/README.md)):
+**Live, the physical test machine + droplet `harbor-test`** ([evidence](evidence/live-2026-10-10-backups/README.md)):
 0.20.1 → 0.26.0 and 0.25.0 → 0.26.0 self-updates (existing apps untouched, restic 0.19.1 + rclone 1.75.2
 installed by bootstrap). Places Another disk, S3 (SeaweedFS, bucket created at init) and SFTP all ready; a
 backup to all three paused the app **2 s**, the next one sent 156 kB; no plaintext marker anywhere at the
 places; restore in place brought the marker back and kept the previous copy until deleted. **Cross-machine:**
-an app backed up on the droplet was restored on harbor-old from the same SFTP place after opening it with the
+an app backed up on the droplet was restored on the test machine from the same SFTP place after opening it with the
 droplet's recovery key — same SHA-256 of a 3 MB random blob, healthy, kernel-sealed; after a purge it restored
 again under a fresh identity. Six defects were found live and fixed before release (evidence README).
 **Not verified live:** Proton Drive (needs a real account and a 2FA code), a real cloud S3 provider (SeaweedFS
@@ -622,7 +619,7 @@ back correctly (decision 146 fixed it).
 
 Fake adapter: integration `seal.test.ts` (12 tests incl. 4 for move), unit `fscrypt`, e2e 29. Counts in PROGRESS.
 
-## 3m. LAN HTTPS wedged Caddy on the home server (2026-10-09, Harbor 0.25.1, decision 148)
+## 3m. LAN HTTPS wedged Caddy on a real machine (2026-10-09, Harbor 0.25.1, decision 148)
 
 What was seen and measured on the box (loopback, logged in):
 
@@ -759,7 +756,7 @@ The first dispatch (38426002364) found a jq scope bug in the find job; fixed in 
 |---|---|
 | Format | unit `gpu.test.ts`: `gpu` accepted with all three decision-163 permissions, unknown values refused; package compose refuses `devices`, `deploy`, `runtime`, `group_add` |
 | Render (pure) | unit: NVIDIA device request only; `/dev/dri` + render/video groups (merged after `/dev/net/tun`, deduplicated); nothing for none / toolkit missing / no facts / a service without the grant; a no-restart re-render reproduces the running file |
-| Detection | unit, fake host roots: NVIDIA + `nvidia` runtime; NVIDIA + executable hook only (a non-executable one does not count); NVIDIA without toolkit + an nvidia-drm render node (harbor-old's layout) = none + `NVIDIA_TOOLKIT_MISSING`; `docker info` failing falls back to the hook; i915 → dri with gids; AMD next to NVIDIA-without-toolkit; nothing; unreadable root; 30 s cache |
+| Detection | unit, fake host roots: NVIDIA + `nvidia` runtime; NVIDIA + executable hook only (a non-executable one does not count); NVIDIA without toolkit + an nvidia-drm render node (the test machine's layout) = none + `NVIDIA_TOOLKIT_MISSING`; `docker info` failing falls back to the hook; i915 → dri with gids; AMD next to NVIDIA-without-toolkit; nothing; unreadable root; 30 s cache |
 | Plans, runtime, DTOs | integration `gpu.test.ts` (fake engine + injected FakeGpu): review lists gpu, `PERMISSION_REQUIRED` until accepted, CPU line; toolkit problem in `InstanceDetail.gpu` and `/v1/system/host`; NVIDIA after the toolkit: Restart writes the device request, `inUse` flips; update adding gpu skipped by update-all and refused without acceptance; dri render |
 | Console | e2e decision 179 (fake NVIDIA machine): the review names the card, Install waits for the box, the drawer shows *Graphics card … (in use)*, Settings → Overview shows the card |
 
@@ -774,7 +771,7 @@ Review fixes (2026-10-14, before the release):
 | Adopt with gpu | integration `app-homes.test.ts`: a second harness refuses the adopt with `PERMISSION_REQUIRED` and the home's files, its `resources` and `plans` stay untouched; with `acceptPermissions` it adopts and the install operation succeeds (first end-to-end adopt test: it found the `__home__` row hitting the foreign key before its instance existed; submit now records it with the instance) |
 | Wording | unit: `gpuStatusLine` (harbor inspect) and `gpuFact` name the NVIDIA card next to Intel graphics; the console's `gpu-text.ts` for nvidia, dri, dri + toolkit missing, toolkit missing, restart needed, none and a failed check, asking and not |
 
-**Verified live on harbor-old** (2026-10-14, RTX 3090, driver 595.99.02, Docker 29.8.1, Harbor 0.34.0 from the signed
+**Verified live on the test machine** (2026-10-14, RTX 3090, driver 595.99.02, Docker 29.8.1, Harbor 0.34.0 from the signed
 release; [docs/evidence/live-gpu-2026-10-14](evidence/live-gpu-2026-10-14/README.md)). Each machine state
 gave the expected result:
 
@@ -800,7 +797,7 @@ Not covered live: the Intel/AMD path (no such host).
 
 Gate: lint, typecheck, unit 552 (+2 skipped), integration 328 + 3 skipped, e2e 41, `catalog:verify` (fixtures and the
 140 harbor-apps-local-ai packages), `catalog:hash --check` (fixtures and harbor-apps-local-ai), `openapi --check`.
-**Verified live on harbor-old** (same run): six Ollama settings reached the container env at install; `configure --set context-length=16384 --set keep-alive=30m` stored overrides only, re-rendered with the GPU and the link alias kept, `ollama ps` showed context 16384 / 29 min; out-of-choice and out-of-range values refused with `SETTING_INVALID`. Not covered live: the console forms (e2e only).
+**Verified live on the test machine** (same run): six Ollama settings reached the container env at install; `configure --set context-length=16384 --set keep-alive=30m` stored overrides only, re-rendered with the GPU and the link alias kept, `ollama ps` showed context 16384 / 29 min; out-of-choice and out-of-range values refused with `SETTING_INVALID`. Not covered live: the console forms (e2e only).
 
 
 ## 3q. Read-only NVIDIA driver checks (2026-10-14, Harbor 0.34.1, decision 181)
@@ -816,7 +813,7 @@ Gate: lint, typecheck, unit 552 (+2 skipped), integration 328 + 3 skipped, e2e 4
 | Console | e2e decision 179 (fake NVIDIA machine, driver 595.99.02): the drawer shows *NVIDIA GeForce RTX 3090 (driver 595.99.02, in use)*, Settings → Overview *… (driver 595.99.02)*; the review still reads *This machine has an NVIDIA GeForce RTX 3090: the app uses it.* |
 
 Gate: lint, typecheck, unit 568 (+2 skipped), integration 331 + 3 skipped, e2e 41, catalog verify/hash (fixtures), openapi current (no new route).
-**Live on harbor-old** (2026-10-14, self-updated 0.34.0 → 0.34.1 from the signed release, RTX 3090, driver 595.99.02
+**Live on the test machine** (2026-10-14, self-updated 0.34.0 → 0.34.1 from the signed release, RTX 3090, driver 595.99.02
 open, toolkit 1.20.1). The `harbor` service user reads `/sys/bus/pci/devices/*` (it found `0000:0a:00.0` class
 0x030000 and ignored the audio function 0x040300), `libnvidia-ml.so.595.99.02` and `/proc/driver/nvidia/version`.
 
@@ -835,7 +832,7 @@ revision 2 (branch `comfyui`). `pnpm catalog:verify` passes on all 141 packages,
 `catalog:plan` (comfyui and open-webui at 0.34.0, open-webui-shared at the 0.28.0 default, which already accepts
 optional links) also pass.
 
-**Verified live on harbor-old** (RTX 3090, driver 595.99.02, Harbor 0.34.1; uploaded under test ids;
+**Verified live on the test machine** (RTX 3090, driver 595.99.02, Harbor 0.34.1; uploaded under test ids;
 [docs/evidence/live-comfyui-2026-10-14](evidence/live-comfyui-2026-10-14/README.md)):
 
 | What | Result |
@@ -901,7 +898,7 @@ Run **vm-2026-09-14T23-19-02** (fresh VM, `--fresh --exposure`): 23 checks, A01�
 | A14 | Cockpit and Portainer bootstrapped with approval; onboarding works; real Open links; absent/external tools honest | **PASS** | Cockpit external (pre-installed fixture bound without reconfiguring its listener): login with an OS account succeeded<br>Portainer managed: card showed setup_required before; first-run admin created in its own form with the setup token from the container log; card now installed (admin check HTTP 204)<br>tools absent before --with-tools were shown as not_installed with no fake link (A01 evidence)<br>binding a managed tool is rejected (undefined) |
 | B01 | Exposure providers bootstrapped with approval; tool cards honest; re-run idempotent | **PASS** | proxy: installed/reachable<br>tailscale: setup_required/unreachable — Installed but not logged in (state NeedsLogin). Run: sudo tailscale up  (then approve the printed login URL).<br>bootstrap re-run with providers succeeded (idempotent) |
 | B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **FAIL** | harbor plan expose 2ebfc7c8-21c1-4973-9170-6fc33b4b9e8b exited 2:  {
-| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **PASS** | https://harbor-pdf-mu1vmmc3.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF<br>credentials appeared once in the operation result and not in later DTOs |
+| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **PASS** | https://harbor-pdf-mu1vmmc3.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF<br>credentials appeared once in the operation result and not in later DTOs |
 | B07 | Provider down: exposures degrade, apps stay fine on loopback; recovery | **PASS** | caddy stopped -> public addresses degraded with a reason, loopback app still 200; caddy started -> active again |
 | B10 | Negative: invalid hostname, duplicate hostname, unknown provider state → clear errors, no partial config | **FAIL** | harbor list exited 255: Connection timed out during banner exchange
 | B02 | Tailnet exposure of Excalidraw (same port) and B03 Harbor UI on the tailnet | **BLOCKED** | BLOCKED: Tailscale node not enrolled/HTTPS-enabled on the VM (setup_required: Installed but not logged in (state NeedsLogin). Run: sudo tailscale up  (then approve the printed login URL).). Provide HARBOR_TS_AUTHKEY (a tailnet auth key) and enable MagicDNS+HTTPS in the admin console to run B02/B03 live. Engine behaviour is covered by tests/integration/exposure.test.ts. |
@@ -914,10 +911,10 @@ Run **vm-2026-09-14T23-36-24** (`--only B04,B05,B07,B10,B09` on the same host af
 
 | ID | Test | Result | Evidence notes |
 |---|---|---|---|
-| B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **PASS** | n8n published at https://harbor-n8n-mu1vtjer.apein.space/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE2<br>primary switched to public: N8N_EDITOR_BASE_URL: "https://harbor-n8n-mu1vtjer.apein.space/" \|       WEBHOOK_URL: "https://harbor-n8n-mu1vtjer.apein.space/"<br>owner login + credentialed workflow through the public URL: success |
-| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **PASS** | https://harbor-pdf-mu1vu790.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF<br>credentials appeared once in the operation result and not in later DTOs |
+| B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **PASS** | n8n published at https://harbor-n8n-mu1vtjer.example.net/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE2<br>primary switched to public: N8N_EDITOR_BASE_URL: "https://harbor-n8n-mu1vtjer.example.net/" \|       WEBHOOK_URL: "https://harbor-n8n-mu1vtjer.example.net/"<br>owner login + credentialed workflow through the public URL: success |
+| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **PASS** | https://harbor-pdf-mu1vu790.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF<br>credentials appeared once in the operation result and not in later DTOs |
 | B07 | Provider down: exposures degrade, apps stay fine on loopback; recovery | **PASS** | caddy stopped -> public addresses degraded with a reason, loopback app still 200; caddy started -> active again |
-| B10 | Negative: invalid hostname, duplicate hostname, unknown provider state → clear errors, no partial config | **FAIL** | harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.apein.space --protect none --yes exited 3:  {
+| B10 | Negative: invalid hostname, duplicate hostname, unknown provider state → clear errors, no partial config | **FAIL** | harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.example.net --protect none --yes exited 3:  {
 | B09 | Reconfigure primary back to loopback; n8n works locally again; unexpose withdraws routes | **PASS** | primary back to loopback: base URL env re-rendered, workflow ran locally<br>unexpose removed Caddy routes (2 -> 0) |
 
 ### Final run vm-2026-09-15T01-01-08 (fresh VM, console + 17-package catalog + exposure) — 22 pass, 1 blocked, 0 fail
@@ -940,8 +937,8 @@ Run **vm-2026-09-14T23-36-24** (`--only B04,B05,B07,B10,B09` on the same host af
 | A13 | UI login/logout, bearer auth, Host/Origin/content type controls; no secrets in DTOs | **PASS** | 401/403/422/400 controls verified over the tunnel<br>no secret values or bearer tokens in DTOs or journal<br>browser: short sessions live in memory only; a remembered browser keeps its 30-day token in localStorage (revoked on logout); logout revokes the token<br>login rate limiting (429) is covered by tests/integration/auth.test.ts to avoid locking this run out |
 | A14 | Cockpit and Portainer bootstrapped with approval; onboarding works; real Open links; absent/external tools honest | **PASS** | Cockpit external (pre-installed fixture bound without reconfiguring its listener): login with an OS account succeeded<br>Portainer managed: card showed setup_required before; first-run admin created in its own form with the setup token from the container log; card now installed (admin check HTTP 204)<br>tools absent before --with-tools were shown as not_installed with no fake link (A01 evidence)<br>binding a managed tool is rejected (undefined) |
 | B01 | Exposure providers bootstrapped with approval; tool cards honest; re-run idempotent | **PASS** | proxy: installed/reachable<br>tailscale: setup_required/unreachable — Installed but not logged in (state NeedsLogin). Run: sudo tailscale up  (then approve the printed login URL).<br>bootstrap re-run with providers succeeded (idempotent) |
-| B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **PASS** | n8n published at https://harbor-n8n-mu1zalzb.apein.space/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE1<br>primary switched to public: N8N_EDITOR_BASE_URL: "https://harbor-n8n-mu1zalzb.apein.space/" \|       WEBHOOK_URL: "https://harbor-n8n-mu1zalzb.apein.space/"<br>owner login + credentialed workflow through the public URL: success |
-| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **PASS** | https://harbor-pdf-mu1zbf9a.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF<br>credentials appeared once in the operation result and not in later DTOs |
+| B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **PASS** | n8n published at https://harbor-n8n-mu1zalzb.example.net/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE1<br>primary switched to public: N8N_EDITOR_BASE_URL: "https://harbor-n8n-mu1zalzb.example.net/" \|       WEBHOOK_URL: "https://harbor-n8n-mu1zalzb.example.net/"<br>owner login + credentialed workflow through the public URL: success |
+| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **PASS** | https://harbor-pdf-mu1zbf9a.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF<br>credentials appeared once in the operation result and not in later DTOs |
 | B07 | Provider down: exposures degrade, apps stay fine on loopback; recovery | **PASS** | caddy stopped -> public addresses degraded with a reason, loopback app still 200; caddy started -> active again |
 | B10 | Negative: invalid hostname, duplicate hostname, unknown provider state → clear errors, no partial config | **PASS** | invalid hostname -> INVALID_REQUEST; duplicate hostname -> NAME_CONFLICT; second public exposure of the same endpoint -> INVALID_STATE; exactly one route was added |
 | B02 | Tailnet exposure of Excalidraw (same port) and B03 Harbor UI on the tailnet | **BLOCKED** | BLOCKED: Tailscale node not enrolled/HTTPS-enabled on the VM (setup_required: Installed but not logged in (state NeedsLogin). Run: sudo tailscale up  (then approve the printed login URL).). Provide HARBOR_TS_AUTHKEY (a tailnet auth key) and enable MagicDNS+HTTPS in the admin console to run B02/B03 live. Engine behaviour is covered by tests/integration/exposure.test.ts. |
@@ -962,7 +959,7 @@ Password change, Tailscale login/logout, host storage and the folder picker are 
 
 ### v0.4.0: full uninstall, domains wizard, palette (2026-09-15)
 
-Covered by `tests/integration/purge-domains.test.ts` (purge deletes only Harbor-created volumes, keeps the operator's folders, frees name and ports, skips a foreign volume; domains lifecycle with a fake resolver; wallpaper upload/serve/remove) and Playwright (typed-confirmation uninstall, domains wizard feeding the publish dropdown, ⌘K palette). Live on the droplet: the in-place upgrade to schema v4 first failed in bootstrap (decision 53) and passed after the fix with the daemon back up; `harbor purge interrupted --yes` removed the acceptance suite's failed test instance; `harbor domains add harbor-demo.apein.space` (a real A record created for the check) reported *points here* against the detected public address; the console stayed published on the tailnet.
+Covered by `tests/integration/purge-domains.test.ts` (purge deletes only Harbor-created volumes, keeps the operator's folders, frees name and ports, skips a foreign volume; domains lifecycle with a fake resolver; wallpaper upload/serve/remove) and Playwright (typed-confirmation uninstall, domains wizard feeding the publish dropdown, ⌘K palette). Live on the droplet: the in-place upgrade to schema v4 first failed in bootstrap (decision 53) and passed after the fix with the daemon back up; `harbor purge interrupted --yes` removed the acceptance suite's failed test instance; `harbor domains add harbor-demo.example.net` (a real A record created for the check) reported *points here* against the detected public address; the console stayed published on the tailnet.
 
 ### v0.5.0: rotating wallpapers, personal launcher, the machine (2026-09-15)
 
@@ -1108,13 +1105,13 @@ Every bundled package is installed with the CLI on the designated droplet (fresh
 Integration runs while two other suites ran on the same machine timed out in unrelated long tests (6–16 min per test
 under load); the same suite passed in full on a quiet machine. Recorded so a red run under load is not misread.
 
-**Live, harbor-old (2026-10-15):** `sudo harbor self-update apply --to 0.35.0` from 0.34.1: signature
+**Live, the test machine (2026-10-15):** `sudo harbor self-update apply --to 0.35.0` from 0.34.1: signature
 (`harbor-2026-10`) and checksum verified, bootstrap done, `harbor.service` active, console `GET /` 200. The real state
 database migrated to v13 at the first start: `user_version` 13, `operations` with `cancelled`, nullable `plan_id`,
 `request_json` and `seq NOT NULL UNIQUE`; its 47 operations (all `succeeded`) numbered `seq` 1–47 with no duplicate,
 `PRAGMA foreign_key_check` empty. `GET /v1/operations` answers 401 without a session (the route exists).
 
-**Live queue run, harbor-old (2026-10-16), evidence `docs/evidence/live-queue-2026-10-16/`:** installs queued in run
+**Live queue run, the test machine (2026-10-16), evidence `docs/evidence/live-queue-2026-10-16/`:** installs queued in run
 order behind a running install; a Stop of an app queued while its own install ran, planned at its turn and applied
 after it; cancelling a waiting install freed its name (installed again at once) while cancelling a running or finished
 item was refused `NOT_CANCELLABLE`; a daemon restart with items waiting ended the waiting reviewed Restart `cancelled`
@@ -1135,7 +1132,7 @@ queued at once ran in order. The box's own apps stayed healthy throughout.
 | `pnpm build && pnpm test:e2e` | 43 passed (`decision 184`: VPN page with a refused and an accepted file, an offline package on the install page and review, the drawer's change, every app through the VPN, remove) |
 | `catalog:verify` / `catalog:hash --check` (fixtures), `openapi -- --check` | ok / ok / current (3 routes added) |
 
-**Live, harbor-old with a WireGuard server on the droplet, evidence `docs/evidence/live-vpn-2026-10-20/`** (its README
+**Live, the test machine with a WireGuard server on the droplet, evidence `docs/evidence/live-vpn-2026-10-20/`** (its README
 maps each log): a VPN app leaves with the droplet's address while a direct app keeps the home one; from inside the VPN
 app its lookups appear only on `hb-vpn0` and inside the droplet's tunnel; with the server down, or the VPN removed, it
 has no internet (no packet on the physical interfaces; fails in 5 ms) while its LAN stays reachable; `vpn-down` rings
@@ -1146,13 +1143,13 @@ firewall and routing first and a VPN app has no internet until the tunnel unit r
 the fake engine could not:** nft refusing `-f -` from a pipe, Docker's resolver forwarding host-inherited servers from
 the host namespace (a DNS leak; fixed with a rendered resolver per mode), silent `blackhole` timeouts, and an offline
 app reaching other apps through its bridge gateway. All four were fixed and re-checked live on the same box.
-Not covered live: a real reboot (harbor-old's root is LUKS; the boot test replays the same unit ordering).
+Not covered live: a real reboot (the test machine's disk is encrypted; the boot test replays the same unit ordering).
 
 ## 3u. Tailscale addresses in bulk and at install (2026-10-20, Harbor 0.37.0, decision 186)
 
-**What started it (home server, read-only checks):** Plane's `https://harbor.<tailnet>.ts.net:18998/` refused
-connections. `tailscale serve status --json` held only the console (443) and Open WebUI (18999), and Harbor's
-`exposures` table agreed: Plane had no tailnet address. Its only expose plan (17:28 that day) was never submitted,
+**What started it (a real machine, read-only checks):** an app's `https://harbor.<tailnet>.ts.net:18998/` refused
+connections. `tailscale serve status --json` held only the console (443) and one other app (18999), and Harbor's
+`exposures` table agreed: the app had no tailnet address. Its only expose plan (17:28 that day) was never submitted,
 and the review had shown its future address as a link. Harbor's journal had no tailnet or observer warnings.
 
 | Gate (macOS dev loop) | Result |
@@ -1165,7 +1162,7 @@ and the review had shown its future address as a link. Harbor's journal had no t
 
 The first e2e run of the bulk list hit the suite's 20 app ports (every app plus a tailnet port each): the e2e daemon
 now has 80, and the dialog groups refusals by reason (one line naming the apps, not one per app).
-Not covered live yet: the home server runs 0.36.0.
+Not covered live yet: a real machine runs 0.36.0.
 
 ## 3v. Ubuntu 26.04 hosts and Node 24.22.1 (2026-10-23, Harbor 0.37.1, decision 187)
 
@@ -1211,23 +1208,23 @@ Contributor pull request carlosalaniz/harbor#4 (0xDonPepe), merged with one foll
 
 | Check | Result |
 |---|---|
-| Contributor's live run | **theirs, not ours**: two reboots of an Ubuntu 26.04 home server with Immich, Nextcloud and Vaultwarden sealed; found the update that deleted a locked app's containers and the lock-guard skip (a Redis already running) |
+| Contributor's live run | **theirs, not ours**: two reboots of a physical Ubuntu 26.04 machine with several sealed apps; found the update that deleted a locked app's containers and the lock-guard skip (a Redis already running) |
 | `pnpm lint`, `pnpm typecheck`, `pnpm build` | clean |
 | `pnpm test` (unit) | 646 passed, 2 skipped (no change) |
 | `pnpm test:integration` | 382 passed, 3 live-Docker skipped (+3 in `app-homes.test.ts`: `unlockNeeded` and the update refusal while locked; lock-guard with one container already running; the automatic update waits for the unlock, which fails without the follow-up fix with `expected '2' to be undefined`) |
 | `pnpm test:e2e` | 45 passed (+1: a remembered session lands on the lock screen and the password unlocks in place) |
 | `catalog:verify` / `catalog:hash --check` (fixtures), `openapi -- --check` | ok / ok / current |
 
-Gate ran locally on Node 24.22.1 (darwin-arm64), as CI does. Not covered live by us yet: a reboot of harbor-old.
+Gate ran locally on Node 24.22.1 (darwin-arm64), as CI does. Not covered live by us yet: a reboot of the test machine.
 
 ## 3z. Harbor picks network subnets (2026-11-01, Harbor 0.39.0, decision 191)
 
-Found live on the production box: a Khoj install failed at `compose up` with `all predefined address pools have been fully
-subnetted` (30 bridge networks; 14 empty leftovers of stacks that had moved onto Harbor).
+Found live on a real machine: an install failed at `compose up` with `all predefined address pools have been fully
+subnetted` (about 30 bridge networks, half of them empty leftovers of other Compose stacks).
 
 | Check | Result |
 |---|---|
-| Compose behaviour, by hand | Compose 2.29.2 (harbor-old) and 5.1.0 (Docker Desktop; production runs 5.1.1): a file naming a subnet makes the network with it and `up` again keeps it; a file without one leaves a Docker-picked network alone; `docker network create --internal --subnet` works. Adding a subnet to an existing network without one: 2.29 ignores it, **5.1 recreates the network and its containers**, so Harbor never does that |
+| Compose behaviour, by hand | Compose 2.29.2 (the test machine) and 5.1.0 (Docker Desktop): a file naming a subnet makes the network with it and `up` again keeps it; a file without one leaves a Docker-picked network alone; `docker network create --internal --subnet` works. Adding a subnet to an existing network without one: 2.29 ignores it, **5.1 recreates the network and its containers**, so Harbor never does that |
 | `pnpm lint`, `pnpm typecheck`, `pnpm build` | clean |
 | `pnpm test` (unit) | 654 passed, 2 skipped (+8 in `subnets.test.ts`) |
 | `pnpm test:integration` | 387 passed, 3 live-Docker skipped (+5 in `subnets.test.ts`: install, restart keeps it, host ranges skipped, a pre-0.39 network keeps a file without `ipam`, block full; link network subnet in `links-names.test.ts`; `vpn`/`addresses` follow the new range) |
@@ -1235,7 +1232,7 @@ subnetted` (30 bridge networks; 14 empty leftovers of stacks that had moved onto
 | `pnpm test:e2e` | 45 passed |
 | `catalog:verify` / `catalog:hash --check` (fixtures), `openapi -- --check` | ok / ok / current |
 
-Gate ran locally on Node 24.12.0 (darwin-arm64); CI runs 24.22.1. Not covered live yet: the production box after its update.
+Gate ran locally on Node 24.12.0 (darwin-arm64); CI runs 24.22.1. Not covered live yet: a real machine after its update.
 
 **0.39.1 (decision 192, lock-guard once per unlock):** `ci` on 0.39.0 failed on `harbor start <locked> --passphrase-stdin`
 (the release job passed). Integration 388 passed, 3 skipped (+1: two lock/unlock rounds in one boot, each followed by
@@ -1246,11 +1243,11 @@ typecheck clean.
 ## 3aa. Trusted-only permissions, developer mode, binder (2026-11-01, Harbor 0.40.0, decision 193)
 
 Asked for: a Harbor app running redroid (Android in a container), which needs a privileged container and the binder
-driver. Live evidence: `docs/evidence/live-redroid-2026-11-01/` (harbor-old, kernel 6.8.0-147, the 0.40.0 build).
+driver. Live evidence: `docs/evidence/live-redroid-2026-11-01/` (the test machine, kernel 6.8.0-147, the 0.40.0 build).
 
 | Check | Result |
 |---|---|
-| Root step on harbor-old, started as the `harbor` user through polkit | `binder_linux` loaded in 0.4 s, binderfs registered, both `/etc` boot files written, status `ok`; an unknown module refused |
+| Root step on the test machine, started as the `harbor` user through polkit | `binder_linux` loaded in 0.4 s, binderfs registered, both `/etc` boot files written, status `ok`; an unknown module refused |
 | redroid 15.0.0-250627 + ws-scrcpy (own GHCR build) + Caddy login, by hand with the package's compose | Android healthy after 16 s; health 200 without login, 401 without/with a wrong login, 200 with it; adb connected; the home screen streams in a browser and takes input |
 | `pnpm lint`, `pnpm typecheck`, `pnpm build` | clean |
 | `pnpm test` (unit) | 667 passed, 2 skipped (+13 `trusted-permissions.test.ts`; `manifest.test.ts` now refuses `sys-admin` instead of `privileged`) |
@@ -1259,13 +1256,13 @@ driver. Live evidence: `docs/evidence/live-redroid-2026-11-01/` (harbor-old, ker
 | `catalog:verify` / `catalog:hash --check` (fixtures), `openapi -- --check` | ok / ok / current; harbor-apps with `redroid`: 152 packages ok |
 
 Gate ran locally on Node 24.12.0 (darwin-arm64); CI runs 24.22.1. Not covered live yet: the install through Harbor's
-own plan/approve flow on a real box (harbor-old's CLI session had expired). The harbor-apps smoke run of `redroid` (Harbor
+own plan/approve flow on a real box (the test machine's CLI session had expired). The harbor-apps smoke run of `redroid` (Harbor
 0.40.0's engine on a GitHub runner, Ubuntu 24.04.5, Docker 28.0.4, kernel 7.0.0-1017-azure with `binder_linux` in its base
 modules) passed: install, healthy, settled (PR #26).
 
 ## 3ab. Harbor's app login (2026-11-01, Harbor 0.41.0, decision 194)
 
-Live evidence: `docs/evidence/live-app-login-2026-11-01/` (harbor-old: turned on and off on ComfyUI, browser login with
+Live evidence: `docs/evidence/live-app-login-2026-11-01/` (the test machine: turned on and off on ComfyUI, browser login with
 its WebSocket UI through the gate).
 
 | Check | Result |
@@ -1369,11 +1366,11 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 
 | Check | Result |
 |---|---|
-| Live risk check, harbor-old (Ubuntu 24.04, avahi 0.8, Harbor 0.41.1), 2026-11-10 | `avahi-publish -s -f` as user `harbor` under a `systemd-run` with harbor.service's sandbox (`ProtectSystem=strict`, `NoNewPrivileges`, …) publishes; macOS `dns-sd -L` resolves it with its TXT records; it survives `systemctl restart avahi-daemon.socket avahi-daemon.service`; stopping it withdraws it from the Mac's browse in about a second; a second local service with the same name and type exits with "Local name collision" (hence Harbor's own ` #2`); `--` keeps `-dash` names and TXT entries as arguments; UTF-8 names and values with spaces or `=` pass. |
+| Live risk check, the test machine (Ubuntu 24.04, avahi 0.8, Harbor 0.41.1), 2026-11-10 | `avahi-publish -s -f` as user `harbor` under a `systemd-run` with harbor.service's sandbox (`ProtectSystem=strict`, `NoNewPrivileges`, …) publishes; macOS `dns-sd -L` resolves it with its TXT records; it survives `systemctl restart avahi-daemon.socket avahi-daemon.service`; stopping it withdraws it from the Mac's browse in about a second; a second local service with the same name and type exits with "Local name collision" (hence Harbor's own ` #2`); `--` keeps `-dash` names and TXT entries as arguments; UTF-8 names and values with spaces or `=` pass. |
 | `tests/unit/advertise.test.ts` | format (types, names, TXT limits, reserved keys), what is announced per binding (lan, lan + HTTPS, relay, loopback, LAN mode off, stopped), unique names within 63 bytes, the child-process publisher (start once, restart on change, stop, failure logged once and retried after 30 s, close) |
 | `tests/integration/advertise.test.ts` | install announces on the plain LAN port, a second copy gets ` #2`, stop withdraws and the DTO says why, start announces again, remove withdraws |
-| Live, harbor-old self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `harbor-old.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
-| Live, harbor-old self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on harbor-old came back running and healthy after both updates. |
+| Live, the test machine self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `test-machine.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
+| Live, the test machine self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on the test machine came back running and healthy after both updates. |
 
 ## 0.57.0 (decision 226)
 
@@ -1436,7 +1433,7 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 
 | Check | Result |
 |---|---|
-| Found on Carlos's production box, 2026-12-23 | after updating the IDrive app to 0.1.1, *Test and add* still answered 503: the update recreated the container under a new hostname, and no IDrive device carried it |
+| Found on a real machine, 2026-12-23 | after updating the IDrive app to 0.1.1, *Test and add* still answered 503: the update recreated the container under a new hostname, and no IDrive device carried it |
 | `images/idrive/test.mjs` (22) | a made-up `CONFIGURATION_FILE`, scrambled as the client's `encryptString` does: read back, `BACKUPLOCATION`'s device id unwrapped; none when the field is empty or missing |
 | Live, Docker Desktop, the IDrive test account, 2026-12-23 | a copy of the signed-in client volume, every `utf8.cmd*` deleted, a fresh `/data`, a new container hostname that matches no device: the box read the device from `CONFIGURATION_FILE`, was ready, restic `init` + `backup` + `check --read-data`: no errors, 5 files on IDrive. Test folder removed |
 
@@ -1444,7 +1441,7 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 
 | Check | Result |
 |---|---|
-| Found on Carlos's production box, 2026-12-23 | IDrive app installed from the catalog and signed in, page *Up to date*, but Settings → Backups *Test and add*: `unexpected HTTP response (503)`. The client writes `utf8.cmd_getquota` only during its own backup jobs, which the new app never runs |
+| Found on a real machine, 2026-12-23 | IDrive app installed from the catalog and signed in, page *Up to date*, but Settings → Backups *Test and add*: `unexpected HTTP response (503)`. The client writes `utf8.cmd_getquota` only during its own backup jobs, which the new app never runs |
 | `images/idrive/test.mjs` (21) | command files: account options only, none without a target or a device; the device list parsed; IDrive's `5c0b`/`4b5z` wrapper |
 | Live, Docker Desktop, the IDrive test account, 2026-12-23 | every `utf8.cmd*` deleted and the box wiped, container hostname = the device IDrive's setup created: the box asked IDrive for its server and devices, saved the same device id the client had used, and was ready; restic `init` + `backup` through it, 6 files on IDrive, `check --read-data` with an empty cache: no errors. Test folder removed |
 
@@ -1464,10 +1461,10 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 |---|---|
 | Local gate on `rc/0.52.0` work (moved to `rc/0.53.0`), macOS arm64, Node 24.12.0, 2026-12-12 | lint, typecheck, openapi --check; unit 883 passed + 2 skipped; integration 482 passed + 4 skipped; build + e2e 53 passed; catalog verify/hash pass |
 | `tests/unit/trusted-permissions.test.ts` + `tests/integration/permissions.test.ts` | `kvm` validates, is not trusted-only, orders after `browser-sandbox`; `RootKernelProvider.kvm()` follows `/dev/kvm` under its root; a plan while `/dev/kvm` is missing → 409 `KERNEL_MODULE_MISSING` naming VT-x; accepted install renders `devices: [/dev/net/tun:/dev/net/tun, /dev/kvm:/dev/kvm]`, `cap_add: [NET_ADMIN]`, no `privileged` |
-| Live, harbor-old (Ryzen 9 5900X, Ubuntu 24.04, kernel 6.8), 2026-12-12, plain `docker run` with the flags Harbor renders (not through Harbor) | `qemux/qemu@sha256:e7f6fda5…` with only `--device /dev/kvm:/dev/kvm` and `NETWORK=user`: the viewer answers 200 within 5 s (during the download); `BOOT=kali` (installer ISO) boots with `accel=kvm` and its installer gets an address over DHCP. With `net-admin` + `tun` QEMU's NAT setup fails on this host (iptables comment match missing) and falls back to passt, so the app asks for `kvm` alone. Kali's ready-made `kali-linux-2026.3-qemu-amd64.7z` needs `BOOT_INDEX=1` (else the empty extra disk boots first: *No bootable device*); then the login screen shows about 30 s after start, the qcow2 on the volume is opened read-write and changes, and a restart reuses it without a download. Test containers and volumes removed |
-| Live through Harbor, harbor-old self-updated 0.52.0 → 0.53.0 (local unsigned archive, `--allow-unsigned` as root), 2026-12-12 | the Virtual Machine app (harbor-apps branch `virtual-machine`, uploaded as a zip, installed `--unencrypted` because the machine key was locked after the restart): the plan lists *vm: Run virtual machines … /dev/kvm*; install succeeded, readiness 200 on the first probe; the container has `Devices: [/dev/kvm]`, no `CapAdd`, not privileged; QEMU runs with `accel=kvm` and boots Kali 2026.3 from its disk; a browser at `harbor-old.local:18088` gets 303 to `/.harbor-gate/login` (app login on, required). Every other app came back running |
-| Decision 224, harbor-old 2026-12-12 | Carlos's *Add WireGuard file* failed: `harbor-egress@tunnel-set` → `ip link add dev hb-vpn0 type wireguard … Unknown device type`; `wireguard.ko.zst` present for 6.8.0-147, not loaded; `/proc/sys/kernel/modprobe` empty, no sysctl file sets it; the privileged redroid container's `/system/etc/init/hw/init.rc:22` writes it. Fix: `loadWireguard` (`modprobe wireguard`) before `ip link add`; `tests/unit/egress-apply.test.ts` (modprobe called; missing module → `KERNEL_MODULE_MISSING`), `tests/integration/vpn.test.ts` 15/15. Fixed build reinstalled on harbor-old |
-| Decision 224 (nft), harbor-old 2026-12-12 | Carlos's retry then failed in `nft -f` (`reject`, `masquerade`). Check mode on harbor-old's kernel with `kernel.modprobe` empty: the rendered egress ruleset (a VPN app + an offline app, with and without a tunnel) is refused at every `ct`, `fib`, `dnat`, `redirect`, `reject`, `masquerade`; after `modprobe` of `EGRESS_NFT_MODULES` (all seven present for 6.8.0-147) `nft -c -f` accepts both. Unit: egress/guard root-step argv now start each load with the modprobes; unit 885 + 2 skipped. Fixed build reinstalled; the end-to-end retry with a real WireGuard file is Carlos's |
+| Live, the test machine (x86-64, Ubuntu 24.04, kernel 6.8), 2026-12-12, plain `docker run` with the flags Harbor renders (not through Harbor) | `qemux/qemu@sha256:e7f6fda5…` with only `--device /dev/kvm:/dev/kvm` and `NETWORK=user`: the viewer answers 200 within 5 s (during the download); `BOOT=kali` (installer ISO) boots with `accel=kvm` and its installer gets an address over DHCP. With `net-admin` + `tun` QEMU's NAT setup fails on this host (iptables comment match missing) and falls back to passt, so the app asks for `kvm` alone. Kali's ready-made `kali-linux-2026.3-qemu-amd64.7z` needs `BOOT_INDEX=1` (else the empty extra disk boots first: *No bootable device*); then the login screen shows about 30 s after start, the qcow2 on the volume is opened read-write and changes, and a restart reuses it without a download. Test containers and volumes removed |
+| Live through Harbor, the test machine self-updated 0.52.0 → 0.53.0 (local unsigned archive, `--allow-unsigned` as root), 2026-12-12 | the Virtual Machine app (harbor-apps branch `virtual-machine`, uploaded as a zip, installed `--unencrypted` because the machine key was locked after the restart): the plan lists *vm: Run virtual machines … /dev/kvm*; install succeeded, readiness 200 on the first probe; the container has `Devices: [/dev/kvm]`, no `CapAdd`, not privileged; QEMU runs with `accel=kvm` and boots Kali 2026.3 from its disk; a browser at `test-machine.local:18088` gets 303 to `/.harbor-gate/login` (app login on, required). Every other app came back running |
+| Decision 224, the test machine 2026-12-12 | Carlos's *Add WireGuard file* failed: `harbor-egress@tunnel-set` → `ip link add dev hb-vpn0 type wireguard … Unknown device type`; `wireguard.ko.zst` present for 6.8.0-147, not loaded; `/proc/sys/kernel/modprobe` empty, no sysctl file sets it; the privileged redroid container's `/system/etc/init/hw/init.rc:22` writes it. Fix: `loadWireguard` (`modprobe wireguard`) before `ip link add`; `tests/unit/egress-apply.test.ts` (modprobe called; missing module → `KERNEL_MODULE_MISSING`), `tests/integration/vpn.test.ts` 15/15. Fixed build reinstalled on the test machine |
+| Decision 224 (nft), the test machine 2026-12-12 | Carlos's retry then failed in `nft -f` (`reject`, `masquerade`). Check mode on the test machine's kernel with `kernel.modprobe` empty: the rendered egress ruleset (a VPN app + an offline app, with and without a tunnel) is refused at every `ct`, `fib`, `dnat`, `redirect`, `reject`, `masquerade`; after `modprobe` of `EGRESS_NFT_MODULES` (all seven present for 6.8.0-147) `nft -c -f` accepts both. Unit: egress/guard root-step argv now start each load with the modprobes; unit 885 + 2 skipped. Fixed build reinstalled; the end-to-end retry with a real WireGuard file is Carlos's |
 
 ## 0.52.0 (decision 222)
 
@@ -1531,7 +1528,7 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 
 | Check | Result |
 |---|---|
-| Live, production box, Plane 1.4.3 published at its public domain, 2026-11-20 | Chrome login → *CSRF Verification Failed* (the API logs `POST /auth/sign-in/ 200`, Plane's failure view). Response headers carried `referrer-policy: no-referrer` from Harbor's Caddy route. With curl: the same POST with `Origin: https://<domain>` passes CSRF (`USER_DOES_NOT_EXIST` redirect), with `Origin: null` it shows *CSRF Verification Failed* |
+| Live, a real machine, Plane 1.4.3 published at its public domain, 2026-11-20 | Chrome login → *CSRF Verification Failed* (the API logs `POST /auth/sign-in/ 200`, Plane's failure view). Response headers carried `referrer-policy: no-referrer` from Harbor's Caddy route. With curl: the same POST with `Origin: https://<domain>` passes CSRF (`USER_DOES_NOT_EXIST` redirect), with `Origin: null` it shows *CSRF Verification Failed* |
 | `tests/unit/exposure.test.ts` (decision 206 test) | a public route sets `Referrer-Policy: strict-origin-when-cross-origin` and `nosniff`, never `no-referrer`; fails on 0.47.0 |
 
 ## 0.47.0 (decision 205)
@@ -1569,7 +1566,7 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | `tests/unit/spaces.test.ts` | network name and labels; `<app>` on the first endpoint's service and `<app>-<service>` on every service; refusals for two apps on one name, a name equal to another member's service name (an app's own main service name is allowed) and a name over 63 characters; conflicting names left out, the rest kept; gone apps and double memberships dropped on read |
 | `tests/integration/spaces.test.ts` (fake adapter) | grouping changes nothing in Docker; sharing without `confirmShared` is `PERMISSION_REQUIRED`; with it, one `space` operation per app (actor `space-policy`) attaches every container live (same ids) to an internal network on a Harbor /24 with only Harbor's names (`db`/`web` never appear); Restart creates, attaches, then starts; Stop/Start keep it; an app called `db` is refused in the shared space and accepted in an unshared one; moving an app detaches it live; sharing off deletes the network; removing the last member deletes it; deleting a space keeps its apps; the API takes no `space` plan or queued action |
 | e2e `ui.spec.ts` (decision 202 test) | New space with two apps; *Create* stays disabled until *I understand* is ticked; Home shows the section with *Shared network* and the main grid loses the two apps; the app page's overview names the space and *Network → Space* shows an `http://<app>:<port>` address; deleting puts the apps back |
-| Live | **Not run yet.** Needs a droplet or harbor-old on 0.46.0: share a space between two apps and resolve `<app>` / `<app>-<service>` from inside one container (`getent hosts`), check that a bare service name of the other app does not resolve, Restart one app and resolve again. |
+| Live | **Not run yet.** Needs a droplet or the test machine on 0.46.0: share a space between two apps and resolve `<app>` / `<app>-<service>` from inside one container (`getent hosts`), check that a bare service name of the other app does not resolve, Restart one app and resolve again. |
 
 ## 0.45.0 (decision 201)
 
@@ -1586,4 +1583,4 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 |---|---|
 | `tests/integration/git-sources.test.ts` | a git-source app with `login: required` installs (only the gate image is pulled, before the build; the fake refuses to pull a `harbor-src/` image it has not built) and updates to a new commit |
 | Local gate, macOS, Node 24.12.0 | lint, typecheck, unit, integration, build + e2e, catalog verify/hash and `openapi --check` all pass; GitHub CI published v0.44.2 |
-| Live, harbor-old self-updated 0.44.1 → 0.44.2, 2026-11-11 | the git source `carlosalaniz/panel-browser` (a `build:` service, `login: required` on one endpoint, `advertise: _desk-panel._tcp` on the other): on 0.44.1 the install failed with "pull access denied for harbor-src/panel-browser-browser"; on 0.44.2 it builds the image from the commit, starts it and passes readiness. The gate answers 401 without the app password and 200 with it; the Mac's `dns-sd -B` lists the announcement and avahi-publish runs with TXT `path=/panel proto=1 app=panel-browser harbor=1 scheme=http`. A Raspberry Pi panel client finds it with mDNS, connects to the announced port and shows the page. A failed install cannot be retried, updated or reinstalled (`INVALID_STATE`); only `purge` clears it. |
+| Live, the test machine self-updated 0.44.1 → 0.44.2, 2026-11-11 | the git source `carlosalaniz/panel-browser` (a `build:` service, `login: required` on one endpoint, `advertise: _desk-panel._tcp` on the other): on 0.44.1 the install failed with "pull access denied for harbor-src/panel-browser-browser"; on 0.44.2 it builds the image from the commit, starts it and passes readiness. The gate answers 401 without the app password and 200 with it; the Mac's `dns-sd -B` lists the announcement and avahi-publish runs with TXT `path=/panel proto=1 app=panel-browser harbor=1 scheme=http`. A Raspberry Pi panel client finds it with mDNS, connects to the announced port and shows the page. A failed install cannot be retried, updated or reinstalled (`INVALID_STATE`); only `purge` clears it. |

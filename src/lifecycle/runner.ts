@@ -2329,7 +2329,7 @@ export class OperationRunner {
     const current = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
     await this.verifyOwnedVolumes(op, current, identity, inst);
-    // Decision 190: open the data in the kernel BEFORE deleting anything. Live-found on a home server: an update
+    // Decision 190: open the data in the kernel BEFORE deleting anything. Live-found: an update
     // approved while the app was still locked after a reboot deleted the containers, then neither the new nor the
     // old revision could mount the encrypted volumes, so the rollback failed too. A locked app now stops here.
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');

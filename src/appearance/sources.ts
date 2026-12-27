@@ -67,12 +67,13 @@ interface RedditPost {
 }
 
 // Bing's homepage pictures: eight recent days, 1920x1080, no key needed. Verified reachable from the droplet.
+// `wp: false` is Bing's own mark for a picture that may not be used as a wallpaper: never offered (#64).
 export async function bingCandidates(f: Fetcher): Promise<Candidate[]> {
   const r = await f.fetch('https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US', { maxBytes: 1024 * 1024 });
   if (r.status !== 200) throw new Error(`Bing answered HTTP ${r.status}`);
-  const j = JSON.parse(r.body.toString('utf8')) as { images?: { urlbase?: string; url?: string; copyright?: string; copyrightlink?: string; title?: string }[] };
+  const j = JSON.parse(r.body.toString('utf8')) as { images?: { urlbase?: string; url?: string; copyright?: string; copyrightlink?: string; title?: string; wp?: boolean }[] };
   return (j.images ?? [])
-    .filter((i) => i.urlbase)
+    .filter((i) => i.urlbase && i.wp !== false)
     .map((i) => {
       const m = /^(.*?)\s*\(©\s*(.*?)\)\s*$/.exec(i.copyright ?? '');
       return { imageUrl: `https://www.bing.com${i.urlbase}_UHD.jpg`, title: (m?.[1] ?? i.title ?? i.copyright ?? 'Bing picture of the day').trim(), author: m?.[2]?.trim() ?? null, sourceName: 'Bing', link: i.copyrightlink ?? null, width: 3840, height: 2160 };

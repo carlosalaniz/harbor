@@ -1,6 +1,6 @@
 # TODO — found on a real host, not built yet
 
-Work items found while moving a set of existing Compose apps onto Harbor on one home server
+Work items found while moving a set of existing Compose apps onto Harbor on one machine
 (2026-10-06, Harbor 0.22.1). Unlike `FUTURE.md` (deliberately out of scope), these are wanted.
 Each needs the normal round: tests first, decision row, docs, release (AGENTS.md §4).
 
@@ -178,7 +178,7 @@ check every 6 hours (or on *Check for new apps* / `harbor catalog refresh`) and 
 without a restart; each Harbor release ships the latest as the seed. Next:
 
 - [x] **First publish + live run.** First catalog release `c1791783123`; 0.28.0 upgrade and a real catalog
-      download verified on harbor-old (VERIFICATION §3q).
+      download verified on the test machine (VERIFICATION §3q).
 - [ ] **Declared minHarbor, end to end (decision 161).** Once 0.28.2 is released: harbor-apps CI runs
       `pnpm -s catalog:plan` with the latest release and each declared version's own `catalog:verify`;
       then publish an app declaring `release.minHarbor: "0.28.2"` and check that a 0.28.0 (or 0.28.1) box lists it as
