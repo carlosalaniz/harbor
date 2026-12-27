@@ -182,7 +182,7 @@ describe('detecting the graphics card (fake host root)', () => {
     'proc/driver/nvidia/gpus/0000:01:00.0/information': 'Model: \t\t NVIDIA GeForce RTX 3090\nIRQ:   \t\t 140\n',
     'dev/nvidia0': '',
   };
-  // what harbor-old has: the NVIDIA card's own DRM nodes (nvidia-drm), which do not count as Intel/AMD graphics
+  // a real case: the NVIDIA card's own DRM nodes (nvidia-drm), which do not count as Intel/AMD graphics
   const NVIDIA_DRM = { 'dev/dri/renderD128': '', 'dev/dri/card1': '' };
   const NVIDIA_DRM_LINKS = { 'sys/class/drm/renderD128/device/driver': '../../../bus/pci/drivers/nvidia' };
   const runc = async () => ['io.containerd.runc.v2', 'runc'];
@@ -226,7 +226,7 @@ describe('detecting the graphics card (fake host root)', () => {
     chmodSync(path.join(root, 'usr/bin/nvidia-container-runtime-hook'), 0o644);
     expect((await detectGpu({ root, runtimes: runc })).problem).toBe('NVIDIA_TOOLKIT_MISSING');
   });
-  it('an NVIDIA card without the toolkit (harbor-old today): none, with the problem; its nvidia-drm node is ignored', async () => {
+  it('an NVIDIA card without the toolkit (a real case): none, with the problem; its nvidia-drm node is ignored', async () => {
     const root = host({ ...NVIDIA_FILES, ...NVIDIA_DRM }, NVIDIA_DRM_LINKS);
     expect(await detectGpu({ root, runtimes: runc })).toEqual({ kind: 'none', detail: 'NVIDIA GeForce RTX 3090', problem: 'NVIDIA_TOOLKIT_MISSING', driverVersion: '550.163.01' });
   });

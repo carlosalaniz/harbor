@@ -4,7 +4,7 @@ lookup: none
 2606:4700:10::ac42:9ded example.org
 public ip: <droplet-ip>
 lan router: 200
-== DNS on harbor-old interfaces:
+== DNS on test-machine interfaces:
 [hb-vpn0] 01:59:07.000158 IP 10.99.0.2.33310 > 1.1.1.1.53: 43190+ [1au] AAAA? vpnapp-inside-c5.example.com. (57)
 [hb-vpn0] 01:59:07.066327 IP 10.99.0.2.51812 > 1.1.1.1.53: 20928+ [1au] AAAA? vpnapp-inside-c5.example.com.lan. (61)
 [hb-vpn0] 01:59:07.119333 IP 10.99.0.2.33588 > 1.1.1.1.53: 49442+ [1au] A? vpnapp-inside-c5.example.com. (57)

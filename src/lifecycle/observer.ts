@@ -20,6 +20,7 @@ import { driveAttentionText } from '../system/drive-attention.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { linkNameDrift } from './link-members.js';
+import { checkTailnetKey } from './tailnet-key.js';
 import type { LinkRow } from '../state/repo.js';
 
 // Thrown into a tick the watchdog replaced: it stops there and writes nothing more.
@@ -50,6 +51,7 @@ export class Observer {
   private lanHttpsApplied: string | null = null;
   private tailnetRelaysApplied: string | null = null;
   private lastSourceCheck = 0;
+  private lastTailnetKeyCheck = 0;
   private lastDevices: string | null = null;
   constructor(
     ctx: Ctx,
@@ -193,6 +195,10 @@ export class Observer {
         this.lastSourceCheck = Date.now();
         await this.service.checkAllSources();
       }
+      if (Date.now() - this.lastTailnetKeyCheck >= 60 * 60_000) {
+        this.lastTailnetKeyCheck = Date.now();
+        await checkTailnetKey(this.ctx);
+      }
       await this.service.runAutoUpdates();
       await this.verifyExposures(now);
     } catch (e) {
@@ -241,7 +247,7 @@ export class Observer {
     }
     // Harbor's own update (manual by design, decision 70): notify only.
     const su = this.ctx.selfUpdate.status();
-    if (su.available && su.latest) {
+    if (su.available && su.latest && su.latest.version !== su.current) {
       this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Overview. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
     }
   }

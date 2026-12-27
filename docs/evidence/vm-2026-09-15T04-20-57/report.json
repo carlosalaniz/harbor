@@ -12,12 +12,12 @@
           "instanceId": "b8876d43-6345-4bab-8d2a-cb3d394eea11",
           "name": "excalidraw",
           "exposureId": "995d1337-5b24-4e61-b9f0-bcbd3985b26d",
-          "url": "https://harbor-test.tail7d0db4.ts.net:18080/",
+          "url": "https://harbor-test.tail0000.ts.net:18080/",
           "exposureState": "active"
         },
         "ui": {
           "via": "tailnet",
-          "url": "https://harbor-test.tail7d0db4.ts.net/",
+          "url": "https://harbor-test.tail0000.ts.net/",
           "state": "pending",
           "note": "served by tailscale; open it from a device on your tailnet"
         },
@@ -31,14 +31,14 @@
             }
           },
           "Web": {
-            "harbor-test.tail7d0db4.ts.net:18080": {
+            "harbor-test.tail0000.ts.net:18080": {
               "Handlers": {
                 "/": {
                   "Proxy": "http://127.0.0.1:18080"
                 }
               }
             },
-            "harbor-test.tail7d0db4.ts.net:443": {
+            "harbor-test.tail0000.ts.net:443": {
               "Handlers": {
                 "/": {
                   "Proxy": "http://127.0.0.1:18000"
@@ -50,7 +50,7 @@
         "curlFromHost": "200"
       },
       "notes": [
-        "Excalidraw at https://harbor-test.tail7d0db4.ts.net:18080/ answered HTTP 200 from the host over the tailnet name; Harbor UI at https://harbor-test.tail7d0db4.ts.net/",
+        "Excalidraw at https://harbor-test.tail0000.ts.net:18080/ answered HTTP 200 from the host over the tailnet name; Harbor UI at https://harbor-test.tail0000.ts.net/",
         "a second tailnet device was not available to this run; reachability verified from the node itself"
       ]
     }

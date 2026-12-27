@@ -13,6 +13,7 @@ import { gpuChanges, gpuDto, gpuFromRendered, gpuServicesOf } from '../planner/g
 import { linkAlias, linkNetworkName, linkValue } from '../planner/links.js';
 import { checkSubmittedSecrets, plannedSecrets } from '../planner/secrets.js';
 import { checkSubmittedSettings, formatSettingValue, installSettingChanges, plannedConfigureSettings, plannedInstallSettings, plannedUpdateSettings, settingDtos } from '../planner/settings.js';
+import { widgetAnswer } from '../system/app-answer.js';
 import { plannedConfigureInternet, plannedInstallInternet, plannedUpdateInternet, packageInternet, packageRequiresVpn } from '../planner/internet.js';
 import type { LinkRow, PlannedLink, PlannedSecret } from '../state/repo.js';
 import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, LoginChange, StorageUsageDto, SystemDto, SystemMetricsDto, WidgetDto } from '../contracts/api.js';
@@ -50,6 +51,7 @@ import { unwrapSecretForMachine, wrapSecretForMachine } from '../storage/app-hom
 import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
+import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
 import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -445,10 +447,8 @@ export class ApplicationService {
     const alloc = row.endpoints.find((e) => e.id === w!.endpoint);
     if (!alloc) return null;
     try {
-      const res = await fetch(`http://127.0.0.1:${alloc.hostPort}${w!.path}`, { signal: AbortSignal.timeout(2000), headers: { accept: 'application/json', connection: 'close' } });
-      if (!res.ok) return null;
-      const text = await res.text();
-      if (text.length > 64 * 1024) return null;
+      const text = await widgetAnswer(alloc.hostPort, w!.path);
+      if (text === null) return null;
       const body = JSON.parse(text) as { items?: unknown };
       if (!body || !Array.isArray(body.items)) return null;
       if (w!.kind === 'metrics') {
@@ -744,7 +744,7 @@ export class ApplicationService {
       this.ctx.log.info(`auto-update of ${i.name}: backing it up first`, { instanceId: i.id, to: revision });
       return 'wait';
     }
-    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5 }).find((r) => r.startedAt >= pending.since);
+    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5, startedBy: this.ctx.repo.now() }).find((r) => r.startedAt >= pending.since);
     if (!run || run.state === 'running') {
       if (now - Date.parse(pending.since) > AUTO_UPDATE_BACKUP_DEADLINE_MS) return held('it did not finish within six hours.');
       return 'wait';
@@ -968,7 +968,8 @@ export class ApplicationService {
     if (this.ctx.backups?.hasTargets()) return true;
     return repo.listInstances().some((i) => !i.purgedAt && this.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
   }
-  selfUpdateStatus(): SelfUpdateStatusDto {
+  async selfUpdateStatus(): Promise<SelfUpdateStatusDto> {
+    await this.ctx.selfUpdate.refresh();
     return this.ctx.selfUpdate.status();
   }
   selfUpdateCheck(): Promise<SelfUpdateStatusDto> {
@@ -1127,9 +1128,8 @@ export class ApplicationService {
     if (fromJournal) return { source: 'journal', lines: fromJournal };
     return { source: 'memory', lines: this.ctx.logBuffer.tail(lines) };
   }
-  // Diagnostics bundle for beta testers: versions, host facts, redacted
-  // instance summary, disk/mounts, log tail. No secrets, tokens, passphrases,
-  // credentials or provider responses — safe to paste into a bug report.
+  // Diagnostics bundle for bug reports: versions, host facts, instance summary, disk/mounts, log tail. Every string in
+  // it is masked on the way out (#65, diagnostics.ts), so a new field is masked without a thought.
   async diagnostics(): Promise<DiagnosticsDto> {
     const sys = this.system();
     const { hostFacts, sampleDisk } = await import('../system/metrics.js');
@@ -1139,7 +1139,7 @@ export class ApplicationService {
     const instances = this.ctx.repo.listInstances();
     const exposures = this.exposuresList();
     const logTail = await this.harborLogs(100);
-    return {
+    return redactDiagnostics({
       sampledAt: rfc3339(this.ctx.clock.now()),
       version: sys.version,
       installationId: sys.installationId,
@@ -1165,7 +1165,7 @@ export class ApplicationService {
       mounts: [...listMounts().map((m) => ({ mountpoint: m.mountpoint, fsType: m.fsType, totalBytes: m.totalBytes, usedBytes: m.usedBytes })), ...(disk && !listMounts().some((m) => m.mountpoint === '/') ? [{ mountpoint: disk.path, fsType: 'unknown', totalBytes: disk.totalBytes, usedBytes: disk.usedBytes }] : [])],
       devices: listDevices().map((d) => ({ name: d.name, mounted: d.mounted, mountpoint: d.mountpoint, fsType: d.fsType, size: d.size })),
       logTail: { source: logTail.source, lines: logTail.lines.slice(-100) },
-    };
+    }, this.ctx);
   }
   async instanceLogs(id: string, lines: number): Promise<InstanceLogsDto> {
     const row = this.instanceRow(id);
@@ -2546,6 +2546,8 @@ export class ApplicationService {
           // a passphrase of its own is the one way the data can be lost for good: that stays a warning
           ...(location && !location.defaultKey ? ['Lose both its passphrase and your Harbor recovery key and the data is gone.'] : []),
           ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
+          // an app's backup holds its home only; a folder of the operator's own is theirs to back up
+          ...storage.filter((s) => s.hostPath).map((s) => `Your folder ${s.hostPath} is not part of Harbor's backups. Back it up yourself.`),
           // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
           ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && (pkg.manifest.setup || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${pkg.manifest.metadata.name}'s ${pkg.manifest.setup ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${pkg.manifest.setup ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
         ],
@@ -2748,7 +2750,7 @@ export class ApplicationService {
     // decision 180: new settings start at their default (the submission may choose); dropped and no longer allowed ones say so
     const settingPlan = plannedUpdateSettings(current.manifest, next.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id));
     // decision 184: an app that follows its package's default moves with it
-    const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, this.ctx.egress?.choice(inst.id) ?? null, inst.name, this.internetContext());
+    const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, this.ctx.egress?.access(inst).choice ?? null, inst.name, this.internetContext());
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: next.revision,
@@ -2818,7 +2820,8 @@ export class ApplicationService {
     // decision 180: setting values are checked here (they are not secret: the plan lists them as changes)
     const settingPlan = req.settings ? plannedConfigureSettings(pkg.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id), req.settings) : null;
     // decision 184: internet access (rules + the resolver rendered into its containers: a running app is re-created)
-    const internetPlan = req.internet !== undefined ? plannedConfigureInternet(packageInternet(pkg.manifest), this.ctx.egress?.choice(inst.id) ?? null, req.internet, inst.name, { ...this.internetContext(), running: inst.desired === 'running', requireVpn: packageRequiresVpn(pkg.manifest) }) : null;
+    const access = this.ctx.egress?.access(inst);
+    const internetPlan = req.internet !== undefined ? plannedConfigureInternet(packageInternet(pkg.manifest), access?.choice ?? null, req.internet, inst.name, { ...this.internetContext(), running: inst.desired === 'running', requireVpn: packageRequiresVpn(pkg.manifest), unreadable: access?.unreadable === 'choice' }) : null;
     const loginPlan = req.login ? this.plannedLogin(pkg.manifest, inst, req.login) : null;
     const othersChange = wanted.length > 0 || Object.keys(req.links ?? {}).length > 0 || Boolean(settingPlan?.changes.length) || Boolean(loginPlan?.changes.length);
     // decision 205: CPU/memory limits; applied live when only values are set or tightened and nothing else re-creates
@@ -3793,7 +3796,7 @@ export function notificationLink(kind: string): string | null {
   if (kind.startsWith('backup-')) return '#/settings/backups';
   if (kind === 'disk-pressure') return '#/settings/storage';
   if (kind === 'exposure-degraded') return '#/publishing';
-  if (kind === 'tailnet-all-failed') return '#/settings/remote';
+  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/settings/remote';
   if (kind === 'delivery-failed') return '#/settings/notifications';
   if (kind === 'harbor-update') return '#/settings';
   return null;
@@ -3847,6 +3850,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return [...app('Open app', 'open-app'), route('Open Publishing', '#/publishing')];
     case 'tailnet-all-failed':
       return [route('Open Remote access', '#/settings/remote'), ...app('Open app', 'open-app')];
+    case 'tailnet-key-expiring':
+      return [route('Open Remote access', '#/settings/remote')];
     case 'delivery-failed':
       return [route('Check channels', '#/settings/notifications')];
     case 'disk-pressure':
@@ -3866,6 +3871,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'egress-out-of-sync':
     case 'guard-book-unreadable':
       return [];
+    case 'internet-unreadable':
+      return app('Open app', 'open-app');
     default:
       return assertNever(kind, 'notification kind');
   }

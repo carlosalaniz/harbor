@@ -92,6 +92,9 @@ export interface InternetDto {
   allApps: boolean;
   // decision 208: the package allows only the VPN (or offline); direct is never offered
   requireVpn?: boolean;
+  // Harbor cannot read the file with the operator's choice, or its copy of the package: the values above are the last
+  // ones it read (offline when it never read any), until the operator chooses again or the file can be read
+  unreadable?: 'choice' | 'package';
 }
 // Spaces (decision 202): named groups of apps on Home; `shared` puts every service of every member on one private
 // network under the names Harbor gives (`<app>`, `<app>-<service>`).
@@ -510,6 +513,9 @@ export interface GithubSignInDto {
   userCode: string | null;
   verificationUri: string | null;
   authorizeUrl: string | null;
+  // relay: getharbor.app shows this code too, so the person sees that the page belongs to this Harbor (null = device,
+  // or a relay that shows none)
+  matchCode: string | null;
   expiresAt: string;
   intervalSeconds: number;
   account: GithubAccountDto | null;
@@ -828,6 +834,14 @@ export interface PlatformToolDto {
 export interface SessionDto {
   token: string;
   expiresAt: string;
+  // this browser's device mark: send it back as `device` with the next login, so failed logins of others do not lock
+  // this browser out. It opens nothing by itself.
+  device: string;
+}
+
+// POST /v1/account/confirm: until when this session, from this address, may do what answers CONFIRM_PASSWORD
+export interface ConfirmPasswordDto {
+  confirmedUntil: string;
 }
 
 export interface SessionInfoDto {
@@ -1038,11 +1052,11 @@ export interface SystemHostDto {
   gpu?: GpuDto;
 }
 
-// ---- diagnostics bundle for beta testers (`harbor diagnostics`): versions,
-// host facts, redacted instance summary, disk/mounts. Never carries secrets,
-// tokens, passphrases, credentials, or provider responses — safe to paste
-// into a bug report.
+// ---- diagnostics bundle for bug reports (`harbor diagnostics`): versions, host facts, instance summary, disk/mounts,
+// log tail. Names, addresses, repositories, own folders and secrets are replaced by labels ([app-1], #65); `privacy`
+// says what was replaced and what is still in it.
 export interface DiagnosticsDto {
+  privacy: { masked: string; contains: string[] };
   sampledAt: string;
   version: string;
   installationId: string;
@@ -1074,7 +1088,9 @@ export interface PackageImportResultDto {
 export interface SelfUpdateStatusDto {
   current: string;
   latest: { version: string; publishedAt: string | null; notes: string | null; url: string | null } | null;
-  available: boolean; // a newer release whose archive, SHA256SUMS and SHA256SUMS.sig are all published
+  // a newer release whose archive, SHA256SUMS and SHA256SUMS.sig are all published (or the running one again, when its
+  // own update was cut off before it finished)
+  available: boolean;
   // a newer release that cannot be installed yet (its files are still being uploaded), in plain words; else null
   pending?: string | null;
   checkedAt: string | null;
@@ -1110,9 +1126,7 @@ export interface SetupStatusDto {
   // decision 164: the console on plain http probes these https hosts and moves there when the browser trusts the certificate
   https: { enabled: boolean; hosts: string[] };
 }
-export interface SetupResultDto {
-  token: string;
-  expiresAt: string;
+export interface SetupResultDto extends SessionDto {
   // The Harbor recovery key: 12 words, shown once by the wizard and never
   // again. It opens every app this Harbor encrypts, on any machine.
   recoveryKey: string;
@@ -1173,7 +1187,7 @@ export interface InstanceLogsDto {
 // WebSocket /v1/terminal: first client message {type:'auth', token, cols, rows}; then {type:'input', data} /
 // {type:'resize', cols, rows}; server sends binary frames (terminal bytes) and JSON {type:'ready'|'exit'|'error'}.
 export type TerminalClientMessage = { type: 'auth'; token: string; cols: number; rows: number } | { type: 'input'; data: string } | { type: 'resize'; cols: number; rows: number };
-export type TerminalServerMessage = { type: 'ready' } | { type: 'exit'; code: number | null; reason: string } | { type: 'error'; message: string };
+export type TerminalServerMessage = { type: 'ready' } | { type: 'exit'; code: number | null; reason: string } | { type: 'error'; message: string; code?: string }; // code CONFIRM_PASSWORD: confirm the password, then connect again
 
 // ---- app backups (decisions 149–154)
 export interface BackupRetentionDto {
@@ -1205,7 +1219,7 @@ export interface BackupAppPolicyDto {
 export interface BackupTargetFieldDto {
   id: string;
   label: string;
-  type: 'text' | 'secret' | 'textarea' | 'number';
+  type: 'text' | 'secret' | 'textarea' | 'number' | 'folder'; // folder: a path on this machine
   required: boolean;
   default: string | null;
   hint: string | null;
@@ -1250,6 +1264,7 @@ export interface BackupRunTargetDto {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // this place took the backup, but some files could not be read and are not in it
 }
 export interface BackupRunDto {
   id: string;
@@ -1287,6 +1302,8 @@ export interface BackupAppDto {
   nextAt: string | null;
   lastRun: BackupRunDto | null;
   lastSuccessAt: string | null;
+  // folders of your own this app uses (bring your own folder): no backup holds them. Absent when it uses none
+  notIncluded?: string[];
 }
 export interface BackupActivityDto {
   instanceId: string;

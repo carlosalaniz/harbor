@@ -3173,6 +3173,7 @@ pre.code.wrap {
   color: inherit;
   cursor: pointer;
 }
+.place-type.active,
 .place-type:hover,
 .place-type:focus-visible {
   border-color: var(--accent, currentColor);
@@ -3588,6 +3589,11 @@ input.narrow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.bk-note {
+  flex: 1 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .bk-act {
   flex: none;

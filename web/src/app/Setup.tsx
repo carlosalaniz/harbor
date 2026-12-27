@@ -23,6 +23,21 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
   useEffect(() => {
     document.title = 'Set up Harbor';
   }, []);
+  // The look is a choice for this Harbor, not only for this browser (#64): the picture of the day is fetched only when
+  // it was picked here, and flat Harbor switches it off. A failure is shown once and never locks the wizard.
+  const picture = wallpaper === 'photo';
+  const finish = async () => {
+    if (error) return onDone();
+    setBusy(true);
+    try {
+      await api.setRotation({ enabled: picture });
+      onDone();
+    } catch (err) {
+      setError(`Your look could not be saved: ${err instanceof ApiError ? err.message : String(err)}. You can choose it later in Settings → Appearance.`);
+    } finally {
+      setBusy(false);
+    }
+  };
   const create = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -140,14 +155,14 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
         {step === 3 && (
           <div className="stack">
             <h2 id="setup-h">Make it yours</h2>
-            <p className="muted small">Pick a background (light or dark, and your own picture, live in Settings → Appearance).</p>
+            <p className="muted small">Pick a background. Light or dark, and your own picture, are in Settings → Appearance.</p>
             <ul className="wallpapers" role="listbox" aria-label="Wallpaper">
               {WALLPAPERS.map((w) => (
                 <li key={w}>
                   <button
                     role="option"
-                    aria-selected={(wallpaper ?? 'photo') === w}
-                    className={`swatch wp-${w} ${(wallpaper ?? 'photo') === w ? 'active' : ''}`}
+                    aria-selected={(wallpaper ?? 'harbor') === w}
+                    className={`swatch wp-${w} ${(wallpaper ?? 'harbor') === w ? 'active' : ''}`}
                     onClick={() => {
                       applyWallpaper(w);
                       setWallpaper(w);
@@ -159,10 +174,18 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
                 </li>
               ))}
             </ul>
+            <p className="muted small">
+              {picture ? 'Harbor will download a new picture from Wikimedia Commons every day. Wikimedia sees the internet address of your home when it does.' : 'With flat Harbor, no picture is downloaded.'}
+            </p>
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
             {status.tailscale?.installed && !status.tailscale.loggedIn && <p className="muted small">Want to reach this Harbor from anywhere? Settings → Remote access connects it to your Tailscale network in two clicks.</p>}
             <div className="row end">
-              <button className="btn primary" onClick={onDone} aria-label="Open Harbor">
-                Open Harbor
+              <button className="btn primary" onClick={() => void finish()} disabled={busy} aria-label="Open Harbor">
+                {busy ? (picture ? 'Getting a picture…' : 'Opening…') : 'Open Harbor'}
               </button>
             </div>
           </div>

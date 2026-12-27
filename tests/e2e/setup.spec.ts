@@ -28,8 +28,15 @@ test('first-run wizard: name the machine, create the account with the setup code
   await page.getByLabel('I wrote down the recovery key').check();
   await done.click();
   await expect(page.getByRole('heading', { name: 'Make it yours' })).toBeVisible();
+  // #64: flat Harbor is preselected, and the choice is the daemon's, not only this browser's
+  await expect(page.getByRole('option', { name: 'Wallpaper Harbor' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('option', { name: 'Wallpaper Picture of the day' }).click();
+  await expect(page.getByText('Harbor will download a new picture from Wikimedia Commons every day.')).toBeVisible();
   await page.getByRole('option', { name: 'Wallpaper Harbor' }).click();
+  await expect(page.getByText('With flat Harbor, no picture is downloaded.')).toBeVisible();
+  const saved = page.waitForRequest((r) => r.url().endsWith('/v1/appearance/rotation') && r.method() === 'PUT');
   await page.getByRole('button', { name: 'Open Harbor' }).click();
+  expect((await saved).postDataJSON()).toEqual({ enabled: false });
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
   await expect(page).toHaveTitle('Attic box · Harbor');
   // the door is closed: a reload shows the normal login, and the setup route says so

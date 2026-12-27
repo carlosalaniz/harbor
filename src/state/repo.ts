@@ -534,6 +534,19 @@ export class Repo {
   listInstances(): InstanceRow[] {
     return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map(instanceFrom);
   }
+  // #65: every app name this Harbor remembers, removed apps too (their rows keep `<name>~purged~<id>`), so that
+  // `harbor diagnostics` can mask it.
+  everyAppName(): { name: string; displayName: string | null; packageId: string }[] {
+    return this.db
+      .prepare(
+        `SELECT CASE WHEN instr(name, '~') > 0 THEN substr(name, 1, instr(name, '~') - 1) ELSE name END AS name, display_name AS displayName, package_id AS packageId FROM instances
+         UNION SELECT json_extract(proposal_json, '$.name'), NULL, json_extract(proposal_json, '$.packageId') FROM plans WHERE json_extract(proposal_json, '$.name') IS NOT NULL AND json_extract(proposal_json, '$.packageId') IS NOT NULL`,
+      )
+      .all() as { name: string; displayName: string | null; packageId: string }[];
+  }
+  everyActor(): string[] {
+    return (this.db.prepare('SELECT actor FROM operations UNION SELECT actor FROM sessions UNION SELECT actor FROM plans').all() as { actor: string }[]).map((r) => r.actor);
+  }
   // Full uninstall: the row stays for audit (operations/events reference it) but leaves every namespace.
   purgeInstance(id: string, archivedName: string): void {
     const now = this.now();
@@ -912,6 +925,24 @@ export class Repo {
     return (this.db.prepare('SELECT * FROM (SELECT * FROM events WHERE instance_id = ? ORDER BY cursor DESC LIMIT ?) ORDER BY cursor').all(instanceId, limit) as Raw[]).map(eventFrom);
   }
 
+  // #64: finished operations that ended before `before`, with their events and plans. Kept: an operation an app or a
+  // backup run still points at. Also removed: old events of no operation, and old plans nobody submitted.
+  deleteHistoryBefore(before: string): number {
+    return this.transaction(() => {
+      const removed = this.db
+        .prepare(
+          `DELETE FROM operations WHERE state NOT IN ('queued','applying','verifying') AND COALESCE(finished_at, created_at) < ?
+           AND id NOT IN (SELECT last_operation_id FROM instances WHERE last_operation_id IS NOT NULL)
+           AND id NOT IN (SELECT active_operation_id FROM instances WHERE active_operation_id IS NOT NULL)
+           AND id NOT IN (SELECT operation_id FROM backup_runs WHERE operation_id IS NOT NULL)`,
+        )
+        .run(before).changes;
+      this.db.prepare('DELETE FROM events WHERE at < ? AND (operation_id IS NULL OR operation_id NOT IN (SELECT id FROM operations))').run(before);
+      this.db.prepare('DELETE FROM plans WHERE expires_at < ? AND id NOT IN (SELECT plan_id FROM operations WHERE plan_id IS NOT NULL)').run(before);
+      return removed;
+    });
+  }
+
   // exposures
   exposures(instanceId?: string): ExposureRow[] {
     const rows = instanceId
@@ -1011,7 +1042,7 @@ export class Repo {
     const r = this.db.prepare('SELECT * FROM backup_runs WHERE id = ?').get(id) as Raw | undefined;
     return r ? backupRunFrom(r) : null;
   }
-  backupRuns(o: { instanceId?: string; kind?: BackupRunRow['kind']; limit?: number } = {}): BackupRunRow[] {
+  backupRuns(o: { instanceId?: string; kind?: BackupRunRow['kind']; limit?: number; startedBy?: string } = {}): BackupRunRow[] {
     const where: string[] = [];
     const args: unknown[] = [];
     if (o.instanceId) {
@@ -1021,6 +1052,10 @@ export class Repo {
     if (o.kind) {
       where.push('kind = ?');
       args.push(o.kind);
+    }
+    if (o.startedBy) {
+      where.push('started_at <= ?');
+      args.push(o.startedBy);
     }
     const rows = this.db.prepare(`SELECT * FROM backup_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(...args, o.limit ?? 50) as Raw[];
     return rows.map(backupRunFrom);
@@ -1038,6 +1073,7 @@ export interface BackupRunTarget {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // restic exit 3: the snapshot is there, without the files it could not read
 }
 export interface BackupRunRow {
   id: string;

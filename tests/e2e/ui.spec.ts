@@ -16,7 +16,14 @@ async function login(page: Page) {
   await page.getByLabel(/Stay logged in/).uncheck();
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+  // The terminal, a restart, your own packages, an uninstall… ask for the password again, once per login: answer it
+  // wherever it shows up. A test about the question itself removes this handler.
+  await page.addLocatorHandler(passwordAgain(page), async (dlg) => {
+    await dlg.getByLabel('Your Harbor password').fill(ADMIN.password);
+    await dlg.getByRole('button', { name: 'Continue' }).click();
+  });
 }
+const passwordAgain = (page: Page) => page.getByRole('dialog', { name: 'Type your password again', exact: true });
 
 // Every mutation goes through the same wizard: action → server plan review → approve → tray.
 async function approve(page: Page, label: string | RegExp) {
@@ -56,7 +63,15 @@ async function clearTray(page: Page) {
 async function trayDone(page: Page, kind: string) {
   const t = acceptedOps.get(page);
   if (!t) throw new Error('trayDone needs login(page) first (it tracks the accepted operations)');
-  await expect.poll(() => t.ids.length > t.waited, { message: `an operation accepted for ${kind}`, timeout: 10_000 }).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        await expect(page.locator('body')).toBeVisible(); // an assertion on the page lets login()'s password handler run
+        return t.ids.length > t.waited;
+      },
+      { message: `an operation accepted for ${kind}`, timeout: 10_000 },
+    )
+    .toBe(true);
   const id = t.ids[t.ids.length - 1]!;
   t.waited = t.ids.length;
   const tray = page.locator('aside.tray');
@@ -243,9 +258,9 @@ test('store app page, install with plan review, progress tray, Open link; duplic
 test('reload requires login and then resumes existing state; no token in browser storage or cookies', async ({ page, context }) => {
   await login(page);
   await expect(page.locator('.instance')).toHaveCount(1);
-  // Unticked "stay logged in": the session lives only in memory, so nothing
-  // lands in storage and a reload asks for the password again.
-  expect(await page.evaluate(() => JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }))).toBe('{"ls":{},"ss":{}}');
+  // Unticked "stay logged in": the session lives only in memory, so only the device mark (it opens nothing) lands in
+  // storage and a reload asks for the password again.
+  expect(await page.evaluate(() => ({ ls: Object.keys(localStorage), ss: Object.keys(sessionStorage) }))).toEqual({ ls: ['harbor.device'], ss: [] });
   expect(await context.cookies()).toEqual([]);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
@@ -593,6 +608,7 @@ test('install page: bring your own folder validates the path in the plan and mou
   await again.getByRole('button', { name: 'Install Jellyfin now' }).click();
   const plan = page.getByRole('dialog');
   await expect(plan).toContainText(`your folder ${folder}`);
+  await expect(plan).toContainText(`Your folder ${folder} is not part of Harbor's backups.`); // #51
   await plan.getByText(/Exactly what Harbor will do/).click();
   await expect(plan).toContainText(`Use your folder ${folder}`);
   await plan.getByRole('button', { name: 'Install' }).click();
@@ -942,7 +958,7 @@ test('arrange the launcher: drag an icon to the front, the order survives a relo
   await page.getByRole('button', { name: 'Done' }).click();
 });
 
-test('rotating wallpapers: on from the first start, a picture with credit appears, next picture works; Reddit asks for a key', async ({ page }) => {
+test('rotating wallpapers: off until switched on, a picture with credit appears, next picture works; Reddit asks for a key', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/appearance');
   await expect(page.getByRole('heading', { name: 'Readability over pictures' })).toBeVisible();
@@ -954,8 +970,12 @@ test('rotating wallpapers: on from the first start, a picture with credit appear
   await page.getByRole('button', { name: 'Reset' }).click();
   expect(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--surfaces-opacity').trim()")).toBe('0.94');
   await expect(page.getByRole('heading', { name: 'Rotating wallpapers' })).toBeVisible();
-  // decision 132: a fresh install starts with the picture of the day already on
-  await expect(page.getByRole('switch', { name: 'Rotating wallpapers' })).toBeChecked();
+  // #64: a new Harbor downloads no picture until somebody asks for one, and suggests Wikimedia
+  await expect(page.getByRole('switch', { name: 'Rotating wallpapers' })).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: /Wikimedia/ })).toBeChecked();
+  await page.getByRole('switch', { name: 'Rotating wallpapers' }).check();
+  await expect(page.getByRole('status')).toContainText(/Now showing .* \(Wikimedia Commons\)/);
+  await page.getByRole('radio', { name: /Bing/ }).check();
   await expect(page.getByRole('status')).toContainText(/Now showing .* \(Bing\)/);
   const first = await page.getByRole('status').textContent();
   await page.getByRole('button', { name: 'Next picture' }).click();
@@ -1212,6 +1232,33 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await expect(page.getByText('Hostname')).toBeVisible();
 });
 
+test('the password again: asked before the terminal opens, wrong and cancelled answers change nothing, one answer lasts', async ({ page }) => {
+  await login(page);
+  await page.removeLocatorHandler(passwordAgain(page));
+  await page.goto('/#/settings/access');
+  await page.getByRole('button', { name: 'Open terminal' }).click();
+  const dlg = passwordAgain(page);
+  await expect(dlg).toBeVisible();
+  await expect(page.getByText(/Connected · shell/)).toHaveCount(0);
+  // cancelled: still closed
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByText(/^Closed/)).toBeVisible();
+  await page.getByRole('button', { name: 'New session' }).click();
+  await dlg.getByLabel('Your Harbor password').fill('not-the-FIXTURE-password');
+  await dlg.getByRole('button', { name: 'Continue' }).click();
+  await expect(dlg.getByRole('alert')).toContainText('password is wrong');
+  await dlg.getByLabel('Your Harbor password').fill(ADMIN.password);
+  await dlg.getByRole('button', { name: 'Continue' }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
+  // the next protected action does not ask again
+  await page.goto('/#/settings/account');
+  await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
+  await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible();
+  await expect(dlg).toHaveCount(0);
+});
+
 test('two-factor login: set up with a live code, log in again with password + code, turn it off with the password', async ({ page }) => {
   const { totpCode } = await import('../../src/auth/totp.js');
   await login(page);
@@ -1238,6 +1285,13 @@ test('two-factor login: set up with a live code, log in again with password + co
   await page.getByLabel('Two-factor code').fill(totpCode(secret, Date.now() + 30_000)); // next step: never used before
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible(); // back where we were (settings/account)
+  // with two-factor on, typing the password again takes a code too
+  await page.removeLocatorHandler(passwordAgain(page));
+  await page.goto('/#/settings/access');
+  await page.getByRole('button', { name: 'Open terminal' }).click();
+  await expect(passwordAgain(page).getByLabel('Two-factor code')).toBeVisible();
+  await passwordAgain(page).getByRole('button', { name: 'Cancel' }).click();
+  await page.goto('/#/settings/account');
   // off again so later tests log in with the password alone
   await page.getByLabel('Password to turn off two-factor').fill(ADMIN.password);
   await page.getByRole('button', { name: 'Turn off' }).click();
@@ -1324,8 +1378,10 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
     await trayDone(page, 'Install');
     await dismissRecovery(page);
   }
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  // #52: Home says it while nothing is backed up, and takes you there
+  const reminder = page.getByRole('region', { name: 'Nothing is backed up' });
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole('link', { name: 'Set up backups' }).click();
   await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Add a place' }).click();
   const add = page.getByRole('dialog');
@@ -1370,6 +1426,8 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Review restore');
   await expect(review).toContainText('kept aside');
+  await expect(review).not.toContainText(/\d{4}-\d{2}-\d{2}|UTC/); // #54: dates the way this browser writes them
+  await expect(review).toContainText(/\d{1,2}:\d{2} [AP]M/);
   await review.getByRole('button', { name: 'Restore now' }).click();
   await trayDone(page, 'Restore');
   await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
@@ -1384,6 +1442,63 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+  await page.getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
+  await page.waitForTimeout(1000); // the card asks the server first
+  await expect(page.getByRole('region', { name: 'Nothing is backed up' })).toHaveCount(0);
+});
+
+test('#51: an app that uses your own folder is never just "Up to date": the Backups page and its window name the folder', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: 'Details of jellyfin', exact: true }).click();
+  const drawer = page.getByRole('dialog');
+  await tab(drawer, 'Data');
+  await drawer.getByLabel('Back up jellyfin to Another disk').check();
+  await drawer.getByLabel('Back up jellyfin every night').check();
+  await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
+  await drawer.getByRole('button', { name: 'Back up jellyfin now' }).click();
+  await expect(async () => {
+    await drawer.getByRole('button', { name: 'Refresh' }).click();
+    await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  const row = page.locator('.bk-app', { hasText: 'jellyfin' });
+  await expect(row).toContainText('Up to date, except your own folder');
+  await expect(row).toContainText(/Not in the backup: .*Media e2e/);
+  await expect(page.getByText('Every app is backed up')).toHaveCount(0);
+});
+
+test('#54: a backup place on a drive is chosen from a list, without typing a path', async ({ page }) => {
+  await login(page);
+  // the desktop-mounted fixture drive, once Harbor manages it, is mounted at /mnt/sdc1
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  const disk = page.locator('.disk', { hasText: 'PHOTOS' });
+  await expect(disk).toBeVisible();
+  const manage = disk.getByRole('button', { name: 'Let Harbor manage PHOTOS', exact: true });
+  if (await manage.count()) await manage.click();
+  await expect(disk).toContainText('/mnt/sdc1', { timeout: 15_000 });
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  await page.getByRole('button', { name: 'Add a place' }).click();
+  const add = page.getByRole('dialog');
+  await add.getByRole('button', { name: 'Choose Another disk' }).click();
+  const drive = add.getByRole('group', { name: 'Mounted drives' }).getByRole('button', { name: /PHOTOS/ });
+  await drive.click();
+  await expect(drive).toHaveAttribute('aria-pressed', 'true');
+  await expect(add.getByLabel('Folder', { exact: false })).toHaveValue('/mnt/sdc1/harbor-backups');
+  // the folder picker of the install page opens for the same answer, and Cancel keeps it
+  await add.getByRole('button', { name: 'Choose a folder…' }).click();
+  const picker = page.getByRole('dialog', { name: 'Where to keep the backups' });
+  await expect(picker).toBeVisible();
+  await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const back = page.getByRole('dialog');
+  await expect(back.getByLabel('Folder', { exact: false })).toHaveValue('/mnt/sdc1/harbor-backups');
+  await back.getByLabel('Name', { exact: true }).fill('Photos drive'); // "Another disk" is the place of the test above
+  await back.getByRole('button', { name: 'Test and add' }).click();
+  await expect(page.getByRole('status')).toContainText('Photos drive is ready');
+  await expect(page.locator('.place', { hasText: 'Photos drive' })).toContainText('Ready');
 });
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {
@@ -2596,6 +2711,7 @@ test('your own app from GitHub: account, repository, branch, check, then the ins
   await dlg.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click();
   const tab = await opened;
   await tab.waitForURL(/github\.com\/login\/oauth\/authorize/);
+  await expect(dlg.getByLabel('Code to compare')).toHaveText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
   // back from the relay: Harbor's own page wakes this console and closes the tab
   await tab.goto(`${new URL(page.url()).origin}/#/github-done`).catch(() => undefined);
   await expect.poll(() => tab.isClosed()).toBe(true);

@@ -52,7 +52,13 @@ function client(requireToken = true): ApiClient {
   const state = readCliState();
   const token = state && state.url === g.url ? (state.token ?? null) : null;
   if (requireToken && !token) throw new HarborError('UNAUTHENTICATED', 'not logged in', { nextAction: `Run \`${PRODUCT.cliName} login\`.` });
-  return new ApiClient(g.url, token);
+  return new ApiClient(g.url, token, process.stdin.isTTY ? askPasswordAgain : undefined);
+}
+
+// Harbor wants the password again before the actions that can change the whole machine.
+async function askPasswordAgain(needsCode: boolean): Promise<{ password: string; code?: string }> {
+  const password = await promptHidden('Your Harbor password: ');
+  return needsCode ? { password, code: (await promptVisible('Two-factor code: ')).trim() } : { password };
 }
 
 function out(value: unknown, human: () => string): void {
@@ -716,6 +722,7 @@ function internetFlag(v: string, allowDefault: boolean): string {
 function internetText(i: InternetDto): string {
   const label = i.mode === 'direct' ? 'direct' : i.mode === 'vpn' ? 'through the VPN only' : 'offline (opens no connections)';
   const why = i.allApps && i.mode === 'vpn' && i.choice !== 'vpn' ? 'every app goes through the VPN' : i.choice === null ? "the app's default" : 'your choice';
+  if (i.unreadable) return `${label} (${i.unreadable === 'choice' ? 'Harbor cannot read your choice: set it again' : 'Harbor cannot read its copy of the package'})`;
   return `${label} (${why})`;
 }
 
@@ -1186,7 +1193,7 @@ githubCmd
     let r = await api.post<GithubSignInDto>('/v1/github/sign-in', opts.code ? { method: 'device' } : {});
     if (!globals().json)
       process.stdout.write(
-        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
+        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}${r.matchCode ? `\nBefore Connect, check that the page shows this code: ${r.matchCode}` : ''}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
       );
     while (r.state === 'pending') {
       await new Promise((res) => setTimeout(res, Math.max(1, r.intervalSeconds) * 1000));
@@ -1384,6 +1391,7 @@ backupCmd.action(async () => {
       `Window ${o.policy.window} ${o.policy.cadence === 'weekly' ? `weekly (day ${o.policy.weekday})` : 'daily'}, at most ${o.policy.maxDowntimeMinutes} min down per app, keep ${o.policy.retention.daily}/${o.policy.retention.weekly}/${o.policy.retention.monthly} daily/weekly/monthly${o.policy.paused ? ' — PAUSED' : ''}`,
       o.targets.length ? table([['PLACE', 'TYPE', 'STATE', 'APPS'], ...o.targets.map((t) => [t.name, t.packageName, t.repo, String(t.usedBy.length)])]) : 'No places yet: harbor backup add <type> <name> --set key=value …',
       table([['APP', 'BACKUPS', 'NEXT', 'LAST'], ...o.apps.map((a) => [a.name, a.eligible ? (a.policy.enabled ? `on → ${a.policy.targets.length} place(s)` : 'off') : 'not encrypted', a.nextAt ?? '-', a.lastRun ? `${a.lastRun.state} ${a.lastRun.finishedAt ?? a.lastRun.startedAt}` : '-'])]),
+      ...o.apps.filter((a) => a.notIncluded?.length).map((a) => `Not in the backup of ${a.name}: ${a.notIncluded!.join(', ')} (your own folder; back it up yourself)`),
       ...o.activity.map((a) => `now: ${a.name} ${a.phase}${a.percent !== null ? ` ${a.percent}%` : ''}`),
     ]
       .filter(Boolean)
@@ -1801,9 +1809,12 @@ totp
   });
 totp
   .command('setup')
-  .description('start: prints the secret and otpauth URL to add to your authenticator, then confirm with `enable <code>`')
-  .action(async () => {
-    const r = await client().post<{ secret: string; otpauthUrl: string }>('/v1/account/totp/setup', {});
+  .description('start: asks for the password, prints the secret and otpauth URL to add to your authenticator; then confirm with `enable <code>`')
+  .option('--password-stdin', 'read the password from stdin', false)
+  .action(async (opts: { passwordStdin: boolean }) => {
+    const api = client();
+    if (opts.passwordStdin) await api.post('/v1/account/confirm', { password: (await readStdinAll()).trim() });
+    const r = await api.post<{ secret: string; otpauthUrl: string }>('/v1/account/totp/setup', {});
     out(r, () => `Add this to your authenticator app (or scan it in the console):\n  secret: ${r.secret}\n  ${r.otpauthUrl}\nThen confirm with the current code: harbor account totp enable <code>`);
   });
 totp
@@ -2005,7 +2016,7 @@ networkCmd
   });
 
 // --- appearance: rotating wallpapers and the look of an app, from the terminal
-const wallpaperCmd = program.command('wallpaper').description('rotating wallpapers: status, turn on/off, choose the source (bing, wikimedia, or reddit with your app credentials), skip to the next one');
+const wallpaperCmd = program.command('wallpaper').description('rotating wallpapers: status, turn on/off, choose the source (wikimedia, bing, or reddit with your app credentials), skip to the next one');
 wallpaperCmd.action(async () => {
   const a = await client().get<AppearanceDto>('/v1/appearance');
   const r = a.rotation;
@@ -2018,10 +2029,10 @@ wallpaperCmd.action(async () => {
 });
 wallpaperCmd
   .command('set')
-  .description('change rotation settings; e.g. `harbor wallpaper set --on --source bing`, `--source reddit --subreddits EarthPorn,wallpapers --reddit-client-id ID --reddit-secret-stdin`')
+  .description('change rotation settings; e.g. `harbor wallpaper set --on --source wikimedia`, `--source reddit --subreddits EarthPorn,wallpapers --reddit-client-id ID --reddit-secret-stdin`')
   .option('--on', 'turn rotating wallpapers on')
   .option('--off', 'turn rotating wallpapers off')
-  .option('--source <source>', 'bing | wikimedia | reddit')
+  .option('--source <source>', 'wikimedia | bing | reddit')
   .option('--subreddits <list>', 'comma-separated subreddits (reddit source)')
   .option('--every <hours>', 'hours between pictures (1-720)')
   .option('--reddit-client-id <id>', 'client id of your Reddit "script" app (reddit.com/prefs/apps)')
@@ -2164,14 +2175,17 @@ program
 
 program
   .command('diagnostics')
-  .description('print a redacted diagnostics bundle for bug reports (versions, host facts, app states, disks, log tail; no secrets)')
+  .description('print a diagnostics bundle for bug reports (versions, host facts, app states, disks, log lines), with names, addresses, folders and secrets masked')
   .action(async () => {
     const api = client();
     const d = await api.get<DiagnosticsDto>('/v1/system/diagnostics');
     const gib = (n: number | null) => (n === null ? '-' : `${(n / 1024 ** 3).toFixed(1)} GiB`);
     out(d, () =>
       [
-        `Harbor ${d.version} (${d.installationId}) on ${d.host.hostname} — ${d.host.os} ${d.host.arch}${d.host.cpuModel ? ` (${d.host.cpuModel})` : ''}`,
+        d.privacy.masked,
+        `Still in here: ${d.privacy.contains.join('; ')}.`,
+        '',
+        `Harbor ${d.version} — ${d.host.os} ${d.host.arch}${d.host.cpuModel ? ` (${d.host.cpuModel})` : ''}`,
         `Docker: ${d.docker.available ? `available (${d.docker.version})` : `unavailable (${d.docker.error ?? 'no observation yet'})`} observed ${d.docker.observedAt ?? '-'}`,
         `Update: ${d.update.available ? `available (${d.update.latest})` : 'up to date'} checked ${d.update.checkedAt ?? 'never'}${d.update.error ? ` (error: ${d.update.error})` : ''}`,
         `Counts: ${d.counts.instances} app(s), ${d.counts.exposures} exposure(s), ${d.counts.domains} domain(s), ${d.counts.packageSources} source(s), ${d.counts.notificationsUnread} unread notification(s)`,

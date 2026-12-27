@@ -8,6 +8,6 @@
 
 | ID | Test | Result | Evidence notes |
 |---|---|---|---|
-| B02 | Tailnet exposure of Excalidraw (same port) and B03 Harbor UI on the tailnet | **PASS** | Excalidraw at https://harbor-test.tail7d0db4.ts.net:18080/ answered HTTP 200 from the host over the tailnet name; Harbor UI at https://harbor-test.tail7d0db4.ts.net/<br>a second tailnet device was not available to this run; reachability verified from the node itself |
+| B02 | Tailnet exposure of Excalidraw (same port) and B03 Harbor UI on the tailnet | **PASS** | Excalidraw at https://harbor-test.tail0000.ts.net:18080/ answered HTTP 200 from the host over the tailnet name; Harbor UI at https://harbor-test.tail0000.ts.net/<br>a second tailnet device was not available to this run; reachability verified from the node itself |
 
 Files in this directory: report.json (full details), bootstrap logs, screenshots, exported PNG/PDF fixtures.

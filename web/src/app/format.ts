@@ -1,4 +1,4 @@
-import type { InstanceSummary } from '../../../src/contracts/api';
+import type { InstanceSummary } from '../../../src/contracts/api.js';
 
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0 B';
@@ -84,4 +84,10 @@ export function fmtVersion(v: string): string {
 export function updateLine(from: { revision: string; version: string | null }, to: { revision: string; version: string | null }): string {
   if (from.version && to.version && from.version !== to.version) return `${fmtVersion(from.version)} → ${fmtVersion(to.version)}`;
   return `revision ${from.revision} → ${to.revision}${to.version ? ` (${fmtVersion(to.version)})` : ''}`;
+}
+
+// Times inside a sentence the daemon wrote (a plan's steps and warnings carry them in UTC): the same local form as
+// everywhere else in the console.
+export function localTimes(text: string): string {
+  return text.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)/g, (t) => fmtWhen(t));
 }

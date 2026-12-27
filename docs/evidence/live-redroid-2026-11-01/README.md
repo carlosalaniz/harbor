@@ -1,6 +1,6 @@
-# Live: redroid stack + binder root step on harbor-old (2026-11-01, Harbor 0.40.0 build, decision 193)
+# Live: redroid stack + binder root step on the test machine (2026-11-01, Harbor 0.40.0 build, decision 193)
 
-Host: harbor-old (Kubuntu 24.04, kernel 6.8.0-147-generic, Docker 29.8.1, Compose 2.29.2), self-updated as root to the
+Host: the test machine (Ubuntu 24.04, kernel 6.8.0-147-generic, Docker 29.8.1, Compose 2.29.2), self-updated as root to the
 local 0.40.0 archive (`--allow-unsigned`).
 
 | Check | Result |

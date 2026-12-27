@@ -2,6 +2,8 @@
 
 Read this before writing code, packages, or docs. It tells you **what** Harbor is,
 **where** things live, **why** the rules exist, and **how** to ship without breaking CI.
+New here? Start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the dev loops, which tests to run.
+**[Maintainer]** marks what a contributor does not do: explain it in the pull request instead.
 
 ## 1. What Harbor is
 
@@ -18,13 +20,13 @@ ships the latest one as an offline seed.
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
   LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **240**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
-- Session map: `docs/AI_CONTEXT.md` (where things are, versions, gotchas, live droplets).
+  next number is **260**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+- Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
 
 ```
-src/            daemon (TypeScript strict ESM, Node 24.22, pnpm 10.16)
+src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
   contracts/    JSON Schemas + DTO types — the API's source of truth
   packages/     restricted YAML parser, manifest/compose validators, catalog loader, zip import,
                 min-harbor.ts (an app's declared `release.minHarbor` gate, decision 161)
@@ -108,7 +110,7 @@ Key separations (do not blur them):
    `HARBOR_LIVE_DOCKER_SOCKET=… pnpm test:integration` (opt-in) and `pnpm test:vm` on a disposable
    droplet. Never claim a live result you did not run.
 2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e`,
-   `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
+   `audit` (no High advisory in what ships), `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
    (decision 229; a push that did not bump the version releases nothing). A red `main` blocks releases. Keep it green.
 3. **Secrets never touch the repo.** Tokens/keys live in git-ignored `.env.vm.local` (0600).
    Test fixtures must look scanner-safe (`*-FIXTURE-*`, `tskey-fixture-*`) — a past incident
@@ -171,17 +173,19 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - Non-obvious choice → new row in `docs/DECISIONS.md` (next number **240**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **260**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
      `docs/design/*.md`.
-   - New version behavior → `docs/VERIFICATION.md` section + `docs/dev/PROGRESS.md` phase row + counts.
+   - **[Maintainer]** New version behavior → `docs/VERIFICATION.md` section + `docs/dev/PROGRESS.md` phase row + counts.
      Live-run folders (`docs/evidence/vm-<ts>/`) are git-ignored by default (most are iteration
      scratch): commit ONLY the run VERIFICATION cites, with `git add -f docs/evidence/vm-<ts>`
      and a README.md inside saying what it proves.
    - New routes → `docs/openapi.json` via `pnpm openapi` (never hand-edit).
-6. **Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`
+   - A new address Harbor calls → `docs/PRIVACY.md` (a unit test compares it with the code).
+6. **Contributors**: a branch and a pull request, with the reasons in its text. Leave the version and the logs alone.
+   **[Maintainer] Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`
    Actions secret (decision 168, `docs/design/SIGNING.md`; the release job fails without it). Bump `package.json`
    `version` when the change deserves a release (CI tags `v<version>` from it) and run `pnpm openapi` (the document
    carries the version). Never run
@@ -249,7 +253,8 @@ The non-negotiable subset:
 - Every action has an accessible name; dialogs are `<dialog>`; focus visible; color never the
   only signal. Phone width must work (bottom tabs, two-column tiles, full-screen dialogs).
 - Auth: bearer token in memory; `localStorage` holds ONLY the 30-day remember token (when the
-  user ticks the box), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
+  user ticks the box), the device mark of the last login (opens nothing; keeps others' failed logins from locking
+  this browser out), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
 - Logout lives in Settings → Account (with the session list + log-out-others). Do not add
   logout buttons elsewhere.
 
@@ -276,6 +281,7 @@ The non-negotiable subset:
 - [ ] Drive-guard semantics kept: guard stops leave `desired` running (operator stops flip it);
       `adopt-drive` refuses only while containers run (`runtime`), not on `desired`;
       `needsDrive` stays a read-time model (no migration); resolved notifications delete fully
-- [ ] `docs/DECISIONS.md` row (if non-obvious), operator/dev docs updated, READMEs updated
+- [ ] The reason is written down: in the pull request (contributors), as a `docs/DECISIONS.md` row (maintainer)
+- [ ] Operator/dev docs updated, READMEs updated
       (package README for catalog changes), `docs/openapi.json` regenerated (if routes changed)
-- [ ] Committed on `main` + pushed (CI releases); version bumped if release-worthy
+- [ ] **[Maintainer]** Committed on `main` + pushed (CI releases); version bumped if release-worthy

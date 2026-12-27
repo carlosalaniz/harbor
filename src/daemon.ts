@@ -12,6 +12,7 @@ import { FakeDocker } from './docker/fake.js';
 import { realPortObserver, type PortObserver } from './docker/ports.js';
 import { FakeGpu, HostGpuObserver, type GpuObserver } from './system/gpu.js';
 import { HarborError } from './errors.js';
+import { onUnexpectedError } from './unexpected-error.js';
 import { jsonLogger, LOG_ORDER, type Ctx, type Logger, type LogLevel } from './lifecycle/context.js';
 import { Observer } from './lifecycle/observer.js';
 import { OperationRunner } from './lifecycle/runner.js';
@@ -26,6 +27,7 @@ import { FakeNet, RealNet, type NetProvider } from './system/net.js';
 import { CaddyAdminClient, FakeCaddyAdmin, harborOwnsCaddy, type CaddyAdmin } from './exposure/caddy.js';
 import { FakeVerifier, httpsVerifier } from './exposure/verify.js';
 import type { UrlVerifier } from './lifecycle/context.js';
+import { startHistoryCleaning } from './lifecycle/history.js';
 import { AppearanceService } from './appearance/service.js';
 import { FakeFetcher, RealFetcher, json as fakeJson, type Fetcher } from './appearance/fetcher.js';
 import { FakePower, SystemdPower, type PowerControl } from './system/power.js';
@@ -285,6 +287,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     const recovered = runner.recoverOnStartup();
     if (recovered) log.warn(`recovered ${recovered} operation(s) left by the previous run: never-run ones cancelled, interrupted ones needs_action`);
     repo.purgeExpiredSessions();
+    const stopHistoryCleaning = startHistoryCleaning(repo, clock, log);
 
     const setup = new SetupService(repo, sessions, config.stateDir);
     const tailscaleFacts = async () => {
@@ -365,6 +368,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
       ctx.guard?.stop();
       await ctx.backups?.stop();
       appearance.stop();
+      stopHistoryCleaning();
       selfUpdate.stop();
       catalogUpdates.stop();
       terminals.closeAll();
@@ -474,6 +478,11 @@ async function main(): Promise<void> {
     daemon.ctx.log.info(`received ${signal}, shutting down`);
     void daemon.close().then(() => process.exit(0));
   };
+  onUnexpectedError({
+    log: daemon.ctx.log,
+    context: () => ({ version: daemon.ctx.version, running: daemon.service.queue(0).active.filter((o) => o.state !== 'queued').map((o) => `${o.kind} ${o.id}`) }),
+    close: () => daemon.close(),
+  });
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
 }

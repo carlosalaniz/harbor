@@ -167,6 +167,18 @@ newest_version() {
   { grep -o '"tag_name": *"v[0-9][0-9.]*"' "$1" || true; } | { grep -o 'v[0-9][0-9.]*' || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1
 }
 
+# schema_of <release-dir>: the database version that release reads (empty when it cannot be told)
+schema_of() { sed -n 's/^export const SCHEMA_VERSION = \([0-9][0-9]*\);.*/\1/p' "$1/dist/state/db.js" 2>/dev/null || true; }
+
+# refuse_schema_downgrade <new-release-dir> <installed-release-dir>: an older Harbor cannot open the data of a newer one.
+# Checked here because an older release does not check it itself; nothing has been replaced yet.
+refuse_schema_downgrade() {
+  new_schema=$(schema_of "$1"); have_schema=$(schema_of "$2")
+  if [ -n "$new_schema" ] && [ -n "$have_schema" ] && [ "$new_schema" -lt "$have_schema" ]; then
+    die "Harbor $VERSION is too old for the data on this machine: a newer Harbor is installed. Nothing was changed. Run this command without HARBOR_VERSION to install the newest release."
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root:  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo bash"
 command -v curl >/dev/null || die "curl is required (apt-get install -y curl)"
 command -v tar  >/dev/null || die "tar is required"
@@ -239,6 +251,7 @@ grep " $ARCHIVE\$" SHA256SUMS | sha256sum -c - >/dev/null || die "checksum misma
 rm -rf "harbor-${VERSION}-linux-x64"
 tar -xzf "$ARCHIVE"
 echo "    $SIGNED, checksum OK, Harbor $VERSION"
+refuse_schema_downgrade "$WORK/harbor-${VERSION}-linux-x64" /opt/harbor
 
 LAN_FLAGS=$(lan_flags "$LAN" /etc/harbor/harbor.json "./harbor-${VERSION}-linux-x64/bin/harbor")
 HOST_FLAGS=$(host_flags "$WANT_HOSTNAME" "$(hostname)" /etc/harbor/harbor.json /var/lib/harbor/harbor.db)

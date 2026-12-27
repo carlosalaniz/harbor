@@ -11,7 +11,7 @@ import type {
   GithubSignInDto, GuardLookupDto, HostStorageDto, InstanceDetail, InstanceLogsDto, InstanceSummary, LinkDto, LogsDto, NetworkHttpsDto, NotificationChannelDto, NotificationsDto,
   OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PassphraseCheckDto, PlanDto, PlatformToolDto, RecoveryKeyCheckDto, RecoveryKeyRotationDto, SecurityDto,
   SelfUpdateStatusDto, SessionDto, SessionInfoDto, SetupResultDto, SetupStatusDto, SpaceDto, SpacesDto, StorageUsageDto, SystemDto, SystemHostDto, SystemMetricsDto, TailnetAllDto,
-  TailscaleLoginDto, TotpSetupDto, UiExposureDto, VpnDto, WidgetDto,
+  ConfirmPasswordDto, TailscaleLoginDto, TotpSetupDto, UiExposureDto, VpnDto, WidgetDto,
 } from './api.js';
 
 export const API_TAGS = {
@@ -94,6 +94,7 @@ export const API_ROUTES = {
   'DELETE /v1/sessions/others': done('logoutOtherSessions', 'Account', 'Log out every other session'),
   'PUT /v1/account/password': route<{ revokedSessions: number }>('changePassword', 'Account', 'Change the administrator password', PASSWORD),
   'POST /v1/account/unlock': route<{ unlocked: boolean }>('unlockMachineKey', 'Account', "Unlock this machine's key after Harbor restarted", PASSWORD),
+  'POST /v1/account/confirm': route<ConfirmPasswordDto>('confirmPassword', 'Account', 'Type the password again before a machine-wide action', PASSWORD),
   'GET /v1/account/security': route<SecurityDto>('getAccountSecurity', 'Account', 'Get the login name, two-factor state and recovery key date'),
   'PUT /v1/account/name': route<{ username: string; displayName: string | null }>('setDisplayName', 'Account', 'Set the name Home greets you with'),
   'POST /v1/account/totp/setup': route<TotpSetupDto>('startTwoFactorSetup', 'Account', 'Start setting up two-factor login', { errors: [409] }),
@@ -157,7 +158,7 @@ export const API_ROUTES = {
   'GET /v1/package-sources': route<Items<PackageSourceDto>>('listSources', 'Sources', 'List git repositories used as app sources'),
   'POST /v1/package-sources': route<AddSourceResult>('addSource', 'Sources', 'Add a git repository as an app source', { status: 201, errors: [404, 409] }),
   'DELETE /v1/package-sources/{id}': done('removeSource', 'Sources', 'Forget a repository; its app stays'),
-  'POST /v1/package-sources/{id}/check': route<PackageSourceDto>('checkSource', 'Sources', 'Look for a newer commit now'),
+  'POST /v1/package-sources/{id}/check': route<PackageSourceDto>('checkSource', 'Sources', 'Look for a newer commit now', { errors: [409] }),
   'PUT /v1/package-sources/{id}/auto-redeploy': route<PackageSourceDto>('setSourceAutoRedeploy', 'Sources', 'Turn update-on-commit on or off'),
   'PUT /v1/package-sources/{id}/ref': route<PackageSourceDto>('setSourceBranch', 'Sources', 'Follow another branch'),
   'PUT /v1/package-sources/{id}/token': route<PackageSourceDto>('setSourceToken', 'Sources', "Replace a private repository's access token", { errors: [409] }),
@@ -232,7 +233,7 @@ export const API_ROUTES = {
   'PATCH /v1/access-guard/entries/{id}': route<AccessGuardDto>('updateAllowedAddress', 'Protection', "Change an allowed address's label, tags or expiry"),
   'DELETE /v1/access-guard/entries/{id}': route<AccessGuardDto>('removeAllowedAddress', 'Protection', 'Stop allowing an address'),
   'PUT /v1/access-guard/tags': route<AccessGuardDto>('tagAddress', 'Protection', 'Tag an address'),
-  'POST /v1/access-guard/lookup': route<GuardLookupDto>('lookUpAddress', 'Protection', 'Find where an address is'),
+  'POST /v1/access-guard/lookup': route<GuardLookupDto>('lookUpAddress', 'Protection', 'Find where an address is', { errors: [409] }),
 
   'GET /v1/spaces': route<SpacesDto>('listSpaces', 'Spaces', 'List spaces'),
   'POST /v1/spaces': route<SpaceDto>('createSpace', 'Spaces', 'Make a space', { status: 201, errors: [404, 409] }),

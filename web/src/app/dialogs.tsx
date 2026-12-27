@@ -4,7 +4,7 @@ import type { AddressOptionsDto, CatalogItemDto, ExposureDto, InstanceResourcesD
 import { ApiError, api } from '../api';
 import { AppIcon, Copy, Dialog, FolderPicker, InstanceIcon, OpenCopy, Pill, RecoveryCard, StatusPill, UpdateButton, appLabel, copiesOf, endpointUrlHere, outdatedCopy } from './components';
 import { defaultCopyName, installView, nameProblem } from './copies';
-import { categoryLabel, fmtTime, fmtVersion, updateLine } from './format';
+import { categoryLabel, fmtTime, fmtVersion, fmtWhen, localTimes, updateLine } from './format';
 import { gpuReviewText } from './gpu-text';
 import { DriveIcon, GlobeIcon, LockIcon, PeopleIcon } from './icons';
 import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from './internet-text';
@@ -450,7 +450,7 @@ export function PlanDialog({ c }: { c: Console }) {
           ))}
           {plan.warnings.map((w, i) => (
             <p key={i} className="warn">
-              {w}
+              {localTimes(w)}
             </p>
           ))}
           {plan.kind === 'remove' && <p className="warn">Containers and the private network are deleted. Data, secrets, the name and its ports are kept, so Reinstall brings it back as it was.</p>}
@@ -463,7 +463,7 @@ export function PlanDialog({ c }: { c: Console }) {
             )}
             <ul className="steps">
               {plan.changes.map((ch, i) => (
-                <li key={i}>{ch}</li>
+                <li key={i}>{localTimes(ch)}</li>
               ))}
             </ul>
             <p className="muted small">
@@ -1827,6 +1827,7 @@ export function CheckPassphrasePanel({ inst }: { inst: InstanceSummary }) {
 export function InternetDialog({ inst, title, onClose, onReview }: { inst: InstanceSummary; title: string; onClose: () => void; onReview: (m: InternetMode | 'default') => void }) {
   const current: InternetMode | 'default' = inst.internet.choice ?? 'default';
   const [pick, setPick] = useState<InternetMode | 'default'>(current);
+  const again = inst.internet.unreadable === 'choice'; // the stored choice is lost: the same one can be stored again
   const def = inst.internet.packageDefault;
   return (
     <Dialog title={title} onClose={onClose}>
@@ -1834,9 +1835,10 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (pick !== current) onReview(pick);
+          if (pick !== current || again) onReview(pick);
         }}
       >
+        {again && <p className="notice small">Harbor cannot read the choice you made before. Choose again.</p>}
         <p className="muted small">People reach the app the same way in every case. A running app restarts for a few seconds, so its lookups follow too.</p>
         <fieldset className="storage-choices">
           <legend>Internet access</legend>
@@ -1856,7 +1858,7 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn primary" disabled={pick === current} title={pick === current ? 'Pick another one first' : undefined}>
+          <button type="submit" className="btn primary" disabled={pick === current && !again} title={pick === current && !again ? 'Pick another one first' : undefined}>
             Review
           </button>
         </div>
@@ -1999,7 +2001,7 @@ function humanSummary(plan: PlanDto, n: string): string {  switch (plan.kind) {
     case 'backup':
       return `Harbor will stop ${n} for a moment, send what changed since the last pass to its backup places, and start it again.`;
     case 'restore':
-      return `Harbor will put ${n} back as it was at ${plan.changes.find((c) => c.includes('restore the data of'))?.match(/data of (\S+)/)?.[1] ?? 'the restore point'}. Its current data is kept aside until you delete it; if anything fails, it runs as it was.`;
+      return `Harbor will put ${n} back as it was at ${fmtWhen(plan.changes.find((c) => c.includes('restore the data of'))?.match(/data of (\S+)/)?.[1] ?? 'the restore point')}. Its current data is kept aside until you delete it; if anything fails, it runs as it was.`;
     case 'seal':
       return `Harbor will encrypt ${n} in place: it stops, its data is copied into a sealed home at ${plan.location?.dir ?? 'the Harbor data folder'}, and it starts again on the sealed copy. The plain copy is deleted only after that works.`;
     case 'update':

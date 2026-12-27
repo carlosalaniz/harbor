@@ -54,7 +54,7 @@ import {
 // Design mode: the whole console renders from in-memory fixtures, no daemon, no login.
 // Every mutating call pretends to succeed after a beat so dialogs, drawers, wizards and the
 // tray can be exercised. Enable with `pnpm dev:ui` (sets VITE_HARBOR_UI_MOCK=1),
-// with `?mock=1` in the URL, or with localStorage `harbor.ui-mock = 1`.
+// or on that dev server with `?mock=1` in the URL or localStorage `harbor.ui-mock = 1`. A build has ./off.ts instead.
 export const isMockUi = (): boolean => {
   try {
     const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
@@ -297,7 +297,7 @@ const detailFor = (inst: InstanceSummary): InstanceDetail => ({
 
 // Backups (decisions 149–154): two places, one app on, a week of restore points.
 const BK_PACKAGES: BackupsOverviewDto['packages'] = [
-  { id: 'folder', name: 'Another disk', description: 'A folder on a second disk or a USB drive plugged into this machine.', status: 'stable', revision: '1', transport: 'local', fields: [{ id: 'path', label: 'Folder', type: 'text', required: true, default: null, hint: 'A folder under /mnt or /media' }], readme: null },
+  { id: 'folder', name: 'Another disk', description: 'A folder on a second disk or a USB drive plugged into this machine.', status: 'stable', revision: '1', transport: 'local', fields: [{ id: 'path', label: 'Folder', type: 'folder', required: true, default: null, hint: 'Pick a drive above, or type a folder on a mounted drive.' }], readme: null },
   { id: 's3', name: 'S3-compatible storage', description: 'Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO.', status: 'stable', revision: '1', transport: 's3', fields: [{ id: 'endpoint', label: 'Endpoint', type: 'text', required: true, default: null, hint: null }, { id: 'bucket', label: 'Bucket', type: 'text', required: true, default: null, hint: null }, { id: 'accessKeyId', label: 'Access key ID', type: 'text', required: true, default: null, hint: null }, { id: 'secretAccessKey', label: 'Secret access key', type: 'secret', required: true, default: null, hint: null }], readme: null },
   { id: 'sftp', name: 'SFTP server', description: 'Any machine you can reach over SSH.', status: 'stable', revision: '1', transport: 'sftp', fields: [{ id: 'host', label: 'Server', type: 'text', required: true, default: null, hint: null }, { id: 'user', label: 'User', type: 'text', required: true, default: null, hint: null }, { id: 'path', label: 'Folder on the server', type: 'text', required: true, default: null, hint: null }, { id: 'privateKey', label: 'Private key', type: 'secret', required: true, default: null, hint: null }], readme: null },
   { id: 'protondrive', name: 'Proton Drive', description: 'Your Proton Drive, through rclone. Beta.', status: 'beta', revision: '1', transport: 'rclone', fields: [{ id: 'username', label: 'Proton email', type: 'text', required: true, default: null, hint: null }, { id: 'password', label: 'Password', type: 'secret', required: true, default: null, hint: null }], readme: null },
@@ -335,7 +335,7 @@ function bkFor(id: string): AppBackupsDto {
   const days = policy.enabled ? (bkDone.has(id) || inst.packageId === 'immich' ? 7 : 0) : 0;
   const points = Array.from({ length: days }, (_, d) => ({ runId: `bbbbbbbb-0000-4000-8000-00000000000${d}`, time: new Date(Date.UTC(2026, 9, 10 - d, 2, 3)).toISOString(), instanceId: id, packageId: inst.packageId, totalBytes: 2_400_000_000 - d * 12_000_000, places: bkTargets.filter((t) => policy.targets.includes(t.id)).map((t) => ({ targetId: t.id, name: t.name, snapshotId: `c0ffee0${d}` })) }));
   const run = (d: number) => ({ id: `cccccccc-0000-4000-8000-00000000000${d}`, instanceId: id, instanceName: inst.displayName ?? inst.name, kind: 'backup' as const, trigger: 'schedule' as const, state: 'succeeded' as const, startedAt: new Date(Date.UTC(2026, 9, 10 - d, 2, 0)).toISOString(), finishedAt: new Date(Date.UTC(2026, 9, 10 - d, 2, 3)).toISOString(), downtimeSeconds: 14 + d, bytesAdded: 48_000_000, totalBytes: 2_400_000_000, message: 'Backblaze B2: ok · USB disk: ok', operationId: null, targets: [] });
-  return { instanceId: id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: Boolean(inst.home) || BK_SEALED.has(inst.packageId), reason: inst.home || BK_SEALED.has(inst.packageId) ? null : `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up. Encrypt it first.`, policy, timeZone: bkPolicy.timeZone, nextAt: policy.enabled ? '2026-10-11T02:00:00Z' : null, lastRun: days ? run(0) : null, lastSuccessAt: days ? run(0).finishedAt : null, runs: Array.from({ length: Math.min(days, 5) }, (_, d) => run(d)), points, previous: null };
+  return { instanceId: id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: Boolean(inst.home) || BK_SEALED.has(inst.packageId), reason: inst.home || BK_SEALED.has(inst.packageId) ? null : `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up. Encrypt it first.`, policy, timeZone: bkPolicy.timeZone, nextAt: policy.enabled ? '2026-10-11T02:00:00Z' : null, lastRun: days ? run(0) : null, lastSuccessAt: days ? run(0).finishedAt : null, runs: Array.from({ length: Math.min(days, 5) }, (_, d) => run(d)), points, previous: null, ...(inst.packageId === 'immich' ? { notIncluded: ['/mnt/photos'] } : {}) };
 }
 function bkOverview(): BackupsOverviewDto {
   const apps = instances.filter((i) => i.installState !== 'retained').map((i) => {
@@ -348,9 +348,9 @@ function bkOverview(): BackupsOverviewDto {
 const mockGithub = { looks: 0, accounts: [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }] as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
 
 export const mockApi = {
-  async login(): Promise<{ token: string; expiresAt: string }> {
+  async login(): Promise<{ token: string; expiresAt: string; device: string }> {
     await beat(150);
-    return { token: 'mock-token', expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+    return { token: 'mock-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), device: 'mock-device' };
   },
   currentToken: (): string | null => 'mock-token',
   setupStatus: async () => ({ needed: false, https: { enabled: false, hosts: [] } }),
@@ -642,6 +642,7 @@ export const mockApi = {
     return bkTargets.find((t) => t.id === id)!;
   },
   testBackupTarget: async (id: string) => (await beat(500), bkTargets.find((t) => t.id === id)!),
+  unlockBackupTarget: async (id: string) => (await beat(500), bkTargets.find((t) => t.id === id)!),
   removeBackupTarget: async (id: string) => {
     await beat(300);
     bkTargets = bkTargets.filter((t) => t.id !== id);
@@ -750,7 +751,7 @@ export const mockApi = {
   githubSignIn: async () => {
     await beat(300);
     mockGithub.looks = 0;
-    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, state: 'pending' as const, userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: null, error: null };
+    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, matchCode: null, state: 'pending' as const, userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: null, error: null };
   },
   githubInstallLink: async () => ({ url: 'https://github.com/apps/harbor-app-manager/installations/new' }),
   githubSignInState: async () => {
@@ -758,7 +759,7 @@ export const mockApi = {
     const done = ++mockGithub.looks >= 3;
     const account = { id: 'gh-mona', login: 'mona', addedAt: new Date().toISOString(), usedBy: [] };
     if (done && !mockGithub.accounts.some((a) => a.id === account.id)) mockGithub.accounts = [...mockGithub.accounts, account];
-    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, state: done ? ('done' as const) : ('pending' as const), userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: done ? account : null, error: null };
+    return { id: 'mock-flow', method: 'device' as const, authorizeUrl: null, matchCode: null, state: done ? ('done' as const) : ('pending' as const), userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString(), intervalSeconds: 2, account: done ? account : null, error: null };
   },
   cancelGithubSignIn: async (): Promise<void> => {},
   githubRepos: async (accountId: string) => {

@@ -7,6 +7,7 @@ export interface InternetShape {
   choice: InternetMode | null;
   packageDefault: InternetMode;
   allApps: boolean;
+  unreadable?: 'choice' | 'package';
 }
 
 export const INTERNET_CHOICES: { mode: InternetMode; label: string; hint: string }[] = [
@@ -25,6 +26,7 @@ export function internetHint(m: InternetMode): string {
 
 // "Through the VPN · every app goes through the VPN", "Offline · the app's default", "Direct · your choice"
 export function internetSummary(i: InternetShape): { label: string; why: string } {
+  if (i.unreadable) return { label: internetLabel(i.mode), why: i.unreadable === 'choice' ? 'Harbor cannot read your choice: choose again' : 'Harbor cannot read its copy of the package' };
   const why = i.allApps && i.mode === 'vpn' && i.choice !== 'vpn' ? 'every app goes through the VPN' : i.choice === null ? "the app's default" : 'your choice';
   return { label: internetLabel(i.mode), why };
 }

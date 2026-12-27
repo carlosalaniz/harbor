@@ -1,10 +1,10 @@
-import { chmodSync, chownSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig, normalizeConfig, type DaemonConfig } from '../config.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { enrollAdministrator, initState } from '../maintenance.js';
-import { openState } from '../state/db.js';
+import { openState, SCHEMA_VERSION } from '../state/db.js';
 import { Repo } from '../state/repo.js';
 import { acquireLock } from '../state/lock.js';
 import { loopbackPortFree } from '../docker/ports.js';
@@ -22,6 +22,8 @@ import { lanIpUrls, optionalFailure, readyLines, type ReadyInfo } from './finish
 import { checkLanPort, dockerFix, dockerPackages, gatherPreflight, preflight } from './preflight.js';
 import { ensureCliLink } from './cli-link.js';
 import { chownTree } from './safe-write.js';
+import { refuseSchemaDowngrade } from './schema-guard.js';
+import { swapTree } from './tree-swap.js';
 import { lanNames, lanUrl as lanUrlFor } from '../system/lan.js';
 import { readSetupCode, writeSetupCode } from '../auth/setup.js';
 import { hostname as osHostname } from 'node:os';
@@ -94,6 +96,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
     if (existing.listen.port !== opts.port && opts.port !== PRODUCT.defaults.managementPort) log(`keeping configured management port ${existing.listen.port} (existing installation); --port ignored`);
     opts.port = existing.listen.port;
   }
+  if (!firstRun) refuseSchemaDowngrade(release.version, SCHEMA_VERSION, facts.existing.config ? loadConfig(CONFIG_FILE).stateDir : PRODUCT.paths.var);
 
   // 1b. LAN mode: before anything changes on the machine. On a server its ports would face the internet.
   const notes: string[] = [];
@@ -487,19 +490,11 @@ async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<Re
   return { ...ready, facts, installationId, adminCreated, tools, notes, versions: { harbor: release.version, node: nodeVersion, docker: facts.docker.version, compose: facts.docker.composeVersion } };
 }
 
-// Release files are replaced wholesale (state lives in /var/lib/harbor, config in /etc/harbor).
-// Remove each previous entry first: copying over an existing tree with symlinks (node_modules/.bin) fails.
-// Entries that no longer exist in the new release are removed too.
+// Release files are replaced wholesale (state lives in /var/lib/harbor, config in /etc/harbor): the new tree is made
+// whole beside the old one, then renamed into place (tree-swap.ts), so a power cut never leaves half a program.
 export function replaceReleaseFiles(releaseDir: string, targetDir: string): void {
-  mkdirSync(targetDir, { recursive: true, mode: 0o755 });
-  for (const entry of readdirSync(releaseDir)) {
-    const dest = path.join(targetDir, entry);
-    rmSync(dest, { recursive: true, force: true });
-    cpSync(path.join(releaseDir, entry), dest, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  }
-  for (const stale of readdirSync(targetDir)) {
-    if (!existsSync(path.join(releaseDir, stale))) rmSync(path.join(targetDir, stale), { recursive: true, force: true });
-  }
+  mkdirSync(path.dirname(targetDir), { recursive: true, mode: 0o755 });
+  swapTree(releaseDir, targetDir, { as: 'incoming' });
 }
 
 function readReleaseManifest(releaseDir: string): { version: string } {

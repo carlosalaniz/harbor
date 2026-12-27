@@ -25,6 +25,8 @@ describe('notification actions', () => {
     // decision 177: a failed every-app Tailscale address points at Remote access, where it can be retried
     expect(notificationLink('tailnet-all-failed')).toBe('#/settings/remote');
     expect(notificationActions('tailnet-all-failed', 'i1').map((a) => a.label)).toEqual(['Open Remote access', 'Open app']);
+    expect(notificationLink('tailnet-key-expiring')).toBe('#/settings/remote');
+    expect(notificationActions('tailnet-key-expiring', null).map((a) => a.label)).toEqual(['Open Remote access']);
     expect(notificationActions('something-new', 'i1')).toEqual([]);
   });
 });

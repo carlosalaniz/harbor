@@ -1,5 +1,5 @@
 // Settings → Backups in words and numbers (decision 228). PURE: no React, no fetch.
-import type { BackupActivityDto, BackupPolicyDto, BackupRetentionDto } from '../../../src/contracts/api.js';
+import type { BackupActivityDto, BackupAppDto, BackupPolicyDto, BackupRetentionDto, BackupRunDto, BackupsOverviewDto, HostStorageDto } from '../../../src/contracts/api.js';
 import { moveWindow } from '../../../src/backups/schedule.js';
 
 // The retention choices, in words (decision 228). Custom keeps whatever numbers the operator typed.
@@ -47,4 +47,57 @@ export function policyIn(p: BackupPolicyDto, tz: string, now = new Date()): Back
 // An app's own start time, from one zone to another (same moment).
 export function windowIn(window: string, from: string, to: string, now = new Date()): string {
   return from === to ? window : moveWindow(window, null, from, to, now).window;
+}
+
+// Folders of your own are never in a backup (bring your own folder): an app that uses one is never plainly "Up to date".
+type OwnFolders = Pick<BackupAppDto, 'notIncluded'>;
+export function upToDateText(apps: readonly OwnFolders[]): string {
+  const n = apps.reduce((s, a) => s + (a.notIncluded?.length ?? 0), 0);
+  return n ? `Up to date, except your own folder${n === 1 ? '' : 's'}` : 'Up to date';
+}
+export function notIncludedText(a: OwnFolders): string | null {
+  if (!a.notIncluded?.length) return null;
+  return `Not in the backup: ${a.notIncluded.join(', ')}. ${a.notIncluded.length === 1 ? 'This is your own folder: back it up yourself.' : 'These are your own folders: back them up yourself.'}`;
+}
+
+// What a run came to, in words. "partial" is either a place that failed or files that could not be read.
+const RUN_LABEL: Record<BackupRunDto['state'], string> = { succeeded: 'Backed up', partial: 'Some places', skipped: 'Skipped', failed: 'Failed', running: 'Running' };
+export function runLabel(r: Pick<BackupRunDto, 'state' | 'targets'>): string {
+  return r.state === 'partial' && r.targets.some((t) => t.partial) ? 'Files missing' : RUN_LABEL[r.state];
+}
+// The headline when some apps' last run was not complete: "did not back up" only when nothing was saved.
+export function failingHeadline(states: readonly BackupRunDto['state'][]): string {
+  const failed = states.filter((s) => s === 'failed').length;
+  return failed ? `${plural(failed, 'app')} did not back up` : `${plural(states.length, 'backup')} ${states.length === 1 ? 'is' : 'are'} not complete`;
+}
+// Nothing on this machine is backed up: apps are installed and none is switched on with a place to go to.
+export function nothingBackedUp(o: Pick<BackupsOverviewDto, 'available' | 'apps'>): boolean {
+  return o.available && o.apps.length > 0 && !o.apps.some((a) => a.policy.enabled && a.policy.targets.length > 0);
+}
+
+// ---- a folder on a mounted drive, for places whose package asks for one (type: folder)
+export interface BackupDrive {
+  mountpoint: string;
+  label: string;
+  freeBytes: number | null;
+  desktop: boolean; // the desktop mounted it: it goes away at logout, so backups cannot rely on it
+}
+export const BACKUP_FOLDER = 'harbor-backups';
+export function backupDrives(s: Pick<HostStorageDto, 'mounts' | 'devices'>): BackupDrive[] {
+  const out = new Map<string, BackupDrive>();
+  const usable = (p: string) => p === '/mnt' || p.startsWith('/mnt/') || p.startsWith('/media/');
+  const free = (m: HostStorageDto['mounts'][number] | undefined) => (m && m.totalBytes !== null && m.usedBytes !== null ? m.totalBytes - m.usedBytes : null);
+  for (const m of s.mounts) if (usable(m.mountpoint)) out.set(m.mountpoint, { mountpoint: m.mountpoint, label: m.label, freeBytes: free(m), desktop: false });
+  for (const d of s.devices) {
+    if (!d.mounted || !d.mountpoint || !usable(d.mountpoint)) continue;
+    out.set(d.mountpoint, { mountpoint: d.mountpoint, label: d.label ?? d.name, freeBytes: out.get(d.mountpoint)?.freeBytes ?? null, desktop: d.attention === 'foreign' });
+  }
+  return [...out.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+export function driveOf(path: string, drives: readonly BackupDrive[]): BackupDrive | undefined {
+  return drives.filter((d) => path === d.mountpoint || path.startsWith(`${d.mountpoint}/`)).sort((a, b) => b.mountpoint.length - a.mountpoint.length)[0];
+}
+// The drive itself becomes a folder of its own on it; any other folder stays what it is.
+export function folderOnDrive(path: string, mountpoint: string): string {
+  return path === mountpoint ? `${mountpoint}/${BACKUP_FOLDER}` : path;
 }

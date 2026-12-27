@@ -30,8 +30,8 @@ describe('exposure URLs', () => {
   });
   it('lists every host an app answers on: loopback, LAN names on both ports, tailnet and public', () => {
     const tail = row({ id: 't', via: 'tailnet', hostname: 'node.tail1.ts.net', port: 18080 });
-    const all = appAuthorities([alloc], [tail, row({})], { names: ['harbor.local', '192.168.0.146'], secure: true });
-    expect(all).toEqual(['127.0.0.1:18080', '192.168.0.146:18080', '192.168.0.146:38080', 'app.example.com', 'harbor.local:18080', 'harbor.local:38080', 'localhost:18080', 'node.tail1.ts.net:18080']);
+    const all = appAuthorities([alloc], [tail, row({})], { names: ['harbor.local', '192.168.0.10'], secure: true });
+    expect(all).toEqual(['127.0.0.1:18080', '192.168.0.10:18080', '192.168.0.10:38080', 'app.example.com', 'harbor.local:18080', 'harbor.local:38080', 'localhost:18080', 'node.tail1.ts.net:18080']);
     expect(appAuthorities([alloc], [], null)).toEqual(['127.0.0.1:18080', 'localhost:18080']);
     expect(appAuthorities([{ ...alloc, hostPort: 50000 }], [], { names: ['harbor.local'], secure: true })).toEqual(['127.0.0.1:50000', 'harbor.local:50000', 'localhost:50000']); // offset overflow: no secure port
   });
@@ -51,7 +51,7 @@ describe('exposure URLs', () => {
     expect(appAuthorities([alloc], [a, b], null)).toEqual(['127.0.0.1:18080', 'customers.example.org', 'erp.example.com', 'localhost:18080']);
   });
   it('validates hostnames', () => {
-    for (const ok of ['n8n.apein.space', 'a.b.example.com', 'x1-y.example.io']) expect(HOSTNAME_RE.test(ok), ok).toBe(true);
+    for (const ok of ['n8n.example.net', 'a.b.example.com', 'x1-y.example.io']) expect(HOSTNAME_RE.test(ok), ok).toBe(true);
     for (const bad of ['localhost', 'example', 'Upper.Case.com', '-bad.example.com', 'a b.example.com', 'http://x.example.com', 'x.example.com/']) expect(HOSTNAME_RE.test(bad), bad).toBe(false);
   });
 });

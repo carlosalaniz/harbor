@@ -348,6 +348,12 @@
               "null"
             ]
           },
+          "notIncluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "timeZone": {
             "type": "string"
           },
@@ -707,6 +713,12 @@
               "string",
               "null"
             ]
+          },
+          "notIncluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -964,6 +976,9 @@
               "string",
               "null"
             ]
+          },
+          "partial": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1112,7 +1127,8 @@
               "text",
               "secret",
               "textarea",
-              "number"
+              "number",
+              "folder"
             ]
           },
           "required": {
@@ -1723,6 +1739,17 @@
           "error"
         ]
       },
+      "ConfirmPasswordDto": {
+        "type": "object",
+        "properties": {
+          "confirmedUntil": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmedUntil"
+        ]
+      },
       "DeveloperModeDto": {
         "type": "object",
         "properties": {
@@ -1839,6 +1866,24 @@
       "DiagnosticsDto": {
         "type": "object",
         "properties": {
+          "privacy": {
+            "type": "object",
+            "properties": {
+              "masked": {
+                "type": "string"
+              },
+              "contains": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "masked",
+              "contains"
+            ]
+          },
           "sampledAt": {
             "type": "string"
           },
@@ -2179,6 +2224,7 @@
           }
         },
         "required": [
+          "privacy",
           "sampledAt",
           "version",
           "installationId",
@@ -2902,6 +2948,12 @@
               "null"
             ]
           },
+          "matchCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expiresAt": {
             "type": "string"
           },
@@ -2932,6 +2984,7 @@
           "userCode",
           "verificationUri",
           "authorizeUrl",
+          "matchCode",
           "expiresAt",
           "intervalSeconds",
           "account",
@@ -4418,6 +4471,13 @@
           },
           "requireVpn": {
             "type": "boolean"
+          },
+          "unreadable": {
+            "type": "string",
+            "enum": [
+              "choice",
+              "package"
+            ]
           }
         },
         "required": [
@@ -6583,11 +6643,15 @@
           },
           "expiresAt": {
             "type": "string"
+          },
+          "device": {
+            "type": "string"
           }
         },
         "required": [
           "token",
-          "expiresAt"
+          "expiresAt",
+          "device"
         ]
       },
       "SessionInfoDto": {
@@ -6733,6 +6797,9 @@
           "expiresAt": {
             "type": "string"
           },
+          "device": {
+            "type": "string"
+          },
           "recoveryKey": {
             "type": "string"
           }
@@ -6740,6 +6807,7 @@
         "required": [
           "token",
           "expiresAt",
+          "device",
           "recoveryKey"
         ]
       },
@@ -7873,7 +7941,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "What went wrong, for programs. Known codes: INVALID_PACKAGE, UNSUPPORTED_CAPABILITY, INVALID_REQUEST, MALFORMED_JSON, NAME_CONFLICT, PORT_CONFLICT, STATE_CHANGED, IDEMPOTENCY_CONFLICT, OWNERSHIP_CONFLICT, INVALID_STATE, MACHINE_KEY_LOCKED, HOST_KEY_UNCONFIRMED, BUSY, NOT_CANCELLABLE, REVIEW_NEEDED, CANCELLED, DATA_MISSING, SECRET_MISSING, PERMISSION_REQUIRED, UNTRUSTED_SOURCE, SOURCE_REFUSED, KERNEL_MODULE_MISSING, SETTING_INVALID, PLAN_EXPIRED, PLAN_STALE, READINESS_TIMEOUT, DOCKER_UNAVAILABLE, STATE_UNAVAILABLE, UNAUTHENTICATED, TOTP_REQUIRED, FORBIDDEN_ORIGIN, NOT_FOUND, RATE_LIMITED, OPERATION_FAILED, INTERNAL. New ones may be added."
+                "description": "What went wrong, for programs. Known codes: INVALID_PACKAGE, UNSUPPORTED_CAPABILITY, INVALID_REQUEST, MALFORMED_JSON, NAME_CONFLICT, PORT_CONFLICT, STATE_CHANGED, IDEMPOTENCY_CONFLICT, OWNERSHIP_CONFLICT, INVALID_STATE, MACHINE_KEY_LOCKED, HOST_KEY_UNCONFIRMED, BUSY, NOT_CANCELLABLE, REVIEW_NEEDED, CANCELLED, DATA_MISSING, SECRET_MISSING, PERMISSION_REQUIRED, UNTRUSTED_SOURCE, SOURCE_REFUSED, KERNEL_MODULE_MISSING, SETTING_INVALID, PLAN_EXPIRED, PLAN_STALE, READINESS_TIMEOUT, DOCKER_UNAVAILABLE, STATE_UNAVAILABLE, UNAUTHENTICATED, TOTP_REQUIRED, CONFIRM_PASSWORD, FORBIDDEN_ORIGIN, NOT_FOUND, RATE_LIMITED, OPERATION_FAILED, INTERNAL. New ones may be added."
               },
               "message": {
                 "type": "string",
@@ -8407,7 +8475,7 @@
           "Account"
         ],
         "summary": "Log in and get a session token",
-        "description": "Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL.",
+        "description": "Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL. `device` is the mark an earlier login returned: a browser that sends it has login limits of its own, so failed logins of others do not lock it out.",
         "requestBody": {
           "required": true,
           "content": {
@@ -8437,6 +8505,10 @@
                   },
                   "remember": {
                     "type": "boolean"
+                  },
+                  "device": {
+                    "type": "string",
+                    "maxLength": 128
                   }
                 }
               }
@@ -8676,7 +8748,7 @@
           "Apps"
         ],
         "summary": "Show the app's password",
-        "description": "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones count against the login limits and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
+        "description": "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
         "requestBody": {
           "required": true,
           "content": {
@@ -8811,7 +8883,7 @@
           "Apps"
         ],
         "summary": "Show the app's saved values",
-        "description": "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones count against the login limits and answer 422).",
+        "description": "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422).",
         "requestBody": {
           "required": true,
           "content": {
@@ -9012,7 +9084,7 @@
           "System"
         ],
         "summary": "Turn developer mode on or off",
-        "description": "Turn developer mode on (the administrator password is required, wrong ones count against the login limits) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).",
+        "description": "Turn developer mode on (the administrator password is required, wrong ones are limited to five in ten minutes) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).",
         "requestBody": {
           "required": true,
           "content": {
@@ -11263,7 +11335,7 @@
           "Sources"
         ],
         "summary": "Add a git repository as an app source",
-        "description": "Add a git repository as an app source: fetch the branch, import harbor/ as a package (services may build from source; provenance is the commit).",
+        "description": "Add a git repository as an app source (403 CONFIRM_PASSWORD until the password was confirmed): fetch the branch, import harbor/ as a package (services may build from source; provenance is the commit).",
         "requestBody": {
           "required": true,
           "content": {
@@ -11888,6 +11960,16 @@
           },
           "404": {
             "description": "There is no such thing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13662,7 +13744,7 @@
           "Account"
         ],
         "summary": "Unlock this machine's key after Harbor restarted",
-        "description": "Unlock this machine's key with the administrator password after a daemon restart (decision 164), so encrypted installs, restores and backups work without logging out and in. Wrong passwords count against the login limits.",
+        "description": "Unlock this machine's key with the administrator password after a daemon restart (decision 164), so encrypted installs, restores and backups work without logging out and in. Wrong passwords are limited to five in ten minutes.",
         "requestBody": {
           "required": true,
           "content": {
@@ -13699,6 +13781,114 @@
                   "required": [
                     "unlocked"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong tries; wait and try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/confirm": {
+      "post": {
+        "operationId": "confirmPassword",
+        "tags": [
+          "Account"
+        ],
+        "summary": "Type the password again before a machine-wide action",
+        "description": "Type the administrator password again (and the two-factor code when it is on). For ten minutes this session, from this address, may then do what otherwise answers 403 CONFIRM_PASSWORD: open the terminal, restart or shut down the machine, add your own package or repository, remove an app with its data, turn on two-factor login. Programs on the machine itself are only asked for two-factor login. Five wrong passwords in ten minutes, then RATE_LIMITED.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 12
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmPasswordDto"
                 }
               }
             }
@@ -13935,7 +14125,7 @@
           "Account"
         ],
         "summary": "Start setting up two-factor login",
-        "description": "Start two-factor setup: returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.",
+        "description": "Start two-factor setup (403 CONFIRM_PASSWORD until the password was confirmed): returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.",
         "responses": {
           "200": {
             "description": "OK",
@@ -13997,7 +14187,7 @@
           "Account"
         ],
         "summary": "Turn two-factor login on",
-        "description": "Confirm the new authenticator with its current code; two-factor login is on from now.",
+        "description": "Confirm the new authenticator with its current code; two-factor login is on from now. 403 CONFIRM_PASSWORD until the password was confirmed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -14573,7 +14763,7 @@
           "System"
         ],
         "summary": "Get a report without secrets for a bug report",
-        "description": "Redacted diagnostics bundle for bug reports (versions, host facts, instance states, disks, log tail; no secrets).",
+        "description": "Diagnostics bundle for bug reports (versions, host facts, instance states, disks, log tail). Names, addresses, repositories, own folders and secrets are replaced by labels; `privacy` says what is still in it.",
         "responses": {
           "200": {
             "description": "OK",
@@ -16791,7 +16981,7 @@
           "Catalog"
         ],
         "summary": "Upload your own package",
-        "description": "Upload a package zip. Harbor validates it like a bundled package, pins tag images by digest at the registry and writes release.json. A higher revision of an already uploaded id becomes an update for its instances.",
+        "description": "Upload a package zip (403 CONFIRM_PASSWORD until the password was confirmed). Harbor validates it like a bundled package, pins tag images by digest at the registry and writes release.json. A higher revision of an already uploaded id becomes an update for its instances.",
         "requestBody": {
           "required": true,
           "content": {
@@ -17048,7 +17238,7 @@
           "System"
         ],
         "summary": "Restart or shut down the machine",
-        "description": "Restart or shut down the machine (apps come back on their own after a restart).",
+        "description": "Restart or shut down the machine (apps come back on their own after a restart). 403 CONFIRM_PASSWORD until the password was confirmed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -18691,7 +18881,7 @@
           "Operations"
         ],
         "summary": "Approve a plan, or queue a simple action",
-        "description": "Submit an exact plan ID, or queue an action (decision 183). Requires Idempotency-Key. Plan form {planId, …}: install-location plans also need the encryption passphrase, and plans that ask for operator-provided secrets (decision 125) carry their values in `secrets` — neither is ever stored in the plan, an operation or a response. Plans that list settings with ask (decision 180: install, the settings an update adds) may carry chosen values in `settings` (not secret; SETTING_INVALID when a value is not allowed). A plan for a busy app is refused (BUSY). Action form {action: {kind, instanceId}}: a start, stop, restart, update, remove, reinstall or purge for an existing app, busy or not, joins the queue without a plan; Harbor plans it when its turn comes (an item that then needs a person stops as REVIEW_NEEDED, nothing changed). Returns 202 with the (possibly existing) operation.",
+        "description": "Submit an exact plan ID, or queue an action (decision 183). Requires Idempotency-Key. Plan form {planId, …}: install-location plans also need the encryption passphrase, and plans that ask for operator-provided secrets (decision 125) carry their values in `secrets` — neither is ever stored in the plan, an operation or a response. Plans that list settings with ask (decision 180: install, the settings an update adds) may carry chosen values in `settings` (not secret; SETTING_INVALID when a value is not allowed). A plan for a busy app is refused (BUSY). A purge (plan or action) answers 403 CONFIRM_PASSWORD until the password was confirmed. Action form {action: {kind, instanceId}}: a start, stop, restart, update, remove, reinstall or purge for an existing app, busy or not, joins the queue without a plan; Harbor plans it when its turn comes (an item that then needs a person stops as REVIEW_NEEDED, nothing changed). Returns 202 with the (possibly existing) operation.",
         "requestBody": {
           "required": true,
           "content": {
@@ -20142,7 +20332,7 @@
           "Backups"
         ],
         "summary": "Clear a lock left by a crashed backup",
-        "description": "Clear a stale lock a crashed run left at a place (restic unlock).",
+        "description": "Clear the lock a cut-off run left at a place (restic unlock). Only once every lock there is over 30 minutes old: one that a running backup may hold stays, and the answer is 409 BUSY.",
         "parameters": [
           {
             "schema": {
@@ -22227,6 +22417,16 @@
           },
           "403": {
             "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
             "content": {
               "application/json": {
                 "schema": {

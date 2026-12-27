@@ -9,6 +9,7 @@
 import { HarborError } from '../errors.js';
 import { UUID_RE } from '../contracts/patterns.js';
 import type { TargetRuntime, Retention, SnapshotInfo, RepoKey } from './restic.js';
+import type { UnlockResult } from './locks.js';
 
 export const BACKUP_UNIT_PREFIX = 'harbor-backup@';
 export const BACKUP_UNIT_FILE = 'harbor-backup@.service';
@@ -118,6 +119,7 @@ export interface BackupResult {
   keys?: RepoKey[];
   removed?: number;
   checked?: string;
+  locks?: UnlockResult; // unlock
 }
 export interface BackupStatus {
   action: BackupAction;

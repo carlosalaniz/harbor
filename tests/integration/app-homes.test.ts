@@ -285,7 +285,7 @@ describe('install to an encrypted app home', () => {
     expect((await h.api.instances()).find((i) => i.id === driveInstanceId)!.home).toMatchObject({ state: 'unlocked', sealed: true });
   });
 
-  // Decision 190 (live-found on an Ubuntu 26.04 home server): after a reboot the remembered console session
+  // Decision 190 (live-found on Ubuntu 26.04): after a reboot the remembered console session
   // showed every app Locked with no hint that a password was needed, and an Update approved in that state deleted
   // the containers, could not mount the sealed volumes, and failed its rollback too.
   it('decision 190: after a reboot a remembered session reads unlockNeeded until the password, and a locked app refuses update at plan time', async () => {
@@ -370,7 +370,7 @@ presentation:
     }
   });
 
-  // Decision 190 (same home server): after the reboot only Vaultwarden came back. Immich and Nextcloud each have a
+  // Decision 190 (same machine): after the reboot only Vaultwarden came back. Immich and Nextcloud each have a
   // Redis with no sealed data, which Docker's restart policy had already started, so lock-guard read "running" from
   // that one container and never started the rest.
   it('decision 190: lock-guard starts a sealed app after a reboot even when Docker already restarted one of its containers', async () => {
@@ -697,7 +697,7 @@ describe('the Harbor recovery key', () => {
       await h.api.expectError(422, 'INVALID_REQUEST', 'POST', `/v1/instances/${inst.id}/unlock`, { passphrase: before });
     }
     // A wrong password never rotates.
-    await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
     harborCard = rot.recoveryKey;
   });
 

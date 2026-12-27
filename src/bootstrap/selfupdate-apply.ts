@@ -9,6 +9,8 @@ import { checkSignature, MAX_SIGNATURE_BYTES, signatureProblem } from '../signin
 import { archiveName } from '../system/selfupdate.js';
 import { exec, execOk } from './exec.js';
 import { writeStatusFile } from './safe-write.js';
+import { refuseSchemaDowngrade, releaseSchemaVersion } from './schema-guard.js';
+import { fsyncPath, swapTree, syncFilesystem } from './tree-swap.js';
 
 // The root half of a self-update (run by harbor-self-update@<version>.service). It trusts nothing the
 // unprivileged daemon wrote: it downloads SHA256SUMS, SHA256SUMS.sig and the archive from the GitHub release
@@ -33,7 +35,8 @@ import { writeStatusFile } from './safe-write.js';
 // database as it was before the update (anything done in the minute of the failed update is lost). On
 // success the DB snapshot is deleted. Every step is time-bounded (BUDGET) inside the unit's TimeoutStartSec.
 // The outcome lands in updates/status.json either way; `harbor self-update apply --to <previous>
-// --allow-downgrade` stays the manual downgrade, and across a schema change it fails and rolls back too.
+// --allow-downgrade` stays the manual downgrade; across a schema change it is refused before anything is replaced
+// (schema-guard.ts).
 const WORK = '/root/harbor-updates';
 const PREVIOUS_DIR = '/root/harbor-updates/previous';
 const PREVIOUS_STATE_DIR = '/root/harbor-updates/previous-state';
@@ -47,8 +50,11 @@ type State = 'requested' | 'downloading' | 'installing' | 'succeeded' | 'failed'
 function writeStatus(stateDir: string, version: string, state: State, message: string): void {
   const file = path.join(stateDir, 'updates', 'status.json');
   try {
+    // A run by hand has no unit systemd could be asked about: the daemon looks at this process instead.
+    const run = process.env.HARBOR_SELF_UPDATE_UNIT === '1' ? {} : { pid: process.pid };
+    const { uid, gid } = statSync(stateDir); // the daemon writes the next request into the same file
     // decision 169: /var/lib/harbor is harbor-owned; no symlink is followed on the way to the file
-    writeStatusFile(stateDir, file, JSON.stringify({ version, state, message, at: new Date().toISOString() }), { mode: 0o644, dirMode: 0o755 });
+    writeStatusFile(stateDir, file, JSON.stringify({ version, state, message, at: new Date().toISOString(), ...run }), { mode: 0o644, dirMode: 0o755, owner: { uid, gid } });
   } catch {
     /* status is best effort */
   }
@@ -176,6 +182,7 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
     rmSync(dir, { recursive: true, force: true });
     await execOk('/usr/bin/tar', ['-xzf', archive, '-C', WORK], { timeoutMs: BUDGET.tarMs });
     if (!existsSync(path.join(dir, 'bin', 'harbor'))) throw new HarborError('OPERATION_FAILED', `archive did not extract to ${dir}`);
+    refuseSchemaDowngrade(version, releaseSchemaVersion(dir), stateDir);
     const outcome = await installWithRollback(version, dir, log, defaultSeams(stateDir));
     if (outcome === 'rolled-back') return;
     rmSync(archive, { force: true });
@@ -365,26 +372,28 @@ export function restoreState(log: (m: string) => void, s: Pick<InstallSeams, 'st
     copyFileSync(path.join(s.previousStateDir, f), tmp);
     chownSync(tmp, owner.uid, owner.gid);
     chmodSync(tmp, 0o600);
+    fsyncPath(tmp); // on the disk before it replaces the live file
   }
   for (const f of ['harbor.db-wal', 'harbor.db-shm']) rmSync(path.join(s.stateDir, f), { force: true });
   // harbor.db first: killed before its WAL is back, the DB is still consistent as of its last checkpoint
   for (const f of saved) renameSync(path.join(s.stateDir, `${f}.rollback`), path.join(s.stateDir, f));
+  fsyncPath(s.stateDir);
   log(`restored ${path.join(s.stateDir, 'harbor.db')} from before the update`);
 }
 
-// Replace a tree without ever leaving it empty or half-copied: copy into a sibling, then swap with two renames.
-// A kill leaves the old tree or the new one in place; between the two renames both sit beside it, complete, and
-// <to> is absent: harbor.service and the self-update unit put one back before anything runs (systemd.ts
-// treeSwapRecovery; ExecStopPost covers a killed update).
+// Put the previous release back (tree-swap.ts). A disk that is too slow to confirm the copy does not stop a rollback:
+// the console being down is worse than the power cut that copy guards against.
 export function restoreTree(from: string, to: string): void {
-  const incoming = `${to}.rollback`;
-  const outgoing = `${to}.failed`;
-  rmSync(incoming, { recursive: true, force: true });
-  rmSync(outgoing, { recursive: true, force: true });
-  cpSync(from, incoming, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  if (existsSync(to)) renameSync(to, outgoing);
-  renameSync(incoming, to);
-  rmSync(outgoing, { recursive: true, force: true });
+  swapTree(from, to, {
+    as: 'rollback',
+    sync: (dir) => {
+      try {
+        syncFilesystem(dir, 60_000);
+      } catch {
+        /* go on with the rollback */
+      }
+    },
+  });
 }
 
 // Restore both snapshots and re-run the previous release's bootstrap, so the unit points at it again and the

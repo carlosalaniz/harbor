@@ -6,11 +6,11 @@ metadata:
   description: A folder on a second disk or a USB drive plugged into this machine. Fast, but it is in the same house as the original.
   status: stable
 release:
-  revision: "1"
+  revision: "2"
 transport: local
 fields:
   - id: path
     label: Folder
-    type: text
+    type: folder
     required: true
-    hint: A folder under /mnt or /media (a mounted drive), e.g. /mnt/backup/harbor
+    hint: Pick a drive above, or type a folder on a mounted drive, e.g. /mnt/backup/harbor. Harbor creates it.

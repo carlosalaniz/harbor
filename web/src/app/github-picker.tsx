@@ -562,6 +562,19 @@ function DeviceCode({
           Finish on GitHub, in the tab that just opened: approve Harbor App
           Manager, then press Connect.
         </p>
+        {s.matchCode && (
+          <>
+            <p className="small">
+              Before you press Connect, check that the page shows this code. If
+              it does not, close it.
+            </p>
+            <div className="row">
+              <code className="gh-code" aria-label="Code to compare">
+                {s.matchCode}
+              </code>
+            </div>
+          </>
+        )}
         <div className="row">
           {s.authorizeUrl && (
             <a

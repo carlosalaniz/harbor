@@ -5,9 +5,11 @@ Everything about running Harbor, building for it, and working on it.
 | Doc | For | What |
 |---|---|---|
 | [OPERATOR_GUIDE.md](OPERATOR_GUIDE.md) | **Operators** | Install, access, lifecycle, publishing, settings, troubleshooting, trust boundary |
+| [PRIVACY.md](PRIVACY.md) | **Operators** | Every service Harbor calls: when, what is sent, how to turn it off |
 | [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) | **App authors** | Package template, Compose subset, uploads, git sources, updates |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | **Contributors** | Start here: set up, run, test, open a pull request |
 | [AGENTS.md](../AGENTS.md) | **Contributors + AI agents** | Rules of engagement: what/where/why/HOW, gates, safety boundaries, definition of done |
-| [AI_CONTEXT.md](AI_CONTEXT.md) | Contributors | Session map: layout, versions, conventions, gotchas, live droplets |
+| [AI_CONTEXT.md](AI_CONTEXT.md) | Contributors | Conventions and gotchas: traps others already fell into |
 | [DECISIONS.md](DECISIONS.md) | Contributors | Numbered decision log (product truth alongside the spec) |
 | [VERIFICATION.md](VERIFICATION.md) | Contributors | Evidence log: what ran, where, with what result |
 | [FUTURE.md](FUTURE.md) | Everyone | Deliberately not built (and why) |

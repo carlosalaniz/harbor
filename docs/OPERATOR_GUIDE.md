@@ -24,8 +24,10 @@ put in it). On a 4 GiB box, run one heavy app at a time.
 
 Qualified pair for this release (see `docs/VERIFICATION.md` for the run that produced it): Docker
 Engine and Compose versions installed by `--install-docker` on the date of qualification; Node
-24.22.1 bundled since 0.37.1 (the October 2026 Node.js security release; the last fresh-host qualification ran
+24.24.0 bundled since 0.58.0 (the December 2026 Node.js security release; the last fresh-host qualification ran
 with 24.12.0).
+
+The licences of the software inside Harbor are in `/opt/harbor/THIRD_PARTY_NOTICES`.
 
 ## 2. Install
 
@@ -400,7 +402,9 @@ backups are how the **apps' data** survives a dead machine, a dead disk or a bad
 **What gets backed up.** Every app installed encrypted (the default since 0.17: the Harbor data folder
 or an ext4 drive). An app on plain Docker volumes says *Not encrypted* in its Backups panel: encrypt it
 first (*Encrypt* in its window, or `harbor seal <app>`). Folders of your own (bring your own folder) are
-not included: Harbor never owns them, back them up with your own tool.
+not included: Harbor never owns them, back them up with your own tool. Such an app never shows a plain *Up to
+date*: Settings → Backups, its own window, `harbor backup` and the install review name each folder that is
+not in the backup.
 
 **Privacy.** Everything is encrypted on this machine before it leaves (restic: AES-256). The place only
 stores pieces it cannot read; it learns sizes and times, nothing else. Two keys open a place: Harbor's
@@ -413,7 +417,7 @@ password).
 
 | Place | You fill in | Notes |
 |---|---|---|
-| Another disk | a folder under `/mnt/…` or `/media/…` (a mounted drive) | fast; same house as the original |
+| Another disk | pick a mounted drive from the list (its folder is then `harbor-backups`), *Choose a folder…*, or type a folder under `/mnt/…` or `/media/…` | fast; same house as the original. A drive your desktop opened must first be handed to Harbor in Settings → Storage |
 | S3-compatible | endpoint, bucket, folder, access key ID + secret | Backblaze B2, Cloudflare R2, Wasabi, AWS, MinIO; a bucket with object lock keeps backups even a hacked machine cannot delete |
 | SFTP server | server, port, user, folder, a private key (no passphrase) | put the key's public half in the server's `authorized_keys`; Harbor shows the server key's fingerprint and pins it only after you click **Trust this key** (compare it first: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server). CLI: `harbor backup add sftp NAS … --host-key SHA256:…`, or answer *yes* at the prompt |
 | Proton Drive (beta) | Proton email, password, the current 2FA code | through rclone's unofficial Proton backend: it can break when Proton changes things, pair it with another place |
@@ -430,7 +434,7 @@ about …* holds restoring from a place and removing it.
 
 **2. Turn backups on per app.** Settings → Backups → *Apps*: one switch per app (it goes to every place
 that is ready, or to the places it already had), its own bar while it runs, *Up to date* once its last
-backup succeeded, *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
+backup succeeded (*Up to date, except your own folder* when it uses one), *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
 and has no switch. The app's own window (Home → the app → *Backups*) still picks places one by one and
 can give it its own start time.
 
@@ -447,6 +451,19 @@ pauses for seconds. If the last pass would take longer than your limit, the app 
 run is marked *Skipped* or *Failed*, and the bell tells you; raise the limit or pick another time.
 A locked app (before the first login after a reboot, or a custom passphrase not typed since) is
 skipped, never forced open.
+
+**When something is not right**, Harbor says so instead of staying quiet:
+
+- **Files missing**: a backup finished, but some files could not be read. There is a restore point, without
+  those files; the bell says so, and the notice goes away with the next complete backup.
+- **A place left locked** by a run that was cut off (a power cut, a crash): the next run clears the lock by
+  itself once every lock there is more than half an hour old. For a lock another machine left, this machine's clock
+  must also be synchronized. *More about …* → *Unlock* does the same without waiting for the next run. A lock that
+  may belong to a running backup is left alone.
+- **The bell** also tells you when old backups could not be removed, when the weekly cleanup of a place failed,
+  and when *Only when I ask* is on and nothing was backed up for two weeks.
+- **Home** shows one card, *Nothing is backed up*, until an app is switched on with a place to go to
+  (*Hide* puts it away in that browser).
 
 **Restore in place** (the app's *Backups* → a restore point → *Restore…*): Harbor stops the app,
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
@@ -733,13 +750,14 @@ The console's **Settings** page covers what a household operator needs after boo
 | Network | **secure addresses** on your home network: turn on HTTPS for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate); the card shows whether *this* browser already trusts it, and *How to trust it on a new device…* walks through macOS, iOS (install the profile, then enable full trust), Windows, Android and Linux, plus the Firefox note. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the card then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
 | Remote access | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the node name; turn *Harbor on your tailnet* on or off; **Every app on Tailscale** (give every app its own tailnet address, see §6a); **Apps on Tailscale** (tick the apps that get an address, *Select all* / *Select none*, review and apply in one go); log out of the tailnet |
 | Public addresses | the wizard for publishing on the internet: this machine's public address, your domains with a DNS check (*Points here* / *Points elsewhere* / *No DNS record yet*), which app uses each, re-check and forget; certificates are automatic |
-| Remote access (details) | tailnet addresses, node key expiry, link to the Tailscale admin console; the auth key you used is single-use and is not stored |
+| Remote access (details) | tailnet addresses, node key expiry, link to the Tailscale admin console; the bell warns two weeks before the node key expires (this machine then leaves the tailnet until you log in again); the auth key you used is single-use and is not stored |
 | Storage | disks with free space, removable drives (mount/eject, auto-mount/auto-start toggles), the Harbor data folder (`/srv/harbor`, where Harbor may create folders for you), folders currently used by apps, and a folder browser with *Create folder here* |
 | Overview | the landing page: the **Harbor version first**, with *Update to x.y.z* when a release is out, then your machine's name, what it runs on, uptime, storage/memory/temperature, *Restart* and *Shut down* (each asks first), the Look picker and the automatic app-update default |
-| Appearance | **Look**: Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Bing or Wikimedia Commons (no account) or from your favourite subreddits (needs a free Reddit "script" app key; Settings walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
+| Appearance | **Look**: Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Wikimedia Commons or Bing (no account) or from your favourite subreddits (needs a free Reddit "script" app key; Settings walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
 | Advanced access | a **terminal** on the machine (shell of the Harbor service account: `docker`, `harbor …`), the SSH forwarding lines with copy buttons, and the CLI equivalents. An open terminal closes when its session ends: logging out, *Log out other sessions*, a password change (every other session) or the session expiring |
 | Troubleshoot | Harbor's own log (systemd journal) and each app's container logs, copyable |
-| Account (two-factor) | turn on a 6-digit authenticator code at login (QR code or typed key); turn off with the password; lost the app? on the machine: `sudo /opt/harbor/bin/harbor account totp reset --local --config /etc/harbor/harbor.json` |
+| Account (password again) | Harbor asks for your password again (and the two-factor code, if it is on) before anything that can change the whole machine: opening the terminal, *Restart* / *Shut down*, adding your own package or repository, *Uninstall completely*, turning on two-factor login. One answer lasts ten minutes in that browser. The `harbor` command on the machine itself is not asked, except to turn on two-factor login |
+| Account (two-factor) | turn on a 6-digit authenticator code at login (QR code or typed key; asks for your password first); turn off with the password; lost the app? on the machine: `sudo /opt/harbor/bin/harbor account totp reset --local --config /etc/harbor/harbor.json` |
 | Overview (name) | rename the machine (shown in Settings and the browser tab) |
 
 The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
@@ -778,11 +796,12 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   document server) leave the launcher; Home shows a quiet *N hidden apps* to reach them, and they stay in
   the App Store, Publishing, Platform, `harbor list` and notifications. A package can suggest it
   (`presentation.hideFromHome`); your choice wins. API-only apps have no *Open* button, only addresses.
-- **Wallpaper**: a fresh install starts with Bing's picture of the day (keyless, daily, credit on Home);
-  offline it keeps the last picture or flat Harbor. The other backgrounds are flat *Harbor* (light or dark,
+- **Wallpaper**: a new Harbor starts with the flat *Harbor* look and downloads no picture. Choose *Picture of the
+  day* in the setup wizard or in Settings → Appearance and Harbor gets a new picture every day (Wikimedia Commons
+  unless you pick another source; credit on Home); offline it keeps the last picture or flat Harbor. The other backgrounds are flat *Harbor* (light or dark,
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
   shows the picture).
-- CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source bing|wikimedia|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
+- CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
 - **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
@@ -821,7 +840,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
 ## 4d. Your own apps and updates
 
 - **Upload a package**: App Store → *+ Your own app* (or `harbor packages add my-app.zip`). A package is a zip with `manifest.yaml`, `compose.yaml`, optionally `README.md`, an icon and screenshots; see [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) for the template. Harbor validates it, pins the images by digest, and lists it under *Your apps*. Install it like any other app. Check a folder before you zip or push it with `harbor packages validate <folder>` (the daemon's own validators, offline, no login).
-- **Add an app from GitHub**: App Store → *+ Your own app* → *GitHub* → *Sign in with GitHub*. Approve *Harbor App Manager* on GitHub, check that the next page names your own Harbor, and press *Connect*; the browser comes back to Harbor (on a public address, press *Back to Harbor*). Then pick the repository (type to find it; the list shows only those with a `harbor/` folder at the top of the default branch, untick *Only Harbor apps* for an app in a subfolder or on another branch), the branch and *Redeploy on commit*, and press *Next* to install. Repository missing? *Choose repositories on GitHub*. You can add several accounts. If getharbor.app cannot be reached, Harbor shows a code to type on GitHub instead. getharbor.app receives your Harbor's address and passes your sign-in on sealed, so only your Harbor can open it. From the terminal: `harbor github sign-in [--code]`, `harbor github repos|branches|check`, `harbor sources add <url> --github <login>`.
+- **Add an app from GitHub**: App Store → *+ Your own app* → *GitHub* → *Sign in with GitHub*. Approve *Harbor App Manager* on GitHub, check that the next page shows the same code as your Harbor, and press *Connect* (a different code, or none: close the page, somebody else started that sign-in); the browser comes back to Harbor (on a public address, press *Back to Harbor*). Then pick the repository (type to find it; the list shows only those with a `harbor/` folder at the top of the default branch, untick *Only Harbor apps* for an app in a subfolder or on another branch), the branch and *Redeploy on commit*, and press *Next* to install. Repository missing? *Choose repositories on GitHub*. You can add several accounts. If getharbor.app cannot be reached, Harbor shows a code to type on GitHub instead. getharbor.app receives your Harbor's address and passes your sign-in on sealed, so only your Harbor can open it. From the terminal: `harbor github sign-in [--code]`, `harbor github repos|branches|check`, `harbor sources add <url> --github <login>`.
 - **Add an app from another git host**: App Store → *+ Your own app* → *Other git host* (or `harbor sources add https://github.com/you/your-app [--branch main] [--path apps/x] [--auto-redeploy]`). The repository keeps the package in a `harbor/` folder and may build its services from its own Dockerfile ([DEVELOPER_PACKAGES.md §7](DEVELOPER_PACKAGES.md)). Harbor checks the branch every 15 minutes; a new commit becomes an update, deployed by itself if *Redeploy on commit* is on. App Store → *Your repositories* lists them (`harbor sources`), with *Check now*, the redeploy switch and *Forget* (`harbor sources check|redeploy|remove <app>`; the package and installed apps stay).
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *private (token stored)* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your repositories* → *Token* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or remove it there (`--clear`). Forgetting the source deletes its token. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → *Branch* (`harbor sources branch <app> <branch>`, 0.52.0): the token and the redeploy switch stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
 - **Versions** (0.33.0): App Store cards and the app's page show the app's own version (*v0.12.0*), next to Harbor's package revision (*rev 3*, which only counts Harbor's releases of the package). `harbor list` has a VERSION column, `harbor catalog` too.
@@ -1135,6 +1154,9 @@ Every app has an **Internet access** choice (decision 184):
   none is set up) it has no internet, and the bell says so after 5 minutes. Its DNS lookups go to the VPN's DNS
   server, through the tunnel, whatever resolver the app uses. Your own network (a NAS, a printer, the router) stays
   reachable from a VPN app; tailnet addresses do not (they would go into the tunnel).
+- **A damaged file never opens an app up**: when Harbor cannot read your choice for an app, or its own copy of the app's
+  package, the app keeps the access Harbor last knew (offline when it knew none), and the bell says so. For a lost
+  choice: open the app → **Internet** → **Change…** and choose again (the same one is fine).
 - **A failed change put back**: when a change of internet access fails, Harbor puts the old choice back and reloads
   the rules. If that reload fails too, the bell says *The internet rules of your apps could not be reloaded* and
   Harbor retries on its own (after 30 seconds, then less often, at most every 15 minutes) until they load; the
@@ -1191,8 +1213,13 @@ update was rolled back. A successful update deletes the database copy. The updat
 two copies of `harbor.db` (it says so and changes nothing when there is not), and the whole run,
 rollback included, is bounded to stay inside its unit's time limit. Manual downgrade, if you ever need it:
 `sudo /opt/harbor/bin/harbor self-update apply --to <previous-version> --allow-downgrade` (plus `--allow-unsigned` below 0.32.0;
-state is kept as long as the older release has the same database version; across a database upgrade the
-older release refuses the database, so that downgrade fails and rolls back to the release you had).
+state is kept as long as the older release has the same database version; an older release that cannot read
+your data is refused before anything is changed, here and in the installer with `HARBOR_VERSION`).
+
+**If the power goes out during an update**, Harbor comes back with a whole program: the old release or the
+new one, never half of each. The new files are written beside the old ones first and then swapped in. The
+Overview card then says that the update was cut off, and the update button is there again. If the new release was already
+in place, press it once more: that finishes the setup steps that did not run.
 
 ## 5. Service operations
 
@@ -1422,19 +1449,23 @@ internet:
 | `http://harbor.local` stops resolving but `http://<ip>/` works | On the machine: `sudo systemctl restart avahi-daemon.socket avahi-daemon.service` (both — a service-only restart can leave avahi answering some queries and not others), then `avahi-resolve -n harbor.local` must print only the machine's LAN address; if it prints a `172.x` Docker address, re-run the installer (it pins avahi to the LAN interface). On a Mac that still fails: toggle Wi-Fi off/on, or `sudo launchctl kickstart -k system/com.apple.mDNSResponder`. `dig @224.0.0.251 -p 5353 harbor.local +short` from the client shows whether the box answers on the wire at all. |
 | Home stays on "Loading your apps…" and public sites time out | Caddy stopped answering (seen once after turning secure addresses on, before 0.25.2). On the machine: `curl --max-time 5 http://127.0.0.1:2019/config/` hangs → `sudo systemctl restart caddy` (it comes back with its last good configuration). |
 | *Check for new apps* shows an error, the App Store says "Last check failed: …", or `harbor catalog refresh` says "Could not update the catalog: …" (exit 1) | Nothing was changed: Harbor keeps the catalog it has. The message says why (no internet, the server answered an error, "the app catalog archive does not match its catalog.json checksum" — an incomplete download, "dated in the future" — check the machine's clock). When a new catalog is published during a check, Harbor checks again once by itself. Try again later, or check that the machine can reach `github.com`. |
-| Login 429 | Rate limited after repeated failures; wait ten minutes. |
+| Login 429 | Rate limited after repeated failures; wait ten minutes. Harbor counts wrong passwords per visitor, and a browser that logged in here before has tries of its own, so other people's failures do not lock you out (changing the password starts this over). |
+| "too many wrong passwords" while logged in | Five wrong passwords in a row in one of the boxes that ask for it again; wait ten minutes. You stay logged in. |
 | UI says "session ended" after reload | Expected unless you ticked *Remember this browser*: short sessions live in memory only. Log in again; running operations continue. |
 | Public address stays `degraded` | Check `dig +short <hostname>` resolves to this host and that 80/443 are open in your cloud firewall; `journalctl -u caddy` shows certificate attempts. |
 | Tailnet address stays `degraded` | `tailscale status` must show the node online; enable HTTPS certificates in the admin console; `tailscale serve status` lists Harbor's entries. |
 | Portainer login page loads but no admin form, or the form refuses to submit | The 5-minute window expired (restart its container, above) or the setup token is missing (read it from the container log). |
 
-**Report a problem:** run `harbor diagnostics` on the machine and paste the whole block into
-your bug report (see `SECURITY.md` for what it contains — versions, host facts, app states,
-disks, log tail; never secrets). File it at
-`https://github.com/carlosalaniz/harbor/issues/new?template=bug.md`.
+**Report a problem:** run `harbor diagnostics` on the machine and paste the whole block into the
+[bug form](https://github.com/carlosalaniz/harbor/issues/new?template=bug.yml). User names, machine and app names,
+domains, IP and email addresses, repositories, your own folders and secrets are replaced by labels such as `[app-1]`;
+the first lines of the output say what it still contains. Harbor cannot recognise every private word in a log line, so
+read the block before you paste it. A security problem does not go there: see `SECURITY.md`.
 
 ## 8. Trust boundary and limits (read this)
 
+- Harbor has no telemetry. `docs/PRIVACY.md` lists every service it calls, what is sent and how to turn each one off.
+  The history of operations is kept for 12 months.
 - The `harbor` service user is in the `docker` group and is therefore root-equivalent. The API is
   not a sandbox against anyone with Docker or root access.
 - Loopback by default; LAN mode, tailnet and public HTTPS are opt-in providers (section 6a).
