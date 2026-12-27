@@ -2494,11 +2494,8 @@ program
 
 // ---------------- recovery bundle (local maintenance, daemon stopped)
 //
-// The bundle is Harbor-owned state + recovery secrets only (the spec's
-// preserved backup boundary): the state DB with its WAL sidecars, per-instance
-// secrets + release snapshots, uploaded packages, and app-home manifests
-// (envelopes — the vault payload travels on the drive). Application data
-// volumes are never included; the operator guide says so out loud.
+// Harbor-owned state + recovery secrets only (the spec's preserved backup boundary), never application data; the
+// operator guide says so out loud. What is in the file: storage/recovery-bundle.ts; writing and placing it: recovery-file.ts.
 const recoveryCmd = program.command('recovery').description('disaster recovery: export or import a passphrase-wrapped bundle of Harbor state (daemon stopped)');
 // Decision 233: check the 12 words of a recovery key against the running Harbor (changes nothing).
 recoveryCmd
@@ -2515,7 +2512,7 @@ recoveryCmd
   });
 recoveryCmd
   .command('export')
-  .description('write a passphrase-wrapped recovery file (state DB, secrets, releases, uploaded packages, app-home envelopes)')
+  .description('write a passphrase-wrapped recovery file (state DB, secrets, settings, releases, uploaded packages, app-home envelopes)')
   .requiredOption('--config <file>', 'daemon config JSON (usually /etc/harbor/harbor.json)')
   .requiredOption('--file <path>', 'where to write the .harbor-recovery file')
   .option('--passphrase-stdin', 'read the recovery passphrase from stdin (protected pipe only)', false)
@@ -2528,71 +2525,29 @@ recoveryCmd
       const again = await promptHidden('Repeat recovery passphrase: ');
       if (passphrase !== again) throw new HarborError('INVALID_REQUEST', 'the two recovery passphrases differ');
     }
-    const { acquireLock } = await import('../state/lock.js');
-    const { addAppHomeManifests, collectRecoveryFiles, sealRecoveryBundle } = await import('../storage/recovery-bundle.js');
-    const lock = acquireLock(cfg.stateDir, 'recovery-export');
-    try {
-      const files = collectRecoveryFiles(cfg.stateDir);
-      // App-home manifests: every adopted home recorded in state contributes
-      // its envelope (the vault payload itself travels on the drive).
-      const { openState } = await import('../state/db.js');
-      const { Repo } = await import('../state/repo.js');
-      const { systemClock } = await import('../util.js');
-      const db = openState(cfg.stateDir, { readonly: true });
-      try {
-        const repo = new Repo(db, systemClock);
-        const { existsSync: exists, readFileSync: read } = await import('node:fs');
-        const homes: { home: string; manifest: Buffer }[] = [];
-        for (const inst of repo.listInstances()) {
-          const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-          if (!home) continue;
-          const manifestFile = `${home.name}/manifest.json`;
-          if (exists(manifestFile)) homes.push({ home: home.name, manifest: read(manifestFile) });
-        }
-        addAppHomeManifests(files, homes);
-      } finally {
-        db.close();
-      }
-      const bundle = await sealRecoveryBundle(files, passphrase);
-      passphrase = '';
-      const { mkdirSync: mkdir, writeFileSync: write } = await import('node:fs');
-      const { default: path } = await import('node:path');
-      mkdir(path.dirname(path.resolve(opts.file)), { recursive: true });
-      write(opts.file, bundle, { mode: 0o600 });
-      const instances = new Set([...files.keys()].filter((k) => k.startsWith('instances/')).map((k) => k.split('/')[1]));
-      const secrets = [...files.keys()].filter((k) => k.includes('/secrets/')).length;
-      const appHomes = [...files.keys()].filter((k) => k.startsWith('app-homes/')).length;
-      out({ file: opts.file, bytes: bundle.length, instances: instances.size, secrets, appHomes }, () => `Recovery bundle written to ${opts.file} (${(bundle.length / 1024).toFixed(1)} KiB, ${instances.size} app(s), ${secrets} secret(s), ${appHomes} app-home envelope(s)).\nStore it somewhere that is not this machine, with the passphrase. Without the passphrase it is unreadable.`);
-    } finally {
-      lock.release();
-    }
+    const { exportRecoveryFile } = await import('../storage/recovery-file.js');
+    const r = await exportRecoveryFile(cfg.stateDir, opts.file, passphrase, productVersion());
+    out({ ...r }, () => `Recovery file written to ${r.file} and opened again to check it (${(r.bytes / 1024).toFixed(1)} KiB, ${r.instances} app(s), ${r.secrets} secret(s), ${r.appHomes} encrypted app(s)).\nStore it somewhere that is not this machine, with the passphrase. Without the passphrase it is unreadable. It holds Harbor itself, not the data inside your apps: that is what app backups are for.`);
   });
 recoveryCmd
   .command('import')
-  .description('restore a recovery file over a FRESH state dir (refuses to overwrite existing state; daemon stopped)')
+  .description('restore a recovery file on a machine where Harbor is installed but not set up yet (refuses a Harbor with an administrator or apps; daemon stopped)')
   .requiredOption('--config <file>', 'daemon config JSON pointing at the fresh state dir')
   .requiredOption('--file <path>', 'the .harbor-recovery file written by `harbor recovery export`')
   .option('--passphrase-stdin', 'read the recovery passphrase from stdin (protected pipe only)', false)
   .action(async (opts: { config: string; file: string; passphraseStdin?: boolean }) => {
     const cfg = loadConfig(opts.config);
     const passphrase = opts.passphraseStdin ? (await readStdinAll()).replace(/\r?\n$/, '') : await promptHidden('Recovery passphrase: ');
-    const { readFileSync: read } = await import('node:fs');
-    let bytes: Buffer;
-    try {
-      bytes = read(opts.file);
-    } catch {
-      throw new HarborError('DATA_MISSING', `cannot read recovery file ${opts.file}`);
-    }
-    const { acquireLock } = await import('../state/lock.js');
-    const { openRecoveryBundle, restoreRecoveryFiles } = await import('../storage/recovery-bundle.js');
-    const lock = acquireLock(cfg.stateDir, 'recovery-import');
-    try {
-      const files = await openRecoveryBundle(bytes, passphrase);
-      const r = restoreRecoveryFiles(cfg.stateDir, files);
-      out({ stateDir: cfg.stateDir, ...r }, () => `Restored state into ${cfg.stateDir} (${r.instances} app(s), ${r.secrets} secret(s), ${r.appHomes} app-home envelope(s)).\nNext: re-insert the drives that hold your apps (adopt each with its passphrase), then start the daemon and log in.`);
-    } finally {
-      lock.release();
-    }
+    const { importRecoveryFile } = await import('../storage/recovery-file.js');
+    const r = await importRecoveryFile(cfg.stateDir, opts.file, passphrase);
+    out({ ...r }, () =>
+      [
+        `Restored Harbor into ${r.stateDir} (${r.instances} app(s), ${r.secrets} secret(s), ${r.appHomes} encrypted app(s)).`,
+        ...(r.movedAside ? [`The empty state that was here is kept in ${r.movedAside}.`] : []),
+        ...(r.settingsUnknown.length ? [`WARNING: this file was made by Harbor 0.57 or older, which did not save each app's own settings. For ${r.settingsUnknown.join(', ')}: check the internet setting (offline, VPN), the password in front of the app, and the limits BEFORE you start it.`] : []),
+        `Next: start Harbor (sudo systemctl start harbor), log in with the username and password of the old machine, then bring each app back (operator guide, section 4f).`,
+      ].join('\n'),
+    );
   });
 
 function catalogStatusText(s: CatalogStatusDto): string {

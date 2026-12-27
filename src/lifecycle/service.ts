@@ -3069,6 +3069,10 @@ export class ApplicationService {
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
     if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
     if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
+    // After `harbor recovery import` on a new machine the app is known but its home is not there: it is made again from
+    // the backup, but only where Harbor may put one (never under the mount point of a drive that is not plugged in).
+    const lost = !existsSync(home.name);
+    if (lost) this.resolveInstallLocation(path.dirname(home.name), repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const point = backups.resolvePoint(inst.id, runId, targetId);
     const proposal: PlanProposal = {
       packageId: inst.packageId,
@@ -3081,11 +3085,11 @@ export class ApplicationService {
       secrets: inst.secrets.map((s) => ({ id: s.id })),
       changes: [
         `Stop ${pkgName} ("${inst.name}") and delete its containers`,
-        `Keep its current data aside at ${home.name}.before-restore-… (delete it later from the Backups tab)`,
+        lost ? `Its data is not on this machine (${home.name} does not exist): nothing to keep aside` : `Keep its current data aside at ${home.name}.before-restore-… (delete it later from the Backups tab)`,
         `Create a fresh sealed home at ${home.name} with the same key and restore the data of ${point.snapshot.time} from ${point.target.name} into it`,
         `Put back its secrets, settings and release as they were then, start it and check it answers (same name, ports, addresses and links)`,
       ],
-      warnings: [`Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
+      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`] : [`Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
       releaseHashes: inst.releaseHashes,
       restore: { runId, targetId: point.target.id, snapshotId: point.snapshot.id, sourceHome: point.home, sourceStage: point.stage, time: point.snapshot.time },
     };

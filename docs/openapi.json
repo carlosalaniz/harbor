@@ -4538,7 +4538,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "boolean"
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
             },
             "in": "query",
             "name": "refresh",

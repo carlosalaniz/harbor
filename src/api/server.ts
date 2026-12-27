@@ -1423,8 +1423,8 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   );
   app.get(
     '/v1/instances/:id/backups',
-    { preHandler: requireAuth, schema: { description: 'One app\'s backups: policy, next window, runs, restore points (refresh=true asks every place again), the copy kept by the last restore.', params: ID_PARAM, querystring: { type: 'object', additionalProperties: false, properties: { refresh: { type: 'boolean' } } } } },
-    async (req) => backups().appBackups((req.params as { id: string }).id, (req.query as { refresh?: boolean }).refresh === true),
+    { preHandler: requireAuth, schema: { description: 'One app\'s backups: policy, next window, runs, restore points (refresh=true asks every place again), the copy kept by the last restore.', params: ID_PARAM, querystring: { type: 'object', additionalProperties: false, properties: { refresh: { type: 'string', enum: ['true', 'false'] } } } } },
+    async (req) => backups().appBackups((req.params as { id: string }).id, (req.query as { refresh?: string }).refresh === 'true'),
   );
   app.put(
     '/v1/instances/:id/backups',
