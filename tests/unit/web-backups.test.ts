@@ -1,8 +1,8 @@
 // Decision 228, Settings → Backups in words (web/src/app/backup-text.ts, pure): the retention presets, the sentence
 // that says how far back you can restore, and the run's total progress by size.
 import { describe, expect, it } from 'vitest';
-import type { BackupActivityDto, BackupAppDto } from '../../src/contracts/api.js';
-import { appShare, keepPresetOf, keepSentence, notIncludedText, policyIn, runTotal, upToDateText, windowIn } from '../../web/src/app/backup-text.js';
+import type { BackupActivityDto, BackupAppDto, BackupRunDto } from '../../src/contracts/api.js';
+import { appShare, failingHeadline, keepPresetOf, keepSentence, notIncludedText, nothingBackedUp, policyIn, runLabel, runTotal, upToDateText, windowIn } from '../../web/src/app/backup-text.js';
 import { DEFAULT_BACKUP_POLICY } from '../../src/backups/schedule.js';
 
 const act = (phase: BackupActivityDto['phase'], percent: number | null = null): BackupActivityDto => ({ instanceId: 'x', name: 'x', phase, percent, since: '2026-12-23T00:00:00Z' });
@@ -65,5 +65,28 @@ describe('an app that uses a folder of your own', () => {
     expect(upToDateText([{ notIncluded: ['/mnt/a', '/mnt/b'] }])).toBe('Up to date, except your own folders');
     expect(notIncludedText({ notIncluded: ['/mnt/photos'] })).toBe('Not in the backup: /mnt/photos. This is your own folder: back it up yourself.');
     expect(notIncludedText({})).toBeNull();
+  });
+});
+
+describe('incomplete runs', () => {
+  const target = (partial: boolean): BackupRunDto['targets'][number] => ({ targetId: 't', name: 'USB', state: 'succeeded', snapshotId: 's', bytesAdded: 0, error: null, ...(partial ? { partial } : {}) });
+  it('files that could not be read are not called "Some places"', () => {
+    expect(runLabel({ state: 'partial', targets: [target(true)] })).toBe('Files missing');
+    expect(runLabel({ state: 'partial', targets: [target(false)] })).toBe('Some places');
+    expect(runLabel({ state: 'succeeded', targets: [target(false)] })).toBe('Backed up');
+  });
+  it('the headline says "did not back up" only for failures', () => {
+    expect(failingHeadline(['partial'])).toBe('1 backup is not complete');
+    expect(failingHeadline(['partial', 'failed'])).toBe('1 app did not back up');
+  });
+});
+
+describe('the Home reminder', () => {
+  const app = (enabled: boolean): BackupAppDto => ({ instanceId: 'i', name: 'x', packageId: 'x', eligible: true, reason: null, policy: { enabled, targets: enabled ? ['t'] : [], window: null, cadence: null, weekday: null }, nextAt: null, lastRun: null, lastSuccessAt: null });
+  it('shows while apps are installed and none is backed up', () => {
+    expect(nothingBackedUp({ available: true, apps: [app(false)] })).toBe(true);
+    expect(nothingBackedUp({ available: true, apps: [app(false), app(true)] })).toBe(false);
+    expect(nothingBackedUp({ available: true, apps: [] })).toBe(false);
+    expect(nothingBackedUp({ available: false, apps: [app(false)] })).toBe(false);
   });
 });

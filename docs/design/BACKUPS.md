@@ -164,7 +164,15 @@ there), and removed with the target.
 - Retention after every run (`forget --tag app:<id> --keep-…`), `prune` weekly per target,
   `check --read-data-subset=2%` monthly per target.
 - Notifications: run failed, too busy for the cap, skipped (locked/drive), stale (no restore point in
-  2× the cadence), target unreachable. Resolved rows delete fully (existing rule).
+  2× the cadence, or paused with no backup for two weeks), files that could not be read (restic exit 3, run
+  state `partial`, `targets[].partial`), retention or weekly cleanup failed, target unreachable. Resolved rows delete fully (existing rule).
+- Stale locks (`src/backups/locks.ts`): before a run, before the weekly cleanup and for the *Unlock* button, the
+  root step runs `restic unlock` only when EVERY lock is over 31 minutes old (a live restic refreshes its lock every 5 minutes),
+  and only with a synchronized clock when another host made one. restic's own rule (same hostname, dead process)
+  is not enough by itself: two Harbors can share a hostname and a place. *Unlock* answers
+  409 BUSY when the place is still locked.
+- Runs dated in the future (the clock was wrong once) do not count for the schedule, the weekly cleanup or
+  the last backup shown.
 - `backup_runs` table (schema v11) keeps the history the console shows.
 
 ## 10. Later: consistency B (database dumps)

@@ -295,6 +295,11 @@ export function keyRemoveArgs(id: string): string[] {
   return ['key', 'remove', id];
 }
 export const unlockArgs = (): string[] => ['unlock'];
+export const listLocksArgs = (): string[] => ['--no-lock', 'list', 'locks'];
+export function catLockArgs(id: string): string[] {
+  if (!/^[0-9a-f]{64}$/.test(id)) throw new HarborError('INVALID_REQUEST', `invalid lock id ${id}`);
+  return ['--no-lock', 'cat', 'lock', id];
+}
 export const pruneArgs = (): string[] => ['prune'];
 export const statsArgs = (): string[] => ['stats', '--json', '--mode', 'raw-data'];
 

@@ -1,5 +1,5 @@
 // Settings → Backups in words and numbers (decision 228). PURE: no React, no fetch.
-import type { BackupActivityDto, BackupAppDto, BackupPolicyDto, BackupRetentionDto } from '../../../src/contracts/api.js';
+import type { BackupActivityDto, BackupAppDto, BackupPolicyDto, BackupRetentionDto, BackupRunDto, BackupsOverviewDto } from '../../../src/contracts/api.js';
 import { moveWindow } from '../../../src/backups/schedule.js';
 
 // The retention choices, in words (decision 228). Custom keeps whatever numbers the operator typed.
@@ -58,4 +58,19 @@ export function upToDateText(apps: readonly OwnFolders[]): string {
 export function notIncludedText(a: OwnFolders): string | null {
   if (!a.notIncluded?.length) return null;
   return `Not in the backup: ${a.notIncluded.join(', ')}. ${a.notIncluded.length === 1 ? 'This is your own folder: back it up yourself.' : 'These are your own folders: back them up yourself.'}`;
+}
+
+// What a run came to, in words. "partial" is either a place that failed or files that could not be read.
+const RUN_LABEL: Record<BackupRunDto['state'], string> = { succeeded: 'Backed up', partial: 'Some places', skipped: 'Skipped', failed: 'Failed', running: 'Running' };
+export function runLabel(r: Pick<BackupRunDto, 'state' | 'targets'>): string {
+  return r.state === 'partial' && r.targets.some((t) => t.partial) ? 'Files missing' : RUN_LABEL[r.state];
+}
+// The headline when some apps' last run was not complete: "did not back up" only when nothing was saved.
+export function failingHeadline(states: readonly BackupRunDto['state'][]): string {
+  const failed = states.filter((s) => s === 'failed').length;
+  return failed ? `${plural(failed, 'app')} did not back up` : `${plural(states.length, 'backup')} ${states.length === 1 ? 'is' : 'are'} not complete`;
+}
+// Nothing on this machine is backed up: apps are installed and none is switched on with a place to go to.
+export function nothingBackedUp(o: Pick<BackupsOverviewDto, 'available' | 'apps'>): boolean {
+  return o.available && o.apps.length > 0 && !o.apps.some((a) => a.policy.enabled && a.policy.targets.length > 0);
 }

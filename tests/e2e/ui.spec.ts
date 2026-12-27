@@ -1325,8 +1325,10 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
     await trayDone(page, 'Install');
     await dismissRecovery(page);
   }
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  // #52: Home says it while nothing is backed up, and takes you there
+  const reminder = page.getByRole('region', { name: 'Nothing is backed up' });
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole('link', { name: 'Set up backups' }).click();
   await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Add a place' }).click();
   const add = page.getByRole('dialog');
@@ -1385,6 +1387,10 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+  await page.getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
+  await page.waitForTimeout(1000); // the card asks the server first
+  await expect(page.getByRole('region', { name: 'Nothing is backed up' })).toHaveCount(0);
 });
 
 test('#51: an app that uses your own folder is never just "Up to date": the Backups page and its window name the folder', async ({ page }) => {

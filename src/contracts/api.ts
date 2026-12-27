@@ -1236,6 +1236,7 @@ export interface BackupRunTargetDto {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // this place took the backup, but some files could not be read and are not in it
 }
 export interface BackupRunDto {
   id: string;

@@ -4347,7 +4347,7 @@
     },
     "/v1/backups/targets/{id}/unlock": {
       "post": {
-        "description": "Clear a stale lock a crashed run left at a place (restic unlock).",
+        "description": "Clear the lock a cut-off run left at a place (restic unlock). Only once every lock there is over 30 minutes old: one that a running backup may hold stays, and the answer is 409 BUSY.",
         "parameters": [
           {
             "schema": {

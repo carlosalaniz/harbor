@@ -1398,7 +1398,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     async (req) => backups().updateTarget((req.params as { id: string }).id, req.body as { name?: string; values?: Record<string, string> }),
   );
   app.post('/v1/backups/targets/:id/test', { preHandler: requireAuth, schema: { description: 'Test a place again: reachable, and whether its backups open with this Harbor\'s key.', params: ID_PARAM } }, async (req) => backups().testTarget((req.params as { id: string }).id));
-  app.post('/v1/backups/targets/:id/unlock', { preHandler: requireAuth, schema: { description: 'Clear a stale lock a crashed run left at a place (restic unlock).', params: ID_PARAM } }, async (req) => backups().unlockTarget((req.params as { id: string }).id));
+  app.post('/v1/backups/targets/:id/unlock', { preHandler: requireAuth, schema: { description: 'Clear the lock a cut-off run left at a place (restic unlock). Only once every lock there is over 30 minutes old: one that a running backup may hold stays, and the answer is 409 BUSY.', params: ID_PARAM } }, async (req) => backups().unlockTarget((req.params as { id: string }).id));
   app.post(
     '/v1/backups/targets/:id/open',
     { preHandler: requireAuth, schema: { description: 'Open another Harbor\'s backups at this place with that Harbor\'s recovery key (12 words). This Harbor adds its own key there, so it can restore those apps.', params: ID_PARAM, body: { type: 'object', additionalProperties: false, required: ['recoveryKey'], properties: { recoveryKey: { type: 'string', minLength: 1, maxLength: 512 } } } } },

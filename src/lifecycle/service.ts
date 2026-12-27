@@ -735,7 +735,7 @@ export class ApplicationService {
       this.ctx.log.info(`auto-update of ${i.name}: backing it up first`, { instanceId: i.id, to: revision });
       return 'wait';
     }
-    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5 }).find((r) => r.startedAt >= pending.since);
+    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5, startedBy: this.ctx.repo.now() }).find((r) => r.startedAt >= pending.since);
     if (!run || run.state === 'running') {
       if (now - Date.parse(pending.since) > AUTO_UPDATE_BACKUP_DEADLINE_MS) return held('it did not finish within six hours.');
       return 'wait';
@@ -3784,7 +3784,7 @@ export function notificationLink(kind: string): string | null {
   if (kind.startsWith('backup-')) return '#/settings/backups';
   if (kind === 'disk-pressure') return '#/settings/storage';
   if (kind === 'exposure-degraded') return '#/publishing';
-  if (kind === 'tailnet-all-failed') return '#/settings/remote';
+  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/settings/remote';
   if (kind === 'delivery-failed') return '#/settings/notifications';
   if (kind === 'harbor-update') return '#/settings';
   return null;
@@ -3838,6 +3838,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return [...app('Open app', 'open-app'), route('Open Publishing', '#/publishing')];
     case 'tailnet-all-failed':
       return [route('Open Remote access', '#/settings/remote'), ...app('Open app', 'open-app')];
+    case 'tailnet-key-expiring':
+      return [route('Open Remote access', '#/settings/remote')];
     case 'delivery-failed':
       return [route('Check channels', '#/settings/notifications')];
     case 'disk-pressure':

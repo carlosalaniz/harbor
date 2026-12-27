@@ -125,6 +125,18 @@ export function isDue(now: Date, s: EffectiveSchedule, lastAttemptAt: Date | nul
   return !lastAttemptAt || lastAttemptAt.getTime() < w.getTime();
 }
 
+// A clock that was once in the future leaves run and maintenance times in the future. They say nothing about what
+// already happened, so they do not count; a few minutes ahead is only a clock being corrected.
+const CLOCK_SLACK_MS = 5 * 60_000;
+export function notInFuture(now: Date): Date {
+  return new Date(now.getTime() + CLOCK_SLACK_MS);
+}
+export function periodPassed(now: Date, at: string | null, everyMs: number): boolean {
+  if (!at) return true;
+  const t = Date.parse(at);
+  return t > notInFuture(now).getTime() || now.getTime() - t > everyMs;
+}
+
 export function cadenceMs(c: BackupCadence): number {
   return (c === 'weekly' ? 7 : 1) * 24 * 60 * 60_000;
 }

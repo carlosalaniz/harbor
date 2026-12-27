@@ -642,6 +642,7 @@ export const mockApi = {
     return bkTargets.find((t) => t.id === id)!;
   },
   testBackupTarget: async (id: string) => (await beat(500), bkTargets.find((t) => t.id === id)!),
+  unlockBackupTarget: async (id: string) => (await beat(500), bkTargets.find((t) => t.id === id)!),
   removeBackupTarget: async (id: string) => {
     await beat(300);
     bkTargets = bkTargets.filter((t) => t.id !== id);

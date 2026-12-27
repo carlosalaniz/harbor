@@ -8,6 +8,7 @@ import { useReorder, type GroupMove } from '../reorder';
 import { tileStatus } from '../queue';
 import type { Console } from '../store';
 import { SHARED_WARNING, SpaceDialog } from '../Spaces';
+import { BackupCard } from '../BackupCard';
 import type { SpaceDto } from '../../../../src/contracts/api';
 
 const LOOSE = 'loose'; // the main grid's group key (space ids are hex)
@@ -321,6 +322,8 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
           </>
         )}
       </section>
+      {/* below the icons: it appears once the server has answered, and must not push them away from the pointer */}
+      <BackupCard apps={active.length} />
       {spaceEdit && <SpaceDialog c={c} space={spaceEdit === 'new' ? null : spaceEdit} onClose={() => setSpaceEdit(null)} />}
       {pendingMove && (
         <SharedMoveDialog
