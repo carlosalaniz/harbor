@@ -1042,7 +1042,7 @@ export class Repo {
     const r = this.db.prepare('SELECT * FROM backup_runs WHERE id = ?').get(id) as Raw | undefined;
     return r ? backupRunFrom(r) : null;
   }
-  backupRuns(o: { instanceId?: string; kind?: BackupRunRow['kind']; limit?: number } = {}): BackupRunRow[] {
+  backupRuns(o: { instanceId?: string; kind?: BackupRunRow['kind']; limit?: number; startedBy?: string } = {}): BackupRunRow[] {
     const where: string[] = [];
     const args: unknown[] = [];
     if (o.instanceId) {
@@ -1052,6 +1052,10 @@ export class Repo {
     if (o.kind) {
       where.push('kind = ?');
       args.push(o.kind);
+    }
+    if (o.startedBy) {
+      where.push('started_at <= ?');
+      args.push(o.startedBy);
     }
     const rows = this.db.prepare(`SELECT * FROM backup_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(...args, o.limit ?? 50) as Raw[];
     return rows.map(backupRunFrom);
@@ -1069,6 +1073,7 @@ export interface BackupRunTarget {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // restic exit 3: the snapshot is there, without the files it could not read
 }
 export interface BackupRunRow {
   id: string;

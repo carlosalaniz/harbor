@@ -381,7 +381,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <SummaryLink label="Internet" value={internetSummary(inst.internet).label} onGo={() => setTab('network')} />
         {spaceLabel && <SummaryLink label="Space" value={spaceLabel} onGo={() => setTab('network')} />}
         <SummaryLink label="Encrypted" value={home ? (home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} onGo={() => setTab('data')} />
-        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}` : 'Off') : '…'} warn={backups?.eligible === true && !backups.policy.enabled} onGo={() => setTab('data')} />
+        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}${backups.notIncluded ? ', without your own folder' : ''}` : 'Off') : '…'} warn={backups?.eligible === true && (!backups.policy.enabled || Boolean(backups.notIncluded))} onGo={() => setTab('data')} />
         <SummaryLink label="Updates" value={autoUpdate ? 'Automatic' : 'Manual'} onGo={() => setTab('settings')} />
       </div>
     </>

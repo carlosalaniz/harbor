@@ -12,6 +12,7 @@ import { HarborError } from '../errors.js';
 import { systemctlStartBlocking, type UnitStarter } from '../storage/crypto-provider.js';
 import { sealedDir } from '../storage/fscrypt.js';
 import { confirmHostKey, isHostKeyFingerprint, tagValue, type Retention, type RepoKey, type SnapshotInfo, type TargetRuntime } from './restic.js';
+import { allLocksDead, LOCKED_NEXT, type ResticLock, type UnlockResult } from './locks.js';
 import { backupRequestFiles, backupUnit, parseBackupProgress, parseBackupStatus, stageDirFor, type BackupAction, type BackupProgress, type BackupRequest, type BackupResult, type BackupSecrets, type BackupStatus, type StageFile } from './step.js';
 
 export interface TargetCall {
@@ -50,7 +51,8 @@ export interface BackupEngine {
   forget(c: TargetCall, o: { instanceId?: string; snapshotIds?: string[]; retention?: Retention; prune: boolean }): Promise<number>;
   prune(c: TargetCall): Promise<void>;
   check(c: TargetCall, subsetPercent: number): Promise<void>;
-  unlock(c: TargetCall): Promise<void>;
+  // leaves everything alone unless every lock there is provably dead (src/backups/locks.ts)
+  unlock(c: TargetCall): Promise<UnlockResult>;
   forgetTarget(c: TargetCall, o: { deleteBackups: boolean; filterTags?: string }): Promise<number>;
 }
 
@@ -221,7 +223,7 @@ export class RootBackupEngine implements BackupEngine {
     await this.step({ action: 'check', target: c.target, checkSubset: subsetPercent }, this.base(c));
   }
   async unlock(c: TargetCall) {
-    await this.step({ action: 'unlock', target: c.target }, this.base(c));
+    return (await this.step({ action: 'unlock', target: c.target }, this.base(c))).result.locks ?? { removed: 0, left: 0 };
   }
   async forgetTarget(c: TargetCall, o: { deleteBackups: boolean; filterTags?: string }) {
     return (await this.step({ action: 'forget-target', target: c.target, prune: o.deleteBackups, ...(o.filterTags ? { filterTags: o.filterTags } : {}) }, this.base(c))).result.removed ?? 0;
@@ -238,6 +240,11 @@ interface FakeRepo {
   passwords: Map<string, string>; // key id → password
   labels: Map<string, string>;
   snapshots: FakeSnapshot[];
+  locks: FakeLock[]; // tests put here what a cut-off run (or another Harbor's live one) left
+}
+export interface FakeLock extends ResticLock {
+  exclusive: boolean; // a cleanup's lock stops everything; a backup's only stops a cleanup
+  alive: boolean;
 }
 
 function readTree(root: string, base = ''): Map<string, Buffer> {
@@ -258,6 +265,9 @@ function readTree(root: string, base = ''): Map<string, Buffer> {
 // What every fake SFTP server shows as its key (tests confirm its fingerprint).
 export const FAKE_SFTP_HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFIXTUREfixturefixturefixturefixturefixture';
 
+const EXCLUSIVE = new Set(['forget', 'prune', 'check', 'remove-key', 'forget-target']);
+const LOCKING = new Set([...EXCLUSIVE, 'backup', 'add-key', 'restore-meta', 'restore-data']);
+
 export class FakeBackupEngine implements BackupEngine {
   readonly kind = 'fake' as const;
   readonly repos = new Map<string, FakeRepo>();
@@ -269,6 +279,8 @@ export class FakeBackupEngine implements BackupEngine {
   churnBytes: number[] = [];
   // a pass whose duration exceeds its deadline fails like the root step does
   passSeconds = 0;
+  // restic exit 3: the snapshot is made, some files could not be read
+  partial = false;
 
   private key(t: TargetRuntime): string {
     return `${t.transport}:${JSON.stringify(Object.entries(t.config).filter(([k]) => k !== 'hostKey').sort())}`;
@@ -284,6 +296,8 @@ export class FakeBackupEngine implements BackupEngine {
     const r = this.repos.get(k);
     if (!r) throw withCode(new HarborError('DATA_MISSING', `${op}: there are no Harbor backups at this place yet`), 'repo-missing');
     if (![...r.passwords.values()].includes(c.password)) throw withCode(new HarborError('INVALID_STATE', `${op}: the backups there do not open with this Harbor's key`), 'wrong-password');
+    // restic exit 11
+    if (r.locks.some((l) => l.exclusive ? LOCKING.has(op) : EXCLUSIVE.has(op))) throw withCode(new HarborError('BUSY', `${op}: the backups there are locked by another run`, { nextAction: LOCKED_NEXT }), 'locked');
     return r;
   }
   remoteFor(t: TargetRuntime): FakeRepo | undefined {
@@ -312,7 +326,7 @@ export class FakeBackupEngine implements BackupEngine {
     this.calls.push({ op: 'init', target: c.target.id });
     const k = this.key(c.target);
     if (this.repos.has(k)) throw new HarborError('OPERATION_FAILED', 'a repository already exists there');
-    const r: FakeRepo = { passwords: new Map(), labels: new Map(), snapshots: [] };
+    const r: FakeRepo = { passwords: new Map(), labels: new Map(), snapshots: [], locks: [] };
     const a = randomUUID().replace(/-/g, '');
     const b = randomUUID().replace(/-/g, '');
     r.passwords.set(a, c.password);
@@ -353,7 +367,7 @@ export class FakeBackupEngine implements BackupEngine {
     const id = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
     const stagePath = stageDirFor(pass.instanceId, c.target.id);
     r.snapshots.push({ id, shortId: id.slice(0, 8), time: new Date().toISOString(), paths: [pass.home, stagePath], tags: [...pass.tags], hostname: 'harbor', totalBytes: total, dataAdded: added, data, stage: pass.stage.map((f) => ({ ...f })) });
-    return { snapshotId: id, dataAdded: added, totalBytes: total, filesNew: data.size, filesChanged: 0, durationSeconds: this.passSeconds, partial: false };
+    return { snapshotId: id, dataAdded: added, totalBytes: total, filesNew: data.size, filesChanged: 0, durationSeconds: this.passSeconds, partial: this.partial };
   }
   async snapshots(c: TargetCall, filterTags?: string) {
     const r = this.repo(c, 'snapshots');
@@ -398,7 +412,10 @@ export class FakeBackupEngine implements BackupEngine {
     this.repo(c, 'check');
   }
   async unlock(c: TargetCall) {
-    this.repo(c, 'unlock');
+    const r = this.repo(c, 'unlock');
+    const before = r.locks.length;
+    if (allLocksDead(r.locks, { now: new Date(), hostname: 'harbor', clockSynced: true })) r.locks = [];
+    return { removed: before - r.locks.length, left: r.locks.length };
   }
   async forgetTarget(c: TargetCall, o: { deleteBackups: boolean; filterTags?: string }) {
     this.calls.push({ op: 'forget-target', target: c.target.id });

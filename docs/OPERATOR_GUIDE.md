@@ -387,7 +387,9 @@ backups are how the **apps' data** survives a dead machine, a dead disk or a bad
 **What gets backed up.** Every app installed encrypted (the default since 0.17: the Harbor data folder
 or an ext4 drive). An app on plain Docker volumes says *Not encrypted* in its Backups panel: encrypt it
 first (*Encrypt* in its window, or `harbor seal <app>`). Folders of your own (bring your own folder) are
-not included: Harbor never owns them, back them up with your own tool.
+not included: Harbor never owns them, back them up with your own tool. Such an app never shows a plain *Up to
+date*: Settings → Backups, its own window, `harbor backup` and the install review name each folder that is
+not in the backup.
 
 **Privacy.** Everything is encrypted on this machine before it leaves (restic: AES-256). The place only
 stores pieces it cannot read; it learns sizes and times, nothing else. Two keys open a place: Harbor's
@@ -400,7 +402,7 @@ password).
 
 | Place | You fill in | Notes |
 |---|---|---|
-| Another disk | a folder under `/mnt/…` or `/media/…` (a mounted drive) | fast; same house as the original |
+| Another disk | pick a mounted drive from the list (its folder is then `harbor-backups`), *Choose a folder…*, or type a folder under `/mnt/…` or `/media/…` | fast; same house as the original. A drive your desktop opened must first be handed to Harbor in Settings → Storage |
 | S3-compatible | endpoint, bucket, folder, access key ID + secret | Backblaze B2, Cloudflare R2, Wasabi, AWS, MinIO; a bucket with object lock keeps backups even a hacked machine cannot delete |
 | SFTP server | server, port, user, folder, a private key (no passphrase) | put the key's public half in the server's `authorized_keys`; Harbor shows the server key's fingerprint and pins it only after you click **Trust this key** (compare it first: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server). CLI: `harbor backup add sftp NAS … --host-key SHA256:…`, or answer *yes* at the prompt |
 | Proton Drive (beta) | Proton email, password, the current 2FA code | through rclone's unofficial Proton backend: it can break when Proton changes things, pair it with another place |
@@ -417,7 +419,7 @@ about …* holds restoring from a place and removing it.
 
 **2. Turn backups on per app.** Settings → Backups → *Apps*: one switch per app (it goes to every place
 that is ready, or to the places it already had), its own bar while it runs, *Up to date* once its last
-backup succeeded, *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
+backup succeeded (*Up to date, except your own folder* when it uses one), *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
 and has no switch. The app's own window (Home → the app → *Backups*) still picks places one by one and
 can give it its own start time.
 
@@ -434,6 +436,19 @@ pauses for seconds. If the last pass would take longer than your limit, the app 
 run is marked *Skipped* or *Failed*, and the bell tells you; raise the limit or pick another time.
 A locked app (before the first login after a reboot, or a custom passphrase not typed since) is
 skipped, never forced open.
+
+**When something is not right**, Harbor says so instead of staying quiet:
+
+- **Files missing**: a backup finished, but some files could not be read. There is a restore point, without
+  those files; the bell says so, and the notice goes away with the next complete backup.
+- **A place left locked** by a run that was cut off (a power cut, a crash): the next run clears the lock by
+  itself once every lock there is more than half an hour old. For a lock another machine left, this machine's clock
+  must also be synchronized. *More about …* → *Unlock* does the same without waiting for the next run. A lock that
+  may belong to a running backup is left alone.
+- **The bell** also tells you when old backups could not be removed, when the weekly cleanup of a place failed,
+  and when *Only when I ask* is on and nothing was backed up for two weeks.
+- **Home** shows one card, *Nothing is backed up*, until an app is switched on with a place to go to
+  (*Hide* puts it away in that browser).
 
 **Restore in place** (the app's *Backups* → a restore point → *Restore…*): Harbor stops the app,
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
@@ -720,7 +735,7 @@ The console's **Settings** page covers what a household operator needs after boo
 | Network | **secure addresses** on your home network: turn on HTTPS for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate); the card shows whether *this* browser already trusts it, and *How to trust it on a new device…* walks through macOS, iOS (install the profile, then enable full trust), Windows, Android and Linux, plus the Firefox note. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the card then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
 | Remote access | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the node name; turn *Harbor on your tailnet* on or off; **Every app on Tailscale** (give every app its own tailnet address, see §6a); **Apps on Tailscale** (tick the apps that get an address, *Select all* / *Select none*, review and apply in one go); log out of the tailnet |
 | Public addresses | the wizard for publishing on the internet: this machine's public address, your domains with a DNS check (*Points here* / *Points elsewhere* / *No DNS record yet*), which app uses each, re-check and forget; certificates are automatic |
-| Remote access (details) | tailnet addresses, node key expiry, link to the Tailscale admin console; the auth key you used is single-use and is not stored |
+| Remote access (details) | tailnet addresses, node key expiry, link to the Tailscale admin console; the bell warns two weeks before the node key expires (this machine then leaves the tailnet until you log in again); the auth key you used is single-use and is not stored |
 | Storage | disks with free space, removable drives (mount/eject, auto-mount/auto-start toggles), the Harbor data folder (`/srv/harbor`, where Harbor may create folders for you), folders currently used by apps, and a folder browser with *Create folder here* |
 | Overview | the landing page: the **Harbor version first**, with *Update to x.y.z* when a release is out, then your machine's name, what it runs on, uptime, storage/memory/temperature, *Restart* and *Shut down* (each asks first), the Look picker and the automatic app-update default |
 | Appearance | **Look**: Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Wikimedia Commons or Bing (no account) or from your favourite subreddits (needs a free Reddit "script" app key; Settings walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |

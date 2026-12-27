@@ -12,6 +12,7 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
@@ -42,6 +43,8 @@ import {
   RESTIC_CACHE_DIR,
   snapshotsArgs,
   unlockArgs,
+  listLocksArgs,
+  catLockArgs,
   pruneArgs,
   withLockWait,
   confirmHostKey,
@@ -49,6 +52,7 @@ import {
   type BackupSummary,
   type RepoAccess,
 } from '../backups/restic.js';
+import { allLocksDead, LOCKED_NEXT, parseLock, parseLockIds, type UnlockResult } from '../backups/locks.js';
 import { openDirUnder, readFileNoFollow, type DirHandle } from './safe-write.js';
 import {
   BACKUP_ROOT_STATE,
@@ -180,9 +184,36 @@ export function failure(r: RunResult, what: string, action: BackupRequest['actio
   if (r.deadlineHit) return Object.assign(new HarborError('OPERATION_FAILED', `${what}: the place did not answer in time${tail ? ` (${tail})` : ''}`, { nextAction: 'Check the address, the credentials and that the place is online, then test it again.' }), { backupCode: 'unreachable' as const });
   if (kind === 'wrong-password') return Object.assign(new HarborError('INVALID_STATE', `${what}: the backups there do not open with this Harbor's key`, { nextAction: 'They belong to another Harbor: open them with that Harbor\'s recovery key, or pick another folder.' }), { backupCode: 'wrong-password' as const });
   if (kind === 'repo-missing') return Object.assign(new HarborError('DATA_MISSING', `${what}: there are no Harbor backups at this place yet`, { nextAction: 'Test the place again; Harbor sets it up on the first test.' }), { backupCode: 'repo-missing' as const });
-  if (kind === 'locked') return Object.assign(new HarborError('BUSY', `${what}: the backups there are locked by another run`, { nextAction: 'Wait for the other run, or clear a stale lock from Settings → Backups (Unlock).' }), { backupCode: 'locked' as const });
+  if (kind === 'locked') return Object.assign(new HarborError('BUSY', `${what}: the backups there are locked by another run`, { nextAction: LOCKED_NEXT }), { backupCode: 'locked' as const });
   if (UNREACHABLE_RE.test(r.stderr)) return Object.assign(new HarborError('OPERATION_FAILED', `${what}: cannot reach the place (${tail})`, { nextAction: 'Check the address, the credentials and that the place is online, then test it again.' }), { backupCode: 'unreachable' as const });
   return new HarborError('OPERATION_FAILED', `${what} failed (exit ${r.code}): ${tail || 'no output'}`, { nextAction: 'Check the details in Settings → Troubleshoot (journal) and try again.' });
+}
+
+// ---------------------------------------------------------------- locks
+
+// Is this machine's clock set from the network? No answer counts as no.
+async function clockSynced(): Promise<boolean> {
+  const r = await exec('/usr/bin/timedatectl', ['show', '-p', 'NTPSynchronized', '--value'], { timeoutMs: 10_000 }).catch(() => null);
+  return r?.code === 0 && r.stdout.trim() === 'yes';
+}
+
+// Clears what a cut-off run left at a place, and says what is still there. `restic unlock` runs only when
+// src/backups/locks.ts calls every lock there dead; one that may be live leaves them all, also for the Unlock button.
+export async function clearLocks(access: RepoAccess, password: string, o: { clockSynced: () => Promise<boolean>; now?: Date }, fail: (r: RunResult) => Error, spawnFn: typeof spawn = spawn): Promise<UnlockResult> {
+  const run = async (args: string[]) => {
+    const r = await runRestic(args, access, password, { deadlineMs: 2 * 60_000 }, spawnFn);
+    if (r.gaveUp || r.deadlineHit || classifyExit(r.code) !== 'ok') throw fail(r);
+    return r.stdout;
+  };
+  const before = parseLockIds(await run(listLocksArgs()));
+  if (!before.length) return { removed: 0, left: 0 };
+  const locks = [];
+  // a live run replaces its lock every 5 minutes: one that vanished between the two calls is not dead
+  for (const id of before) locks.push(parseLock(await run(catLockArgs(id)).catch(() => '')));
+  if (!allLocksDead(locks, { now: o.now ?? new Date(), hostname: hostname(), clockSynced: await o.clockSynced() })) return { removed: 0, left: before.length };
+  await run(unlockArgs());
+  const left = parseLockIds(await run(listLocksArgs())).length;
+  return { removed: Math.max(0, before.length - left), left };
 }
 
 // ---------------------------------------------------------------- validation
@@ -461,7 +492,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
         break;
       }
       case 'unlock': {
-        await must(unlockArgs(), { deadlineMs: 5 * 60_000 });
+        result.locks = await clearLocks(access, secrets.password, { clockSynced }, (r) => failure(r, what, req.action));
         break;
       }
       case 'forget-target': {

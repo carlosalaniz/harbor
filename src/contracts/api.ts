@@ -1191,7 +1191,7 @@ export interface BackupAppPolicyDto {
 export interface BackupTargetFieldDto {
   id: string;
   label: string;
-  type: 'text' | 'secret' | 'textarea' | 'number';
+  type: 'text' | 'secret' | 'textarea' | 'number' | 'folder'; // folder: a path on this machine
   required: boolean;
   default: string | null;
   hint: string | null;
@@ -1236,6 +1236,7 @@ export interface BackupRunTargetDto {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // this place took the backup, but some files could not be read and are not in it
 }
 export interface BackupRunDto {
   id: string;
@@ -1273,6 +1274,8 @@ export interface BackupAppDto {
   nextAt: string | null;
   lastRun: BackupRunDto | null;
   lastSuccessAt: string | null;
+  // folders of your own this app uses (bring your own folder): no backup holds them. Absent when it uses none
+  notIncluded?: string[];
 }
 export interface BackupActivityDto {
   instanceId: string;

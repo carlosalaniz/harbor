@@ -256,7 +256,7 @@ export class TailscaleCli implements TailscaleProvider {
 export class FakeTailscale implements TailscaleProvider {
   readonly description = 'fake tailscale';
   isInstalled = true;
-  statusValue: TailscaleObservation | null = { backendState: 'Running', online: true, dnsName: 'harbor-test.tail1234.ts.net', tailnet: 'example.ts.net', magicDnsEnabled: true, httpsEnabled: true, tailscaleIps: ['100.64.0.10'], keyExpiry: '2027-03-01T00:00:00Z' };
+  statusValue: TailscaleObservation | null = { backendState: 'Running', online: true, dnsName: 'harbor-test.tail1234.ts.net', tailnet: 'example.ts.net', magicDnsEnabled: true, httpsEnabled: true, tailscaleIps: ['100.64.0.10'], keyExpiry: '2099-03-01T00:00:00Z' };
   entries: ServeEntry[] = [];
   async installed(): Promise<boolean> {
     return this.isInstalled;
@@ -283,7 +283,7 @@ export class FakeTailscale implements TailscaleProvider {
     this.loginCalls.push({ authKey });
     if (authKey === 'tskey-fixture-bad') throw new HarborError('OPERATION_FAILED', 'tailscale login failed: invalid key', { nextAction: 'Check the auth key.' });
     if (authKey) {
-      this.statusValue = { backendState: 'Running', online: true, dnsName: 'harbor-test.tail1234.ts.net', tailnet: 'example.ts.net', magicDnsEnabled: true, httpsEnabled: true, tailscaleIps: ['100.64.0.10'], keyExpiry: '2027-03-01T00:00:00Z' };
+      this.statusValue = { backendState: 'Running', online: true, dnsName: 'harbor-test.tail1234.ts.net', tailnet: 'example.ts.net', magicDnsEnabled: true, httpsEnabled: true, tailscaleIps: ['100.64.0.10'], keyExpiry: '2099-03-01T00:00:00Z' };
       return { loginUrl: null };
     }
     return { loginUrl: 'https://login.tailscale.com/a/fake123' };

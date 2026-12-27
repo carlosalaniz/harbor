@@ -593,6 +593,7 @@ test('install page: bring your own folder validates the path in the plan and mou
   await again.getByRole('button', { name: 'Install Jellyfin now' }).click();
   const plan = page.getByRole('dialog');
   await expect(plan).toContainText(`your folder ${folder}`);
+  await expect(plan).toContainText(`Your folder ${folder} is not part of Harbor's backups.`); // #51
   await plan.getByText(/Exactly what Harbor will do/).click();
   await expect(plan).toContainText(`Use your folder ${folder}`);
   await plan.getByRole('button', { name: 'Install' }).click();
@@ -1328,8 +1329,10 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
     await trayDone(page, 'Install');
     await dismissRecovery(page);
   }
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  // #52: Home says it while nothing is backed up, and takes you there
+  const reminder = page.getByRole('region', { name: 'Nothing is backed up' });
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole('link', { name: 'Set up backups' }).click();
   await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Add a place' }).click();
   const add = page.getByRole('dialog');
@@ -1374,6 +1377,8 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Review restore');
   await expect(review).toContainText('kept aside');
+  await expect(review).not.toContainText(/\d{4}-\d{2}-\d{2}|UTC/); // #54: dates the way this browser writes them
+  await expect(review).toContainText(/\d{1,2}:\d{2} [AP]M/);
   await review.getByRole('button', { name: 'Restore now' }).click();
   await trayDone(page, 'Restore');
   await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
@@ -1388,6 +1393,63 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+  await page.getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
+  await page.waitForTimeout(1000); // the card asks the server first
+  await expect(page.getByRole('region', { name: 'Nothing is backed up' })).toHaveCount(0);
+});
+
+test('#51: an app that uses your own folder is never just "Up to date": the Backups page and its window name the folder', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: 'Details of jellyfin', exact: true }).click();
+  const drawer = page.getByRole('dialog');
+  await tab(drawer, 'Data');
+  await drawer.getByLabel('Back up jellyfin to Another disk').check();
+  await drawer.getByLabel('Back up jellyfin every night').check();
+  await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
+  await drawer.getByRole('button', { name: 'Back up jellyfin now' }).click();
+  await expect(async () => {
+    await drawer.getByRole('button', { name: 'Refresh' }).click();
+    await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  const row = page.locator('.bk-app', { hasText: 'jellyfin' });
+  await expect(row).toContainText('Up to date, except your own folder');
+  await expect(row).toContainText(/Not in the backup: .*Media e2e/);
+  await expect(page.getByText('Every app is backed up')).toHaveCount(0);
+});
+
+test('#54: a backup place on a drive is chosen from a list, without typing a path', async ({ page }) => {
+  await login(page);
+  // the desktop-mounted fixture drive, once Harbor manages it, is mounted at /mnt/sdc1
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  const disk = page.locator('.disk', { hasText: 'PHOTOS' });
+  await expect(disk).toBeVisible();
+  const manage = disk.getByRole('button', { name: 'Let Harbor manage PHOTOS', exact: true });
+  if (await manage.count()) await manage.click();
+  await expect(disk).toContainText('/mnt/sdc1', { timeout: 15_000 });
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  await page.getByRole('button', { name: 'Add a place' }).click();
+  const add = page.getByRole('dialog');
+  await add.getByRole('button', { name: 'Choose Another disk' }).click();
+  const drive = add.getByRole('group', { name: 'Mounted drives' }).getByRole('button', { name: /PHOTOS/ });
+  await drive.click();
+  await expect(drive).toHaveAttribute('aria-pressed', 'true');
+  await expect(add.getByLabel('Folder', { exact: false })).toHaveValue('/mnt/sdc1/harbor-backups');
+  // the folder picker of the install page opens for the same answer, and Cancel keeps it
+  await add.getByRole('button', { name: 'Choose a folder…' }).click();
+  const picker = page.getByRole('dialog', { name: 'Where to keep the backups' });
+  await expect(picker).toBeVisible();
+  await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const back = page.getByRole('dialog');
+  await expect(back.getByLabel('Folder', { exact: false })).toHaveValue('/mnt/sdc1/harbor-backups');
+  await back.getByLabel('Name', { exact: true }).fill('Photos drive'); // "Another disk" is the place of the test above
+  await back.getByRole('button', { name: 'Test and add' }).click();
+  await expect(page.getByRole('status')).toContainText('Photos drive is ready');
+  await expect(page.locator('.place', { hasText: 'Photos drive' })).toContainText('Ready');
 });
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {

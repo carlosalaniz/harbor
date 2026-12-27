@@ -736,7 +736,7 @@ export class ApplicationService {
       this.ctx.log.info(`auto-update of ${i.name}: backing it up first`, { instanceId: i.id, to: revision });
       return 'wait';
     }
-    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5 }).find((r) => r.startedAt >= pending.since);
+    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5, startedBy: this.ctx.repo.now() }).find((r) => r.startedAt >= pending.since);
     if (!run || run.state === 'running') {
       if (now - Date.parse(pending.since) > AUTO_UPDATE_BACKUP_DEADLINE_MS) return held('it did not finish within six hours.');
       return 'wait';
@@ -2535,6 +2535,8 @@ export class ApplicationService {
           // a passphrase of its own is the one way the data can be lost for good: that stays a warning
           ...(location && !location.defaultKey ? ['Lose both its passphrase and your Harbor recovery key and the data is gone.'] : []),
           ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
+          // an app's backup holds its home only; a folder of the operator's own is theirs to back up
+          ...storage.filter((s) => s.hostPath).map((s) => `Your folder ${s.hostPath} is not part of Harbor's backups. Back it up yourself.`),
           // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
           ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && (pkg.manifest.setup || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${pkg.manifest.metadata.name}'s ${pkg.manifest.setup ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${pkg.manifest.setup ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
         ],
@@ -3782,7 +3784,7 @@ export function notificationLink(kind: string): string | null {
   if (kind.startsWith('backup-')) return '#/settings/backups';
   if (kind === 'disk-pressure') return '#/settings/storage';
   if (kind === 'exposure-degraded') return '#/publishing';
-  if (kind === 'tailnet-all-failed') return '#/settings/remote';
+  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/settings/remote';
   if (kind === 'delivery-failed') return '#/settings/notifications';
   if (kind === 'harbor-update') return '#/settings';
   return null;
@@ -3836,6 +3838,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return [...app('Open app', 'open-app'), route('Open Publishing', '#/publishing')];
     case 'tailnet-all-failed':
       return [route('Open Remote access', '#/settings/remote'), ...app('Open app', 'open-app')];
+    case 'tailnet-key-expiring':
+      return [route('Open Remote access', '#/settings/remote')];
     case 'delivery-failed':
       return [route('Check channels', '#/settings/notifications')];
     case 'disk-pressure':
