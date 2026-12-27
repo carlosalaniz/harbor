@@ -293,7 +293,7 @@ export class SessionService {
     if (!admin) throw new HarborError('STATE_UNAVAILABLE', 'no administrator enrolled');
     const ok = await verifyPassword(currentPassword, { hash: admin.passwordHash, salt: admin.salt, params: admin.params });
     if (!ok) throw new HarborError('UNAUTHENTICATED', 'current password is wrong', { nextAction: 'Type your current password again.' });
-    const policy = validatePasswordPolicy(newPassword);
+    const policy = validatePasswordPolicy(newPassword, admin.username);
     if (policy) throw new HarborError('INVALID_REQUEST', policy);
     if (newPassword === currentPassword) throw new HarborError('INVALID_REQUEST', 'the new password must differ from the current one');
     const hashed = await hashPassword(newPassword);

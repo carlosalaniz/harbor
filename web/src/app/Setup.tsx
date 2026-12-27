@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { SetupStatusDto } from '../../../src/contracts/api';
 import { ApiError, api } from '../api';
 import { WALLPAPERS, applyWallpaper, type Wallpaper } from './theme';
-import { Mark } from './icons';
+import { EASY_TO_GUESS, easyToGuess } from '../../../src/auth/common-passwords';
+import { EyeIcon, EyeOffIcon, Mark } from './icons';
 import { RecoveryCard } from './components';
 
 // First run: this Harbor has no administrator yet. Three screens, Umbrel-style: name it, create the
@@ -16,6 +17,7 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
+  const [show, setShow] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +29,7 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
     e.preventDefault();
     setError(null);
     if (password !== again) return setError('The two passwords do not match.');
+    if (easyToGuess(password, username)) return setError(`${EASY_TO_GUESS[0]!.toUpperCase()}${EASY_TO_GUESS.slice(1)}.`); // the daemon refuses it too
     setBusy(true);
     try {
       const r = await api.setup({ code: code.replace(/\D/g, ''), username: username.trim(), password, everyAppOnTailscale: true, ...(deviceName.trim() ? { deviceName: deviceName.trim() } : {}), ...(displayName.trim() ? { displayName: displayName.trim() } : {}) });
@@ -96,13 +99,20 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
               What should Home call you? <span className="muted small">(optional — the greeting name, not the login)</span>
               <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} autoComplete="nickname" maxLength={40} placeholder="Carlos" aria-label="Display name" />
             </label>
-            <label>
-              Password <span className="muted small">(at least 8 characters)</span>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required aria-label="Password" />
-            </label>
+            <div className="field">
+              <label htmlFor="setup-password">
+                Password <span className="muted small">(at least 8 characters)</span>
+              </label>
+              <div className="auth-field">
+                <input id="setup-password" className="with-eye" type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required aria-label="Password" />
+                <button className="auth-eye" type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}>
+                  {show ? <EyeOffIcon /> : <EyeIcon />}
+                </button>
+              </div>
+            </div>
             <label>
               Password again
-              <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required aria-label="Password again" />
+              <input type={show ? 'text' : 'password'} value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required aria-label="Password again" />
             </label>
             <label>
               Setup code <span className="muted small">(the 6 digits the installer printed on the machine)</span>
@@ -143,7 +153,7 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
             <p className="muted small">Pick a background (light or dark, and your own picture, live in Settings → Appearance).</p>
             <ul className="wallpapers" role="listbox" aria-label="Wallpaper">
               {WALLPAPERS.map((w) => (
-                <li key={w}>
+                <li key={w} role="none">
                   <button
                     role="option"
                     aria-selected={(wallpaper ?? 'photo') === w}
