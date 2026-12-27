@@ -37,8 +37,8 @@ Docker (root-equivalent) authority. This policy describes what that means for re
 directly (see the repository owner) with:
 
 1. What you did, step by step, and what you expected vs what happened.
-2. The output of `harbor diagnostics` (redacted by design: versions, host facts, app states,
-   disks, log tail — no secrets, tokens, passphrases or credentials).
+2. The output of `harbor diagnostics` (versions, host facts, app states, disks, log tail). Names, addresses,
+   repositories, your own folders and secrets are masked; its first lines say what it still contains.
 3. Whether the machine is a fresh install or an upgrade, and the Harbor version (`harbor doctor`).
 
 You will get a reply, not an automated ticket. If the report is confirmed, the fix ships in the
@@ -55,8 +55,9 @@ Out of scope: anything requiring root or Docker access on the machine (that is a
 control by design), social engineering, and vulnerabilities in the apps themselves (report those
 upstream; Harbor pins their images but does not audit them).
 
-## For beta testers
+## Bug reports
 
-Run `harbor diagnostics` and paste the whole block into your bug report (see
-`.github/ISSUE_TEMPLATE/bug.md`). It never contains secrets — if you think it does, that is
-itself a security bug: report it privately per above.
+Run `harbor diagnostics` and paste the whole block into the [bug form](https://github.com/carlosalaniz/harbor/issues/new?template=bug.yml).
+It masks names, addresses, repositories, your own folders and secrets, but it cannot recognise every private word in a
+log line: read it before you paste it. If a password, key or token gets through, that is a security bug: report it
+privately, as above.

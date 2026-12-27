@@ -2176,14 +2176,17 @@ program
 
 program
   .command('diagnostics')
-  .description('print a redacted diagnostics bundle for bug reports (versions, host facts, app states, disks, log tail; no secrets)')
+  .description('print a diagnostics bundle for bug reports (versions, host facts, app states, disks, log lines), with names, addresses, folders and secrets masked')
   .action(async () => {
     const api = client();
     const d = await api.get<DiagnosticsDto>('/v1/system/diagnostics');
     const gib = (n: number | null) => (n === null ? '-' : `${(n / 1024 ** 3).toFixed(1)} GiB`);
     out(d, () =>
       [
-        `Harbor ${d.version} (${d.installationId}) on ${d.host.hostname} — ${d.host.os} ${d.host.arch}${d.host.cpuModel ? ` (${d.host.cpuModel})` : ''}`,
+        d.privacy.masked,
+        `Still in here: ${d.privacy.contains.join('; ')}.`,
+        '',
+        `Harbor ${d.version} — ${d.host.os} ${d.host.arch}${d.host.cpuModel ? ` (${d.host.cpuModel})` : ''}`,
         `Docker: ${d.docker.available ? `available (${d.docker.version})` : `unavailable (${d.docker.error ?? 'no observation yet'})`} observed ${d.docker.observedAt ?? '-'}`,
         `Update: ${d.update.available ? `available (${d.update.latest})` : 'up to date'} checked ${d.update.checkedAt ?? 'never'}${d.update.error ? ` (error: ${d.update.error})` : ''}`,
         `Counts: ${d.counts.instances} app(s), ${d.counts.exposures} exposure(s), ${d.counts.domains} domain(s), ${d.counts.packageSources} source(s), ${d.counts.notificationsUnread} unread notification(s)`,

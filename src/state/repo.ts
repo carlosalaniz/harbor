@@ -534,6 +534,19 @@ export class Repo {
   listInstances(): InstanceRow[] {
     return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map(instanceFrom);
   }
+  // #65: every app name this Harbor remembers, removed apps too (their rows keep `<name>~purged~<id>`), so that
+  // `harbor diagnostics` can mask it.
+  everyAppName(): { name: string; displayName: string | null; packageId: string }[] {
+    return this.db
+      .prepare(
+        `SELECT CASE WHEN instr(name, '~') > 0 THEN substr(name, 1, instr(name, '~') - 1) ELSE name END AS name, display_name AS displayName, package_id AS packageId FROM instances
+         UNION SELECT json_extract(proposal_json, '$.name'), NULL, json_extract(proposal_json, '$.packageId') FROM plans WHERE json_extract(proposal_json, '$.name') IS NOT NULL AND json_extract(proposal_json, '$.packageId') IS NOT NULL`,
+      )
+      .all() as { name: string; displayName: string | null; packageId: string }[];
+  }
+  everyActor(): string[] {
+    return (this.db.prepare('SELECT actor FROM operations UNION SELECT actor FROM sessions UNION SELECT actor FROM plans').all() as { actor: string }[]).map((r) => r.actor);
+  }
   // Full uninstall: the row stays for audit (operations/events reference it) but leaves every namespace.
   purgeInstance(id: string, archivedName: string): void {
     const now = this.now();

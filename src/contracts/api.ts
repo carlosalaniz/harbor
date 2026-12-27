@@ -1008,11 +1008,11 @@ export interface SystemHostDto {
   gpu?: GpuDto;
 }
 
-// ---- diagnostics bundle for beta testers (`harbor diagnostics`): versions,
-// host facts, redacted instance summary, disk/mounts. Never carries secrets,
-// tokens, passphrases, credentials, or provider responses — safe to paste
-// into a bug report.
+// ---- diagnostics bundle for bug reports (`harbor diagnostics`): versions, host facts, instance summary, disk/mounts,
+// log tail. Names, addresses, repositories, own folders and secrets are replaced by labels ([app-1], #65); `privacy`
+// says what was replaced and what is still in it.
 export interface DiagnosticsDto {
+  privacy: { masked: string; contains: string[] };
   sampledAt: string;
   version: string;
   installationId: string;

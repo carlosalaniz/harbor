@@ -50,6 +50,7 @@ import { unwrapSecretForMachine, wrapSecretForMachine } from '../storage/app-hom
 import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
+import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
 import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -1118,9 +1119,8 @@ export class ApplicationService {
     if (fromJournal) return { source: 'journal', lines: fromJournal };
     return { source: 'memory', lines: this.ctx.logBuffer.tail(lines) };
   }
-  // Diagnostics bundle for beta testers: versions, host facts, redacted
-  // instance summary, disk/mounts, log tail. No secrets, tokens, passphrases,
-  // credentials or provider responses — safe to paste into a bug report.
+  // Diagnostics bundle for bug reports: versions, host facts, instance summary, disk/mounts, log tail. Every string in
+  // it is masked on the way out (#65, diagnostics.ts), so a new field is masked without a thought.
   async diagnostics(): Promise<DiagnosticsDto> {
     const sys = this.system();
     const { hostFacts, sampleDisk } = await import('../system/metrics.js');
@@ -1130,7 +1130,7 @@ export class ApplicationService {
     const instances = this.ctx.repo.listInstances();
     const exposures = this.exposuresList();
     const logTail = await this.harborLogs(100);
-    return {
+    return redactDiagnostics({
       sampledAt: rfc3339(this.ctx.clock.now()),
       version: sys.version,
       installationId: sys.installationId,
@@ -1156,7 +1156,7 @@ export class ApplicationService {
       mounts: [...listMounts().map((m) => ({ mountpoint: m.mountpoint, fsType: m.fsType, totalBytes: m.totalBytes, usedBytes: m.usedBytes })), ...(disk && !listMounts().some((m) => m.mountpoint === '/') ? [{ mountpoint: disk.path, fsType: 'unknown', totalBytes: disk.totalBytes, usedBytes: disk.usedBytes }] : [])],
       devices: listDevices().map((d) => ({ name: d.name, mounted: d.mounted, mountpoint: d.mountpoint, fsType: d.fsType, size: d.size })),
       logTail: { source: logTail.source, lines: logTail.lines.slice(-100) },
-    };
+    }, this.ctx);
   }
   async instanceLogs(id: string, lines: number): Promise<InstanceLogsDto> {
     const row = this.instanceRow(id);

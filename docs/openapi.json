@@ -2218,7 +2218,7 @@
     },
     "/v1/system/diagnostics": {
       "get": {
-        "description": "Redacted diagnostics bundle for bug reports (versions, host facts, instance states, disks, log tail; no secrets).",
+        "description": "Diagnostics bundle for bug reports (versions, host facts, instance states, disks, log tail). Names, addresses, repositories, own folders and secrets are replaced by labels; `privacy` says what is still in it.",
         "responses": {
           "200": {
             "description": "Default Response"
