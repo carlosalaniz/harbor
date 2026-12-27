@@ -959,7 +959,8 @@ export class ApplicationService {
     if (this.ctx.backups?.hasTargets()) return true;
     return repo.listInstances().some((i) => !i.purgedAt && this.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
   }
-  selfUpdateStatus(): SelfUpdateStatusDto {
+  async selfUpdateStatus(): Promise<SelfUpdateStatusDto> {
+    await this.ctx.selfUpdate.refresh();
     return this.ctx.selfUpdate.status();
   }
   selfUpdateCheck(): Promise<SelfUpdateStatusDto> {

@@ -101,6 +101,18 @@ version_lt() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
 }
 
+# schema_of <release-dir>: the database version that release reads (empty when it cannot be told)
+schema_of() { sed -n 's/^export const SCHEMA_VERSION = \([0-9][0-9]*\);.*/\1/p' "$1/dist/state/db.js" 2>/dev/null || true; }
+
+# refuse_schema_downgrade <new-release-dir> <installed-release-dir>: an older Harbor cannot open the data of a newer one.
+# Checked here because an older release does not check it itself; nothing has been replaced yet.
+refuse_schema_downgrade() {
+  new_schema=$(schema_of "$1"); have_schema=$(schema_of "$2")
+  if [ -n "$new_schema" ] && [ -n "$have_schema" ] && [ "$new_schema" -lt "$have_schema" ]; then
+    die "Harbor $VERSION is too old for the data on this machine: a newer Harbor is installed. Nothing was changed. Run this command without HARBOR_VERSION to install the newest release."
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root:  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo bash"
 command -v curl >/dev/null || die "curl is required (apt-get install -y curl)"
 command -v tar  >/dev/null || die "tar is required"
@@ -173,6 +185,7 @@ grep " $ARCHIVE\$" SHA256SUMS | sha256sum -c - >/dev/null || die "checksum misma
 rm -rf "harbor-${VERSION}-linux-x64"
 tar -xzf "$ARCHIVE"
 echo "    $SIGNED, checksum OK, Harbor $VERSION"
+refuse_schema_downgrade "$WORK/harbor-${VERSION}-linux-x64" /opt/harbor
 
 # LAN mode: on when there is a private-network address (home/office); a cloud server would expose everything
 HAS_PRIVATE=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | grep -Ec '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' || true)

@@ -7,6 +7,7 @@ import { rfc3339, type Clock } from '../util.js';
 import type { Fetcher } from '../appearance/fetcher.js';
 import { spawn } from 'node:child_process';
 import { compareVersions } from '../packages/versions.js';
+import { systemctlActiveState } from '../storage/crypto-provider.js';
 
 // Harbor updating itself. The daemon (unprivileged) only checks GitHub Releases and asks systemd to start
 // a root oneshot (`harbor-self-update@<version>.service`, allowed by the polkit rule bootstrap installs);
@@ -75,8 +76,13 @@ export class FakeReleaseFeed implements ReleaseFeed {
 // Starting the root oneshot: `systemctl start harbor-self-update@<version>.service` (no root needed: polkit).
 export interface UnitStarter {
   start(unit: string): Promise<void>;
+  // `systemctl is-active`: activating while the oneshot runs, inactive or failed when it does not
+  activeState(unit: string): Promise<string>;
 }
 export class SystemctlStarter implements UnitStarter {
+  activeState(unit: string): Promise<string> {
+    return systemctlActiveState(unit);
+  }
   async start(unit: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const child = spawn('/usr/bin/systemctl', ['start', '--no-block', unit], { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -91,6 +97,10 @@ export class FakeUnitStarter implements UnitStarter {
   started: string[] = [];
   fail: string | null = null;
   onStart: ((unit: string) => void) | null = null;
+  state = 'activating';
+  async activeState(): Promise<string> {
+    return this.state;
+  }
   async start(unit: string): Promise<void> {
     if (this.fail) throw new Error(this.fail);
     this.started.push(unit);
@@ -99,12 +109,21 @@ export class FakeUnitStarter implements UnitStarter {
 }
 
 export type ApplyStatus = NonNullable<SelfUpdateStatusDto['applying']>;
+// status.json: `pid` when root runs the apply step by hand, outside the unit
+type StatusFile = ApplyStatus & { pid?: number };
+
+const RUNNING: readonly ApplyStatus['state'][] = ['requested', 'downloading', 'installing'];
+// `systemctl start --no-block` returns while the job may still wait in systemd's queue (is-active: inactive)
+const QUEUE_GRACE_MS = 60_000;
 
 export class SelfUpdateService {
   private latestInfo: ReleaseInfo | null = null;
   private checkedAt: string | null = null;
   private error: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  // the entry of status.json (version, phase, time) that says "running" while nothing runs
+  private cutOff: string | null = null;
+  private probing: Promise<void> | null = null;
   constructor(
     private readonly current: string,
     private readonly feed: ReleaseFeed | null,
@@ -112,20 +131,64 @@ export class SelfUpdateService {
     private readonly stateDir: string,
     private readonly clock: Clock,
     private readonly log: Logger,
+    private readonly proc = '/proc',
   ) {}
   private get statusFile() {
     return path.join(this.stateDir, 'updates', 'status.json');
   }
-  readApplying(): ApplyStatus | null {
+  private readStatusFile(): StatusFile | null {
     try {
       if (!existsSync(this.statusFile)) return null;
-      const s = JSON.parse(readFileSync(this.statusFile, 'utf8')) as ApplyStatus;
-      // an update that finished with the version we now run is history, not news.
-      // a rollback is always news (the console is back on the old version by design).
-      if (s.state === 'succeeded' && s.version === this.current) return { ...s, message: `Updated to ${s.version}` };
-      return s;
+      return JSON.parse(readFileSync(this.statusFile, 'utf8')) as StatusFile;
     } catch {
       return null;
+    }
+  }
+  readApplying(): ApplyStatus | null {
+    const file = this.readStatusFile();
+    if (!file) return null;
+    const { pid: _pid, ...s } = file;
+    // an update that finished with the version we now run is history, not news.
+    // a rollback is always news (the console is back on the old version by design).
+    if (s.state === 'succeeded' && s.version === this.current) return { ...s, message: `Updated to ${s.version}` };
+    if (this.wasCutOff(file)) {
+      const message =
+        s.version === this.current
+          ? `it was cut off near the end, for example by a power cut. Harbor ${s.version} is running, but its last setup steps did not finish. Start the update again to finish them.`
+          : `it was cut off, for example by a power cut. Harbor ${this.current} is still installed. Start the update again.`;
+      return { ...s, state: 'failed', message };
+    }
+    return s;
+  }
+  private entry(s: ApplyStatus): string {
+    return `${s.version} ${s.state} ${s.at}`;
+  }
+  private wasCutOff(s: ApplyStatus | null): boolean {
+    return s !== null && this.cutOff === this.entry(s);
+  }
+  // The root step writes its last state itself, so a file that says "running" after a power cut says so for ever.
+  // Ask systemd whether the update's unit really runs. When systemd cannot say, the file is believed.
+  async refresh(): Promise<void> {
+    this.probing ??= this.probe().finally(() => (this.probing = null));
+    await this.probing;
+  }
+  private async probe(): Promise<void> {
+    const s = this.readStatusFile();
+    if (!s || !RUNNING.includes(s.state) || this.wasCutOff(s)) return;
+    if (Math.abs(this.clock.now().getTime() - Date.parse(s.at)) < QUEUE_GRACE_MS) return;
+    if (this.runsByHand(s.pid)) return;
+    const unit = await this.starter.activeState(`harbor-self-update@${s.version}.service`).catch(() => 'unknown');
+    if (unit !== 'inactive' && unit !== 'failed') return;
+    this.cutOff = this.entry(s);
+    this.log.warn(`the self-update to ${s.version} was cut off while ${s.state}: its unit is ${unit}`);
+  }
+  // Process ids are reused after a restart: the command line has to be the apply step's.
+  private runsByHand(pid: number | undefined): boolean {
+    if (!pid || !Number.isInteger(pid)) return false;
+    try {
+      return readFileSync(path.join(this.proc, String(pid), 'cmdline'), 'utf8').includes('self-update');
+    } catch {
+      return false;
     }
   }
   private writeApplying(s: ApplyStatus): void {
@@ -137,22 +200,31 @@ export class SelfUpdateService {
     const latest = this.latestInfo;
     return latest && compareVersions(latest.version, this.current) > 0 ? latest : null;
   }
+  // What an update would install: a newer release, or this one again when its own update was cut off after the new
+  // program was in place (the rest of its setup never ran).
+  private target(): ReleaseInfo | null {
+    const unfinished = this.latestInfo?.version === this.current && this.wasCutOff(this.readStatusFile());
+    return this.newer() ?? (unfinished ? this.latestInfo : null);
+  }
   status(): SelfUpdateStatusDto {
     const latest = this.latestInfo;
-    const newer = this.newer();
-    const pending = newer ? releaseNotReady(newer) : null;
+    const applying = this.readApplying();
+    if (applying && RUNNING.includes(applying.state)) void this.refresh();
+    const target = this.target();
+    const pending = target ? releaseNotReady(target) : null;
     return {
       current: this.current,
       latest: latest ? { version: latest.version, publishedAt: latest.publishedAt, notes: latest.notes, url: latest.url } : null,
-      // newer AND complete (archive, SHA256SUMS, SHA256SUMS.sig): only then is an update offered
-      available: Boolean(newer && !pending),
+      // complete (archive, SHA256SUMS, SHA256SUMS.sig): only then is an update offered
+      available: Boolean(target && !pending),
       pending,
       checkedAt: this.checkedAt,
       error: this.error,
-      applying: this.readApplying(),
+      applying,
     };
   }
   async check(): Promise<SelfUpdateStatusDto> {
+    await this.refresh();
     if (!this.feed) return this.status();
     try {
       this.latestInfo = await this.feed.latest();
@@ -178,10 +250,11 @@ export class SelfUpdateService {
     // Decision 168: the console path never downgrades (an older or equal release is "no newer release"), and
     // starts only a complete release: the root step verifies SHA256SUMS.sig with the pinned keys, so one without
     // it is not started at all (the root step would refuse it, after a download).
-    const target = this.newer();
+    await this.refresh();
+    const target = this.target();
     if (!target) throw new HarborError('INVALID_STATE', 'no newer Harbor release is known', { nextAction: 'Check for updates first.' });
     const st = this.status();
-    if (st.applying && (st.applying.state === 'requested' || st.applying.state === 'downloading' || st.applying.state === 'installing') && st.applying.version === target.version) {
+    if (st.applying && RUNNING.includes(st.applying.state)) {
       throw new HarborError('BUSY', `an update to ${st.applying.version} is already running`);
     }
     const pending = releaseNotReady(target);
