@@ -22,11 +22,13 @@
 // crypto: no Docker, no DB, no network.
 import { createCipheriv, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { gcmOpen, gcmShapeOk } from '../gcm.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { UUID_RE } from '../contracts/patterns.js';
 import { normalizeHostPath } from './host-path.js';
+import { dirKind, isRealDir } from './real-dir.js';
+import { readFileNoFollow } from '../bootstrap/safe-write.js';
 import { RECOVERY_WORDS } from './recovery-words.js';
 
 export const APP_HOME_FORMAT = 2;
@@ -133,10 +135,10 @@ function validateName(name: string, what: string): string {
   return name;
 }
 
-function parseManifest(raw: Buffer): AppHomeManifest {
+function parseManifest(raw: string): AppHomeManifest {
   let doc: unknown;
   try {
-    doc = JSON.parse(raw.toString('utf8'));
+    doc = JSON.parse(raw);
   } catch {
     throw new HarborError('INVALID_PACKAGE', 'app home manifest.json is not valid JSON', {
       nextAction: 'This folder is not a Harbor app home Harbor can read. Adopt the drive it came from, or restore the folder from backup.',
@@ -359,38 +361,36 @@ export async function createAppHome(input: CreateAppHomeInput): Promise<CreatedA
 // what the console shows on a locked tile (name, package, revision).
 export function describeAppHome(home: string): AppHomeDescriptor {
   const norm = normalizeHostPath(home);
-  let st;
-  try {
-    st = statSync(norm);
-  } catch {
-    throw new HarborError('DATA_MISSING', `app home ${norm} does not exist`, {
-      nextAction: 'Re-insert the drive that holds this app, or restore the folder from backup.',
-    });
-  }
-  if (!st.isDirectory()) throw new HarborError('INVALID_PACKAGE', `app home ${norm} is not a directory`, {
+  // A drive's content is not trusted: the folder, its manifest and its vault count only when they are the real
+  // thing at this path, never through a link.
+  const kind = dirKind(norm);
+  if (kind === 'missing') throw new HarborError('DATA_MISSING', `app home ${norm} does not exist`, {
     nextAction: 'Re-insert the drive that holds this app, or restore the folder from backup.',
   });
-  let raw: Buffer;
-  try {
-    raw = readFileSync(manifestPath(norm));
-  } catch {
-    throw new HarborError('DATA_MISSING', `app home ${norm} carries no Harbor manifest (missing ${APP_HOME_MANIFEST})`, {
-      nextAction: 'This folder is not a Harbor app home. Mount the drive that holds the app, or restore the folder from backup.',
-    });
-  }
-  if (raw.length > MAX_MANIFEST_BYTES) throw new HarborError('INVALID_PACKAGE', `app home manifest.json exceeds ${MAX_MANIFEST_BYTES} bytes`, {
+  if (kind !== 'dir') throw new HarborError('INVALID_PACKAGE', `app home ${norm} is ${kind === 'link' ? 'a symbolic link' : 'not a directory'}`, {
+    nextAction: 'Re-insert the drive that holds this app, or restore the folder from backup.',
+  });
+  const file = lstatSync(manifestPath(norm), { throwIfNoEntry: false });
+  if (file && !file.isFile()) throw new HarborError('INVALID_PACKAGE', `app home ${norm}: ${APP_HOME_MANIFEST} is not a plain file`, {
     nextAction: 'This folder is not a Harbor app home Harbor can read. Restore the folder from backup.',
+  });
+  if (file && file.size > MAX_MANIFEST_BYTES) throw new HarborError('INVALID_PACKAGE', `app home manifest.json exceeds ${MAX_MANIFEST_BYTES} bytes`, {
+    nextAction: 'This folder is not a Harbor app home Harbor can read. Restore the folder from backup.',
+  });
+  let raw: string | null;
+  try {
+    raw = readFileNoFollow(manifestPath(norm), MAX_MANIFEST_BYTES);
+  } catch {
+    raw = null;
+  }
+  if (raw === null) throw new HarborError('DATA_MISSING', `app home ${norm} carries no Harbor manifest (missing ${APP_HOME_MANIFEST})`, {
+    nextAction: 'This folder is not a Harbor app home. Mount the drive that holds the app, or restore the folder from backup.',
   });
   const manifest = parseManifest(raw);
   const vault = path.join(norm, manifest.vault);
-  try {
-    const vst = statSync(vault);
-    if (!vst.isDirectory()) throw new Error('not a directory');
-  } catch {
-    throw new HarborError('DATA_MISSING', `app home ${norm} is missing its encrypted folder (${manifest.vault}/)`, {
-      nextAction: 'The app folder is incomplete. Restore it from backup.',
-    });
-  }
+  if (!isRealDir(vault)) throw new HarborError('DATA_MISSING', `app home ${norm} is missing its encrypted folder (${manifest.vault}/)`, {
+    nextAction: 'The app folder is incomplete. Restore it from backup.',
+  });
   return { home: norm, manifest };
 }
 
@@ -605,13 +605,7 @@ export function scanAppHomes(parentDir: string): AppHomeScanEntry[] {
   for (const name of entries.sort()) {
     if (name.startsWith('.')) continue;
     const full = path.join(parent, name);
-    let st;
-    try {
-      st = statSync(full);
-    } catch {
-      continue;
-    }
-    if (!st.isDirectory()) continue;
+    if (!isRealDir(full)) continue;
     if (!existsSync(manifestPath(full))) continue;
     try {
       out.push({ name, descriptor: describeAppHome(full) });

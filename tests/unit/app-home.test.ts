@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HarborError } from '../../src/errors.js';
@@ -62,6 +62,38 @@ describe('app homes', () => {
     } finally {
       zeroKey(masterKey);
     }
+  });
+
+  it('describes only a real folder with a plain manifest.json of a sane size', async () => {
+    const { parent, descriptor, masterKey } = await makeHome();
+    const file = path.join(descriptor.home, 'manifest.json');
+    const text = readFileSync(file, 'utf8');
+    const moved = path.join(tempDir('harbor-apphome-'), 'other.json');
+    renameSync(file, moved);
+    symlinkSync(moved, file);
+    expect(() => describeAppHome(descriptor.home)).toThrowError(/not a plain file/);
+    await expect(stampInstallationRecovery(descriptor.home, masterKey, 'a b c')).rejects.toThrowError(/not a plain file/);
+    expect(readFileSync(moved, 'utf8')).toBe(text);
+    rmSync(file);
+    writeFileSync(file, text + ' '.repeat(70_000));
+    expect(() => describeAppHome(descriptor.home)).toThrowError(/exceeds/);
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => describeAppHome(descriptor.home)).toThrowError(/not a plain file/);
+    rmSync(file, { recursive: true });
+    writeFileSync(file, text);
+    // the vault, and the home itself, are real folders too
+    const vault = path.join(descriptor.home, 'vault');
+    const vaultMoved = path.join(tempDir('harbor-apphome-'), 'vault');
+    renameSync(vault, vaultMoved);
+    symlinkSync(vaultMoved, vault);
+    expect(() => describeAppHome(descriptor.home)).toThrowError(/missing its encrypted folder/);
+    unlinkSync(vault);
+    renameSync(vaultMoved, vault);
+    symlinkSync(descriptor.home, path.join(parent, 'alias'));
+    expect(() => describeAppHome(path.join(parent, 'alias'))).toThrowError(/symbolic link/);
+    expect(scanAppHomes(parent).map((e) => e.name)).toEqual(['immich']);
+    zeroKey(masterKey);
   });
 
   it('describe works while locked; unlock needs the right passphrase', async () => {

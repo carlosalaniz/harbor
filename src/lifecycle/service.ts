@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { spaceOfInstance } from './space-members.js';
 import path from 'node:path';
 import { UUID_RE } from '../contracts/patterns.js';
@@ -32,6 +32,7 @@ import { copyNote, identityFor, oneCopyNextAction, ownedVolumeName, proposeName,
 import { allocateEndpoints } from '../planner/ports.js';
 import { renderCompose } from '../planner/render.js';
 import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../storage/host-path.js';
+import { isRealDir } from '../storage/real-dir.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { installCandidates } from '../storage/install-location.js';
 import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
@@ -1938,14 +1939,7 @@ export class ApplicationService {
       // package dir; homes live inside those.
       let packageDirs: string[];
       try {
-        packageDirs = readdirSync(c.dir).filter((n) => {
-          if (n.startsWith('.')) return false;
-          try {
-            return statSync(path.join(c.dir, n)).isDirectory();
-          } catch {
-            return false;
-          }
-        });
+        packageDirs = readdirSync(c.dir).filter((n) => !n.startsWith('.') && isRealDir(path.join(c.dir, n)));
       } catch {
         continue; // candidate dir missing (drive yanked mid-scan): skip quietly
       }
