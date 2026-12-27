@@ -2736,7 +2736,7 @@ export class ApplicationService {
     // decision 180: new settings start at their default (the submission may choose); dropped and no longer allowed ones say so
     const settingPlan = plannedUpdateSettings(current.manifest, next.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id));
     // decision 184: an app that follows its package's default moves with it
-    const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, this.ctx.egress?.choice(inst.id) ?? null, inst.name, this.internetContext());
+    const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, this.ctx.egress?.access(inst).choice ?? null, inst.name, this.internetContext());
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: next.revision,
@@ -2806,7 +2806,8 @@ export class ApplicationService {
     // decision 180: setting values are checked here (they are not secret: the plan lists them as changes)
     const settingPlan = req.settings ? plannedConfigureSettings(pkg.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id), req.settings) : null;
     // decision 184: internet access (rules + the resolver rendered into its containers: a running app is re-created)
-    const internetPlan = req.internet !== undefined ? plannedConfigureInternet(packageInternet(pkg.manifest), this.ctx.egress?.choice(inst.id) ?? null, req.internet, inst.name, { ...this.internetContext(), running: inst.desired === 'running', requireVpn: packageRequiresVpn(pkg.manifest) }) : null;
+    const access = this.ctx.egress?.access(inst);
+    const internetPlan = req.internet !== undefined ? plannedConfigureInternet(packageInternet(pkg.manifest), access?.choice ?? null, req.internet, inst.name, { ...this.internetContext(), running: inst.desired === 'running', requireVpn: packageRequiresVpn(pkg.manifest), unreadable: access?.unreadable === 'choice' }) : null;
     const loginPlan = req.login ? this.plannedLogin(pkg.manifest, inst, req.login) : null;
     const othersChange = wanted.length > 0 || Object.keys(req.links ?? {}).length > 0 || Boolean(settingPlan?.changes.length) || Boolean(loginPlan?.changes.length);
     // decision 205: CPU/memory limits; applied live when only values are set or tightened and nothing else re-creates
@@ -3854,6 +3855,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'egress-out-of-sync':
     case 'guard-book-unreadable':
       return [];
+    case 'internet-unreadable':
+      return app('Open app', 'open-app');
     default:
       return assertNever(kind, 'notification kind');
   }

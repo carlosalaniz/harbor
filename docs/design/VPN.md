@@ -152,6 +152,9 @@ that follows the default, and the update review says so.
 - The operator's choice: `instances/<id>/settings.json` gets `"internet": "vpn" | "direct" | "offline"` next to
   `values` (only when it differs from following the default). Backups, both restores and update rollbacks already carry
   that file, so the choice travels with them; an adopted drive app starts at the package default.
+- When that file, or Harbor's copy of the package, is there but cannot be read, the app keeps the last access Harbor read
+  (`egress.known` in the `settings` table; offline when there is none) and `internet-unreadable` says so. Another
+  setting written meanwhile stores `"internet": "unknown"`, so only a new choice settles it (`src/egress/known.ts`).
 - *Every app through the VPN* and the tunnel summary (no key): the `vpn` row of the `settings` table.
 - No schema change.
 

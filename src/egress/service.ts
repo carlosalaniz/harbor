@@ -4,6 +4,7 @@
 // The desired state is computed fresh from every instance each time (its effective mode, the subnet of its own
 // network) and handed to root whole; applies are serialized and skipped when nothing changed since the last one
 // this daemon run. A machine that never used a VPN or an offline app never starts the root step.
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import type { Ctx } from '../lifecycle/context.js';
@@ -14,6 +15,7 @@ import { instanceDir, loadReleaseSnapshot, readInternetChoice } from '../lifecyc
 import { defaultNetworkName, identityFor } from '../planner/identity.js';
 import { effectiveInternet, isAppSubnet, type EgressApp, type EgressState } from './rules.js';
 import { packageInternet, packageRequiresVpn } from '../planner/internet.js';
+import { accessOf, KNOWN_ACCESS_SETTING, unreadableText, type KnownAccess, type PackageNetwork, type Unreadable } from './known.js';
 import { parseWireguardConfig, tunnelSummary, type TunnelSummary } from './wireguard.js';
 import type { EgressProvider, TunnelReport } from './provider.js';
 
@@ -39,7 +41,11 @@ export const OUT_OF_SYNC_KEY = 'egress-out-of-sync';
 export class EgressService {
   private lastApplied: string | null = null;
   private chain: Promise<unknown> = Promise.resolve();
-  private defaults = new Map<string, { mode: InternetMode; requireVpn: boolean }>();
+  private defaults = new Map<string, PackageNetwork>();
+  // the last internet access read for each app (kept in Harbor's state), for when its files cannot be read
+  private known: Record<string, KnownAccess> | null = null;
+  // the apps whose files could not be read at the last observer tick (null = no tick yet)
+  private unreadable: Set<string> | null = null;
   private lastReport: { report: TunnelReport; at: number } | null = null;
   private lastError: { message: string; at: string } | null = null;
   private appliedAt: string | null = null;
@@ -61,41 +67,70 @@ export class EgressService {
   }
 
   // The package's own default (direct when it says nothing; vpn when it requires the VPN, decision 208) and whether
-  // it requires the VPN, cached by instance + revision.
-  packageNetwork(inst: InstanceRow, manifest?: Manifest): { mode: InternetMode; requireVpn: boolean } {
+  // it requires the VPN, cached by instance + revision. null = the release cannot be read.
+  private packageNetwork(inst: InstanceRow, manifest?: Manifest): PackageNetwork | null {
     if (manifest) return { mode: packageInternet(manifest), requireVpn: packageRequiresVpn(manifest) };
     const key = `${inst.id}@${inst.revision}`;
     const hit = this.defaults.get(key);
     if (hit) return hit;
-    let net: { mode: InternetMode; requireVpn: boolean };
+    const release = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release');
+    let net: PackageNetwork;
     try {
-      const m = loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId).manifest;
+      const m = loadReleaseSnapshot(release, inst.packageId).manifest;
       net = { mode: packageInternet(m), requireVpn: packageRequiresVpn(m) };
     } catch {
-      // no readable release: the app cannot be started either; direct keeps it out of the rules
-      return { mode: 'direct', requireVpn: false };
+      // An app that was never installed has no release yet, and nothing of it runs: out of the rules. For any other app
+      // the containers may well be running, so its rules must stay.
+      return inst.everInstalled || existsSync(release) ? null : { mode: 'direct', requireVpn: false };
     }
     this.defaults.set(key, net);
     return net;
   }
-  packageDefault(inst: InstanceRow, manifest?: Manifest): InternetMode {
-    return this.packageNetwork(inst, manifest).mode;
-  }
 
-  choice(instanceId: string): InternetMode | null {
-    return readInternetChoice(this.ctx.config.stateDir, instanceId);
+  // What decides an app's internet access, with the last known answer in place of what cannot be read (known.ts).
+  access(inst: InstanceRow, manifest?: Manifest): KnownAccess & { unreadable: Unreadable | null } {
+    const choice = readInternetChoice(this.ctx.config.stateDir, inst.id);
+    const net = this.packageNetwork(inst, manifest);
+    this.known ??= this.ctx.repo.setting<Record<string, KnownAccess>>(KNOWN_ACCESS_SETTING) ?? {};
+    const before = this.known[inst.id];
+    const now = accessOf(choice, net, before);
+    if (!now.unreadable && !manifest && (before?.choice !== now.choice || before.mode !== now.mode || before.requireVpn !== now.requireVpn)) this.remember(inst.id, { choice: now.choice, mode: now.mode, requireVpn: now.requireVpn });
+    return now;
+  }
+  private remember(instanceId: string, access: KnownAccess): void {
+    const live = new Set(this.ctx.repo.listInstances().map((i) => i.id)).add(instanceId);
+    this.known = Object.fromEntries([...Object.entries(this.known ?? {}).filter(([id]) => live.has(id)), [instanceId, access]]);
+    try {
+      this.ctx.repo.setSetting(KNOWN_ACCESS_SETTING, this.known);
+    } catch (e) {
+      this.ctx.log.warn(`could not note the internet access of an app: ${(e as Error).message}`, { instanceId });
+    }
   }
 
   modeOf(inst: InstanceRow, manifest?: Manifest): InternetMode {
-    const net = this.packageNetwork(inst, manifest);
-    return effectiveInternet(this.choice(inst.id), net.mode, this.setting().allApps, net.requireVpn);
+    const a = this.access(inst, manifest);
+    return effectiveInternet(a.choice, a.mode, this.setting().allApps, a.requireVpn);
   }
 
   internetDto(inst: InstanceRow): InternetDto {
-    const net = this.packageNetwork(inst);
-    const choice = this.choice(inst.id);
+    const a = this.access(inst);
     const allApps = this.setting().allApps;
-    return { mode: effectiveInternet(choice, net.mode, allApps, net.requireVpn), choice, packageDefault: net.mode, allApps, ...(net.requireVpn ? { requireVpn: true } : {}) };
+    return { mode: effectiveInternet(a.choice, a.mode, allApps, a.requireVpn), choice: a.choice, packageDefault: a.mode, allApps, ...(a.requireVpn ? { requireVpn: true } : {}), ...(a.unreadable ? { unreadable: a.unreadable } : {}) };
+  }
+
+  // Observer tick: say which apps have files Harbor cannot read, and take it back once they can be read.
+  private observeUnreadable(): void {
+    const now = new Set<string>();
+    for (const inst of this.ctx.repo.listInstances()) {
+      const what = inst.installState === 'retained' || inst.installState === 'installing' ? null : this.access(inst).unreadable;
+      const dedupeKey = `internet-unreadable:${inst.id}`;
+      if (what) {
+        now.add(inst.id);
+        if (!this.unreadable?.has(inst.id)) this.ctx.notifier.notify({ kind: 'internet-unreadable', severity: 'error', ...unreadableText(what, inst.displayName ?? inst.name, this.modeOf(inst)), instanceId: inst.id, dedupeKey });
+      } else if (!this.unreadable || this.unreadable.has(inst.id)) this.ctx.notifier.resolve(dedupeKey);
+    }
+    for (const id of this.unreadable ?? []) if (!now.has(id)) this.ctx.notifier.resolve(`internet-unreadable:${id}`);
+    this.unreadable = now;
   }
 
   // Every non-direct app whose network exists, with its subnets. `pending` = an app being installed or updated
@@ -316,6 +351,7 @@ export class EgressService {
   // step here is a due retry after a sync that could not load (resyncLater); it runs in the background.
   observe(now = Date.now()): void {
     if (this.resync) void this.retryResync(now);
+    this.observeUnreadable();
     const s = this.setting();
     const users = this.ctx.repo.listInstances().filter((i) => i.installState === 'installed' && i.desired === 'running' && this.modeOf(i) === 'vpn');
     if (!users.length) {

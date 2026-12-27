@@ -728,6 +728,7 @@ function internetFlag(v: string, allowDefault: boolean): string {
 function internetText(i: InternetDto): string {
   const label = i.mode === 'direct' ? 'direct' : i.mode === 'vpn' ? 'through the VPN only' : 'offline (opens no connections)';
   const why = i.allApps && i.mode === 'vpn' && i.choice !== 'vpn' ? 'every app goes through the VPN' : i.choice === null ? "the app's default" : 'your choice';
+  if (i.unreadable) return `${label} (${i.unreadable === 'choice' ? 'Harbor cannot read your choice: set it again' : 'Harbor cannot read its copy of the package'})`;
   return `${label} (${why})`;
 }
 

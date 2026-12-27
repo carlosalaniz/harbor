@@ -92,6 +92,9 @@ export interface InternetDto {
   allApps: boolean;
   // decision 208: the package allows only the VPN (or offline); direct is never offered
   requireVpn?: boolean;
+  // Harbor cannot read the file with the operator's choice, or its copy of the package: the values above are the last
+  // ones it read (offline when it never read any), until the operator chooses again or the file can be read
+  unreadable?: 'choice' | 'package';
 }
 // Spaces (decision 202): named groups of apps on Home; `shared` puts every service of every member on one private
 // network under the names Harbor gives (`<app>`, `<app>-<service>`).

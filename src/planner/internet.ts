@@ -54,10 +54,10 @@ export function plannedInstallInternet(manifest: Pick<Manifest, 'network'>, name
 
 // Configure: a mode, or 'default' to follow the package again. null = nothing changes.
 // running: the app is meant to be running (it is re-created so its DNS lookups follow; a stopped app at its next start).
-export function plannedConfigureInternet(packageDefault: InternetMode, current: InternetMode | null, requested: InternetMode | 'default', name: string, ctx: { allApps: boolean; vpnReady: boolean; running: boolean; requireVpn?: boolean }): InternetPlan | null {
+export function plannedConfigureInternet(packageDefault: InternetMode, current: InternetMode | null, requested: InternetMode | 'default', name: string, ctx: { allApps: boolean; vpnReady: boolean; running: boolean; requireVpn?: boolean; unreadable?: boolean }): InternetPlan | null {
   const choice = requested === 'default' ? null : requested;
   if (ctx.requireVpn && choice === 'direct') refuseDirect(name);
-  if (choice === current) return null;
+  if (choice === current && !ctx.unreadable) return null; // unreadable: `current` is only what Harbor last knew, so choosing it again stores it
   const from = effectiveInternet(current, packageDefault, ctx.allApps, ctx.requireVpn);
   const to = effectiveInternet(choice, packageDefault, ctx.allApps, ctx.requireVpn);
   const label = (m: InternetMode) => internetLabel(m);

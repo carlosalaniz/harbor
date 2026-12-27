@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readSettingOverrides, settingsFile, writeInternetChoice, writeSettingOverrides } from '../../src/lifecycle/instance-dir.js';
+import { readInternetChoice, readSettingOverrides, settingsFile, writeInternetChoice, writeSettingOverrides } from '../../src/lifecycle/instance-dir.js';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const dirs: string[] = [];
@@ -34,6 +34,21 @@ describe('an unreadable settings.json is kept aside, never overwritten (audit #2
     const { stateDir, file } = stateWithCorruptSettings();
     writeInternetChoice(stateDir, ID, null); // nothing left to store: the file would be removed
     expect(asides(file)).toHaveLength(1);
+  });
+
+  it('the internet choice in it is unknown, not "none", until the operator chooses again', () => {
+    const { stateDir, file } = stateWithCorruptSettings();
+    expect(readInternetChoice(stateDir, ID)).toBe('unknown');
+    writeSettingOverrides(stateDir, ID, { THEME: 'dark' }); // another setting does not settle it
+    expect(readInternetChoice(stateDir, ID)).toBe('unknown');
+    writeSettingOverrides(stateDir, ID, {});
+    expect(readInternetChoice(stateDir, ID)).toBe('unknown');
+    writeInternetChoice(stateDir, ID, null); // the app's default, chosen
+    expect(readInternetChoice(stateDir, ID)).toBeNull();
+    writeFileSync(file, '{"format":1,"values":{},"internet":"sideways"}');
+    expect(readInternetChoice(stateDir, ID)).toBe('unknown');
+    rmSync(file);
+    expect(readInternetChoice(stateDir, ID)).toBeNull(); // no file: nothing was ever chosen
   });
 
   it('a readable file is replaced in place with nothing kept aside', () => {

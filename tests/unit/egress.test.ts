@@ -239,6 +239,11 @@ describe('internet access in plans', () => {
     expect(plannedConfigureInternet('direct', null, 'offline', 'app', { ...ctx, running: false })?.changes).toEqual(['Internet access: Direct → Offline (your choice). It applies when app next starts']);
     expect(plannedConfigureInternet('direct', null, 'direct', 'app', { allApps: true, vpnReady: true, running: true })?.changes).toEqual(['Internet access stays Through the VPN (every app goes through the VPN)']);
   });
+  it('configure while the stored choice cannot be read: the same one can be stored again', () => {
+    const ctx = { allApps: false, vpnReady: true, running: true, unreadable: true };
+    expect(plannedConfigureInternet('direct', 'offline', 'offline', 'files', ctx)).toMatchObject({ internet: { from: 'offline', to: 'offline', choice: 'offline' } });
+    expect(plannedConfigureInternet('direct', 'offline', 'offline', 'files', { ...ctx, unreadable: false })).toBeNull();
+  });
   it('update: only an app that follows the package moves, and only when the mode really changes', () => {
     expect(plannedUpdateInternet({}, { network: { internet: 'offline' } }, null, 'app', ctx)?.internet).toMatchObject({ from: 'direct', to: 'offline' });
     expect(plannedUpdateInternet({}, { network: { internet: 'offline' } }, 'direct', 'app', ctx)).toBeNull();

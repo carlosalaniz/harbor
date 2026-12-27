@@ -1105,6 +1105,9 @@ Every app has an **Internet access** choice (decision 184):
   none is set up) it has no internet, and the bell says so after 5 minutes. Its DNS lookups go to the VPN's DNS
   server, through the tunnel, whatever resolver the app uses. Your own network (a NAS, a printer, the router) stays
   reachable from a VPN app; tailnet addresses do not (they would go into the tunnel).
+- **A damaged file never opens an app up**: when Harbor cannot read your choice for an app, or its own copy of the app's
+  package, the app keeps the access Harbor last knew (offline when it knew none), and the bell says so. For a lost
+  choice: open the app → **Internet** → **Change…** and choose again (the same one is fine).
 - **A failed change put back**: when a change of internet access fails, Harbor puts the old choice back and reloads
   the rules. If that reload fails too, the bell says *The internet rules of your apps could not be reloaded* and
   Harbor retries on its own (after 30 seconds, then less often, at most every 15 minutes) until they load; the

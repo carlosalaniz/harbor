@@ -1827,6 +1827,7 @@ export function CheckPassphrasePanel({ inst }: { inst: InstanceSummary }) {
 export function InternetDialog({ inst, title, onClose, onReview }: { inst: InstanceSummary; title: string; onClose: () => void; onReview: (m: InternetMode | 'default') => void }) {
   const current: InternetMode | 'default' = inst.internet.choice ?? 'default';
   const [pick, setPick] = useState<InternetMode | 'default'>(current);
+  const again = inst.internet.unreadable === 'choice'; // the stored choice is lost: the same one can be stored again
   const def = inst.internet.packageDefault;
   return (
     <Dialog title={title} onClose={onClose}>
@@ -1834,9 +1835,10 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (pick !== current) onReview(pick);
+          if (pick !== current || again) onReview(pick);
         }}
       >
+        {again && <p className="notice small">Harbor cannot read the choice you made before. Choose again.</p>}
         <p className="muted small">People reach the app the same way in every case. A running app restarts for a few seconds, so its lookups follow too.</p>
         <fieldset className="storage-choices">
           <legend>Internet access</legend>
@@ -1856,7 +1858,7 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn primary" disabled={pick === current} title={pick === current ? 'Pick another one first' : undefined}>
+          <button type="submit" className="btn primary" disabled={pick === current && !again} title={pick === current && !again ? 'Pick another one first' : undefined}>
             Review
           </button>
         </div>
