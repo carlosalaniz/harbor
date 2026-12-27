@@ -370,7 +370,9 @@ backups are how the **apps' data** survives a dead machine, a dead disk or a bad
 **What gets backed up.** Every app installed encrypted (the default since 0.17: the Harbor data folder
 or an ext4 drive). An app on plain Docker volumes says *Not encrypted* in its Backups panel: encrypt it
 first (*Encrypt* in its window, or `harbor seal <app>`). Folders of your own (bring your own folder) are
-not included: Harbor never owns them, back them up with your own tool.
+not included: Harbor never owns them, back them up with your own tool. Such an app never shows a plain *Up to
+date*: Settings → Backups, its own window, `harbor backup` and the install review name each folder that is
+not in the backup.
 
 **Privacy.** Everything is encrypted on this machine before it leaves (restic: AES-256). The place only
 stores pieces it cannot read; it learns sizes and times, nothing else. Two keys open a place: Harbor's
@@ -400,7 +402,7 @@ about …* holds restoring from a place and removing it.
 
 **2. Turn backups on per app.** Settings → Backups → *Apps*: one switch per app (it goes to every place
 that is ready, or to the places it already had), its own bar while it runs, *Up to date* once its last
-backup succeeded, *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
+backup succeeded (*Up to date, except your own folder* when it uses one), *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
 and has no switch. The app's own window (Home → the app → *Backups*) still picks places one by one and
 can give it its own start time.
 

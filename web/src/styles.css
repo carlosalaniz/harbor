@@ -3589,6 +3589,11 @@ input.narrow {
   align-items: center;
   gap: 6px;
 }
+.bk-note {
+  flex: 1 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .bk-act {
   flex: none;
   margin-left: auto;

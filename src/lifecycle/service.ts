@@ -2535,6 +2535,8 @@ export class ApplicationService {
           // a passphrase of its own is the one way the data can be lost for good: that stays a warning
           ...(location && !location.defaultKey ? ['Lose both its passphrase and your Harbor recovery key and the data is gone.'] : []),
           ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
+          // an app's backup holds its home only; a folder of the operator's own is theirs to back up
+          ...storage.filter((s) => s.hostPath).map((s) => `Your folder ${s.hostPath} is not part of Harbor's backups. Back it up yourself.`),
           // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
           ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && (pkg.manifest.setup || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${pkg.manifest.metadata.name}'s ${pkg.manifest.setup ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${pkg.manifest.setup ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
         ],

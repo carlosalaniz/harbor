@@ -1396,6 +1396,7 @@ backupCmd.action(async () => {
       `Window ${o.policy.window} ${o.policy.cadence === 'weekly' ? `weekly (day ${o.policy.weekday})` : 'daily'}, at most ${o.policy.maxDowntimeMinutes} min down per app, keep ${o.policy.retention.daily}/${o.policy.retention.weekly}/${o.policy.retention.monthly} daily/weekly/monthly${o.policy.paused ? ' — PAUSED' : ''}`,
       o.targets.length ? table([['PLACE', 'TYPE', 'STATE', 'APPS'], ...o.targets.map((t) => [t.name, t.packageName, t.repo, String(t.usedBy.length)])]) : 'No places yet: harbor backup add <type> <name> --set key=value …',
       table([['APP', 'BACKUPS', 'NEXT', 'LAST'], ...o.apps.map((a) => [a.name, a.eligible ? (a.policy.enabled ? `on → ${a.policy.targets.length} place(s)` : 'off') : 'not encrypted', a.nextAt ?? '-', a.lastRun ? `${a.lastRun.state} ${a.lastRun.finishedAt ?? a.lastRun.startedAt}` : '-'])]),
+      ...o.apps.filter((a) => a.notIncluded?.length).map((a) => `Not in the backup of ${a.name}: ${a.notIncluded!.join(', ')} (your own folder; back it up yourself)`),
       ...o.activity.map((a) => `now: ${a.name} ${a.phase}${a.percent !== null ? ` ${a.percent}%` : ''}`),
     ]
       .filter(Boolean)

@@ -603,6 +603,10 @@ export class BackupService {
     if (!this.homeRow(inst.id)) return { message: `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up`, next: `Encrypt it first (app drawer → Encrypt, or: harbor seal ${inst.name}); its data then lives in a home Harbor can back up.` };
     return null;
   }
+  // Folders of the operator's own that the app uses (bring your own folder). A backup holds the app's home only.
+  private ownFolders(instanceId: string): string[] {
+    return [...new Set(this.ctx.repo.resources(instanceId).filter((r) => r.kind === 'bind').map((r) => r.name))].sort();
+  }
   private instanceOr404(id: string): InstanceRow {
     const i = this.ctx.repo.instance(id);
     if (!i || i.purgedAt) throw new HarborError('NOT_FOUND', `unknown instance ${id}`);
@@ -622,8 +626,9 @@ export class BackupService {
     const last = runs[0] ?? null;
     const success = runs.find((r) => r.state === 'succeeded' || r.state === 'partial');
     const g = this.policy();
+    const folders = this.ownFolders(inst.id);
     const nextAt = policy.enabled && !reason && !g.paused ? nextWindowStart(this.ctx.clock.now(), effectiveSchedule(g, policy)).toISOString() : null;
-    return { instanceId: inst.id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: !reason, reason: reason ? `${reason.message}. ${reason.next}` : null, policy, nextAt, lastRun: last ? this.runDto(last) : null, lastSuccessAt: success?.finishedAt ?? null };
+    return { instanceId: inst.id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: !reason, reason: reason ? `${reason.message}. ${reason.next}` : null, policy, nextAt, lastRun: last ? this.runDto(last) : null, lastSuccessAt: success?.finishedAt ?? null, ...(folders.length ? { notIncluded: folders } : {}) };
   }
   overview(): BackupsOverviewDto {
     const tools = this.tools.available();

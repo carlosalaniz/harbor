@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AppBackupsDto, BackupAppDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
 import { Dialog, Pill, RecoveryCard, TimePicker } from '../components';
-import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, plural, type KeepPreset } from '../backup-text';
+import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, notIncludedText, plural, upToDateText, type KeepPreset } from '../backup-text';
 import { fmtAgo, fmtBytes, fmtWhen as fmtTime } from '../format';
 import type { Action, Console } from '../store';
 
@@ -206,7 +206,7 @@ export function BackupsSettings({ c }: { c: Console }) {
   const never = on.filter((a) => !a.lastSuccessAt);
   const lastAt = on.map((a) => a.lastSuccessAt).filter((x): x is string => Boolean(x)).sort().at(-1) ?? null;
   const nextAt = on.map((a) => a.nextAt).filter((x): x is string => Boolean(x)).sort()[0] ?? null;
-  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length ? 'ok' : 'warn';
+  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length && !on.some((a) => a.notIncluded?.length) ? 'ok' : 'warn';
   const headline = running
     ? `Backing up ${current?.name ?? '…'}`
     : !o.targets.length
@@ -217,7 +217,7 @@ export function BackupsSettings({ c }: { c: Console }) {
           ? `${plural(failing.length, 'app')} did not back up`
           : never.length
             ? 'Not backed up yet'
-            : 'Up to date';
+            : upToDateText(on);
   const subline = running
     ? 'apps keep running until their last pass'
     : !o.targets.length
@@ -373,8 +373,8 @@ export function BackupsSettings({ c }: { c: Console }) {
                   ) : !enabled ? (
                     <span className="muted">Not backed up</span>
                   ) : last && last.state === 'succeeded' ? (
-                    <span className="ok-text">
-                      <CheckIcon /> Up to date <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
+                    <span className={a.notIncluded?.length ? 'warn-text' : 'ok-text'}>
+                      {!a.notIncluded?.length && <CheckIcon />} {upToDateText([a])} <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
                     </span>
                   ) : last && last.state !== 'running' ? (
                     <span title={last.message ?? undefined}>
@@ -391,6 +391,7 @@ export function BackupsSettings({ c }: { c: Console }) {
                     </button>
                   )}
                 </span>
+                {enabled && a.notIncluded && <p className="small warn-text bk-note">{notIncludedText(a)}</p>}
               </li>
             );
           })}
@@ -713,6 +714,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
           {!b.eligible ? '· not encrypted' : b.policy.enabled ? `· ${b.lastSuccessAt ? `last ${fmtTime(b.lastSuccessAt)}` : 'none yet'} · next ${fmtTime(b.nextAt)}` : '· off'}
         </span>
       </h4>
+      {b.notIncluded && <p className="small warn-text">{notIncludedText(b)}</p>}
       {!b.eligible ? (
         <p className="small muted">{b.reason}</p>
       ) : places.length === 0 ? (

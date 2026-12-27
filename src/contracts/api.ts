@@ -1273,6 +1273,8 @@ export interface BackupAppDto {
   nextAt: string | null;
   lastRun: BackupRunDto | null;
   lastSuccessAt: string | null;
+  // folders of your own this app uses (bring your own folder): no backup holds them. Absent when it uses none
+  notIncluded?: string[];
 }
 export interface BackupActivityDto {
   instanceId: string;

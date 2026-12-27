@@ -1,5 +1,5 @@
 // Settings → Backups in words and numbers (decision 228). PURE: no React, no fetch.
-import type { BackupActivityDto, BackupPolicyDto, BackupRetentionDto } from '../../../src/contracts/api.js';
+import type { BackupActivityDto, BackupAppDto, BackupPolicyDto, BackupRetentionDto } from '../../../src/contracts/api.js';
 import { moveWindow } from '../../../src/backups/schedule.js';
 
 // The retention choices, in words (decision 228). Custom keeps whatever numbers the operator typed.
@@ -47,4 +47,15 @@ export function policyIn(p: BackupPolicyDto, tz: string, now = new Date()): Back
 // An app's own start time, from one zone to another (same moment).
 export function windowIn(window: string, from: string, to: string, now = new Date()): string {
   return from === to ? window : moveWindow(window, null, from, to, now).window;
+}
+
+// Folders of your own are never in a backup (bring your own folder): an app that uses one is never plainly "Up to date".
+type OwnFolders = Pick<BackupAppDto, 'notIncluded'>;
+export function upToDateText(apps: readonly OwnFolders[]): string {
+  const n = apps.reduce((s, a) => s + (a.notIncluded?.length ?? 0), 0);
+  return n ? `Up to date, except your own folder${n === 1 ? '' : 's'}` : 'Up to date';
+}
+export function notIncludedText(a: OwnFolders): string | null {
+  if (!a.notIncluded?.length) return null;
+  return `Not in the backup: ${a.notIncluded.join(', ')}. ${a.notIncluded.length === 1 ? 'This is your own folder: back it up yourself.' : 'These are your own folders: back them up yourself.'}`;
 }

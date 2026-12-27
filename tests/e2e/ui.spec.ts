@@ -593,6 +593,7 @@ test('install page: bring your own folder validates the path in the plan and mou
   await again.getByRole('button', { name: 'Install Jellyfin now' }).click();
   const plan = page.getByRole('dialog');
   await expect(plan).toContainText(`your folder ${folder}`);
+  await expect(plan).toContainText(`Your folder ${folder} is not part of Harbor's backups.`); // #51
   await plan.getByText(/Exactly what Harbor will do/).click();
   await expect(plan).toContainText(`Use your folder ${folder}`);
   await plan.getByRole('button', { name: 'Install' }).click();
@@ -1384,6 +1385,28 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+});
+
+test('#51: an app that uses your own folder is never just "Up to date": the Backups page and its window name the folder', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: 'Details of jellyfin', exact: true }).click();
+  const drawer = page.getByRole('dialog');
+  await tab(drawer, 'Data');
+  await drawer.getByLabel('Back up jellyfin to Another disk').check();
+  await drawer.getByLabel('Back up jellyfin every night').check();
+  await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
+  await drawer.getByRole('button', { name: 'Back up jellyfin now' }).click();
+  await expect(async () => {
+    await drawer.getByRole('button', { name: 'Refresh' }).click();
+    await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  const row = page.locator('.bk-app', { hasText: 'jellyfin' });
+  await expect(row).toContainText('Up to date, except your own folder');
+  await expect(row).toContainText(/Not in the backup: .*Media e2e/);
+  await expect(page.getByText('Every app is backed up')).toHaveCount(0);
 });
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {
