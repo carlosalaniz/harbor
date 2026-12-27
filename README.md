@@ -17,7 +17,7 @@ The installer takes the newest release. Do not use releases older than 0.17.0: t
 
 ## Why Harbor
 
-- **One click, really.** Pick an app in the App Store, press Install, open it. Harbor handles
+- **Easy installs.** Pick an app in the App Store, check the review, press Install, open it. Harbor handles
   ports, volumes, secrets, health checks and updates — and rolls back automatically if a new
   version misbehaves.
 - **Your data stays yours.** Everything runs on your machine, under your roof. No accounts

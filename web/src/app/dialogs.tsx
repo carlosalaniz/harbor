@@ -6,8 +6,10 @@ import { AppIcon, Copy, Dialog, FolderPicker, InstanceIcon, OpenCopy, Pill, Reco
 import { defaultCopyName, installView, nameProblem } from './copies';
 import { categoryLabel, fmtTime, fmtVersion, updateLine } from './format';
 import { gpuReviewText } from './gpu-text';
+import { FormatDriveDialog } from './FormatDriveDialog';
 import { DriveIcon, GlobeIcon, LockIcon, PeopleIcon } from './icons';
 import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from './internet-text';
+import { reachText } from './reach-text';
 import type { Action, Console } from './store';
 import { DOING, VERB, capitalize as cap, isRunning, notCancellableReason, whoOf } from './queue';
 import { SettingFields } from './settings-fields';
@@ -229,7 +231,7 @@ export function PlanDialog({ c }: { c: Console }) {
           <button className="btn" onClick={c.cancel}>
             Cancel
           </button>
-          <button className="btn primary" onClick={() => void c.approve()}>
+          <button className={`btn ${pending.kind === 'purge' ? 'danger' : 'primary'}`} onClick={() => void c.approve()}>
             Queue {v}
           </button>
         </div>
@@ -267,7 +269,7 @@ export function PlanDialog({ c }: { c: Console }) {
               <li>
                 <span className="fact-k">Access</span>
                 <span className="url">
-                  {plan.endpoints[0]!.urls.lan || plan.endpoints[0]!.urls.lanSecure ? 'Devices on your home network' : 'Only you, on this machine'} · {endpointUrlHere(plan.endpoints[0]!)}
+                  {reachText({ home: Boolean(plan.endpoints[0]!.urls.lan || plan.endpoints[0]!.urls.lanSecure), tailscale: Boolean(plan.onTailnet), internet: plan.exposure?.via === 'public' })} · {endpointUrlHere(plan.endpoints[0]!)}
                 </span>
               </li>
             )}
@@ -308,11 +310,10 @@ export function PlanDialog({ c }: { c: Console }) {
                           {s.purpose || s.id} <span className="muted small">(encrypted with the app)</span>
                         </>
                       ) : (
-                        `${s.purpose || s.id}${s.state === 'existing' ? ' (kept from before)' : ''}`
+                        `${s.purpose || s.id}${s.state === 'existing' && plan.kind !== 'purge' ? ' (kept from before)' : ''}`
                       )}
                     </span>
                   ))}
-                  <span className="muted small"> · Harbor never deletes data</span>
                 </span>
               </li>
             )}
@@ -481,7 +482,7 @@ export function PlanDialog({ c }: { c: Console }) {
         <button className="btn" onClick={c.cancel}>
           Cancel
         </button>
-        {!c.locked && <button className="btn primary" onClick={() => void c.approve(typed, permissionsAccepted, chosenSettings.values)} disabled={!plan || Boolean(planError) || missingSecret || needsPermission || Boolean(settingProblem)} title={missingSecret ? 'Fill in the value the app needs first' : needsPermission ? 'Allow the permissions first' : settingProblem ? `Fix an option first: ${settingProblem}` : undefined}>
+        {!c.locked && <button className={`btn ${plan?.kind === 'purge' ? 'danger' : 'primary'}`} onClick={() => void c.approve(typed, permissionsAccepted, chosenSettings.values)} disabled={!plan || Boolean(planError) || missingSecret || needsPermission || Boolean(settingProblem)} title={missingSecret ? 'Fill in the value the app needs first' : needsPermission ? 'Allow the permissions first' : settingProblem ? `Fix an option first: ${settingProblem}` : undefined}>
           {approveLabel}
         </button>}
       </div>
@@ -593,7 +594,6 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
   const [busyDevice, setBusyDevice] = useState<string | null>(null);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [formatTarget, setFormatTarget] = useState<HostStorageDto['devices'][number] | null>(null);
-  const [formatTyped, setFormatTyped] = useState('');
   // Main address (decision 116): only choices that exist right now; apps that need HTTPS cannot pick plain http.
   const [addr, setAddr] = useState<AddressOptionsDto | null>(null);
   const [mainPick, setMainPick] = useState<string | null>(null); // 'local' | 'tailnet' | 'public:<host>'
@@ -737,7 +737,6 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
     if (busyDevice) return;
     setBusyDevice(name);
     setFormatTarget(null);
-    setFormatTyped('');
     api.formatDevice(name).then(
       () => watchFormat(name),
       (e: Error) => {
@@ -828,14 +827,15 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
   const storeName = place === 'local' ? 'This machine' : driveCandidate ? driveName(driveCandidate) : formattedDrive ? (formattedDrive.label ?? formattedDrive.name) : 'No drive chosen yet';
   const storeFree = place === 'local' ? free(dataCandidate) : free(driveCandidate);
   const optionalFolders = external.filter((c) => !c.external!.required);
+  // apps about your own films, music or documents ask for the folder up front; for the others it is an option (#60)
+  const askFolders = ['media', 'files'].includes(item.presentation.category);
   const requiredFolders = external.filter((c) => c.external!.required);
   const ownFolders = external.filter((c) => (folders[c.id] ?? '').trim());
   // decision 157: the headline names what is NOT encrypted as soon as an own folder is ticked
   const plainParts = external.filter((c) => c.id in folders || c.external!.required).map((c) => c.purpose.charAt(0).toLowerCase() + c.purpose.slice(1));
   const singlePlace = candidates !== null && drives.length === 0 && !formattedDrive;
   const onTs = Boolean(addr?.tailnet) && (mainSel === 'tailnet' || alsoTailnet);
-  const reachBase = !addr || addr.local.kind === 'loopback' ? 'This machine' : 'Your home network';
-  const reach = mainSel?.startsWith('public:') ? (onTs ? `${reachBase}, Tailscale and the internet` : `${reachBase} and the internet`) : onTs ? `${reachBase} and Tailscale` : reachBase === 'This machine' ? 'Only you, on this machine' : reachBase;
+  const reach = reachText({ home: addr !== null && addr.local.kind !== 'loopback', tailscale: onTs, internet: Boolean(mainSel?.startsWith('public:')) });
   const reachLine = [addr && addr.local.kind !== 'loopback' ? `${addr.local.kind}://${addr.local.host}` : null, onTs && addr?.tailnet ? `https://${addr.tailnet.hostname}` : null, mainSel?.startsWith('public:') ? `https://${mainSel.slice('public:'.length)}` : null].filter(Boolean).join(' · ');
   const hasPassword = item.login?.locked === 'required' || askPassword;
   // decision 195: an app behind Harbor's password has no account to create at the door
@@ -847,7 +847,6 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
       disabled={busyDevice !== null}
       onClick={(e) => {
         e.preventDefault();
-        setFormatTyped('');
         setFormatTarget(d);
       }}
       aria-label={busyDevice === d.name ? `Formatting ${d.label ?? d.name}` : `Format ${d.label ?? d.name} as ext4`}
@@ -858,7 +857,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
           <span className="spin" aria-hidden="true" /> Formatting…
         </>
       ) : (
-        'Format as ext4…'
+        'Format…'
       )}
     </button>
   );
@@ -869,19 +868,29 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
           <span className="spin" aria-hidden="true" /> Mounting…
         </>
       ) : (
-        'Mount it'
+        'Mount'
       )}
     </button>
   );
   const folderChoice = (c: (typeof external)[number]) => (
     <div className="folder-choice">
-      <button className="btn" onClick={() => setPicking(c.id)} aria-label={`Choose folder for ${c.purpose}`}>
-        {folders[c.id] ? 'Change folder…' : 'Choose a folder…'}
+      <button className="btn" onClick={() => setPicking(c.id)} aria-label={`${folders[c.id] ? 'Change' : 'Choose'} folder for ${c.purpose}`}>
+        {folders[c.id] ? 'Change folder…' : 'Choose folder…'}
       </button>
       {folders[c.id] ? <code className="path">{folders[c.id]}</code> : <span className="muted small">{c.external!.hint}</span>}
       <input className="visually-hidden" readOnly value={folders[c.id] ?? ''} aria-label={`Folder for ${c.purpose}`} tabIndex={-1} />
     </div>
   );
+  const ownFolderChoices = optionalFolders.map((c) => (
+    <div key={c.id} className="claim">
+      <label className="check">
+        <input type="checkbox" checked={c.id in folders} onChange={(e) => (e.target.checked ? setFolders((f) => ({ ...f, [c.id]: f[c.id] ?? '' })) : setFolders(({ [c.id]: _drop, ...rest }) => rest))} /> Keep{' '}
+        {c.purpose.charAt(0).toLowerCase() + c.purpose.slice(1)} in a folder of my own (not encrypted)
+        {c.external!.readOnly && <span className="muted small"> · read-only</span>}
+      </label>
+      {c.id in folders && folderChoice(c)}
+    </div>
+  ));
   return (
     <Dialog title={item.name} onClose={onClose} wide>
       {copyMode && (
@@ -1035,19 +1044,23 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                 {item.presentation.sizeHint && <p className="muted small">Needs {item.presentation.sizeHint.charAt(0).toLowerCase() + item.presentation.sizeHint.slice(1)}</p>}
                 <p className="muted small">
                   {plainParts.length ? `Encrypted, except ${plainParts.join(' and ')} (your folder)` : customPass ? 'Encrypted with your own passphrase' : 'Encrypted, unlocks when you sign in'}{' '}
-                  <button className="btn ghost small" type="button" aria-expanded={howOpen} onClick={() => setHowOpen(!howOpen)} aria-label="How the encryption works">
-                    How?
+                  <button className="btn ghost small" type="button" aria-expanded={howOpen} onClick={() => setHowOpen(!howOpen)}>
+                    <span>
+                      How<span className="visually-hidden"> the encryption works</span>?
+                    </span>
                   </button>
                 </p>
+                <p className="muted small">After this machine restarts, {item.name} stays locked until you {customPass ? 'type its passphrase' : 'log in to Harbor'}.</p>
                 {place === 'external' && <p className="muted small">Unplug the drive and {item.name} pauses until it is back.</p>}
                 {howOpen && (
                   <p className="muted small">
-                    Harbor seals the whole app, database and files, with Linux's built-in encryption: on disk nothing is readable without the key, not even by root. Your Harbor recovery key opens it on another
-                    machine{customPass ? ', and so does your passphrase' : ''}.
+                    Harbor keeps the app's database and files encrypted on the disk: a stolen drive cannot be read without the key. While the app is unlocked, an administrator of this machine can read them. Not
+                    encrypted: the passwords Harbor makes for the app, its settings file and its logs, which stay on this machine's own disk. Your Harbor recovery key opens the app on another machine
+                    {customPass ? ', and so does your passphrase' : ''}.
                   </p>
                 )}
               </div>
-              <button className="btn ghost small" type="button" aria-expanded={changing.storage} aria-controls={`${sectionId}-where`} aria-label={`Change where ${item.name} is stored`} onClick={() => setChanging({ ...changing, storage: !changing.storage })}>
+              <button className="btn ghost small" type="button" aria-expanded={changing.storage} aria-controls={`${sectionId}-where`} aria-label={`${changing.storage ? 'Done: change' : 'Change'} where ${item.name} is stored`} onClick={() => setChanging({ ...changing, storage: !changing.storage })}>
                 {changing.storage ? 'Done' : 'Change'}
               </button>
             </div>
@@ -1142,6 +1155,15 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
               </fieldset>
             )}
           </section>
+          {askFolders && ownFolderChoices.length > 0 && (
+            <section className="install-section" aria-labelledby={`${sectionId}-files`}>
+              <h3 className="section-kicker" id={`${sectionId}-files`}>
+                Where are your files?
+              </h3>
+              <p className="muted small">Already have them in a folder or on a drive? Choose it here. Otherwise {item.name} keeps its files with the app.</p>
+              {ownFolderChoices}
+            </section>
+          )}
           <section className="install-section" aria-labelledby={`${sectionId}-access`}>
             <h3 className="section-kicker" id={`${sectionId}-access`}>
               Who can reach it
@@ -1162,7 +1184,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                 ) : null}
               </div>
               {(mainChoices.length > 1 || offerTailnet) && (
-                <button className="btn ghost small" type="button" aria-expanded={changing.access} aria-controls={`${sectionId}-main`} aria-label={`Change who can reach ${item.name}`} onClick={() => setChanging({ ...changing, access: !changing.access })}>
+                <button className="btn ghost small" type="button" aria-expanded={changing.access} aria-controls={`${sectionId}-main`} aria-label={`${changing.access ? 'Done: change' : 'Change'} who can reach ${item.name}`} onClick={() => setChanging({ ...changing, access: !changing.access })}>
                   {changing.access ? 'Done' : 'Change'}
                 </button>
               )}
@@ -1223,7 +1245,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                 </p>
                 <p className="muted small">{internetHint(internetPick)}</p>
               </div>
-              <button className="btn ghost small" type="button" aria-expanded={changing.internet} aria-controls={`${sectionId}-internet`} aria-label={`Change how ${item.name} reaches the internet`} onClick={() => setChanging({ ...changing, internet: !changing.internet })}>
+              <button className="btn ghost small" type="button" aria-expanded={changing.internet} aria-controls={`${sectionId}-internet`} aria-label={`${changing.internet ? 'Done: change' : 'Change'} how ${item.name} reaches the internet`} onClick={() => setChanging({ ...changing, internet: !changing.internet })}>
                 {changing.internet ? 'Done' : 'Change'}
               </button>
             </div>
@@ -1273,7 +1295,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
             </fieldset>
           )}
           <details className="advanced">
-            <summary>More options: name, passphrase, folders, technical details</summary>
+            <summary>More options: name, passphrase, {!askFolders && optionalFolders.length > 0 ? 'folders, ' : ''}technical details</summary>
             <div className="advanced-body">
               {!copyMode && (
                 <label className="small">
@@ -1307,16 +1329,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                   </span>
                 </label>
               )}
-              {optionalFolders.map((c) => (
-                <div key={c.id} className="claim">
-                  <label className="check">
-                    <input type="checkbox" checked={c.id in folders} onChange={(e) => (e.target.checked ? setFolders((f) => ({ ...f, [c.id]: f[c.id] ?? '' })) : setFolders(({ [c.id]: _drop, ...rest }) => rest))} /> Keep{' '}
-                    {c.purpose.charAt(0).toLowerCase() + c.purpose.slice(1)} in a folder of my own (not encrypted)
-                    {c.external!.readOnly && <span className="muted small"> · read-only</span>}
-                  </label>
-                  {c.id in folders && folderChoice(c)}
-                </div>
-              ))}
+              {!askFolders && ownFolderChoices}
               <dl className="tech">
                 <dt>Stored at</dt>
                 <dd>
@@ -1390,31 +1403,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
         </>
       )}
       {formatTarget && (
-        <Dialog title={`Format ${formatTarget.label ?? formatTarget.name} as ext4?`} onClose={() => setFormatTarget(null)}>
-          <p>
-            This <strong>erases everything</strong> on {formatTarget.device} ({formatTarget.size}
-            {formatTarget.fsType ? `, currently ${formatTarget.fsType}` : ''}) and formats it as ext4 so Harbor can install encrypted apps on it. The drive is remounted at its usual place afterwards.
-          </p>
-          <p className="muted small">Harbor only formats removable drives — never the system disk. Formatting is refused while an app uses the drive.</p>
-          <label className="small">
-            <span>
-              Type <code>{formatTarget.name}</code> to confirm
-            </span>
-            <input value={formatTyped} onChange={(e) => setFormatTyped(e.target.value)} aria-label={`Type ${formatTarget.name} to confirm`} autoComplete="off" />
-          </label>
-          <div className="row end">
-            <button className="btn" onClick={() => setFormatTarget(null)}>
-              Cancel
-            </button>
-            <button
-              className="btn danger"
-              disabled={formatTyped.trim() !== formatTarget.name}
-              onClick={() => format(formatTarget.name)}
-            >
-              Format (erase everything)
-            </button>
-          </div>
-        </Dialog>
+        <FormatDriveDialog d={formatTarget} onClose={() => setFormatTarget(null)} onFormat={() => format(formatTarget.name)} />
       )}
     </Dialog>
   );
@@ -1491,7 +1480,7 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
                 </span>
                 <span className="row">
                   {!e.isPrimary && e.state === 'active' && e.via !== 'proxy' && (
-                    <button className="btn ghost" onClick={() => onStart({ kind: 'reconfigure', instance: inst, primary: e.via as 'tailnet' | 'public', ...(e.via === 'public' ? { hostname: e.hostname } : {}) })} aria-label={e.via === 'public' ? `Make ${e.hostname} primary` : `Make ${e.via} primary`}>
+                    <button className="btn ghost" onClick={() => onStart({ kind: 'reconfigure', instance: inst, primary: e.via as 'tailnet' | 'public', ...(e.via === 'public' ? { hostname: e.hostname } : {}) })} aria-label={`Make main: ${e.via === 'public' ? e.hostname : `the ${e.via} address`}`}>
                       Make main
                     </button>
                   )}
@@ -1506,7 +1495,7 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
                 <span>
                   <Pill tone="muted">Home</Pill> {primary.urls.loopback}
                 </span>
-                <button className="btn ghost" onClick={() => onStart({ kind: 'reconfigure', instance: inst, primary: 'loopback' })} aria-label="Make the home address primary">
+                <button className="btn ghost" onClick={() => onStart({ kind: 'reconfigure', instance: inst, primary: 'loopback' })} aria-label="Make main: the home address">
                   Make main
                 </button>
               </li>
@@ -2090,10 +2079,12 @@ export function CustomizeDialog({ inst, onClose, onSaved }: { inst: InstanceSumm
                 Or type one emoji or up to two letters
                 <input value={glyph} onChange={(e) => setGlyph(e.target.value)} maxLength={4} aria-label="Icon glyph" className="glyph-input" />
               </label>
-              <div className="swatches" role="listbox" aria-label="Colour">
-                {COLORS.map((c) => (
-                  <button key={c} type="button" role="option" aria-selected={color === c} className={`swatch-dot ${color === c ? 'active' : ''}`} style={{ background: c }} onClick={() => setColor(c)} aria-label={`Colour ${c}`} />
-                ))}
+              <div className="swatches">
+                <div role="listbox" aria-label="Colour">
+                  {COLORS.map((c) => (
+                    <button key={c} type="button" role="option" aria-selected={color === c} className={`swatch-dot ${color === c ? 'active' : ''}`} style={{ background: c }} onClick={() => setColor(c)} aria-label={`Colour ${c}`} />
+                  ))}
+                </div>
                 <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label="Custom colour" className="color-input" />
               </div>
             </>

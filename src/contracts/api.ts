@@ -661,6 +661,8 @@ export interface PlanDto {
   notes: string[];
   // update plans: what changes between the installed release and the new one
   update?: { fromRevision: string; toRevision: string; fromVersion: string | null; toVersion: string | null; images: { service: string; from: string; to: string }[]; newSecrets: string[]; newStorage: string[]; newEndpoints: string[]; releaseNotes: string | null };
+  // install plans: the app also gets an address on the tailnet once it runs (the review says who can reach it)
+  onTailnet?: boolean;
   exposure?: { endpointId: string; via: ExposureVia; url: string; protection: 'none' | 'basic'; makePrimary: boolean; credentials?: { username: string; password: string } };
 }
 

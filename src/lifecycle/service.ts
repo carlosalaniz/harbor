@@ -2501,6 +2501,7 @@ export class ApplicationService {
         ...(pkg.manifest.settings?.length ? { settings: plannedInstallSettings(pkg.manifest) } : {}),
         internet: internetPlan.internet,
         ...(alsoTailnet !== undefined ? { tailnet: alsoTailnet } : {}),
+        ...(tailnet.publishes || mainExposure?.via === 'tailnet' ? { onTailnet: true } : {}),
         ...(installLogin ? { login: installLogin.proposal } : {}),
         changes: [
           `Install ${pkg.manifest.metadata.name} (${pkg.id} revision ${pkg.revision}) as instance "${proposed.name}"`,

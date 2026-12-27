@@ -78,6 +78,7 @@ export function planDto(p: PlanRow, storageStates: Record<string, 'new' | 'exist
     warnings: p.proposal.warnings,
     notes: p.proposal.notes ?? [],
     ...(p.proposal.update ? { update: p.proposal.update } : {}),
+    ...(p.proposal.onTailnet ? { onTailnet: true } : {}),
     ...(p.proposal.exposure
       ? { exposure: { endpointId: p.proposal.exposure.endpointId, via: p.proposal.exposure.via, url: exposureUrl(p.proposal.exposure), protection: p.proposal.exposure.protection, makePrimary: p.proposal.exposure.makePrimary } }
       : {}),

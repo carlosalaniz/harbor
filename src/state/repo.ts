@@ -228,6 +228,7 @@ export interface PlanProposal {
   login?: { choices: Record<string, boolean>; newPassword: boolean; generate?: boolean };
   // decision 186: install: Also on Tailscale, recorded by the install operation (absent = the policy decides)
   tailnet?: boolean;
+  onTailnet?: boolean; // install: it will get a tailnet address, by that choice, the policy or its main address
   changes: string[];
   warnings: string[];
   notes?: string[]; // decision 157: informational lines (absent on plans made before 0.27.1)
