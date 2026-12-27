@@ -11,11 +11,12 @@ export { GUARD_BOOT_UNIT, GUARD_UNIT_FILE } from '../guard/provider.js';
 export { APP_CRYPTO_UNIT_FILE } from '../storage/fscrypt.js';
 export { KERNEL_UNIT_FILE } from '../system/kernel.js';
 
-// The self-update rollback swaps /opt/harbor with two renames (selfupdate-apply.ts restoreTree): the old tree to
-// <opt>.failed, then the complete copy <opt>.rollback into place. A kill between them (TimeoutStartSec, power loss)
-// leaves <opt> absent, and nothing under it can run to repair it. This shell step can: when <opt> is missing it puts
-// back the copy the swap was installing, else the tree it moved aside. It runs as root ('+') before the daemon starts
-// and after every self-update run, killed ones included (ExecStopPost). It never touches an <opt> that exists.
+// Harbor's program tree is replaced with two renames (tree-swap.ts, for an install and for a rollback). A cut between
+// them (TimeoutStartSec, power loss) leaves <opt> absent, and nothing under it can run to repair it. This shell step
+// can: when <opt> is missing it puts back the previous release a rollback was installing (<opt>.rollback), else the tree
+// that ran before (<opt>.failed). Both are whole and on the disk before the first rename. It runs as root ('+') before
+// the daemon starts and after every self-update run, killed ones included (ExecStopPost). It never touches an <opt>
+// that exists: the swap never edits that tree, so it is whole.
 export function treeSwapRecovery(opt: string = PRODUCT.paths.opt): string {
   return `/bin/sh -c '[ -e ${opt} ] || { if [ -d ${opt}.rollback ]; then mv ${opt}.rollback ${opt}; elif [ -d ${opt}.failed ]; then mv ${opt}.failed ${opt}; fi; }; exit 0'`;
 }

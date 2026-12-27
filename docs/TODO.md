@@ -247,7 +247,7 @@ The audit of 2026-10-12 fixed every high and medium finding in 0.31.0. Still ope
 
 - [ ] Cookie firewall on the tailnet path (decision 167 left it out: a loopback filter listener per endpoint needs a
       port scheme, makes tailnet apps depend on the daemon, and moves existing serve targets).
-- [ ] Rollout of signing: `HARBOR_SIGNING_KEY` secret in both repos, merge harbor-apps `signing`, then release; later
+- [x] Rollout of signing: `HARBOR_SIGNING_KEY` secret in both repos, merge harbor-apps `signing`, then release; then
       `HARBOR_REQUIRE_SIGNED_CATALOG=1` in Harbor CI (docs/design/SIGNING.md).
 - [ ] Live: cookie firewall with real browsers (Nextcloud, Vaultwarden, Immich over https), HTTPS only with Caddy's
       redirect route, SFTP host-key confirmation against a real server, SMTP STARTTLS on 587 and implicit TLS on 465,

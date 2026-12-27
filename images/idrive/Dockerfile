@@ -20,6 +20,11 @@ COPY --chmod=0644 package.json server.mjs /app/
 COPY --chmod=0644 lib /app/lib
 COPY --chmod=0644 ui /app/ui
 RUN chmod 0755 /app/lib /app/ui
+# Licence texts and where the source is (licenses/README.md); packages.txt is what is really installed.
+COPY --chmod=0644 licenses/ /usr/share/licenses/harbor-image/
+COPY --chmod=0644 --from=node /usr/local/LICENSE /usr/share/licenses/harbor-image/node/LICENSE
+RUN dpkg-query -W -f='${Package} ${Version} source=${source:Package} ${source:Version}\n' > /usr/share/licenses/harbor-image/packages.txt \
+ && chmod 0755 /usr/share/licenses/harbor-image /usr/share/licenses/harbor-image/node
 # Root inside the container: IDrive's installer writes /opt and /etc. Nothing here touches the host.
 EXPOSE 8080 8000
 VOLUME ["/data", "/opt/IDriveForLinux"]

@@ -4,7 +4,7 @@ One Ed25519 key signs two things:
 
 | What | Signature file | Signed bytes | Published by |
 |---|---|---|---|
-| A Harbor release | `SHA256SUMS.sig` (release asset next to `SHA256SUMS`) | the exact bytes of `SHA256SUMS` | Harbor's `release` workflow (`pnpm package --require-signature`) |
+| A Harbor release | `SHA256SUMS.sig` (release asset next to `SHA256SUMS`) | the exact bytes of `SHA256SUMS` | Harbor's `release` workflow (its `sign` job, `scripts/sign-release.mjs`) |
 | An official app catalog | `catalog.json.sig` (release asset next to `catalog.json`) | the exact bytes of `catalog.json` | harbor-apps' `publish` job |
 
 A `.sig` file is the base64 of the 64-byte Ed25519 signature plus a newline. `SHA256SUMS` pins the archive
@@ -19,8 +19,8 @@ by sha256, `catalog.json` pins `catalog.zip` by sha256 and size, so signing the 
 | Self-update, root step (`harbor self-update apply`, started by `harbor-self-update@<version>.service`) | downloads `SHA256SUMS`, `SHA256SUMS.sig`, the archive; verifies the signature with the pinned keys first, then the checksum; refuses a version lower than the running one | fails; nothing is touched |
 | Daemon catalog download | `catalog.json.sig` with the pinned keys, before anything in `catalog.json` is read | status error ("refusing the app catalog c…"); the box keeps its catalog |
 | Daemon catalog read | the `catalog.json.sig` stored beside a downloaded catalog, again (cached by size/mtime) | that folder is not used: the seed is, until the next check downloads a signed bundle. This retires a catalog Harbor 0.31 or older downloaded unsigned |
-| `pnpm package` (the seed) | `catalog.json.sig` when the release has one (always when `HARBOR_REQUIRE_SIGNED_CATALOG=1` and `--require-signature`) | the build fails |
-| `pnpm catalog:fetch` (CI `official-catalog`) | the same; requires it when `HARBOR_REQUIRE_SIGNED_CATALOG=1` | the job fails |
+| `pnpm package` (the seed) | `catalog.json.sig` when the release has one; required with `HARBOR_REQUIRE_SIGNED_CATALOG=1` (CI's release build) or `--require-signature` | the build fails |
+| `pnpm catalog:fetch` (CI `official-catalog`) | the same; CI requires it (`HARBOR_REQUIRE_SIGNED_CATALOG=1`) | the job fails |
 
 The pinned public keys live in `src/release-keys.ts` as a list (`[{ id: 'harbor-2026-10', pem }]`); a
 signature counts when any listed key verifies it. `install.sh` embeds the same PEM blocks, in the same order,
@@ -51,10 +51,13 @@ Releases before 0.32.0 have no `SHA256SUMS.sig`. Going back to one is a downgrad
 - **Secret format**: the multi-line PEM text exactly as the key file holds it (`-----BEGIN PRIVATE KEY-----`, the
   base64 line, `-----END PRIVATE KEY-----`). Paste the file content as is. Neither repository unescapes a one-line
   form with literal `\n`: such a secret fails both publish steps loudly.
-- **Where it is used**: only in the two publish steps. Harbor: the `Build release archive` step gets it as an
-  env var; `pnpm package --require-signature` fails without it, or when it is not a pinned key (so CI can
-  never publish a release boxes would refuse). The script reads it once and removes it from its environment
-  before it runs any child process (`pnpm build`, `tar`, `pnpm install`). harbor-apps: the `Sign catalog.json` step of `publish` (no
+- **Where it is used**: only in the two publish steps. Harbor: the `sign` job of `release.yml`. It takes the archive and
+  `SHA256SUMS` from the `build` job, which has no key, and runs `scripts/sign-release.mjs`: no install, no build and no
+  npm package run in the job that has the key. It signs only a `SHA256SUMS` that lists exactly this version's archive
+  with the right sha256, and fails without the key or when Harbor does not pin it (so CI can never publish a release
+  boxes would refuse). The job names the GitHub environment `release`: repository settings can keep the secret there and
+  ask for an approval. `pnpm package` can still sign by itself for a check on your own machine; it reads the key once and
+  removes it from its environment before it runs any child process. harbor-apps: the `Sign catalog.json` step of `publish` (no
   checkout, no install, openssl only), which also checks the result against the public key before the release
   is created.
 - **Tests** generate throwaway keys per run (`tests/unit/bundle-helpers.ts`, `tests/unit/signing.test.ts`).
@@ -93,7 +96,7 @@ publish it where boxes look (the two GitHub repositories), or to get between a b
 ## Rollout order (0.32.0)
 
 1. Add the secret `HARBOR_SIGNING_KEY` to both repositories (Settings → Secrets and variables → Actions). It must
-   exist BEFORE the Harbor push: `release.yml` runs `pnpm package --require-signature`, which fails without it.
+   exist BEFORE the Harbor push: the release fails without it.
 2. Merge the harbor-apps `signing` branch, so the next catalog release carries `catalog.json.sig`. Its CI fails
    without the secret, by design.
 3. Release Harbor 0.32.0, the first signed release: the signing code and the `package.json` bump to 0.32.0
@@ -104,6 +107,5 @@ publish it where boxes look (the two GitHub repositories), or to get between a b
    Boxes on 0.31 and older still update to it: they do not check signatures. From 0.32.0 on, a box refuses an unsigned catalog, an unsigned release and a downgrade.
    (A 0.32.0 box whose newest catalog release is unsigned keeps the catalog it has and reports why: step 2
    must come first.)
-4. Later, once every catalog release in use is signed, set `HARBOR_REQUIRE_SIGNED_CATALOG=1` in Harbor CI
-   (`release.yml` `Build release archive` env and the `official-catalog` job), so a release build never ships
-   an unsigned seed.
+4. Done: Harbor CI sets `HARBOR_REQUIRE_SIGNED_CATALOG=1` (`release.yml` `Build release archive` and the
+   `official-catalog` job), so a release build never ships an unsigned seed.

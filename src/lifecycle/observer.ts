@@ -247,7 +247,7 @@ export class Observer {
     }
     // Harbor's own update (manual by design, decision 70): notify only.
     const su = this.ctx.selfUpdate.status();
-    if (su.available && su.latest) {
+    if (su.available && su.latest && su.latest.version !== su.current) {
       this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Overview. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
     }
   }

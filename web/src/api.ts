@@ -108,7 +108,7 @@ async function call<T>(method: string, url: string, body?: unknown, headers: Rec
   return parsed as T;
 }
 
-// Design mode (`pnpm dev:ui`, `?mock=1`, or localStorage harbor.ui-mock=1): the console renders
+// Design mode (`pnpm dev:ui`; on the dev server also `?mock=1` or localStorage harbor.ui-mock=1): the console renders
 // from in-memory fixtures with no daemon and no login. The mock object mirrors this module's
 // surface; unknown keys fall back to the real fetch path so new endpoints fail loudly.
 const realApi = {
@@ -341,7 +341,7 @@ const realApi = {
   },
 };
 
-// Design mode (`pnpm dev:ui`, `?mock=1`, or localStorage harbor.ui-mock=1): the console renders
+// Design mode (`pnpm dev:ui`; on the dev server also `?mock=1` or localStorage harbor.ui-mock=1): the console renders
 // from in-memory fixtures with no daemon and no login. The mock object mirrors this module's
 // surface; unknown keys fall back to the real fetch path so new endpoints fail loudly.
 export const api: typeof realApi = new Proxy(realApi, {

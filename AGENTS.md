@@ -20,13 +20,13 @@ ships the latest one as an offline seed.
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
   LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **256**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **260**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
 
 ```
-src/            daemon (TypeScript strict ESM, Node 24.22, pnpm 10.16)
+src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
   contracts/    JSON Schemas + DTO types — the API's source of truth
   packages/     restricted YAML parser, manifest/compose validators, catalog loader, zip import,
                 min-harbor.ts (an app's declared `release.minHarbor` gate, decision 161)
@@ -110,7 +110,7 @@ Key separations (do not blur them):
    `HARBOR_LIVE_DOCKER_SOCKET=… pnpm test:integration` (opt-in) and `pnpm test:vm` on a disposable
    droplet. Never claim a live result you did not run.
 2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e`,
-   `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
+   `audit` (no High advisory in what ships), `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
    (decision 229; a push that did not bump the version releases nothing). A red `main` blocks releases. Keep it green.
 3. **Secrets never touch the repo.** Tokens/keys live in git-ignored `.env.vm.local` (0600).
    Test fixtures must look scanner-safe (`*-FIXTURE-*`, `tskey-fixture-*`) — a past incident
@@ -170,7 +170,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **256**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **260**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant

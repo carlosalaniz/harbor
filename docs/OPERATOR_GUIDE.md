@@ -24,8 +24,10 @@ put in it). On a 4 GiB box, run one heavy app at a time.
 
 Qualified pair for this release (see `docs/VERIFICATION.md` for the run that produced it): Docker
 Engine and Compose versions installed by `--install-docker` on the date of qualification; Node
-24.22.1 bundled since 0.37.1 (the October 2026 Node.js security release; the last fresh-host qualification ran
+24.24.0 bundled since 0.58.0 (the December 2026 Node.js security release; the last fresh-host qualification ran
 with 24.12.0).
+
+The licences of the software inside Harbor are in `/opt/harbor/THIRD_PARTY_NOTICES`.
 
 ## 2. Install
 
@@ -1198,8 +1200,13 @@ update was rolled back. A successful update deletes the database copy. The updat
 two copies of `harbor.db` (it says so and changes nothing when there is not), and the whole run,
 rollback included, is bounded to stay inside its unit's time limit. Manual downgrade, if you ever need it:
 `sudo /opt/harbor/bin/harbor self-update apply --to <previous-version> --allow-downgrade` (plus `--allow-unsigned` below 0.32.0;
-state is kept as long as the older release has the same database version; across a database upgrade the
-older release refuses the database, so that downgrade fails and rolls back to the release you had).
+state is kept as long as the older release has the same database version; an older release that cannot read
+your data is refused before anything is changed, here and in the installer with `HARBOR_VERSION`).
+
+**If the power goes out during an update**, Harbor comes back with a whole program: the old release or the
+new one, never half of each. The new files are written beside the old ones first and then swapped in. The
+Overview card then says that the update was cut off, and the update button is there again. If the new release was already
+in place, press it once more: that finishes the setup steps that did not run.
 
 ## 5. Service operations
 

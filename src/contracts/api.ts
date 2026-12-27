@@ -1058,7 +1058,9 @@ export interface PackageImportResultDto {
 export interface SelfUpdateStatusDto {
   current: string;
   latest: { version: string; publishedAt: string | null; notes: string | null; url: string | null } | null;
-  available: boolean; // a newer release whose archive, SHA256SUMS and SHA256SUMS.sig are all published
+  // a newer release whose archive, SHA256SUMS and SHA256SUMS.sig are all published (or the running one again, when its
+  // own update was cut off before it finished)
+  available: boolean;
   // a newer release that cannot be installed yet (its files are still being uploaded), in plain words; else null
   pending?: string | null;
   checkedAt: string | null;
