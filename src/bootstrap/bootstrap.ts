@@ -11,16 +11,18 @@ import { loopbackPortFree } from '../docker/ports.js';
 import { rfc3339, systemClock } from '../util.js';
 import { dockerInstallPreview, installDocker } from './docker-install.js';
 import { assertRequiredTools, exec, execOk, aptGet } from './exec.js';
-import { assertSupportedHost, distroSupport, gatherHostFacts, RELEASE_MARKER, type HostFacts } from './host.js';
+import { assertSupportedHost, distroSupport, gatherHostFacts, RELEASE_MARKER, SUPPORTED_HOSTS, type HostFacts } from './host.js';
 import { harborUnit, POLKIT_RULE_PATH, polkitPowerRule, SELF_UPDATE_UNIT_FILE, selfUpdateUnit, TAILSCALE_OPERATOR_UNIT, tailscaleOperatorUnit, TOOLS_INSTALL_UNIT, toolsInstallUnit, DEVICE_MOUNT_UNIT, deviceMountUnit, APP_CRYPTO_UNIT_FILE, appCryptoUnit, BACKUP_UNIT_FILE, backupUnit, EGRESS_UNIT_FILE, egressStepUnit, EGRESS_BOOT_UNIT, egressBootUnit, VPN_UNIT, vpnUnit, GUARD_UNIT_FILE, guardStepUnit, GUARD_BOOT_UNIT, guardBootUnit, KERNEL_UNIT_FILE, kernelStepUnit } from './systemd.js';
 import { prepareDataFolderForSealing } from './app-crypto-apply.js';
 import { installBackupTools } from './backup-tools.js';
 import { configureAvahiForLan, restartAvahi, unpinAvahiHostName } from './mdns.js';
 import { openLanFirewall } from './firewall.js';
 import { decideLan, gatherNetworkFacts, lanExposedNote, networkVerdict } from './lan-detect.js';
+import { lanIpUrls, optionalFailure, readyLines, type ReadyInfo } from './finish.js';
+import { checkLanPort, dockerFix, dockerPackages, gatherPreflight, preflight } from './preflight.js';
 import { ensureCliLink } from './cli-link.js';
 import { chownTree } from './safe-write.js';
-import { lanUrl as lanUrlFor } from '../system/lan.js';
+import { lanNames, lanUrl as lanUrlFor } from '../system/lan.js';
 import { readSetupCode, writeSetupCode } from '../auth/setup.js';
 import { hostname as osHostname } from 'node:os';
 import { caddyPreview, cockpitPreview, externalToolRecord, portainerPreview, setupCaddy, setupCockpit, setupPortainer, setupTailscale, tailscalePreview, type ToolRecord } from './tools.js';
@@ -44,7 +46,11 @@ export interface BootstrapOptions {
   lan: boolean;
   lanAuto: boolean; // first install: turn LAN mode on only when this is clearly a home network (lan-detect.ts)
   lanForce: boolean; // allow LAN mode where Harbor is not sure, or knows the ports face the internet
+  lanPort: number | null; // the console's LAN port (default 80), when another program keeps port 80
+  viaInstaller: boolean; // started by install.sh: next steps name its environment variables, not the flags
   hostname: string | null; // set the machine's hostname (mDNS name becomes <hostname>.local)
+  // Harbor answers and the setup code is known, but optional parts are still to come: show them now
+  onReady: (lines: string[]) => void;
   // escape hatch for the distro whitelist: allow Debian/Ubuntu DERIVATIVES (ID_LIKE) that are not
   // a tested configuration. Never overrides the hard gates (root, x86-64, systemd) or an unknown distro.
   force: boolean;
@@ -52,20 +58,17 @@ export interface BootstrapOptions {
   confirm: (question: string, preview: string[]) => Promise<boolean>;
 }
 
-export interface BootstrapResult {
+export interface BootstrapResult extends ReadyInfo {
   facts: HostFacts;
   installationId: string;
   adminCreated: boolean;
-  setupCode: string | null; // when the administrator is created in the browser
-  lanUrl: string | null;
-  managementUrl: string;
   tools: ToolRecord[];
   notes: string[]; // things the person must read, printed last
   versions: { harbor: string; node: string; docker: string | null; compose: string | null };
 }
 
 const CONFIG_FILE = `${PRODUCT.paths.etc}/harbor.json`;
-const lanPort = 80; // LAN mode console port (plain http://<hostname>.local)
+const DEFAULT_LAN_PORT = 80; // LAN mode console port (plain http://<hostname>.local)
 
 // Idempotent, root-only bootstrap. Every mutating step is previewed and approved (or --yes).
 export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult> {
@@ -74,7 +77,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   assertSupportedHost(facts, { force: opts.force });
   log(`host: ${facts.prettyName} ${facts.arch}, systemd ${facts.systemd ? 'yes' : 'no'}`);
   if (opts.force && distroSupport(facts.osId, facts.versionId, facts.osIdLike) === 'derived') {
-    log(`--force: ${facts.prettyName} is not a tested configuration (supported: Ubuntu 24.04, Debian 12/13); proceeding anyway`);
+    log(`--force: ${facts.prettyName} is not a tested configuration (supported: ${SUPPORTED_HOSTS}); proceeding anyway`);
   }
   await assertRequiredTools();
 
@@ -97,8 +100,23 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   const network = networkVerdict(await gatherNetworkFacts());
   const lan = decideLan({ lan: opts.lan, auto: opts.lanAuto, force: opts.lanForce, configured: facts.existing.config, verdict: network });
   opts.lan = lan.lan;
-  const exposed = facts.existing.config ? lanExposedNote(loadConfig(CONFIG_FILE).lan.enabled, opts.lanForce, network) : null;
-  for (const note of [lan.note, exposed]) {
+  const lanBefore = facts.existing.config ? loadConfig(CONFIG_FILE).lan : null;
+  const exposed = lanExposedNote(lanBefore?.enabled ?? false, opts.lanForce, network);
+  // 1c. What else would stop the install halfway, or take over something that is not Harbor's (preflight.ts).
+  const lanPort = opts.lanPort ?? lanBefore?.port ?? DEFAULT_LAN_PORT;
+  if (opts.lanPort !== null) checkLanPort(opts.lanPort, opts.port);
+  const checked = preflight(await gatherPreflight(facts), {
+    existing: facts.existing.config || facts.existing.state,
+    force: opts.force,
+    dockerBinary: facts.docker.binary,
+    lanStarts: opts.lan && !lanBefore?.enabled,
+    lanPort,
+    proxy: opts.withPublicProxy,
+    viaInstaller: opts.viaInstaller,
+  });
+  opts.withPublicProxy = checked.proxy;
+  if (opts.lanPort !== null && lanBefore?.enabled && lanBefore.port !== opts.lanPort) log(`--lan-port ignored: LAN mode is already on, on port ${lanBefore.port}`);
+  for (const note of [lan.note, exposed, ...checked.notes]) {
     if (!note) continue;
     log(note);
     notes.push(note);
@@ -107,14 +125,13 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   // 2. Docker
   if (!facts.docker.binary || !facts.docker.daemonActive || !facts.docker.composeVersion) {
     const why = !facts.docker.binary ? 'Docker Engine is not installed' : !facts.docker.daemonActive ? 'Docker daemon is not running' : 'Docker Compose plugin is missing';
-    if (!opts.installDocker) {
-      throw new HarborError('DOCKER_UNAVAILABLE', why, {
-        nextAction: facts.docker.binary
-          ? 'Fix the existing Docker installation (systemctl start docker / install docker-compose-plugin). Bootstrap does not modify an existing Docker setup.'
-          : 'Re-run with --install-docker to install Docker Engine + Compose from download.docker.com (separately approved), or install Docker yourself first.',
-      });
+    if (facts.docker.binary) {
+      const nextAction = dockerFix({ daemonActive: facts.docker.daemonActive, osId: facts.osId.toLowerCase(), versionId: facts.versionId, packages: await dockerPackages() });
+      throw new HarborError('DOCKER_UNAVAILABLE', `${why}. Harbor never changes a Docker that is already on the machine`, { nextAction });
     }
-    if (facts.docker.binary) throw new HarborError('DOCKER_UNAVAILABLE', `${why}; --install-docker refuses to modify an existing Docker installation`, { nextAction: 'Repair Docker manually, then re-run bootstrap.' });
+    if (!opts.installDocker) {
+      throw new HarborError('DOCKER_UNAVAILABLE', why, { nextAction: 'Re-run with --install-docker to install Docker Engine + Compose from download.docker.com (separately approved), or install Docker yourself first.' });
+    }
     if (!(await opts.confirm('Install Docker Engine and Compose from Docker\'s apt repository?', dockerInstallPreview(facts.docker.aptRepo)))) throw new HarborError('INVALID_REQUEST', 'Docker installation not approved');
     await installDocker(log);
     Object.assign(facts, await gatherHostFacts());
@@ -150,7 +167,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
     await execOk('/usr/bin/systemctl', ['stop', PRODUCT.paths.systemdUnit], { timeoutMs: 60_000 });
   }
   try {
-    return await bootstrapAfterStop(opts, { facts, release, log, unitActive, notes });
+    return await bootstrapAfterStop(opts, { facts, release, log, unitActive, notes, lanPort });
   } catch (e) {
     if (unitActive) {
       // Never leave Harbor down because an upgrade step failed: bring the previous (or new) release back up.
@@ -161,8 +178,8 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   }
 }
 
-async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<ReturnType<typeof gatherHostFacts>>; release: ReturnType<typeof readReleaseManifest>; log: (m: string) => void; unitActive: boolean; notes: string[] }): Promise<BootstrapResult> {
-  const { facts, release, log } = s;
+async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<ReturnType<typeof gatherHostFacts>>; release: ReturnType<typeof readReleaseManifest>; log: (m: string) => void; unitActive: boolean; notes: string[]; lanPort: number }): Promise<BootstrapResult> {
+  const { facts, release, log, notes, lanPort } = s;
   if (path.resolve(opts.releaseDir) !== PRODUCT.paths.opt) {
     replaceReleaseFiles(opts.releaseDir, PRODUCT.paths.opt);
     log(`installed release ${release.version} to ${PRODUCT.paths.opt}`);
@@ -352,64 +369,7 @@ async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<Re
   }
   chownTree(config.stateDir, uid, gid);
 
-  // 10. Tools (optional, separately approved)
-  const tools: ToolRecord[] = [];
-  const now = rfc3339(systemClock.now());
-  // Optional tools must never leave Harbor itself down: the daemon was stopped above for the release
-  // update, so a failing tool step is remembered here and rethrown only after the unit is (re)started.
-  let toolFailure: unknown = null;
-  try {
-  if (opts.bindCockpit) tools.push(externalToolRecord('cockpit', opts.bindCockpit, now));
-  if (opts.bindPortainer) tools.push(externalToolRecord('portainer', opts.bindPortainer, now));
-  if (opts.withTools) {
-    if (!opts.bindCockpit) {
-      if (await opts.confirm('Set up Cockpit?', cockpitPreview(facts.existing.cockpit.installed))) tools.push(await setupCockpit(log, facts.existing.cockpit, now));
-      else log('Cockpit skipped');
-    }
-    if (!opts.bindPortainer) {
-      if (await opts.confirm('Set up Portainer?', portainerPreview(facts.existing.portainer.containerPresent))) {
-        tools.push(await setupPortainer(log, installationId, facts.docker.binary!, facts.docker.socket, config.stateDir, facts.existing.portainer.containerPresent, now));
-      } else log('Portainer skipped');
-    }
-  }
-  if (opts.withTailscale) {
-    if (await opts.confirm('Set up Tailscale (private-cloud access path)?', tailscalePreview(facts.existing.tailscale, Boolean(opts.tailscaleAuthKey), facts.docker.aptRepo))) {
-      tools.push(await setupTailscale(log, facts.existing.tailscale, opts.tailscaleAuthKey, now, facts.docker.aptRepo));
-    } else log('Tailscale skipped');
-  }
-  if (opts.withPublicProxy) {
-    if (await opts.confirm('Set up the public proxy (Caddy, HTTPS with Let\'s Encrypt)?', caddyPreview(facts.existing.caddy))) {
-      tools.push(await setupCaddy(log, facts.existing.caddy, now));
-      // Caddy terminates TLS for the LAN hostnames using the Harbor-minted cert (decision 110): it must
-      // traverse the state dir to read <stateDir>/tls/server.{crt,key}. The state dir becomes group-
-      // traversable (0710) — the caddy user is in the `harbor` group — but every sensitive subdir
-      // (instances/, platform/, docker-config/, the DB) stays 0700/0600, so Caddy reaches only tls/.
-      chmodSync(PRODUCT.paths.var, 0o710);
-    } else log('public proxy skipped');
-  }
-  if (tools.length) {
-    const lock = acquireLock(config.stateDir, 'bootstrap-tools');
-    try {
-      const db = openState(config.stateDir);
-      const repo = new Repo(db, systemClock);
-      for (const t of tools) {
-        // A re-run must not forget what the daemon recorded on the tool since (e.g. the console's tailnet
-        // exposure lives in the tailscale record's resources): merge, bootstrap's facts win on conflict.
-        const prev = repo.platformTool(t.id);
-        repo.upsertPlatformTool({ ...t, resources: prev?.resources || t.resources ? { ...(prev?.resources ?? {}), ...(t.resources ?? {}) } : null });
-      }
-      db.close();
-    } finally {
-      lock.release();
-    }
-    chownTree(config.stateDir, uid, gid);
-  }
-  } catch (e) {
-    toolFailure = e;
-    log(`tool setup failed (${e instanceof Error ? e.message : String(e)}); Harbor itself is still being (re)started`);
-  }
-
-  // 11. systemd unit (+ the polkit rule that lets the console restart / shut down the machine)
+  // 10. systemd unit (+ the polkit rule that lets the console restart / shut down the machine)
   try {
     mkdirSync(path.dirname(POLKIT_RULE_PATH), { recursive: true });
     writeFileSync(POLKIT_RULE_PATH, polkitPowerRule(), { mode: 0o644 });
@@ -435,18 +395,96 @@ async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<Re
   // decision 207: Caddy waits for the allowed list at boot (skipped while the guard is off)
   await execOk('/usr/bin/systemctl', ['enable', GUARD_BOOT_UNIT], { timeoutMs: 60_000 });
   await execOk('/usr/bin/systemctl', ['enable', PRODUCT.paths.systemdUnit], { timeoutMs: 60_000 });
-  await execOk('/usr/bin/systemctl', ['restart', PRODUCT.paths.systemdUnit], { timeoutMs: 120_000 });
   const managementUrl = `http://localhost:${config.listen.port}`;
-  const healthy = await waitHealthy(`${managementUrl}/healthz`, 60_000);
-  if (!healthy) {
-    const status = await exec('/usr/bin/systemctl', ['status', '--no-pager', '-n', '20', PRODUCT.paths.systemdUnit], { timeoutMs: 20_000 });
-    throw new HarborError('OPERATION_FAILED', `daemon did not become healthy at ${managementUrl}/healthz`, { details: status.stdout.split('\n').slice(-20) });
+  await startDaemon(managementUrl, log);
+  const ready: ReadyInfo = {
+    setupCode,
+    managementUrl,
+    lanUrl: config.lan.enabled ? lanUrlFor(config.lan.port) : null,
+    lanIpUrls: config.lan.enabled ? lanIpUrls(lanNames(), config.lan.port) : [],
+  };
+
+  // 11. Tools (optional, separately approved). Harbor already runs, so the setup code is shown before any of them
+  // can fail, and a failure is a note at the end, never a failed install. Each part stands on its own.
+  const optional = [opts.withTools ? 'Cockpit and Portainer' : null, opts.withTailscale ? 'Tailscale' : null, opts.withPublicProxy ? 'the HTTPS proxy' : null].filter((x): x is string => x !== null);
+  if (setupCode && optional.length) opts.onReady(readyLines(ready, optional));
+  const tools: ToolRecord[] = [];
+  const now = rfc3339(systemClock.now());
+  let daemonStopped = false;
+  const stopDaemon = async () => {
+    if (daemonStopped) return;
+    daemonStopped = true;
+    await execOk('/usr/bin/systemctl', ['stop', PRODUCT.paths.systemdUnit], { timeoutMs: 60_000 });
+  };
+  const part = async (name: string, flag: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (e) {
+      const note = optionalFailure(name, flag, e);
+      log(note);
+      notes.push(note);
+    }
+  };
+  if (opts.bindCockpit) tools.push(externalToolRecord('cockpit', opts.bindCockpit, now));
+  if (opts.bindPortainer) tools.push(externalToolRecord('portainer', opts.bindPortainer, now));
+  if (opts.withTools && !opts.bindCockpit) {
+    await part('Cockpit', '--with-tools', async () => {
+      if (await opts.confirm('Set up Cockpit?', cockpitPreview(facts.existing.cockpit.installed))) tools.push(await setupCockpit(log, facts.existing.cockpit, now));
+      else log('Cockpit skipped');
+    });
   }
-  log(`daemon healthy at ${managementUrl}`);
-  if (toolFailure) throw toolFailure;
+  if (opts.withTools && !opts.bindPortainer) {
+    await part('Portainer', '--with-tools', async () => {
+      if (await opts.confirm('Set up Portainer?', portainerPreview(facts.existing.portainer.containerPresent))) {
+        tools.push(await setupPortainer(log, installationId, facts.docker.binary!, facts.docker.socket, config.stateDir, facts.existing.portainer.containerPresent, now));
+      } else log('Portainer skipped');
+    });
+  }
+  if (opts.withTailscale) {
+    await part('Tailscale', '--with-tailscale', async () => {
+      if (await opts.confirm('Set up Tailscale (private-cloud access path)?', tailscalePreview(facts.existing.tailscale, Boolean(opts.tailscaleAuthKey), facts.docker.aptRepo))) {
+        tools.push(await setupTailscale(log, facts.existing.tailscale, opts.tailscaleAuthKey, now, facts.docker.aptRepo));
+      } else log('Tailscale skipped');
+    });
+  }
+  if (opts.withPublicProxy) {
+    await part('the HTTPS proxy (Caddy)', '--with-public-proxy', async () => {
+      if (await opts.confirm('Set up the public proxy (Caddy, HTTPS with Let\'s Encrypt)?', caddyPreview(facts.existing.caddy))) {
+        tools.push(await setupCaddy(log, facts.existing.caddy, now, stopDaemon));
+        // Caddy terminates TLS for the LAN hostnames using the Harbor-minted cert (decision 110): it must
+        // traverse the state dir to read <stateDir>/tls/server.{crt,key}. The state dir becomes group-
+        // traversable (0710) — the caddy user is in the `harbor` group — but every sensitive subdir
+        // (instances/, platform/, docker-config/, the DB) stays 0700/0600, so Caddy reaches only tls/.
+        chmodSync(PRODUCT.paths.var, 0o710);
+      } else log('public proxy skipped');
+    });
+  }
+  if (tools.length) {
+    await part('the list of tools', '--with-tailscale --with-public-proxy', async () => {
+      await stopDaemon(); // the running daemon holds the state lock
+      const lock = acquireLock(config.stateDir, 'bootstrap-tools');
+      try {
+        const db = openState(config.stateDir);
+        const repo = new Repo(db, systemClock);
+        for (const t of tools) {
+          // A re-run must not forget what the daemon recorded on the tool since (e.g. the console's tailnet
+          // exposure lives in the tailscale record's resources): merge, bootstrap's facts win on conflict.
+          const prev = repo.platformTool(t.id);
+          repo.upsertPlatformTool({ ...t, resources: prev?.resources || t.resources ? { ...(prev?.resources ?? {}), ...(t.resources ?? {}) } : null });
+        }
+        db.close();
+      } finally {
+        lock.release();
+      }
+      chownTree(config.stateDir, uid, gid);
+    });
+  }
+  if (daemonStopped) await startDaemon(managementUrl, log);
+  // the person may have finished the setup page meanwhile: the code is used up then
+  if (setupCode && readSetupCode(config.stateDir) === null) ready.setupCode = null;
 
   const nodeVersion = (await exec(`${PRODUCT.paths.opt}/node/bin/node`, ['--version'], { timeoutMs: 10_000 })).stdout.trim();
-  return { facts, installationId, adminCreated, setupCode, lanUrl: config.lan.enabled ? lanUrlFor(config.lan.port) : null, managementUrl, tools, notes: s.notes, versions: { harbor: release.version, node: nodeVersion, docker: facts.docker.version, compose: facts.docker.composeVersion } };
+  return { ...ready, facts, installationId, adminCreated, tools, notes, versions: { harbor: release.version, node: nodeVersion, docker: facts.docker.version, compose: facts.docker.composeVersion } };
 }
 
 // Release files are replaced wholesale (state lives in /var/lib/harbor, config in /etc/harbor).
@@ -473,6 +511,15 @@ function readReleaseManifest(releaseDir: string): { version: string } {
     if (!existsSync(path.join(releaseDir, required))) throw new HarborError('INVALID_REQUEST', `release is incomplete: missing ${required}`);
   }
   return { version: m.version };
+}
+
+async function startDaemon(managementUrl: string, log: (m: string) => void): Promise<void> {
+  await execOk('/usr/bin/systemctl', ['restart', PRODUCT.paths.systemdUnit], { timeoutMs: 120_000 });
+  if (!(await waitHealthy(`${managementUrl}/healthz`, 60_000))) {
+    const status = await exec('/usr/bin/systemctl', ['status', '--no-pager', '-n', '20', PRODUCT.paths.systemdUnit], { timeoutMs: 20_000 });
+    throw new HarborError('OPERATION_FAILED', `daemon did not become healthy at ${managementUrl}/healthz`, { nextAction: 'See why: sudo journalctl -u harbor -n 50. Then run the same command again.', details: status.stdout.split('\n').slice(-20) });
+  }
+  log(`daemon healthy at ${managementUrl}`);
 }
 
 async function waitHealthy(url: string, timeoutMs: number): Promise<boolean> {

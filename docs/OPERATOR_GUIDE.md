@@ -40,12 +40,21 @@ curl -fsSL https://raw.githubusercontent.com/carlosalaniz/harbor/main/install.sh
 It checks the machine, installs Docker if needed, downloads the newest release from GitHub and verifies its
 signature (0.32.0 and later: `SHA256SUMS.sig`, Harbor's release key is built into the installer; it stops if
 the signature is missing or wrong) and its checksum, names the machine `harbor` (so it answers as **http://harbor.local** on your network through mDNS),
-installs Tailscale and the HTTPS proxy, and prints a **setup code**. Then open the printed address in a
-browser and follow the wizard: name your Harbor, create your account (type the code, pick a login name,
+installs Tailscale and the HTTPS proxy, and prints a **setup code** as soon as Harbor runs, before those two optional
+parts. If one of them fails, Harbor still works: the end of the output says what failed and the command that tries it
+again. Then open the printed address in a browser (the name, or the IP address next to it) and follow the wizard: name your Harbor, create your account (type the code, pick a login name,
 tell Home what to call you), pick a look. Nothing
 is typed on the terminal.
 
+- **Before it changes anything** the installer checks the machine, and stops with the next step when: another program
+  uses port 80 and LAN mode needs it (free it, or `HARBOR_LAN_PORT=8080` gives Harbor another port); Docker was
+  installed with snap; Docker is there without its Compose plugin (it names the package); or this is a container such as
+  LXC or WSL (use a virtual machine; `HARBOR_FORCE=1` tries anyway, untested).
+- **Your own Caddy** is never taken over: when Caddy already has sites, Harbor leaves it alone and skips its HTTPS
+  proxy. The same happens when another program uses port 443. The output says how to go on.
+- The network stopped during the install? Run the same command again.
 - `HARBOR_HOSTNAME=mybox` changes the mDNS name (`http://mybox.local`); `HARBOR_HOSTNAME=` keeps the current one.
+  Running the installer again keeps the machine's name, unless you set `HARBOR_HOSTNAME` again.
   If avahi's config pinned an old name (`host-name=` in `/etc/avahi/avahi-daemon.conf`), Harbor
   comments that line out so `<name>.local` follows the machine's hostname. Machine already renamed but
   still answering the old `.local` name? `sudo /opt/harbor/bin/harbor bootstrap --yes --hostname <name>` fixes it.
@@ -66,7 +75,7 @@ is typed on the terminal.
   it; for an archive you built yourself without a signing key, extract it and run
   `sudo ./harbor-<version>-linux-x64/bin/harbor bootstrap --yes` instead. A signature that is there but does not
   match is always refused.
-- Lost the setup code? On the machine: `sudo /opt/harbor/bin/harbor setup-code --config /etc/harbor/harbor.json`.
+- Lost the setup code? On the machine: `sudo /opt/harbor/bin/harbor setup-code`.
 - The setup page's status route (`GET /v1/setup`) needs no login. Once the administrator exists it only says
   that setup is done and whether HTTPS is on, with its addresses (the login page uses them to move you to
   https). The version, machine name, LAN address and remote-access state are shown only after you log in.
@@ -1396,6 +1405,7 @@ internet:
 | `DOCKER_UNAVAILABLE` (503) | `systemctl status docker`. |
 | An install fails with Docker's `all predefined address pools have been fully subnetted` (Harbor before 0.39.0) | Docker ran out of address ranges for new networks (about 30, often taken by empty networks of Compose stacks you no longer run). Update Harbor: from 0.39.0 it gives each new app network a range from its own block (`10.200.0.0/13`, 2048 networks) and no longer depends on Docker's. Apps already installed keep their networks. To see leftovers: `docker network ls`; `docker network rm <name>` removes one that nothing uses (Harbor never removes networks it did not create). |
 | `no free address range for network …` | Every range in Harbor's block `10.200.0.0/13` is used by a Docker network or overlaps a network this machine is on (a VPN that routes all of `10.0.0.0/8`, for example). Remove Docker networks nothing uses (`docker network ls`, `docker network rm <name>`), or narrow that VPN's routes, then try again. |
+| `http://harbor.local` does not open on one device (often Windows or Android), or on none | Not every device and router can find `.local` names. Use the IP address the installer printed, for example `http://192.168.1.20/`. To see it again, run `hostname -I` on the machine and take the address that starts with `192.168.`, `10.` or `172.16.` to `172.31.` (not the `172.17.` one: that is Docker). Reserve that address for the machine in your router, so it does not change. The device must be on the same network: a guest Wi-Fi usually cannot reach other devices. |
 | `http://harbor.local` stops resolving but `http://<ip>/` works | On the machine: `sudo systemctl restart avahi-daemon.socket avahi-daemon.service` (both — a service-only restart can leave avahi answering some queries and not others), then `avahi-resolve -n harbor.local` must print only the machine's LAN address; if it prints a `172.x` Docker address, re-run the installer (it pins avahi to the LAN interface). On a Mac that still fails: toggle Wi-Fi off/on, or `sudo launchctl kickstart -k system/com.apple.mDNSResponder`. `dig @224.0.0.251 -p 5353 harbor.local +short` from the client shows whether the box answers on the wire at all. |
 | Home stays on "Loading your apps…" and public sites time out | Caddy stopped answering (seen once after turning secure addresses on, before 0.25.2). On the machine: `curl --max-time 5 http://127.0.0.1:2019/config/` hangs → `sudo systemctl restart caddy` (it comes back with its last good configuration). |
 | *Check for new apps* shows an error, the App Store says "Last check failed: …", or `harbor catalog refresh` says "Could not update the catalog: …" (exit 1) | Nothing was changed: Harbor keeps the catalog it has. The message says why (no internet, the server answered an error, "the app catalog archive does not match its catalog.json checksum" — an incomplete download, "dated in the future" — check the machine's clock). When a new catalog is published during a check, Harbor checks again once by itself. Try again later, or check that the machine can reach `github.com`. |

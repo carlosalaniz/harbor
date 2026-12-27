@@ -60,6 +60,28 @@ export async function execOk(file: string, args: string[], opts: Parameters<type
   return r;
 }
 
+// What to do about a failed apt-get, in words: most failures are a lost connection, a busy or a half-finished dpkg.
+export function aptNextAction(output: string): string {
+  if (/dpkg --configure -a|dpkg was interrupted/i.test(output)) return 'An earlier package install stopped halfway. Run: sudo dpkg --configure -a. Then run the same command again.';
+  if (/could not get lock|unable to (acquire|lock)|another process/i.test(output)) return 'Another program is installing packages (automatic updates?). Wait a few minutes, then run the same command again.';
+  if (/temporary failure|could not resolve|could not connect|connection (failed|timed out|refused|reset)|failed to fetch|network is unreachable/i.test(output)) return 'The download failed. Check the internet connection of this machine, then run the same command again: Harbor goes on where it stopped.';
+  return 'Read the message from apt above and fix it, then run the same command again.';
+}
+
+// A download during the install: a lost connection becomes words and a next step instead of "fetch failed".
+export async function download(url: string, what: string, get: typeof fetch = fetch): Promise<Buffer> {
+  const nextAction = 'Check the internet connection of this machine, then run the same command again: Harbor goes on where it stopped.';
+  let res: Response;
+  try {
+    res = await get(url, { signal: AbortSignal.timeout(120_000) });
+    if (res.ok) return Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
+    throw new HarborError('OPERATION_FAILED', `could not download ${what} from ${new URL(url).host} (${cause})`, { nextAction });
+  }
+  throw new HarborError('OPERATION_FAILED', `could not download ${what} from ${new URL(url).host} (HTTP ${res.status})`, { nextAction: 'That server has a problem. Wait a few minutes, then run the same command again.' });
+}
+
 // apt-get with retries around the dpkg frontend lock: Ubuntu's unattended-upgrades
 // routinely holds it on a fresh boot, and failing the whole bootstrap for that is wrong.
 // Only lock contention (exit 100 + lock message) is retried; real failures throw immediately.
@@ -72,7 +94,7 @@ export async function aptGet(log: (m: string) => void, args: string[], opts: { t
     if (r.code === 0) return r;
     const locked = r.code === 100 && /lock|unattended-upgr|dpkg.*busy|another process/i.test(r.stderr + r.stdout);
     if (!locked || attempt >= waits.length) {
-      throw new HarborError('OPERATION_FAILED', `/usr/bin/apt-get ${args.join(' ')} failed (exit ${r.code}): ${r.stderr.trim().split('\n').slice(-5).join(' | ') || r.stdout.trim().slice(-400)}`);
+      throw new HarborError('OPERATION_FAILED', `/usr/bin/apt-get ${args.join(' ')} failed (exit ${r.code}): ${r.stderr.trim().split('\n').slice(-5).join(' | ') || r.stdout.trim().slice(-400)}`, { nextAction: aptNextAction(r.stderr + r.stdout) });
     }
     const waitMs = waits[attempt]!;
     log(`apt is locked by another process (unattended upgrades?); waiting ${Math.round(waitMs / 1000)}s and retrying (${attempt + 1}/${waits.length})`);
@@ -126,6 +148,30 @@ export async function assertRequiredTools(find: (name: string) => Promise<string
       nextAction: 'Install the named packages (on a Debian host: apt-get install -y <package>) and re-run bootstrap.',
     });
   }
+}
+
+// The same plain GET, with the JSON it answered. Not reachable, or not JSON: `reachable` false.
+export function httpGetJson(host: string, port: number, path: string, timeoutMs = 3000): Promise<{ reachable: boolean; config: unknown }> {
+  return new Promise((resolve) => {
+    const none = { reachable: false, config: null };
+    import('node:http').then(({ request }) => {
+      const req = request({ host, port, path, method: 'GET', timeout: timeoutMs }, (res) => {
+        let body = '';
+        res.on('data', (c: Buffer) => (body += c.toString('utf8')));
+        res.on('error', () => resolve(none));
+        res.on('end', () => {
+          try {
+            resolve(res.statusCode === 200 ? { reachable: true, config: JSON.parse(body.trim() || 'null') as unknown } : none);
+          } catch {
+            resolve(none);
+          }
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('timeout')));
+      req.on('error', () => resolve(none));
+      req.end();
+    });
+  });
 }
 
 // Plain GET without fetch's Sec-Fetch-* headers (Caddy's admin API rejects those without an Origin).

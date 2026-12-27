@@ -19,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js';
 import { exitAfterFlush } from './exit.js';
+import { LOCAL_CONFIG, loadLocalConfig } from './local-config.js';
 import { gpuFact, planSummary } from './plan-summary.js';
 import { busyQuestion, canQueueAction, queueStatusLine, queueText } from './queue-view.js';
 import { gpuStatusLine } from '../planner/gpu.js';
@@ -1837,7 +1838,7 @@ totp
   .command('reset')
   .description('LOST YOUR AUTHENTICATOR? Run on the machine itself (root): removes the second factor without a session')
   .requiredOption('--local', 'confirm this is a local recovery on the machine')
-  .requiredOption('--config <file>', 'daemon config JSON (usually /etc/harbor/harbor.json)')
+  .option('--config <file>', 'daemon config JSON', LOCAL_CONFIG)
   .action(async (opts: { config: string }) => {
     const config = loadConfig(opts.config);
     const r = resetTwoFactor(config);
@@ -2219,9 +2220,11 @@ program
   .option('--lan', 'LAN mode (home network): console on port 80 and app ports on every interface, mDNS name <hostname>.local', false)
   .option('--lan-auto', 'first install only: turn LAN mode on when this machine is clearly on a home network, else leave it off', false)
   .option('--lan-force', 'allow --lan where Harbor is not sure this is a home network (cloud server: everything faces the internet)', false)
+  .option('--lan-port <n>', 'LAN mode: the console port on your network (default 80), when another program keeps port 80', (v) => Number(v))
   .option('--hostname <name>', 'set the machine hostname (the mDNS name becomes <name>.local)')
-  .action(async (opts: { yes: boolean; force: boolean; withTools: boolean; installDocker: boolean; port: number; adminUsername?: string; passwordStdin?: boolean; bindCockpit?: string; bindPortainer?: string; withTailscale: boolean; tailscaleAuthkeyStdin?: boolean; withPublicProxy: boolean; releaseDir?: string; setupInBrowser: boolean; lan: boolean; lanAuto: boolean; lanForce: boolean; hostname?: string }) => {
+  .action(async (opts: { yes: boolean; force: boolean; withTools: boolean; installDocker: boolean; port: number; adminUsername?: string; passwordStdin?: boolean; bindCockpit?: string; bindPortainer?: string; withTailscale: boolean; tailscaleAuthkeyStdin?: boolean; withPublicProxy: boolean; releaseDir?: string; setupInBrowser: boolean; lan: boolean; lanAuto: boolean; lanForce: boolean; lanPort?: number; hostname?: string }) => {
     const { bootstrap, accessInstructions } = await import('../bootstrap/bootstrap.js');
+    const { finishLines } = await import('../bootstrap/finish.js');
     const releaseDir = opts.releaseDir ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
     const log = (m: string) => process.stderr.write(`[bootstrap] ${m}\n`);
     const confirmStep = async (question: string, preview: string[]) => {
@@ -2272,6 +2275,9 @@ program
       lan: opts.lan,
       lanAuto: opts.lanAuto,
       lanForce: opts.lanForce,
+      lanPort: opts.lanPort ?? null,
+      viaInstaller: process.env['HARBOR_INSTALLER'] === '1',
+      onReady: (lines) => process.stderr.write(lines.join('\n') + '\n'),
       hostname: opts.hostname ?? null,
       log,
       confirm: confirmStep,
@@ -2280,6 +2286,7 @@ program
     const summary = {
       managementUrl: result.managementUrl,
       lanUrl: result.lanUrl,
+      lanIpUrls: result.lanIpUrls,
       setupCode: result.setupCode,
       installationId: result.installationId,
       adminCreated: result.adminCreated,
@@ -2287,21 +2294,7 @@ program
       notes: result.notes,
       tools: result.tools.map((t) => ({ id: t.id, mode: t.mode, browserUrl: t.browserUrl, installationState: t.installationState, note: t.note })),
     };
-    out(summary, () =>
-      [
-        `Harbor ${result.versions.harbor} installed (node ${result.versions.node}, docker ${result.versions.docker ?? '?'}, compose ${result.versions.compose ?? '?'}).`,
-        `Installation ${result.installationId}; administrator ${result.adminCreated ? 'enrolled' : result.setupCode ? 'to be created in the browser' : 'kept'}.`,
-        ...result.tools.map((t) => `${t.id}: ${t.mode} ${t.installationState} ${t.browserUrl ?? ''}\n    ${t.note ?? ''}`),
-        ...(result.setupCode
-          ? ['', '========================================', `  Finish setup in a browser: ${result.lanUrl ?? result.managementUrl}`, `  Setup code: ${result.setupCode}`, '========================================', '  (from another computer without LAN mode: forward the port over SSH first, see below; `harbor setup-code` prints the code again)']
-          : result.lanUrl
-            ? ['', `On your network: ${result.lanUrl}`]
-            : []),
-        '',
-        ...accessInstructions(Number(new URL(result.managementUrl).port), toolPorts, [PRODUCT.defaults.appPortRange.from, PRODUCT.defaults.appPortRange.from + 1, PRODUCT.defaults.appPortRange.from + 2]),
-        ...result.notes.flatMap((n) => ['', `NOTE: ${n}`]),
-      ].join('\n'),
-    );
+    out(summary, () => finishLines(result, accessInstructions(Number(new URL(result.managementUrl).port), toolPorts, [PRODUCT.defaults.appPortRange.from, PRODUCT.defaults.appPortRange.from + 1, PRODUCT.defaults.appPortRange.from + 2])).join('\n'));
   });
 
 // ---------------- local maintenance (direct state access, no HTTP)
@@ -2331,9 +2324,9 @@ program
 program
   .command('setup-code')
   .description('print the setup code for the browser wizard (root, on the machine; only while no administrator exists)')
-  .requiredOption('--config <file>', 'daemon config JSON (usually /etc/harbor/harbor.json)')
+  .option('--config <file>', 'daemon config JSON', LOCAL_CONFIG)
   .action((opts: { config: string }) => {
-    const cfg = loadConfig(opts.config);
+    const cfg = loadLocalConfig(opts.config);
     const code = readSetupCode(cfg.stateDir);
     if (!code) throw new HarborError('INVALID_STATE', 'no setup code on this machine (the administrator already exists, or bootstrap ran without --setup-in-browser)');
     out({ setupCode: code }, () => `Setup code: ${code}`);
@@ -2520,7 +2513,7 @@ recoveryCmd
 recoveryCmd
   .command('export')
   .description('write a passphrase-wrapped recovery file (state DB, secrets, releases, uploaded packages, app-home envelopes)')
-  .requiredOption('--config <file>', 'daemon config JSON (usually /etc/harbor/harbor.json)')
+  .option('--config <file>', 'daemon config JSON', LOCAL_CONFIG)
   .requiredOption('--file <path>', 'where to write the .harbor-recovery file')
   .option('--passphrase-stdin', 'read the recovery passphrase from stdin (protected pipe only)', false)
   .action(async (opts: { config: string; file: string; passphraseStdin?: boolean }) => {
@@ -2574,7 +2567,7 @@ recoveryCmd
 recoveryCmd
   .command('import')
   .description('restore a recovery file over a FRESH state dir (refuses to overwrite existing state; daemon stopped)')
-  .requiredOption('--config <file>', 'daemon config JSON pointing at the fresh state dir')
+  .option('--config <file>', 'daemon config JSON pointing at the fresh state dir', LOCAL_CONFIG)
   .requiredOption('--file <path>', 'the .harbor-recovery file written by `harbor recovery export`')
   .option('--passphrase-stdin', 'read the recovery passphrase from stdin (protected pipe only)', false)
   .action(async (opts: { config: string; file: string; passphraseStdin?: boolean }) => {
@@ -2631,7 +2624,7 @@ program
 program
   .command('enroll')
   .description('enroll (or with --reset, replace) the single local administrator; requires the daemon to be stopped for --reset')
-  .requiredOption('--config <file>', 'daemon config JSON')
+  .option('--config <file>', 'daemon config JSON', LOCAL_CONFIG)
   .option('--username <name>')
   .option('--password-stdin', 'read the password from stdin (protected pipe only)')
   .option('--reset', 'replace existing credentials and revoke all sessions', false)
