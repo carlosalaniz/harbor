@@ -221,8 +221,9 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     if (src.volumes?.length) {
       def['volumes'] = src.volumes.map((m) => {
         const ext = external[m.source];
-        if (ext) return { type: 'bind', source: ext.hostPath, target: m.target, ...(m.read_only || ext.readOnly ? { read_only: true } : {}), bind: { create_host_path: false } };
-        return { type: 'volume', source: m.source, target: m.target, ...(m.read_only ? { read_only: true } : {}) };
+        const target = escapeCompose(m.target);
+        if (ext) return { type: 'bind', source: escapeCompose(ext.hostPath), target, ...(m.read_only || ext.readOnly ? { read_only: true } : {}), bind: { create_host_path: false } };
+        return { type: 'volume', source: m.source, target, ...(m.read_only ? { read_only: true } : {}) };
       });
     }
     // decision 205: nothing at all for a service with no limits (apps that never use this render as before)
