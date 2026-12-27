@@ -24,7 +24,7 @@ import type { NetworkInfo } from '../docker/adapter.js';
 import type { LinkRow, PlannedLink } from '../state/repo.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
-import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
+import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, writeHomeManifest, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { protectorFor } from '../storage/crypto-provider.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
@@ -36,6 +36,7 @@ import type { SettingValue } from '../contracts/types.js';
 import { waitReady } from './readiness.js';
 import { appAuthorities, exposureCheck, exposureUrl, primaryUrlFor } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
+import { cutAdvice, discardLeftovers, healFalseHomes, setUnfinished, unfinishedOf, volumeRef, type Unfinished } from './unfinished.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import type { VolumeImport } from '../storage/fscrypt.js';
 import { renderCaddyConfig, type CaddyLanConsole, type CaddyLanHttps, type CaddyRoute } from '../exposure/caddy.js';
@@ -131,10 +132,12 @@ export class OperationRunner {
         continue;
       }
       repo.transaction(() => {
+        const cutInst = repo.instance(op.instanceId);
+        const cut = cutInst ? cutAdvice(repo, cutInst, op.kind) : null;
         repo.finishOperation(op.id, 'needs_action', {
           errorCode: 'STATE_CHANGED',
-          errorMessage: `operation was ${op.state} (${op.phase}) when the daemon stopped; its effects were not replayed`,
-          nextAction: 'Inspect the instance. Use stop/remove after confirming ownership; do not assume the operation completed.',
+          errorMessage: cut?.message ?? `operation was ${op.state} (${op.phase}) when the daemon stopped; its effects were not replayed`,
+          nextAction: cut?.nextAction ?? 'Inspect the instance. Use stop/remove after confirming ownership; do not assume the operation completed.',
         });
         repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message: 'daemon restarted while the operation was in flight' });
         const inst = repo.instance(op.instanceId);
@@ -149,6 +152,7 @@ export class OperationRunner {
       });
     }
     for (const id of touched) repo.syncActiveOperation(id);
+    for (const name of healFalseHomes(repo)) this.ctx.log.warn(`${name} is not encrypted: its encryption was cut short by an earlier version of Harbor; it runs on its original data and Encrypt can be tried again`);
     return stale.length;
   }
 
@@ -1729,7 +1733,32 @@ export class OperationRunner {
     // (<candidate>/<packageId>); the home itself is <dir>/<instanceName>.
     // createAppHome takes the parent + the home name separately.
     // The secret is single-use (taken from the service above); a JS string cannot be zeroed, so nothing here claims to wipe it.
-    return this.createSealedHome(op, inst, pkg, loc.dir, plan.proposal.name, passphrase);
+    this.beginInstallHome(op, inst, path.join(loc.dir, plan.proposal.name));
+    const home = await this.createSealedHome(op, inst, pkg, loc.dir, plan.proposal.name, passphrase);
+    repo.transaction(() => {
+      repo.upsertResource(home);
+      setUnfinished(repo, inst.id, null);
+    });
+    return home.name;
+  }
+
+  // REL-23: the home an install is about to make is written down first, so a cut one is found again (and is known to be
+  // Harbor's) instead of blocking the next try with "already exists".
+  private beginInstallHome(op: OperationRow, inst: InstanceRow, home: string): void {
+    if (existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`, { nextAction: 'Harbor did not make that folder for this app. Move it away, or install the app under another name.' });
+    setUnfinished(this.ctx.repo, inst.id, { kind: 'install', operationId: op.id, stage: 'copying', newHome: home, newVolumes: [], oldHome: null, oldVolumes: [] });
+  }
+
+  // The copy a cut operation left behind. `strict` = the caller cannot go on while it is there.
+  private async clearLeftovers(op: OperationRow, inst: InstanceRow, phase: string, strict: boolean): Promise<boolean> {
+    try {
+      await discardLeftovers(this.ctx, inst, (m) => this.event(op, phase, m));
+      return true;
+    } catch (e) {
+      if (strict || !(e instanceof Error) || e instanceof InterruptedError) throw e;
+      this.event(op, phase, `could not delete the copy ${inst.name} does not use: ${e.message}`);
+      return false;
+    }
   }
 
   // Decision 153: an install that restores an app from a backup place. The home is created from the restore
@@ -1753,13 +1782,13 @@ export class OperationRunner {
     // a copy restored under a fresh identity (the original was uninstalled here): the home names the new one
     const homeManifest = r.fromInstanceId ? Buffer.from(JSON.stringify({ ...JSON.parse(manifestBytes.toString('utf8')), instanceId: inst.id }, null, 2)) : manifestBytes;
     const home = path.join(loc.dir, plan.proposal.name);
-    if (existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`);
+    this.beginInstallHome(op, inst, home);
     mkdirSync(loc.dir, { recursive: true, mode: 0o700 });
     mkdirSync(home, { mode: 0o700 });
     try {
-      writeFileSync(path.join(home, 'manifest.json'), homeManifest, { mode: 0o644 });
       mkdirSync(path.join(home, 'vault'), { mode: 0o700 });
       mkdirSync(path.join(home, 'volumes'), { mode: 0o700 });
+      writeHomeManifest(home, homeManifest);
       const crypto = this.ctx.crypto;
       if (crypto) {
         await crypto.sealApp({ instanceId: inst.id, home }, masterKey.toString('hex'), protectorFor(plan.proposal.name, inst.id));
@@ -1787,10 +1816,14 @@ export class OperationRunner {
       }
       const card = this.ctx.service.ensureInstallationRecoveryKey();
       if (card) await stampInstallationRecovery(home, masterKey, card.words);
-      repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: '__home__', dockerId: null, name: home, token: null, metadata: { home: true, driveId: manifest.driveId ?? null, kernelSealed: Boolean(crypto), restored: true, ...(defaultKey ? { defaultKey: true } : {}), ...(wrapped ? { machineWrapped: wrapped } : {}) } });
+      repo.transaction(() => {
+        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: '__home__', dockerId: null, name: home, token: null, metadata: { home: true, driveId: manifest.driveId ?? null, kernelSealed: Boolean(crypto), restored: true, ...(defaultKey ? { defaultKey: true } : {}), ...(wrapped ? { machineWrapped: wrapped } : {}) } });
+        setUnfinished(repo, inst.id, null);
+      });
       if (!defaultKey) this.ctx.service.holdAppUnlock(inst.id, Buffer.from(masterKey));
       return home;
     } catch (e) {
+      if (e instanceof InterruptedError) throw e; // the unfinished record names the half-made home; Try again removes it
       await this.destroyHome(inst, home).catch(() => rmSync(home, { recursive: true, force: true }));
       this.event(op, 'preparing', `restoring failed; removed the unfinished home ${home}`);
       throw e;
@@ -1799,11 +1832,22 @@ export class OperationRunner {
     }
   }
 
+  // The last step of a seal or move. The app runs on its new copy by now; saying "done" with the old one still there
+  // would hide data from its owner.
+  private async clearOldCopy(op: OperationRow, inst: InstanceRow, what: string): Promise<void> {
+    try {
+      await this.clearLeftovers(op, inst, 'cleaning', true);
+    } catch (e) {
+      if (e instanceof InterruptedError) throw e;
+      throw new HarborError('OPERATION_FAILED', `${what} could not be deleted: ${e instanceof Error ? e.message : String(e)}`, { nextAction: `Open ${inst.name} and choose Repair: it deletes the old copy.` });
+    }
+  }
+
   // A new app home at <parentDir>/<homeName>: manifest + envelopes, machine wrapping when this machine
-  // should unlock it at login, <home>/volumes kernel-sealed (hard failure: the half-made home is removed),
-  // the `__home__` resource recorded. passphrase null = Harbor's own key. Shared by install and seal.
-  private async createSealedHome(op: OperationRow, inst: InstanceRow, pkg: LoadedPackage, parentDir: string, homeName: string, passphrase: string | null): Promise<string> {
-    const { repo } = this.ctx;
+  // should unlock it at login, <home>/volumes kernel-sealed (hard failure: the half-made home is removed).
+  // passphrase null = Harbor's own key. Shared by install and seal. Returns the `__home__` record; the CALLER stores it,
+  // once the home holds what the app needs (REL-2: an app is never called encrypted before its data is in there).
+  private async createSealedHome(op: OperationRow, inst: InstanceRow, pkg: LoadedPackage, parentDir: string, homeName: string, passphrase: string | null): Promise<Omit<ResourceRow, 'id' | 'createdAt'>> {
     const defaultKey = passphrase === null;
     // The Harbor recovery key: one card per installation, stamped onto every
     // home so a single set of words restores all of them. Issued lazily here
@@ -1857,6 +1901,7 @@ export class OperationRunner {
           try {
             await crypto.sealApp({ instanceId: inst.id, home: descriptor.home }, masterKey.toString('hex'), protectorFor(homeName, inst.id));
           } catch (e) {
+            if (e instanceof InterruptedError) throw e;
             rmSync(descriptor.home, { recursive: true, force: true });
             this.event(op, 'preparing', `could not seal ${descriptor.home}/volumes; removed the unfinished app home`);
             throw e;
@@ -1864,7 +1909,7 @@ export class OperationRunner {
           this.event(op, 'preparing', `kernel-sealed ${descriptor.home}/volumes (fscrypt v2, per-app key)`);
         }
         const sealedNote = crypto ? ' (kernel-sealed)' : '';
-        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: '__home__', dockerId: null, name: descriptor.home, token: null, metadata: { home: true, driveId: descriptor.manifest.driveId, kernelSealed: Boolean(crypto), ...(defaultKey ? { defaultKey: true } : {}), ...(wrapped ? { machineWrapped: wrapped } : {}), ...(loginKey && wrapped ? { loginKey: true } : {}) } });
+        const record = { instanceId: inst.id, kind: 'volume' as const, role: '__home__', dockerId: null, name: descriptor.home, token: null, metadata: { home: true, driveId: descriptor.manifest.driveId, kernelSealed: Boolean(crypto), ...(defaultKey ? { defaultKey: true } : {}), ...(wrapped ? { machineWrapped: wrapped } : {}), ...(loginKey && wrapped ? { loginKey: true } : {}) } };
         // A fresh custom install just proved the passphrase: hold the unlock
         // for this boot so Start needs no retyping until reboot/lock.
         if (!defaultKey) {
@@ -1886,7 +1931,7 @@ export class OperationRunner {
         this.event(op, 'preparing', defaultKey
           ? `created encrypted app home ${descriptor.home}${wrapped ? ' (this machine unlocks it silently)' : ' (unlock with your Harbor recovery key until first login)'}${sealedNote}`
           : `created encrypted app home ${descriptor.home} (${loginKey && wrapped ? 'its passphrase is your Harbor password: this machine unlocks it at login' : 'locked with its own passphrase — Start prompts for it'})${sealedNote}`);
-        return descriptor.home;
+        return record;
       } finally {
         zeroKey(masterKey);
       }
@@ -1969,6 +2014,10 @@ export class OperationRunner {
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     await this.engineOrThrow();
+    // A cut seal or move: before the switch its unfinished copy goes first and the app runs on its original data;
+    // after it the app runs on the new copy, and the old one goes once that has answered.
+    const cut = unfinishedOf(repo, inst.id);
+    if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
     this.phase(op, 'applying', 'preparing', `re-rendering ${inst.name} with its current addresses`);
     const identity = identityFor(this.ctx.installationId, inst.id);
     const values = this.readSecrets(pkg, dirs.secrets, sink);
@@ -1982,6 +2031,7 @@ export class OperationRunner {
     await this.checkReadiness(op, pkg, inst, containers);
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now(), ...(repair ? { installState: 'installed', desired: 'running' } : {}) });
     if (repair) this.event(op, 'checking', `${inst.name} is repaired and runs revision ${inst.revision}`);
+    if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
   }
 
   // A failed `compose up` (e.g. "failed to bind host port") can leave containers that never started, or
@@ -2120,6 +2170,8 @@ export class OperationRunner {
       if (pkg.hashes[f as keyof typeof pkg.hashes] !== h) throw new HarborError('DATA_MISSING', `stored release snapshot ${f} does not match the recorded hash`);
     }
     const identity = identityFor(this.ctx.installationId, inst.id);
+    const cut = unfinishedOf(repo, inst.id);
+    if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
     await this.verifyOwnedVolumes(op, pkg, identity, inst);
     // decision 190: a retained encrypted app comes back only once its data opens in the kernel
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
@@ -2147,6 +2199,7 @@ export class OperationRunner {
     const containers = await this.upAndRecord(op, inv, identity, inst);
     await this.checkReadiness(op, pkg, inst, containers);
     repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+    if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
   }
 
   private async start(op: OperationRow, _plan: PlanRow, inst: InstanceRow): Promise<void> {
@@ -2265,6 +2318,7 @@ export class OperationRunner {
       this.event(op, 'purging', 'forgot the addresses kept for Reinstall');
     }
     this.phase(op, 'applying', 'purging', 'deleting retained data of this app (verified as Harbor-created first)');
+    if (!(await this.clearLeftovers(op, inst, 'purging', false))) setUnfinished(repo, inst.id, null); // said above; the rest still goes
     const resources = repo.resources(inst.id);
     for (const r of resources.filter((x) => x.kind === 'volume')) {
       // The encrypted app home is a folder on disk, not a Docker volume:
@@ -2463,6 +2517,7 @@ export class OperationRunner {
     if (!crypto) throw new HarborError('UNSUPPORTED_CAPABILITY', 'this machine has no app sealing', { nextAction: 'Re-run bootstrap so Harbor installs its sealing step.' });
     if (!this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
     if (repo.resources(inst.id).some((r) => r.kind === 'volume' && r.role === '__home__')) throw new HarborError('STATE_CHANGED', `${inst.name} is already encrypted`);
+    await this.clearLeftovers(op, inst, 'preparing', true);
     this.phase(op, 'applying', 'preparing', `verifying the data of ${inst.name} before encrypting it`);
     await this.engineOrThrow();
     const dirs = this.dirs(inst);
@@ -2479,40 +2534,52 @@ export class OperationRunner {
     }
     this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
     await this.teardownContainers(op, inst, 'stopping');
-    let home: string | null = null;
-    const created: string[] = [];
+    const home = path.join(loc.dir, inst.name);
+    let cut: Unfinished | null = null;
     try {
       this.phase(op, 'applying', 'preparing', `creating the sealed home in ${loc.dir}`);
-      home = await this.createSealedHome(op, inst, pkg, loc.dir, inst.name, null);
+      if (existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`);
+      cut = { kind: 'seal', operationId: op.id, stage: 'copying', newHome: home, newVolumes: [], oldHome: null, oldVolumes: plain.map(volumeRef) };
+      setUnfinished(repo, inst.id, cut);
+      const homeRecord = await this.createSealedHome(op, inst, pkg, loc.dir, inst.name, null);
       this.phase(op, 'applying', 'copying', `copying ${plain.length} volume(s) into ${home}/volumes as root (verified per volume)`);
       await crypto.importVolumes({ instanceId: inst.id, home }, sources);
       this.event(op, 'copying', `copied and verified ${plain.map((r) => r.name).join(', ')}`);
+      const records: Omit<ResourceRow, 'id' | 'createdAt'>[] = [homeRecord];
       for (const r of plain) {
         const device = this.homeVolumeDir(home, r.role);
         mkdirSync(device, { recursive: true, mode: 0o700 });
         const name = `${r.name}-sealed`;
         if (await docker.inspectVolume(name)) throw new HarborError('OWNERSHIP_CONFLICT', `volume ${name} already exists and was not created by this operation`, { nextAction: 'Inspect it manually; Harbor never reuses a volume it did not create.' });
         const token = this.ctx.ids.token(16).toString('hex');
+        cut = { ...cut, newVolumes: [...cut.newVolumes, { name, token }] };
+        setUnfinished(repo, inst.id, cut);
         const v = await docker.createVolume(name, volumeLabels(identity, r.role, token), { driverOpts: { type: 'none', o: 'bind', device } });
-        created.push(name);
-        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: r.role, dockerId: null, name, token, metadata: { ...(r.metadata ?? {}), createdAt: v.createdAt, homePath: device, plainVolume: r.name } });
+        records.push({ instanceId: inst.id, kind: 'volume', role: r.role, dockerId: null, name, token, metadata: { ...(r.metadata ?? {}), createdAt: v.createdAt, homePath: device, plainVolume: r.name } });
       }
+      // REL-2: the copy is checked and complete, so the app changes over to it in one step: home, volumes and the
+      // record of what is left over. Before this line it is an unencrypted app; after it, an encrypted one.
+      cut = { ...cut, stage: 'switched' };
+      this.switchData(inst, records, cut);
       const values = this.readSecrets(pkg, dirs.secrets, sink);
       const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values);
       this.phase(op, 'applying', 'starting', `starting ${inst.name} on its sealed data`);
       repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
       const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
       await this.checkReadiness(op, pkg, inst, containers);
-      repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+      repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     } catch (e) {
+      if (e instanceof InterruptedError) throw e; // Harbor is stopping: Repair goes on from the unfinished record
       const reason = e instanceof Error ? e.message : String(e);
       this.event(op, 'rollback', `encrypting failed (${reason}); putting ${inst.name} back on its plain volumes`);
       try {
         await this.teardownContainers(op, inst, 'rollback');
-        for (const r of plain) repo.upsertResource(r);
-        for (const name of created) await docker.removeVolume(name).catch(() => undefined);
-        repo.deleteResource(inst.id, 'volume', '__home__');
-        if (home) await this.destroyHome(inst, home);
+        repo.transaction(() => {
+          for (const r of plain) repo.upsertResource(r);
+          repo.deleteResource(inst.id, 'volume', '__home__');
+          if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
+        });
+        await this.clearLeftovers(op, inst, 'rollback', false);
         const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
         const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
         await this.checkReadiness(op, pkg, inst, containers);
@@ -2520,22 +2587,14 @@ export class OperationRunner {
         this.event(op, 'rollback', `${inst.name} runs on its plain volumes again; nothing was deleted`);
         this.opResult = { rolledBack: true };
       } catch (re) {
+        if (re instanceof InterruptedError) throw re;
         this.event(op, 'rollback', `putting it back failed too: ${re instanceof Error ? re.message : String(re)}`);
         throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed (${reason}) and it could not be started on its plain volumes again`, { nextAction: `Its plain volumes are untouched. Repair it (harbor repair ${inst.name}).` });
       }
       throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed: ${reason}`, { nextAction: 'It runs unencrypted as before. Fix the cause (free space, sealing support on this disk), then try again.' });
     }
     this.phase(op, 'applying', 'cleaning', 'deleting the plain volumes now that the sealed copy runs');
-    for (const r of plain) {
-      const vol = await docker.inspectVolume(r.name);
-      if (!vol) continue;
-      if (vol.labels[LABELS.instance] !== inst.id || (r.token && vol.labels[LABELS.token] !== r.token)) {
-        this.event(op, 'cleaning', `volume ${r.name} is not the one this app created; left untouched`);
-        continue;
-      }
-      await docker.removeVolume(r.name);
-      this.event(op, 'cleaning', `deleted plain volume ${r.name}`);
-    }
+    await this.clearOldCopy(op, inst, `${inst.name} is encrypted and runs, but the old unencrypted copy of its data`);
     this.event(op, 'cleaning', `${inst.name} is encrypted; the old blocks of its plain volumes may stay recoverable on the disk until overwritten`);
   }
 
@@ -2567,56 +2626,65 @@ export class OperationRunner {
     }
     if (!masterKey) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: homeRow.metadata?.['defaultKey'] === true ? 'Log in again, then retry.' : 'Unlock it with its passphrase, then retry.' });
     const volumes = repo.resources(inst.id).filter((r) => r.kind === 'volume' && r.role !== '__home__');
-    const created: string[] = [];
-    let targetMade = false;
+    let cut: Unfinished | null = null;
     try {
       this.phase(op, 'applying', 'preparing', `checking ${inst.name} before moving it to ${loc.dir}`);
       await this.engineOrThrow();
       const dirs = this.dirs(inst);
       const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
       const identity = identityFor(this.ctx.installationId, inst.id);
+      await this.clearLeftovers(op, inst, 'preparing', true);
       await this.verifyOwnedVolumes(op, pkg, identity, inst);
       await this.ensureKernelUnlocked(op, inst, homeRow);
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
       await this.teardownContainers(op, inst, 'stopping');
       try {
         if (existsSync(target)) throw new HarborError('NAME_CONFLICT', `${target} already exists`);
+        cut = { kind: 'move', operationId: op.id, stage: 'copying', newHome: target, newVolumes: [], oldHome: source, oldVolumes: volumes.map(volumeRef) };
+        setUnfinished(repo, inst.id, cut);
         mkdirSync(loc.dir, { recursive: true, mode: 0o700 });
         mkdirSync(target, { mode: 0o700 });
-        targetMade = true;
         const { manifest } = describeAppHome(source);
-        cpSync(path.join(source, manifest.vault), path.join(target, manifest.vault), { recursive: true });
-        cpSync(path.join(source, 'manifest.json'), path.join(target, 'manifest.json'));
+        // the manifest before any content: a cut target then says whose it is
+        mkdirSync(path.join(target, manifest.vault), { mode: 0o700 });
         mkdirSync(path.join(target, 'volumes'), { mode: 0o700 });
+        writeHomeManifest(target, readFileSync(path.join(source, 'manifest.json')));
+        cpSync(path.join(source, manifest.vault), path.join(target, manifest.vault), { recursive: true });
         await crypto.sealApp({ instanceId: inst.id, home: target }, masterKey.toString('hex'), protectorFor(inst.name, inst.id));
         this.event(op, 'preparing', `sealed ${target}/volumes with the app's own key`);
         this.phase(op, 'applying', 'copying', `copying the data from ${source} to ${target} as root (sealed on both sides)`);
         await crypto.transferHome({ instanceId: inst.id, home: source }, target);
         this.event(op, 'copying', 'copied and verified the data');
+        const records: Omit<ResourceRow, 'id' | 'createdAt'>[] = [{ ...homeRow, name: target, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } }];
         for (const r of volumes) {
           const device = this.homeVolumeDir(target, r.role);
           mkdirSync(device, { recursive: true, mode: 0o700 });
           const name = `${ownedVolumeName(identity, r.role)}-${this.ctx.ids.token(3).toString('hex')}`;
           const token = this.ctx.ids.token(16).toString('hex');
+          cut = { ...cut, newVolumes: [...cut.newVolumes, { name, token }] };
+          setUnfinished(repo, inst.id, cut);
           const v = await docker.createVolume(name, volumeLabels(identity, r.role, token), { driverOpts: { type: 'none', o: 'bind', device } });
-          created.push(name);
-          repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: r.role, dockerId: null, name, token, metadata: { ...(r.metadata ?? {}), createdAt: v.createdAt, homePath: device } });
+          records.push({ instanceId: inst.id, kind: 'volume', role: r.role, dockerId: null, name, token, metadata: { ...(r.metadata ?? {}), createdAt: v.createdAt, homePath: device } });
         }
-        repo.upsertResource({ ...homeRow, name: target, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } });
+        cut = { ...cut, stage: 'switched' };
+        this.switchData(inst, records, cut);
         const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
         this.phase(op, 'applying', 'starting', `starting ${inst.name} from ${target}`);
         repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
         const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
         await this.checkReadiness(op, pkg, inst, containers);
-        repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+        repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
       } catch (e) {
+        if (e instanceof InterruptedError) throw e; // Harbor is stopping: Repair goes on from the unfinished record
         const reason = e instanceof Error ? e.message : String(e);
         this.event(op, 'rollback', `moving failed (${reason}); starting ${inst.name} where it was`);
         try {
           await this.teardownContainers(op, inst, 'rollback');
-          for (const r of [homeRow, ...volumes]) repo.upsertResource(r);
-          for (const name of created) await docker.removeVolume(name).catch(() => undefined);
-          if (targetMade) await this.destroyHome(inst, target);
+          repo.transaction(() => {
+            for (const r of [homeRow, ...volumes]) repo.upsertResource(r);
+            if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
+          });
+          await this.clearLeftovers(op, inst, 'rollback', false);
           const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
           const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
           await this.checkReadiness(op, pkg, inst, containers);
@@ -2624,6 +2692,7 @@ export class OperationRunner {
           this.event(op, 'rollback', `${inst.name} runs from ${source} again; nothing was deleted there`);
           this.opResult = { rolledBack: true };
         } catch (re) {
+          if (re instanceof InterruptedError) throw re;
           this.event(op, 'rollback', `starting it where it was failed too: ${re instanceof Error ? re.message : String(re)}`);
           throw new HarborError('OPERATION_FAILED', `moving ${inst.name} failed (${reason}) and it could not be started where it was`, { nextAction: `Its data at ${source} is untouched. Repair it (harbor repair ${inst.name}).` });
         }
@@ -2633,17 +2702,7 @@ export class OperationRunner {
       zeroKey(masterKey);
     }
     this.phase(op, 'applying', 'cleaning', `deleting the old home ${source} now that ${inst.name} runs from ${target}`);
-    for (const r of volumes) {
-      const vol = await docker.inspectVolume(r.name);
-      if (!vol) continue;
-      if (vol.labels[LABELS.instance] !== inst.id || (r.token && vol.labels[LABELS.token] !== r.token)) {
-        this.event(op, 'cleaning', `volume ${r.name} is not the one this app created; left untouched`);
-        continue;
-      }
-      await docker.removeVolume(r.name);
-    }
-    await crypto.lockApp({ instanceId: inst.id, home: source }).catch((e: Error) => this.event(op, 'cleaning', `could not lock the old home before deleting it: ${e.message}`));
-    await this.destroyHome(inst, source);
+    await this.clearOldCopy(op, inst, `${inst.name} runs from ${target}, but the old copy at ${source}`);
     this.event(op, 'cleaning', `${inst.name} now lives at ${target}; the old home is deleted`);
   }
 
@@ -2803,6 +2862,15 @@ export class OperationRunner {
     if (!existsSync(home)) return;
     if (this.ctx.crypto) await this.ctx.crypto.destroyHome({ instanceId: inst.id, home });
     else rmSync(home, { recursive: true, force: true });
+  }
+
+  // The app changes over to its new, checked copy: its records and what is left over, all or nothing.
+  private switchData(inst: InstanceRow, records: Omit<ResourceRow, 'id' | 'createdAt'>[], cut: Unfinished): void {
+    const { repo } = this.ctx;
+    repo.transaction(() => {
+      for (const r of records) repo.upsertResource(r);
+      setUnfinished(repo, inst.id, cut);
+    });
   }
 
   // Stop and delete the recorded containers of an instance; keep exposures, network, volumes, secrets, ports.

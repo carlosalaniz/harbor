@@ -840,6 +840,10 @@ export class Repo {
   listOperations(limit = 100): OperationRow[] {
     return (this.db.prepare('SELECT * FROM operations ORDER BY seq DESC LIMIT ?').all(limit) as Raw[]).map(operationFrom);
   }
+  // Every operation of one app, newest first.
+  operationsOf(instanceId: string): OperationRow[] {
+    return (this.db.prepare('SELECT * FROM operations WHERE instance_id = ? ORDER BY seq DESC').all(instanceId) as Raw[]).map(operationFrom);
+  }
   setOperationPhase(id: string, state: OperationState, phase: string): void {
     // started_at is set when the runner claims the operation (claimHead); kept for an operation that never was
     const started = state === 'applying' ? ', started_at = COALESCE(started_at, ?)' : '';

@@ -55,6 +55,7 @@ import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
+import { leftoverChange, unfinishedOf } from './unfinished.js';
 import { instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
@@ -2577,6 +2578,7 @@ export class ApplicationService {
     switch (req.kind) {
       case 'start': {
         if (inst.installState !== 'installed' && inst.installState !== 'needs_action') throw new HarborError('INVALID_STATE', `cannot start an instance in state ${inst.installState}`);
+        this.refuseUnfinished(inst, 'start');
         if (inst.runtime === 'running' && inst.desired === 'running') throw new HarborError('INVALID_STATE', `instance ${inst.name} is already running`);
         // Refuse at plan time (not only at apply): starting against a missing
         // or swapped drive must never reach Docker.
@@ -2602,6 +2604,7 @@ export class ApplicationService {
         if (repair) this.refuseUnreachableHome(inst, 'Repair');
         const pkg = loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId);
         if (repair) changes.push(`Repair "${inst.name}": it is ${inst.installState.replace('_', ' ')} after its last operation; run revision ${inst.revision} again from its stored release`);
+        if (unfinishedOf(repo, inst.id)) changes.push(leftoverChange(unfinishedOf(repo, inst.id)!));
         changes.push(
           `Re-render the private Compose file of "${inst.name}" with its current addresses`,
           `Recreate the containers of project ${inst.project} (same volumes, secrets and ports)`,
@@ -2630,6 +2633,7 @@ export class ApplicationService {
         changes.push(
           ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
           ...this.linkRemovalNotes(inst).changes,
+          ...[unfinishedOf(repo, inst.id)].filter((u) => u !== null).map(leftoverChange),
           `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
           'Delete its secrets, settings and stored release',
           `Free the name "${inst.name}" and its ports`,
@@ -2641,7 +2645,7 @@ export class ApplicationService {
         this.refuseUnreachableHome(inst, 'reinstall');
         // decision 193: putting a removed app back is an install again (its stored release; any source but the catalog)
         this.refuseUntrusted(loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId).manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', inst.name, {});
-        changes.push(`Reinstall ${pkgName} revision ${inst.revision} into "${inst.name}" using its stored release`, 'Verify retained volumes (ownership tokens) and secrets before starting', ...(retainedExposures(this.ctx.repo, inst.id)?.items ?? []).map((x) => `Publish ${exposureUrl(x)} again${x.via === 'tailnet' ? ' (on a fresh tailnet port)' : ''}`), `Recreate containers and network for project ${inst.project}`, ...this.ctx.repo.linksOfConsumer(inst.id).filter((l) => l.state === 'dormant').map((l) => `Re-create link ${l.linkId} (network ${l.networkName}) if its provider is still installed`), 'Check readiness');
+        changes.push(`Reinstall ${pkgName} revision ${inst.revision} into "${inst.name}" using its stored release`, ...[unfinishedOf(repo, inst.id)].filter((u) => u !== null).map(leftoverChange), 'Verify retained volumes (ownership tokens) and secrets before starting', ...(retainedExposures(this.ctx.repo, inst.id)?.items ?? []).map((x) => `Publish ${exposureUrl(x)} again${x.via === 'tailnet' ? ' (on a fresh tailnet port)' : ''}`), `Recreate containers and network for project ${inst.project}`, ...this.ctx.repo.linksOfConsumer(inst.id).filter((l) => l.state === 'dormant').map((l) => `Re-create link ${l.linkId} (network ${l.networkName}) if its provider is still installed`), 'Check readiness');
         break;
     }
     const resources = this.ctx.repo.resources(inst.id);
@@ -2661,7 +2665,7 @@ export class ApplicationService {
       changes,
       warnings:
         req.kind === 'remove'
-          ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...this.linkRemovalNotes(inst).warnings]
+          ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
           : req.kind === 'purge'
             ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
             : [],
@@ -2670,6 +2674,13 @@ export class ApplicationService {
     const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: req.kind, instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
     repo.insertPlan(plan);
     return this.plan(plan.id);
+  }
+
+  // A cut encryption or move is settled by Repair (or Uninstall completely) before anything else touches the data.
+  private refuseUnfinished(inst: InstanceRow, verb: string): void {
+    const u = unfinishedOf(this.ctx.repo, inst.id);
+    if (!u || inst.installState === 'installed') return;
+    throw new HarborError('INVALID_STATE', `cannot ${verb} ${inst.name}: its last ${u.kind === 'seal' ? 'encryption' : u.kind} was cut short`, { nextAction: `Repair it first (app page → Repair, or harbor repair ${inst.name}).` });
   }
 
   // A locked encrypted app (kernel-locked, or never unlocked this boot) can only be touched when the runner can
@@ -2999,7 +3010,8 @@ export class ApplicationService {
     const dir = this.resolveInstallLocation(dirReq, repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const target = path.posix.join(dir, inst.name);
     if (target === home.name) throw new HarborError('INVALID_REQUEST', `${inst.name} already lives at ${home.name}`);
-    if (existsSync(target)) throw new HarborError('NAME_CONFLICT', `${target} already exists`, { nextAction: 'Pick another place, or remove that folder first.' });
+    // an unfinished copy of this app at the target is deleted by the move itself before it starts again
+    if (existsSync(target) && unfinishedOf(repo, inst.id)?.newHome !== target) throw new HarborError('NAME_CONFLICT', `${target} already exists`, { nextAction: 'Pick another place, or remove that folder first.' });
     const cand = this.installCandidates().find((c) => dir.startsWith(c.dir + '/'));
     if (cand && cand.fsType !== 'unknown' && !['ext4', 'f2fs'].includes(cand.fsType.toLowerCase())) throw new HarborError('INVALID_STATE', `${cand.label} uses ${cand.fsType}, which cannot seal apps (needs ext4)`, { nextAction: 'Format the drive as ext4 in Settings → Storage, then move the app.' });
     const toDrive = !this.isDataFolderLocation(dir);
@@ -3065,6 +3077,7 @@ export class ApplicationService {
     const backups = this.ctx.backups;
     if (!backups) throw new HarborError('UNSUPPORTED_CAPABILITY', 'backups are not available on this machine');
     if (!['installed', 'needs_action', 'failed'].includes(inst.installState)) throw new HarborError('INVALID_STATE', `cannot restore ${inst.name} while it is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Wait for it to settle, then try again.' });
+    this.refuseUnfinished(inst, 'restore');
     const home = this.homeRow(inst.id);
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
     if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);

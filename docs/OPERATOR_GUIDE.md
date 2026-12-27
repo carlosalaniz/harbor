@@ -352,6 +352,10 @@ Then, per app:
   stored release again, recreates the containers and checks the app answers. `stop`/`remove`/`reinstall`
   stay available. A failed start removes the containers it half-created (never started, or left with no
   network), and a container with no network is never shown as running.
+- A power cut while an app is **encrypted or moved**: the app is called encrypted (or moved) only once the copy is
+  complete and checked. **Repair** then does one of two things and its review says which: the cut came before that, and
+  the app runs on its original data again while the unfinished copy is deleted; or it came after, and the app runs on
+  the new copy and the old one is deleted once the app answers.
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
 - Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
   (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation

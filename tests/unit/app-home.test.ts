@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HarborError } from '../../src/errors.js';
@@ -444,5 +444,33 @@ describe('checking a recovery key or a passphrase', () => {
     expect(readFileSync(path.join(descriptor.home, 'manifest.json'), 'utf8')).toBe(before);
     rmSync(path.join(descriptor.home, 'manifest.json'));
     await expect(opensWithInstallationCard(descriptor.home, CARD)).rejects.toBeInstanceOf(HarborError);
+  });
+});
+
+describe('the key file is replaced, never rewritten in place (S6)', () => {
+  it('a passphrase change writes a new file and renames it: the old bytes stay whole until then', async () => {
+    const { descriptor } = await makeHome();
+    const file = path.join(descriptor.home, 'manifest.json');
+    // a second name for the old file: whatever happens to manifest.json, these bytes must not change
+    const kept = path.join(path.dirname(descriptor.home), 'old-bytes');
+    linkSync(file, kept);
+    const before = readFileSync(file, 'utf8');
+    await changeAppHomePassphrase(descriptor.home, 'correct horse passphrase', 'a new passphrase');
+    expect(readFileSync(kept, 'utf8')).toBe(before);
+    expect(statSync(file).ino).not.toBe(statSync(kept).ino);
+    expect(readdirSync(descriptor.home).sort()).toEqual(['manifest.json', 'vault', 'volumes']); // no leftover
+    expect(await verifyPassphrase(descriptor.home, 'a new passphrase')).toBe(true);
+  });
+
+  it('the manifest is always a file of the home itself', async () => {
+    const { descriptor, masterKey } = await makeHome();
+    const file = path.join(descriptor.home, 'manifest.json');
+    const elsewhere = path.join(path.dirname(descriptor.home), 'elsewhere.json');
+    renameSync(file, elsewhere);
+    symlinkSync(elsewhere, file);
+    const before = readFileSync(elsewhere, 'utf8');
+    await stampInstallationRecovery(descriptor.home, masterKey, Array.from({ length: 12 }, () => 'abandon').join(' '));
+    expect(readFileSync(elsewhere, 'utf8')).toBe(before);
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
   });
 });
