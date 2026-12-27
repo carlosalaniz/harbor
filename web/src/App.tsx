@@ -225,7 +225,7 @@ function Login({ onDone, notice }: { onDone: () => void; notice: string | null }
 }
 
 // The lock screen's form (decision 190): the session is still valid, so only the password, which unseals the
-// machine key in place (POST /v1/account/unlock). Wrong passwords count against the login limits.
+// machine key in place (POST /v1/account/unlock). Wrong passwords are limited per session.
 function UnlockForm({ onDone, onAuthLost }: { onDone: () => void; onAuthLost: (msg?: string) => void }) {
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);

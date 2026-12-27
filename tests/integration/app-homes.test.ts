@@ -696,7 +696,7 @@ describe('the Harbor recovery key', () => {
       await h.api.expectError(422, 'INVALID_REQUEST', 'POST', `/v1/instances/${inst.id}/unlock`, { passphrase: before });
     }
     // A wrong password never rotates.
-    await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
     harborCard = rot.recoveryKey;
   });
 

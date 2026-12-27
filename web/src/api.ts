@@ -1,6 +1,6 @@
 import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue } from '../../src/contracts/api';
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
-import type { AddressOptionsDto, ApiErrorBody, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
+import type { AddressOptionsDto, ApiErrorBody, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
   RecoveryKeyCheckDto,
   PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
@@ -31,6 +31,9 @@ export class ApiError extends Error {
 let token: string | null = null;
 
 const REMEMBER_KEY = 'harbor.remember';
+// The device mark of the last login here: it opens nothing, it only keeps failed logins of others from locking this
+// browser out. It stays after logging out.
+const DEVICE_KEY = 'harbor.device';
 
 function lsGet(k: string): string | null {
   try {
@@ -76,7 +79,19 @@ export function clearRemembered(): void {
   lsDel(REMEMBER_KEY);
 }
 
-async function call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+// The dialog that asks for the password again (app/confirm-password.tsx). Requests refused at the same time share it.
+let confirmDialog: (() => Promise<boolean>) | null = null;
+let asking: Promise<boolean> | null = null;
+export function onConfirmPassword(ask: (() => Promise<boolean>) | null): void {
+  confirmDialog = ask;
+}
+/** True once the password was typed and accepted; false when the dialog was closed. */
+export function askForPassword(): Promise<boolean> {
+  asking ??= (confirmDialog ? confirmDialog() : Promise.resolve(false)).finally(() => (asking = null));
+  return asking;
+}
+
+async function call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}, confirmed = false): Promise<T> {
   const h: Record<string, string> = { accept: 'application/json', ...headers };
   if (token) h['authorization'] = `Bearer ${token}`;
   if (body !== undefined) h['content-type'] = 'application/json';
@@ -87,6 +102,7 @@ async function call<T>(method: string, url: string, body?: unknown, headers: Rec
   if (!res.ok) {
     const e = (parsed as ApiErrorBody | null)?.error;
     if (res.status === 401) token = null;
+    if (e?.code === 'CONFIRM_PASSWORD' && !confirmed && (await askForPassword())) return call<T>(method, url, body, headers, true);
     throw new ApiError(res.status, e?.code ?? 'HTTP_ERROR', e?.message ?? `HTTP ${res.status}`, e?.nextAction ?? '', e?.operationId, Array.isArray(e?.details) ? e.details : []);
   }
   return parsed as T;
@@ -97,7 +113,9 @@ async function call<T>(method: string, url: string, body?: unknown, headers: Rec
 // surface; unknown keys fall back to the real fetch path so new endpoints fail loudly.
 const realApi = {
   async login(username: string, password: string, code?: string, remember = false): Promise<SessionDto> {
-    const s = await call<SessionDto>('POST', '/v1/sessions', { username, password, ...(code ? { code } : {}), ...(remember ? { remember: true } : {}) });
+    const device = lsGet(DEVICE_KEY);
+    const s = await call<SessionDto>('POST', '/v1/sessions', { username, password, ...(code ? { code } : {}), ...(remember ? { remember: true } : {}), ...(device ? { device } : {}) });
+    lsSet(DEVICE_KEY, s.device);
     token = s.token;
     if (remember) saveRemembered(s.token);
     else clearRemembered();
@@ -109,6 +127,7 @@ const realApi = {
   setupStatus: () => call<SetupStatusDto>('GET', '/v1/setup'),
   async setup(req: SetupRequest): Promise<SetupResultDto> {
     const s = await call<SetupResultDto>('POST', '/v1/setup', req);
+    lsSet(DEVICE_KEY, s.device);
     token = s.token;
     return s;
   },
@@ -298,6 +317,7 @@ const realApi = {
   checkRecoveryKey: (words: string) => call<RecoveryKeyCheckDto>('POST', '/v1/account/recovery-key/check', { words }),
   // decision 164: after a daemon restart, the password unlocks this machine's key in place
   unlockMachine: (password: string) => call<{ unlocked: boolean }>('POST', '/v1/account/unlock', { password }),
+  confirmPassword: (password: string, code?: string) => call<ConfirmPasswordDto>('POST', '/v1/account/confirm', { password, ...(code ? { code } : {}) }),
   totpSetup: () => call<TotpSetupDto>('POST', '/v1/account/totp/setup', {}),
   totpEnable: (code: string) => call<void>('POST', '/v1/account/totp/enable', { code }),
   totpDisable: (password: string) => call<void>('POST', '/v1/account/totp/disable', { password }),

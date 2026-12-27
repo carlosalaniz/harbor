@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { ConfirmPassword } from './app/confirm-password';
 import { GITHUB_DONE_HASH, GithubDone } from './app/github-done';
 import { moveToHttpsIfTrusted } from './app/https';
 import './styles.css';
@@ -14,6 +15,7 @@ else void moveToHttpsIfTrusted().then((leaving) => {
   root.render(
     <StrictMode>
       <App />
+      <ConfirmPassword />
     </StrictMode>,
   );
 });

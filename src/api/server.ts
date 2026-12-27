@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { DaemonConfig } from '../config.js';
 import { managementOrigin } from '../config.js';
 import { HarborError } from '../errors.js';
-import type { SessionService } from '../auth/sessions.js';
+import { sessionLimit, type SessionService } from '../auth/sessions.js';
 import type { ApplicationService } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
 import type { PlatformToolsService } from '../tools/service.js';
@@ -16,7 +16,7 @@ import type { AppearanceService } from '../appearance/service.js';
 import type { PowerControl } from '../system/power.js';
 import type { TerminalService, TerminalSession } from '../system/terminal.js';
 import { watchSession } from '../auth/session-watch.js';
-import type { SetupRequest, SetupStatusDto, TerminalClientMessage } from '../contracts/api.js';
+import type { ConfirmPasswordDto, SetupRequest, SetupStatusDto, TerminalClientMessage } from '../contracts/api.js';
 import type { SetupService } from '../auth/setup.js';
 import type { BackupService } from '../backups/service.js';
 import type { EgressService } from '../egress/service.js';
@@ -194,6 +194,21 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     if (token !== undefined) req.bearer = token;
   };
 
+  // The token is checked before the body is read (a body may be 72 MB), so requireAuth runs in onRequest wherever a
+  // route names it as its preHandler.
+  app.addHook('onRoute', (route) => {
+    if (route.preHandler !== requireAuth) return;
+    delete route.preHandler;
+    route.onRequest = requireAuth;
+  });
+  // The actions that amount to root on this machine want the password typed again (SessionService.confirm). A program on
+  // the machine itself (the CLI) is not asked; a browser there is, and browsers always say so in these headers.
+  const fromProgramHere = (req: FastifyRequest) => clientOf(req).local && req.headers.origin === undefined && req.headers['sec-fetch-site'] === undefined;
+  const requireConfirmed = async (req: FastifyRequest) => {
+    if (!fromProgramHere(req)) sessions.requireConfirmed(req.bearer!, clientOf(req).id);
+  };
+  const limitOf = (req: FastifyRequest) => sessionLimit(req.bearer!);
+
   // --- error mapping
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof HarborError) {
@@ -257,16 +272,16 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     '/v1/sessions',
     {
       schema: {
-        description: 'Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL.',
+        description: 'Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL. `device` is the mark an earlier login returned: a browser that sends it has login limits of its own, so failed logins of others do not lock it out.',
         security: [],
-        body: { type: 'object', additionalProperties: false, required: ['username', 'password'], properties: { username: { type: 'string', minLength: 1, maxLength: 64 }, password: { type: 'string', minLength: 1, maxLength: 256 }, code: { type: 'string', minLength: 6, maxLength: 12 }, remember: { type: 'boolean' } } },
-        response: { 201: { type: 'object', properties: { token: { type: 'string' }, expiresAt: { type: 'string' } }, required: ['token', 'expiresAt'] }, 401: errorBodySchema, 429: errorBodySchema },
+        body: { type: 'object', additionalProperties: false, required: ['username', 'password'], properties: { username: { type: 'string', minLength: 1, maxLength: 64 }, password: { type: 'string', minLength: 1, maxLength: 256 }, code: { type: 'string', minLength: 6, maxLength: 12 }, remember: { type: 'boolean' }, device: { type: 'string', maxLength: 128 } } },
+        response: { 201: { type: 'object', properties: { token: { type: 'string' }, expiresAt: { type: 'string' }, device: { type: 'string' } }, required: ['token', 'expiresAt', 'device'] }, 401: errorBodySchema, 429: errorBodySchema },
       },
     },
     async (req, reply) => {
-      const { username, password, code, remember } = req.body as { username: string; password: string; code?: string; remember?: boolean };
+      const { username, password, code, remember, device } = req.body as { username: string; password: string; code?: string; remember?: boolean; device?: string };
       const who = clientOf(req);
-      const result = await sessions.login(username, password, who.id, code, { remember: remember === true, local: who.local });
+      const result = await sessions.login(username, password, who.id, code, { remember: remember === true, local: who.local, ...(device ? { device } : {}) });
       return reply.status(201).send(result);
     },
   );
@@ -286,15 +301,14 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     {
       preHandler: requireAuth,
       schema: {
-        description: "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones count against the login limits and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
+        description: "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
         params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID_PATTERN } } },
         body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } },
         response: { 200: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: ['string', 'null'] } } } },
       },
     },
     async (req, reply) => {
-      const who = clientOf(req);
-      await sessions.confirmPassword((req.body as { password: string }).password, who.id, { local: who.local });
+      await sessions.confirmPassword((req.body as { password: string }).password, limitOf(req));
       void reply.header('cache-control', 'no-store');
       return { password: service.revealAppLogin((req.params as { id: string }).id) };
     },
@@ -306,15 +320,14 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     {
       preHandler: requireAuth,
       schema: {
-        description: "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones count against the login limits and answer 422).",
+        description: "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422).",
         params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID_PATTERN } } },
         body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } },
         response: { 200: { type: 'object', additionalProperties: false, required: ['secrets'], properties: { secrets: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label', 'value'], properties: { id: { type: 'string' }, label: { type: 'string' }, value: { type: 'string' } } } } } } },
       },
     },
     async (req, reply) => {
-      const who = clientOf(req);
-      await sessions.confirmPassword((req.body as { password: string }).password, who.id, { local: who.local });
+      await sessions.confirmPassword((req.body as { password: string }).password, limitOf(req));
       void reply.header('cache-control', 'no-store');
       return { secrets: service.revealSecrets((req.params as { id: string }).id) };
     },
@@ -327,7 +340,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     {
       preHandler: requireAuth,
       schema: {
-        description: 'Turn developer mode on (the administrator password is required, wrong ones count against the login limits) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).',
+        description: 'Turn developer mode on (the administrator password is required, wrong ones are limited to five in ten minutes) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).',
         body: { type: 'object', additionalProperties: false, required: ['enabled'], properties: { enabled: { type: 'boolean' }, password: { type: 'string', minLength: 1, maxLength: 1024 } } },
         response: { 200: DEVELOPER_MODE_SCHEMA },
       },
@@ -336,8 +349,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       const b = req.body as { enabled: boolean; password?: string };
       if (b.enabled && !service.developerModeOn()) {
         if (!b.password) throw new HarborError('INVALID_REQUEST', 'turning developer mode on needs your password', { nextAction: 'Send it as `password` (CLI: harbor developer-mode on asks for it).' });
-        const who = clientOf(req);
-        await sessions.confirmPassword(b.password, who.id, { local: who.local });
+        await sessions.confirmPassword(b.password, limitOf(req));
       }
       return service.setDeveloperMode(b.enabled, 'operator');
     },
@@ -475,9 +487,9 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   app.post(
     '/v1/package-sources',
     {
-      preHandler: requireAuth,
+      onRequest: [requireAuth, requireConfirmed],
       schema: {
-        description: 'Add a git repository as an app source: fetch the branch, import harbor/ as a package (services may build from source; provenance is the commit).',
+        description: 'Add a git repository as an app source (403 CONFIRM_PASSWORD until the password was confirmed): fetch the branch, import harbor/ as a package (services may build from source; provenance is the commit).',
         body: {
           type: 'object',
           additionalProperties: false,
@@ -652,10 +664,22 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
 
   app.post(
     '/v1/account/unlock',
-    { preHandler: requireAuth, schema: { description: 'Unlock this machine\'s key with the administrator password after a daemon restart (decision 164), so encrypted installs, restores and backups work without logging out and in. Wrong passwords count against the login limits.', body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
-    async (req) => {
-      const who = clientOf(req);
-      return sessions.unlock((req.body as { password: string }).password, who.id, { local: who.local });
+    { preHandler: requireAuth, schema: { description: 'Unlock this machine\'s key with the administrator password after a daemon restart (decision 164), so encrypted installs, restores and backups work without logging out and in. Wrong passwords are limited to five in ten minutes.', body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    async (req) => sessions.unlock((req.body as { password: string }).password, limitOf(req)),
+  );
+  app.post(
+    '/v1/account/confirm',
+    {
+      preHandler: requireAuth,
+      schema: {
+        description: 'Type the administrator password again (and the two-factor code when it is on). For ten minutes this session, from this address, may then do what otherwise answers 403 CONFIRM_PASSWORD: open the terminal, restart or shut down the machine, add your own package or repository, remove an app with its data, turn on two-factor login. Programs on the machine itself are only asked for two-factor login. Five wrong passwords in ten minutes, then RATE_LIMITED.',
+        body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 }, code: { type: 'string', minLength: 6, maxLength: 12 } } },
+        response: { 200: { type: 'object', additionalProperties: false, required: ['confirmedUntil'], properties: { confirmedUntil: { type: 'string' } } } },
+      },
+    },
+    async (req): Promise<ConfirmPasswordDto> => {
+      const b = req.body as { password: string; code?: string };
+      return sessions.confirm(req.bearer!, b.password, b.code, clientOf(req).id);
     },
   );
 
@@ -669,10 +693,12 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     },
     async (req) => sessions.setDisplayName((req.body as { name: string | null }).name),
   );
-  app.post('/v1/account/totp/setup', { preHandler: requireAuth, schema: { description: 'Start two-factor setup: returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.' } }, async () => sessions.setupTotp(`Harbor${service.system().deviceName ? ` (${service.system().deviceName})` : ''}`));
+  // Two-factor login decides who gets in from now on: the password first, on the machine itself too.
+  const passwordFirst = [requireAuth, async (req: FastifyRequest) => sessions.requireConfirmed(req.bearer!, clientOf(req).id)];
+  app.post('/v1/account/totp/setup', { onRequest: passwordFirst, schema: { description: 'Start two-factor setup (403 CONFIRM_PASSWORD until the password was confirmed): returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.' } }, async () => sessions.setupTotp(`Harbor${service.system().deviceName ? ` (${service.system().deviceName})` : ''}`));
   app.post(
     '/v1/account/totp/enable',
-    { preHandler: requireAuth, schema: { description: 'Confirm the new authenticator with its current code; two-factor login is on from now.', body: { type: 'object', additionalProperties: false, required: ['code'], properties: { code: { type: 'string', minLength: 6, maxLength: 12 } } } } },
+    { onRequest: passwordFirst, schema: { description: 'Confirm the new authenticator with its current code; two-factor login is on from now. 403 CONFIRM_PASSWORD until the password was confirmed.', body: { type: 'object', additionalProperties: false, required: ['code'], properties: { code: { type: 'string', minLength: 6, maxLength: 12 } } } } },
     async (req, reply) => {
       sessions.enableTotp((req.body as { code: string }).code);
       return reply.status(204).send();
@@ -682,7 +708,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     '/v1/account/totp/disable',
     { preHandler: requireAuth, schema: { description: 'Turn two-factor login off (password required).', body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
     async (req, reply) => {
-      await sessions.disableTotp((req.body as { password: string }).password);
+      await sessions.disableTotp((req.body as { password: string }).password, limitOf(req));
       return reply.status(204).send();
     },
   );
@@ -691,7 +717,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     '/v1/account/recovery-key',
     { preHandler: requireAuth, schema: { description: 'Replace the Harbor recovery key: mint 12 new words (shown once), re-stamp every reachable app home, and name the ones still opening with the old card. Password required.', body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
     async (req) => {
-      await sessions.verifyAdminPassword((req.body as { password: string }).password);
+      await sessions.confirmPassword((req.body as { password: string }).password, limitOf(req));
       return service.rotateInstallationRecoveryKey();
     },
   );
@@ -742,6 +768,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
           if (m.type !== 'auth') throw new HarborError('UNAUTHENTICATED', 'first message must authenticate');
           const who = sessions.authenticate(m.token);
           const token = m.token;
+          if (!fromProgramHere(req)) sessions.requireConfirmed(token, clientOf(req).id);
           const s = terminals.start(
             { cols: Number(m.cols) || 80, rows: Number(m.rows) || 24 },
             (chunk) => {
@@ -768,7 +795,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
           log.info('terminal session started', { actor: who.actor, ip: req.ip });
           sendJson({ type: 'ready' });
         } catch (e) {
-          sendJson({ type: 'error', message: e instanceof HarborError ? `${e.message}. ${e.nextAction}` : 'terminal unavailable' });
+          sendJson({ type: 'error', message: e instanceof HarborError ? `${e.message}. ${e.nextAction}` : 'terminal unavailable', ...(e instanceof HarborError ? { code: e.code } : {}) });
           socket.close(4401, 'unauthorized');
         }
         return;
@@ -1010,10 +1037,10 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   app.post(
     '/v1/packages',
     {
-      preHandler: requireAuth,
+      onRequest: [requireAuth, requireConfirmed],
       bodyLimit: 72 * 1024 * 1024,
       schema: {
-        description: 'Upload a package zip. Harbor validates it like a bundled package, pins tag images by digest at the registry and writes release.json. A higher revision of an already uploaded id becomes an update for its instances.',
+        description: 'Upload a package zip (403 CONFIRM_PASSWORD until the password was confirmed). Harbor validates it like a bundled package, pins tag images by digest at the registry and writes release.json. A higher revision of an already uploaded id becomes an update for its instances.',
         body: { type: 'object', additionalProperties: false, required: ['fileName', 'dataUrl'], properties: { fileName: { type: 'string', minLength: 1, maxLength: 200 }, dataUrl: { type: 'string', minLength: 32, maxLength: 70 * 1024 * 1024 } } },
       },
     },
@@ -1042,7 +1069,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   });
   app.post(
     '/v1/system/power',
-    { preHandler: requireAuth, schema: { description: 'Restart or shut down the machine (apps come back on their own after a restart).', body: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { enum: ['reboot', 'poweroff'] } } } } },
+    { onRequest: [requireAuth, requireConfirmed], schema: { description: 'Restart or shut down the machine (apps come back on their own after a restart). 403 CONFIRM_PASSWORD until the password was confirmed.', body: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { enum: ['reboot', 'poweroff'] } } } } },
     async (req, reply) => {
       const { action } = req.body as { action: 'reboot' | 'poweroff' };
       log.warn(`${action} requested from the console by ${req.actor}`);
@@ -1247,7 +1274,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     {
       preHandler: requireAuth,
       schema: {
-        description: 'Submit an exact plan ID, or queue an action (decision 183). Requires Idempotency-Key. Plan form {planId, …}: install-location plans also need the encryption passphrase, and plans that ask for operator-provided secrets (decision 125) carry their values in `secrets` — neither is ever stored in the plan, an operation or a response. Plans that list settings with ask (decision 180: install, the settings an update adds) may carry chosen values in `settings` (not secret; SETTING_INVALID when a value is not allowed). A plan for a busy app is refused (BUSY). Action form {action: {kind, instanceId}}: a start, stop, restart, update, remove, reinstall or purge for an existing app, busy or not, joins the queue without a plan; Harbor plans it when its turn comes (an item that then needs a person stops as REVIEW_NEEDED, nothing changed). Returns 202 with the (possibly existing) operation.',
+        description: 'Submit an exact plan ID, or queue an action (decision 183). Requires Idempotency-Key. Plan form {planId, …}: install-location plans also need the encryption passphrase, and plans that ask for operator-provided secrets (decision 125) carry their values in `secrets` — neither is ever stored in the plan, an operation or a response. Plans that list settings with ask (decision 180: install, the settings an update adds) may carry chosen values in `settings` (not secret; SETTING_INVALID when a value is not allowed). A plan for a busy app is refused (BUSY). A purge (plan or action) answers 403 CONFIRM_PASSWORD until the password was confirmed. Action form {action: {kind, instanceId}}: a start, stop, restart, update, remove, reinstall or purge for an existing app, busy or not, joins the queue without a plan; Harbor plans it when its turn comes (an item that then needs a person stops as REVIEW_NEEDED, nothing changed). Returns 202 with the (possibly existing) operation.',
         headers: { type: 'object', properties: { 'idempotency-key': { type: 'string', pattern: IDEMPOTENCY_KEY_RE.source } }, required: ['idempotency-key'] },
         body: {
           oneOf: [
@@ -1261,10 +1288,12 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       const key = req.headers['idempotency-key'] as string;
       const body = req.body as { planId: string; passphrase?: string; secrets?: Record<string, string>; settings?: Record<string, string | number | boolean>; acceptPermissions?: boolean } | { action: { kind: QueueableKind; instanceId: string } };
       if ('action' in body) {
+        if (body.action.kind === 'purge') await requireConfirmed(req);
         const queued = service.queueAction(body.action.instanceId, body.action.kind, req.actor!, key);
         return reply.status(202).send({ operationId: queued.operation.id, created: queued.created, operation: service.operation(queued.operation.id) });
       }
       const { planId, passphrase, secrets, settings, acceptPermissions } = body;
+      if (service.plan(planId).kind === 'purge') await requireConfirmed(req);
       if (typeof passphrase === 'string' && passphrase) service.submitInstallLocationSecret(planId, passphrase);
       const result = service.submit(planId, key, req.actor!, { ...(secrets ? { secrets } : {}), ...(settings ? { settings } : {}), ...(acceptPermissions === true ? { acceptPermissions: true } : {}) });
       return reply.status(202).send({ operationId: result.operation.id, created: result.created, operation: service.operation(result.operation.id) });

@@ -245,7 +245,8 @@ The non-negotiable subset:
 - Every action has an accessible name; dialogs are `<dialog>`; focus visible; color never the
   only signal. Phone width must work (bottom tabs, two-column tiles, full-screen dialogs).
 - Auth: bearer token in memory; `localStorage` holds ONLY the 30-day remember token (when the
-  user ticks the box), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
+  user ticks the box), the device mark of the last login (opens nothing; keeps others' failed logins from locking
+  this browser out), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
 - Logout lives in Settings → Account (with the session list + log-out-others). Do not add
   logout buttons elsewhere.
 

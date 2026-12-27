@@ -16,7 +16,14 @@ async function login(page: Page) {
   await page.getByLabel(/Stay logged in/).uncheck();
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+  // The terminal, a restart, your own packages, an uninstall… ask for the password again, once per login: answer it
+  // wherever it shows up. A test about the question itself removes this handler.
+  await page.addLocatorHandler(passwordAgain(page), async (dlg) => {
+    await dlg.getByLabel('Your Harbor password').fill(ADMIN.password);
+    await dlg.getByRole('button', { name: 'Continue' }).click();
+  });
 }
+const passwordAgain = (page: Page) => page.getByRole('dialog', { name: 'Type your password again', exact: true });
 
 // Every mutation goes through the same wizard: action → server plan review → approve → tray.
 async function approve(page: Page, label: string | RegExp) {
@@ -56,7 +63,15 @@ async function clearTray(page: Page) {
 async function trayDone(page: Page, kind: string) {
   const t = acceptedOps.get(page);
   if (!t) throw new Error('trayDone needs login(page) first (it tracks the accepted operations)');
-  await expect.poll(() => t.ids.length > t.waited, { message: `an operation accepted for ${kind}`, timeout: 10_000 }).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        await expect(page.locator('body')).toBeVisible(); // an assertion on the page lets login()'s password handler run
+        return t.ids.length > t.waited;
+      },
+      { message: `an operation accepted for ${kind}`, timeout: 10_000 },
+    )
+    .toBe(true);
   const id = t.ids[t.ids.length - 1]!;
   t.waited = t.ids.length;
   const tray = page.locator('aside.tray');
@@ -243,9 +258,9 @@ test('store app page, install with plan review, progress tray, Open link; duplic
 test('reload requires login and then resumes existing state; no token in browser storage or cookies', async ({ page, context }) => {
   await login(page);
   await expect(page.locator('.instance')).toHaveCount(1);
-  // Unticked "stay logged in": the session lives only in memory, so nothing
-  // lands in storage and a reload asks for the password again.
-  expect(await page.evaluate(() => JSON.stringify({ ls: { ...localStorage }, ss: { ...sessionStorage } }))).toBe('{"ls":{},"ss":{}}');
+  // Unticked "stay logged in": the session lives only in memory, so only the device mark (it opens nothing) lands in
+  // storage and a reload asks for the password again.
+  expect(await page.evaluate(() => ({ ls: Object.keys(localStorage), ss: Object.keys(sessionStorage) }))).toEqual({ ls: ['harbor.device'], ss: [] });
   expect(await context.cookies()).toEqual([]);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
@@ -1212,6 +1227,33 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await expect(page.getByText('Hostname')).toBeVisible();
 });
 
+test('the password again: asked before the terminal opens, wrong and cancelled answers change nothing, one answer lasts', async ({ page }) => {
+  await login(page);
+  await page.removeLocatorHandler(passwordAgain(page));
+  await page.goto('/#/settings/access');
+  await page.getByRole('button', { name: 'Open terminal' }).click();
+  const dlg = passwordAgain(page);
+  await expect(dlg).toBeVisible();
+  await expect(page.getByText(/Connected · shell/)).toHaveCount(0);
+  // cancelled: still closed
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByText(/^Closed/)).toBeVisible();
+  await page.getByRole('button', { name: 'New session' }).click();
+  await dlg.getByLabel('Your Harbor password').fill('not-the-FIXTURE-password');
+  await dlg.getByRole('button', { name: 'Continue' }).click();
+  await expect(dlg.getByRole('alert')).toContainText('password is wrong');
+  await dlg.getByLabel('Your Harbor password').fill(ADMIN.password);
+  await dlg.getByRole('button', { name: 'Continue' }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
+  // the next protected action does not ask again
+  await page.goto('/#/settings/account');
+  await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
+  await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible();
+  await expect(dlg).toHaveCount(0);
+});
+
 test('two-factor login: set up with a live code, log in again with password + code, turn it off with the password', async ({ page }) => {
   const { totpCode } = await import('../../src/auth/totp.js');
   await login(page);
@@ -1238,6 +1280,13 @@ test('two-factor login: set up with a live code, log in again with password + co
   await page.getByLabel('Two-factor code').fill(totpCode(secret, Date.now() + 30_000)); // next step: never used before
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible(); // back where we were (settings/account)
+  // with two-factor on, typing the password again takes a code too
+  await page.removeLocatorHandler(passwordAgain(page));
+  await page.goto('/#/settings/access');
+  await page.getByRole('button', { name: 'Open terminal' }).click();
+  await expect(passwordAgain(page).getByLabel('Two-factor code')).toBeVisible();
+  await passwordAgain(page).getByRole('button', { name: 'Cancel' }).click();
+  await page.goto('/#/settings/account');
   // off again so later tests log in with the password alone
   await page.getByLabel('Password to turn off two-factor').fill(ADMIN.password);
   await page.getByRole('button', { name: 'Turn off' }).click();

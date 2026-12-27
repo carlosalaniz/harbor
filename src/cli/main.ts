@@ -51,7 +51,13 @@ function client(requireToken = true): ApiClient {
   const state = readCliState();
   const token = state && state.url === g.url ? (state.token ?? null) : null;
   if (requireToken && !token) throw new HarborError('UNAUTHENTICATED', 'not logged in', { nextAction: `Run \`${PRODUCT.cliName} login\`.` });
-  return new ApiClient(g.url, token);
+  return new ApiClient(g.url, token, process.stdin.isTTY ? askPasswordAgain : undefined);
+}
+
+// Harbor wants the password again before the actions that can change the whole machine.
+async function askPasswordAgain(needsCode: boolean): Promise<{ password: string; code?: string }> {
+  const password = await promptHidden('Your Harbor password: ');
+  return needsCode ? { password, code: (await promptVisible('Two-factor code: ')).trim() } : { password };
 }
 
 function out(value: unknown, human: () => string): void {
@@ -1814,9 +1820,12 @@ totp
   });
 totp
   .command('setup')
-  .description('start: prints the secret and otpauth URL to add to your authenticator, then confirm with `enable <code>`')
-  .action(async () => {
-    const r = await client().post<{ secret: string; otpauthUrl: string }>('/v1/account/totp/setup', {});
+  .description('start: asks for the password, prints the secret and otpauth URL to add to your authenticator; then confirm with `enable <code>`')
+  .option('--password-stdin', 'read the password from stdin', false)
+  .action(async (opts: { passwordStdin: boolean }) => {
+    const api = client();
+    if (opts.passwordStdin) await api.post('/v1/account/confirm', { password: (await readStdinAll()).trim() });
+    const r = await api.post<{ secret: string; otpauthUrl: string }>('/v1/account/totp/setup', {});
     out(r, () => `Add this to your authenticator app (or scan it in the console):\n  secret: ${r.secret}\n  ${r.otpauthUrl}\nThen confirm with the current code: harbor account totp enable <code>`);
   });
 totp

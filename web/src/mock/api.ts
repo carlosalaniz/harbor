@@ -348,9 +348,9 @@ function bkOverview(): BackupsOverviewDto {
 const mockGithub = { looks: 0, accounts: [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }] as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
 
 export const mockApi = {
-  async login(): Promise<{ token: string; expiresAt: string }> {
+  async login(): Promise<{ token: string; expiresAt: string; device: string }> {
     await beat(150);
-    return { token: 'mock-token', expiresAt: new Date(Date.now() + 3600_000).toISOString() };
+    return { token: 'mock-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), device: 'mock-device' };
   },
   currentToken: (): string | null => 'mock-token',
   setupStatus: async () => ({ needed: false, https: { enabled: false, hosts: [] } }),

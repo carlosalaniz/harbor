@@ -8,6 +8,7 @@ import { hashPassword, validatePasswordPolicy } from './password.js';
 import { reservedUsername } from '../actors.js';
 import { createSealedMachineKey, zeroMachineKey } from './machine-key.js';
 import { INSTALLATION_RECOVERY_SETTING, newInstallationRecoveryKey, sealInstallationRecovery } from '../storage/installation-recovery.js';
+import type { SetupResultDto } from '../contracts/api.js';
 import type { SessionService } from './sessions.js';
 import { TAILNET_ALL_SETTING } from '../lifecycle/tailnet-all.js';
 
@@ -46,7 +47,7 @@ export class SetupService {
     return this.repo.administrator() === null;
   }
   // Create the administrator, name the machine, log the browser in. One shot: afterwards the route is gone.
-  async claim(req: { code: string; username: string; password: string; deviceName?: string; displayName?: string; everyAppOnTailscale?: boolean }, client: string): Promise<{ token: string; expiresAt: string; recoveryKey: string }> {
+  async claim(req: { code: string; username: string; password: string; deviceName?: string; displayName?: string; everyAppOnTailscale?: boolean }, client: string): Promise<SetupResultDto> {
     if (!this.needed()) throw new HarborError('INVALID_STATE', 'this Harbor already has an administrator', { nextAction: 'Log in instead.' });
     const now = Date.now();
     if (now < this.blockedUntil) throw new HarborError('RATE_LIMITED', 'too many wrong setup codes', { nextAction: 'Wait a minute and try again with the code shown by the installer.' });
