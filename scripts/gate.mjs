@@ -4,6 +4,7 @@
 // build + e2e. Each group logs to its own file; a failed group prints its last lines. Exit 1 when any group failed.
 //   pnpm gate            everything
 //   pnpm gate --shards 2 fewer integration shards (a smaller machine)
+//   pnpm gate --slot 1   another block of ports (0, 1 or 2), so gates in different checkouts can run together
 import { spawn } from 'node:child_process';
 import { createWriteStream, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,12 +17,20 @@ if (!Number.isInteger(shards) || shards < 1 || shards > 10) {
   process.exit(2);
 }
 
+const s = process.argv.indexOf('--slot');
+const slot = s > 0 ? Number(process.argv[s + 1]) : 0;
+if (![0, 1, 2].includes(slot)) {
+  console.error('--slot takes 0, 1 or 2');
+  process.exit(2);
+}
+// Each slot: a block of 1000 for fixed test ports (e2e at +500), then bands of 400 app ports, one per shard. All stay
+// below 32768 (Linux's ephemeral ports) and below 45535, because LAN HTTPS adds 20000 (decision 235).
+const { fixed, bands } = [{ fixed: 18_000, bands: 20_000 }, { fixed: 24_000, bands: 25_000 }, { fixed: 12_000, bands: 13_000 }][slot];
+
 const groups = [
   { name: 'quick', steps: ['pnpm lint', 'pnpm typecheck', 'pnpm test', 'pnpm catalog:verify tests/fixtures/catalog --quiet', 'pnpm catalog:hash --catalog tests/fixtures/catalog --check', 'pnpm openapi -- --check'] },
-  // ports: each shard its own band of app ports (20000 + 1000 each; below Linux's ephemeral 32768 and clear of the
-  // fixed ones: integration 18100–18240 and 18997–18999, e2e 18500–18799)
-  ...Array.from({ length: shards }, (_, k) => ({ name: `integration ${k + 1}/${shards}`, env: { HARBOR_IT_PORT_BAND: `${20_000 + k * 1000}-${20_999 + k * 1000}` }, steps: [`pnpm test:integration --shard=${k + 1}/${shards}`] })),
-  { name: 'e2e', env: {}, steps: ['pnpm build', 'pnpm test:e2e'] },
+  ...Array.from({ length: shards }, (_, k) => ({ name: `integration ${k + 1}/${shards}`, env: { HARBOR_IT_FIXED_BASE: String(fixed), HARBOR_IT_PORT_BAND: `${bands + k * 400}-${bands + 399 + k * 400}` }, steps: [`pnpm test:integration --shard=${k + 1}/${shards}`] })),
+  { name: 'e2e', env: { HARBOR_E2E_PORT: String(fixed + 500) }, steps: ['pnpm build', 'pnpm test:e2e'] },
 ];
 
 const logs = mkdtempSync(path.join(tmpdir(), 'harbor-gate-'));

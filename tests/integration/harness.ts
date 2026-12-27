@@ -35,6 +35,12 @@ export async function freePort(): Promise<number> {
   });
 }
 
+// Fixed test ports live in one block of 1000 that `pnpm gate --slot` moves (decision 235), so two checkouts can test
+// at the same time: testPort(998) is 18998 by default. App ranges stay low because LAN HTTPS adds 20000 to them.
+const FIXED_BASE = Number(process.env['HARBOR_IT_FIXED_BASE'] ?? 18_000);
+export const testPort = (offset: number): number => FIXED_BASE + offset;
+export const testRange = (from: number, to: number): { from: number; to: number } => ({ from: testPort(from), to: testPort(to) });
+
 export class MutableClock implements Clock {
   offsetMs = 0;
   now(): Date {
@@ -159,7 +165,7 @@ export async function startHarness(opts: { catalogDir?: string; overrides?: Daem
   const base = await freePort();
   const clock = new MutableClock();
   // A private port range far from the default so parallel test files do not collide.
-  // The range must stay clear of the management port AND any test LAN port (e.g. 18999
+  // The range must stay clear of the management port AND any test LAN port (testPort(999)
   // in setup-selfupdate.test.ts): freePort() can hand out any ephemeral port, so if the
   // random range swallows either one, shift it above both.
   // …and inside the valid port space: freePort() can hand out anything up to
@@ -167,7 +173,7 @@ export async function startHarness(opts: { catalogDir?: string; overrides?: Daem
   // (flaky "appPortRange/to must be <= 65535" on unlucky draws).
   let range = opts.portRange ?? bandRange() ?? { from: base + 1, to: base + 40 };
   if (!opts.portRange && !process.env['HARBOR_IT_PORT_BAND']) {
-    const reserved = [port, 18999];
+    const reserved = [port, testPort(999)];
     const fits = (r: { from: number; to: number }) => r.to <= 65_000 && !reserved.some((p) => p >= r.from && p <= r.to);
     let seed = base;
     while (!fits(range)) {

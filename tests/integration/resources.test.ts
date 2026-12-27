@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { InstanceSummary, PackageImportResultDto } from '../../src/contracts/api.js';
 import { LABELS } from '../../src/naming.js';
 import { writeZip } from '../../src/packages/zip.js';
-import { startHarness, type Harness } from './harness.js';
+import { startHarness, testRange, type Harness } from './harness.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const TSX = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'esm', 'index.mjs');
@@ -56,7 +56,7 @@ describe('CPU and memory limits (decision 205)', () => {
   const runtime = () => readFileSync(path.join(h.stateDir, 'instances', app.id, 'runtime', 'compose.yaml'), 'utf8');
 
   beforeAll(async () => {
-    h = await startHarness({ portRange: { from: 18440, to: 18470 } });
+    h = await startHarness({ portRange: testRange(440, 470) });
     await h.api.expect<PackageImportResultDto>(201, 'POST', '/v1/packages', { fileName: 'busy.zip', dataUrl: `data:application/zip;base64,${writeZip({ 'manifest.yaml': MANIFEST, 'compose.yaml': COMPOSE }, { folder: 'busy' }).toString('base64')}` });
     const r = await h.api.run({ kind: 'install', packageId: 'busy' });
     expect(r.op.state, JSON.stringify(r.op.error)).toBe('succeeded');
