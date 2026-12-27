@@ -1684,6 +1684,9 @@ export class OperationRunner {
       await this.expose(op, plan, repo.instance(inst.id) ?? inst, sink);
       this.opResult = { ...prior, ...(this.opResult ?? {}), ...(prior['credentials'] ? { credentials: prior['credentials'], credentialsLabel: prior['credentialsLabel'] } : {}) };
     }
+    // issue #70: where to open it, so a script needs no second call (a main address published above says its own)
+    const ran = repo.instance(inst.id) ?? inst;
+    this.opResult = { url: this.endpointUrlsFor(ran)[pkg.manifest.ui.primaryEndpoint], ...(this.opResult ?? {}) };
   }
 
   // Create the encrypted app home for an install-location install. Returns the

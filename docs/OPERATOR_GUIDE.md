@@ -257,6 +257,19 @@ running/stopped/retained · **runtime** running/stopped/starting/unavailable/unk
 **readiness** healthy/unhealthy/checking/unknown. `installed`+`healthy` means the app answers its
 readiness URL. It does **not** mean the app's own onboarding is done: n8n shows separate setup guidance.
 
+### Scripts and agents: the API (since 0.58.0)
+
+Everything the console and the CLI do is also in Harbor's API, and Harbor describes it itself:
+`GET /v1/openapi.json` (log in first) lists every call with its answers, for this exact version. Code generators
+for OpenAPI 3.1 can make a typed client from it. The same file is `docs/openapi.json` in the repository.
+
+- **Log in**: `POST /v1/sessions` with `username` and `password` gives a `token`; send it as `Authorization: Bearer <token>`.
+- **Change something**: `POST /v1/plans` says what would happen. `POST /v1/operations` with that `planId` and an
+  `Idempotency-Key` header of your choice does it. `GET /v1/operations/<id>` says when it is finished.
+- **Install**: without `location` the app is encrypted in the Harbor data folder, as in the console and the CLI.
+  `"location": null` means no encryption. The finished operation's `result.url` is the app's address.
+- **Errors** always have the same form: `error.code`, `error.message` and `error.nextAction`.
+
 ### The queue (since 0.35.0)
 
 Harbor does one thing at a time, but you never have to wait to ask for the next one. No button is greyed out

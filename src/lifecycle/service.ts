@@ -33,7 +33,7 @@ import { allocateEndpoints } from '../planner/ports.js';
 import { renderCompose } from '../planner/render.js';
 import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../storage/host-path.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
-import { installCandidates } from '../storage/install-location.js';
+import { defaultInstallLocation, installCandidates } from '../storage/install-location.js';
 import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { verifyPassword } from '../auth/password.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
@@ -91,7 +91,7 @@ export interface SubmitOptions {
 }
 
 // Read paths and the plan/submit contract. Mutations of Docker resources live in the runner.
-// Decision 130: an install without a location is said plainly, wherever it comes from.
+// Decision 130: an install that is not encrypted (location: null) is said plainly, wherever it comes from.
 export const NOT_ENCRYPTED_WARNING = 'Not encrypted: the app keeps its data on plain Docker volumes, readable on disk, and starts on its own after a reboot before anyone logs in.';
 
 const ACCOUNT_REFUSED_PREFIX = 'GitHub refused the sign-in of ';
@@ -522,6 +522,15 @@ export class ApplicationService {
       return false;
     }
   }
+  // Where an app goes when the install does not say: sealed in the Harbor data folder. Refuses instead of falling
+  // back to plain volumes.
+  private defaultLocation(packageId: string): string {
+    const dataDir = this.ctx.config.userDataDir;
+    const dir = defaultInstallLocation(dataDir, this.installCandidates(), packageId);
+    if (!dir) throw new HarborError('INVALID_STATE', `the Harbor data folder (${dataDir}) cannot hold encrypted apps right now`, { nextAction: 'Choose a drive (CLI: --location <place>/<package>; API: location.dir), or install without encryption (CLI: --unencrypted; API: location: null).' });
+    return dir;
+  }
+
   // Resolve an install-location request at plan time. Returns the normalized
   // dir; throws when the dir is not an eligible candidate, does not exist, or
   // overlaps another app's folders or homes. The data-folder candidate is the
@@ -2450,9 +2459,11 @@ export class ApplicationService {
       // ONE app on a machine that does not hold this Harbor's card, or to hand
       // a single app over along with its drive.
       let location: PlanProposal['location'] = null;
-      if (req.location) {
-        const dir = this.resolveInstallLocation(req.location.dir, instances, pkg.id);
-        const pass = req.location.passphrase;
+      // Issue #70: nothing said about the place = encrypted in the Harbor data folder, whoever asks. Only an
+      // explicit null (the CLI's --unencrypted) installs on plain Docker volumes.
+      if (req.location !== null) {
+        const dir = this.resolveInstallLocation(req.location?.dir ?? this.defaultLocation(pkg.id), instances, pkg.id);
+        const pass = req.location?.passphrase;
         if (pass === undefined || pass === '') {
           // Decision 120: a default-key home must get this machine's wrapping or it would open only with
           // the recovery key after its next lock. The key is in memory only after a password login since
