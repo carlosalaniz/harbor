@@ -26,5 +26,6 @@ describe('notification actions', () => {
     expect(notificationLink('tailnet-all-failed')).toBe('#/settings/remote');
     expect(notificationActions('tailnet-all-failed', 'i1').map((a) => a.label)).toEqual(['Open Remote access', 'Open app']);
     expect(notificationActions('something-new', 'i1')).toEqual([]);
+    expect(notificationActions('apps-locked', null)).toEqual([]); // #60: the login itself is the action
   });
 });

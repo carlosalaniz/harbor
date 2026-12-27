@@ -38,7 +38,7 @@ export const CHANNELS_SETTING = 'notifications.channels';
 // kind not listed here), so readers of a row take a string and check it with isNotificationKind.
 export const NOTIFICATION_KINDS = [
   'operation-failed', 'app-updated', 'app-degraded', 'update-available', 'auto-update-held', 'harbor-update',
-  'link-needs-provider', 'tailnet-all-failed', 'tailnet-moved', 'exposure-degraded', 'home-locked', 'disk-pressure',
+  'link-needs-provider', 'tailnet-all-failed', 'tailnet-moved', 'exposure-degraded', 'home-locked', 'apps-locked', 'disk-pressure',
   'device-inserted', 'device-mount-failed', 'drive-attention', 'storage-missing', 'source-refused', 'source-commit',
   'source-broken', 'backup-failed', 'backup-skipped', 'backup-stale', 'backup-target', 'vpn-down', 'guard-busy',
   'guard-expiring', 'delivery-failed', 'egress-out-of-sync', 'guard-book-unreadable',

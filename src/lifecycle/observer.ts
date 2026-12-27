@@ -21,6 +21,7 @@ import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { linkNameDrift } from './link-members.js';
 import type { LinkRow } from '../state/repo.js';
+import { appsLockedNotice, sealedHomeState, waitsForLogin } from './locked-apps.js';
 
 // Thrown into a tick the watchdog replaced: it stops there and writes nothing more.
 class SupersededTick extends Error {
@@ -110,6 +111,7 @@ export class Observer {
       // back the services with no sealed data (a Redis cache) while the rest wait for their key, and lock-guard must
       // not take that one container for a running app.
       const fullyRunning = new Map<string, boolean>();
+      this.notifyLockedApps(); // #60: before Docker is asked, so a slow Docker start never delays it
       for (const inst of this.ctx.repo.listInstances()) {
         if (inst.activeOperationId) continue;
         if (!ping.available) {
@@ -167,8 +169,13 @@ export class Observer {
         const fresh = this.ctx.repo.instance(inst.id);
         if (!fresh || fresh.activeOperationId || fresh.runtime !== inst.runtime || fresh.readiness !== inst.readiness || fresh.observedAt !== inst.observedAt) continue;
         // An app that should be running but is not answering is a warning; recovery clears the unread row.
-        if (inst.desired === 'running' && inst.installState === 'installed' && (readiness === 'unhealthy' || runtime === 'stopped')) {
-          this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${inst.displayName ?? inst.name} is not answering`, body: runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: `app-degraded:${inst.id}` });
+        // A locked app is not broken (#60): "Log in to start your apps" covers those a login opens, and one whose
+        // key just came back is started by lock-guard further down this tick.
+        const lock = runtime === 'running' ? null : sealedHomeState(this.ctx, inst.id);
+        if (lock === 'needs-login' || (lock === 'open' && this.autoStartOn() && !this.unlockStartAttempts.has(inst.id))) this.lockQuiet.add(inst.id);
+        if (this.lockQuiet.has(inst.id)) this.ctx.notifier.resolve(`app-degraded:${inst.id}`);
+        else if (inst.desired === 'running' && inst.installState === 'installed' && (readiness === 'unhealthy' || runtime === 'stopped')) {
+          this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${inst.displayName ?? inst.name} is not answering`, body: lock === 'needs-passphrase' ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: `app-degraded:${inst.id}` });
         } else this.ctx.notifier.resolve(`app-degraded:${inst.id}`);
         this.ctx.repo.updateInstance(inst.id, { runtime, readiness, observedAt: now });
         runningByInstance.set(inst.id, running > 0);
@@ -200,6 +207,22 @@ export class Observer {
     } finally {
       if (seq === this.tickSeq) this.busy = false; // an abandoned tick that finishes late leaves the current one busy
     }
+  }
+
+  private autoStartOn(): boolean {
+    return (this.ctx.repo.setting<boolean>('storage.autoStart') ?? true) === true;
+  }
+
+  // #60: after a restart the apps that open with the Harbor login stay off until someone logs in. One message says
+  // so (not one "not answering" per app), and the next tick after the login takes it away.
+  private readonly lockQuiet = new Set<string>(); // apps this tick finds down only because of their lock
+  private notifyLockedApps(): void {
+    this.lockQuiet.clear();
+    const waiting = this.ctx.repo.listInstances().filter((i) => waitsForLogin(this.ctx, i));
+    for (const i of waiting) this.lockQuiet.add(i.id);
+    const names = waiting.map((i) => i.displayName ?? i.name);
+    if (names.length) this.ctx.notifier.notify({ kind: 'apps-locked', severity: 'warning', ...appsLockedNotice(names, this.autoStartOn()), dedupeKey: 'apps-locked' });
+    else this.ctx.notifier.resolve('apps-locked');
   }
 
   // Update-available and disk-pressure notifications ride the same tick (cheap reads, dedupe upserts).
@@ -572,7 +595,8 @@ export class Observer {
       const check = exposureCheck(e, health.get(inst.id) ?? null);
       const r = await this.ctx.verify(check.url, { expectStatus: check.expectStatus });
       const state = r.ok ? 'active' : 'degraded';
-      if (state === 'degraded') this.ctx.notifier.notify({ kind: 'exposure-degraded', severity: 'warning', title: `${inst.name} is not reachable at ${e.hostname}`, body: `${check.url} does not answer: ${r.error ?? `HTTP ${r.status}`}. Harbor keeps checking and recovers the address automatically when DNS/certificates settle.`, instanceId: e.instanceId, dedupeKey: `exposure-degraded:${e.id}` });
+      if (state === 'degraded' && this.lockQuiet.has(inst.id)) this.ctx.notifier.resolve(`exposure-degraded:${e.id}`); // down because it is locked
+      else if (state === 'degraded') this.ctx.notifier.notify({ kind: 'exposure-degraded', severity: 'warning', title: `${inst.name} is not reachable at ${e.hostname}`, body: `${check.url} does not answer: ${r.error ?? `HTTP ${r.status}`}. Harbor keeps checking and recovers the address automatically when DNS/certificates settle.`, instanceId: e.instanceId, dedupeKey: `exposure-degraded:${e.id}` });
       else this.ctx.notifier.resolve(`exposure-degraded:${e.id}`);
       if (state !== e.state || r.ok) this.ctx.repo.updateExposure(e.id, { state, observedAt: now, note: r.ok ? `answered HTTP ${r.status}` : `not reachable: ${r.error ?? `HTTP ${r.status}`}` });
       else this.ctx.repo.updateExposure(e.id, { observedAt: now });

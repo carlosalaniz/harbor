@@ -3847,6 +3847,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'device-mount-failed':
       return [route('Open Storage', '#/settings/storage')];
     // no call to action yet: the body says where to go
+    case 'apps-locked':
     case 'source-refused':
     case 'source-broken':
     case 'vpn-down':

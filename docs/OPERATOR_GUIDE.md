@@ -636,6 +636,9 @@ once and Harbor starts them again; drive apps with a custom passphrase each need
 once). This is deliberate: the unlock key lives behind your login, not on the disk, and while
 locked the data is ciphertext — Docker cannot even find the app's folder. Automatic unlock
 without a login (keyfile/TPM) is a 1.0 item, not a beta one — for now, log in once after a reboot.
+Harbor sends one notification, *Log in to start your apps*, naming the apps that wait; with a phone
+channel set up (Settings → Notifications) it reaches you when the machine restarted while you were away.
+It goes away by itself after the login.
 
 A browser that stayed logged in (*Stay logged in on this browser*) does not skip this step: after a
 reboot, or any restart of Harbor itself (a Harbor update included), it opens on a **lock screen** that
