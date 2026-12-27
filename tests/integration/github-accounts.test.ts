@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddSourceResult, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, PackageSourceDto } from '../../src/contracts/api.js';
 import { FakeGithubApi } from '../../src/github/client.js';
+import { matchCode } from '../../src/github/seal.js';
 import { FakeRelay } from '../../src/github/relay-client.js';
 import { gitAuthHeader } from '../../src/packages/git.js';
 import { ADMIN, startHarness, type Harness } from './harness.js';
@@ -215,6 +216,9 @@ describe('GitHub accounts (decision 226)', () => {
     expect(url.searchParams.get('redirect_uri')).toBe('https://getharbor.app/github/callback');
     const relayId = url.searchParams.get('state')!;
     expect(relay.opened).toContain(relayId);
+    // the code to compare at the relay's page belongs to this one session
+    expect(s.matchCode).toBe(await matchCode(relayId, (await relay.store.get(relayId))!.publicKey));
+    expect((await relay.store.get(relayId))?.showsCode).toBe(true);
     // the relay holds only the public key, never anything of the session's private half
     expect((await relay.store.get(relayId))?.state).toBe('pending');
     h.clock.advance(3000);
@@ -248,7 +252,7 @@ describe('GitHub accounts (decision 226)', () => {
     expect(e.error.nextAction).toMatch(/code instead/);
     relay.down = false;
     github.next = { token: RENEWED, pendingPolls: 0 };
-    expect((await h.api.expect<GithubSignInDto>(201, 'POST', '/v1/github/sign-in', { method: 'device' })).method).toBe('device');
+    expect((await h.api.expect<GithubSignInDto>(201, 'POST', '/v1/github/sign-in', { method: 'device' }))).toMatchObject({ method: 'device', matchCode: null });
   });
 
   it('a refusal at the relay reaches the sign-in', async () => {

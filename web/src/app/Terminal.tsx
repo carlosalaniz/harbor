@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { api } from '../api';
+import { api, askForPassword } from '../api';
 import { isMockUi } from '../mock/api';
 import { closeReasons } from './terminal-close';
 
@@ -37,6 +37,7 @@ export function Terminal({ onStatus }: { onStatus?: (s: 'connecting' | 'open' | 
     const ws = new WebSocket(`${proto}://${location.host}/v1/terminal`);
     ws.binaryType = 'arraybuffer';
     let opened = false;
+    let gone = false; // the page was left while the password was asked
     const status = (s: 'connecting' | 'open' | 'closed', n?: string) => {
       setState(s);
       setNote(n ?? null);
@@ -47,13 +48,16 @@ export function Terminal({ onStatus }: { onStatus?: (s: 'connecting' | 'open' | 
     ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: api.currentToken(), cols: term.cols, rows: term.rows }));
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
-        const m = JSON.parse(e.data) as { type: string; message?: string; reason?: string };
+        const m = JSON.parse(e.data) as { type: string; message?: string; reason?: string; code?: string };
         if (m.type === 'ready') {
           opened = true;
           status('open');
           term.focus();
         } else if (m.type === 'exit') closed(m.reason ?? 'the shell exited');
-        else if (m.type === 'error') closed(m.message ?? 'terminal unavailable');
+        else if (m.type === 'error' && m.code === 'CONFIRM_PASSWORD') {
+          closed('type your password to open it');
+          void askForPassword().then((ok) => ok && !gone && setGen((g) => g + 1));
+        } else if (m.type === 'error') closed(m.message ?? 'terminal unavailable');
       } else term.write(new Uint8Array(e.data as ArrayBuffer));
     };
     ws.onclose = () => closed(opened ? undefined : 'connection closed');
@@ -69,6 +73,7 @@ export function Terminal({ onStatus }: { onStatus?: (s: 'connecting' | 'open' | 
     });
     ro.observe(el);
     return () => {
+      gone = true;
       ro.disconnect();
       inDisp.dispose();
       ws.close();

@@ -52,7 +52,13 @@ function client(requireToken = true): ApiClient {
   const state = readCliState();
   const token = state && state.url === g.url ? (state.token ?? null) : null;
   if (requireToken && !token) throw new HarborError('UNAUTHENTICATED', 'not logged in', { nextAction: `Run \`${PRODUCT.cliName} login\`.` });
-  return new ApiClient(g.url, token);
+  return new ApiClient(g.url, token, process.stdin.isTTY ? askPasswordAgain : undefined);
+}
+
+// Harbor wants the password again before the actions that can change the whole machine.
+async function askPasswordAgain(needsCode: boolean): Promise<{ password: string; code?: string }> {
+  const password = await promptHidden('Your Harbor password: ');
+  return needsCode ? { password, code: (await promptVisible('Two-factor code: ')).trim() } : { password };
 }
 
 function out(value: unknown, human: () => string): void {
@@ -729,6 +735,7 @@ function internetFlag(v: string, allowDefault: boolean): string {
 function internetText(i: InternetDto): string {
   const label = i.mode === 'direct' ? 'direct' : i.mode === 'vpn' ? 'through the VPN only' : 'offline (opens no connections)';
   const why = i.allApps && i.mode === 'vpn' && i.choice !== 'vpn' ? 'every app goes through the VPN' : i.choice === null ? "the app's default" : 'your choice';
+  if (i.unreadable) return `${label} (${i.unreadable === 'choice' ? 'Harbor cannot read your choice: set it again' : 'Harbor cannot read its copy of the package'})`;
   return `${label} (${why})`;
 }
 
@@ -1199,7 +1206,7 @@ githubCmd
     let r = await api.post<GithubSignInDto>('/v1/github/sign-in', opts.code ? { method: 'device' } : {});
     if (!globals().json)
       process.stdout.write(
-        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
+        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}${r.matchCode ? `\nBefore Connect, check that the page shows this code: ${r.matchCode}` : ''}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
       );
     while (r.state === 'pending') {
       await new Promise((res) => setTimeout(res, Math.max(1, r.intervalSeconds) * 1000));
@@ -1815,9 +1822,12 @@ totp
   });
 totp
   .command('setup')
-  .description('start: prints the secret and otpauth URL to add to your authenticator, then confirm with `enable <code>`')
-  .action(async () => {
-    const r = await client().post<{ secret: string; otpauthUrl: string }>('/v1/account/totp/setup', {});
+  .description('start: asks for the password, prints the secret and otpauth URL to add to your authenticator; then confirm with `enable <code>`')
+  .option('--password-stdin', 'read the password from stdin', false)
+  .action(async (opts: { passwordStdin: boolean }) => {
+    const api = client();
+    if (opts.passwordStdin) await api.post('/v1/account/confirm', { password: (await readStdinAll()).trim() });
+    const r = await api.post<{ secret: string; otpauthUrl: string }>('/v1/account/totp/setup', {});
     out(r, () => `Add this to your authenticator app (or scan it in the console):\n  secret: ${r.secret}\n  ${r.otpauthUrl}\nThen confirm with the current code: harbor account totp enable <code>`);
   });
 totp

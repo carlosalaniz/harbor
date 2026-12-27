@@ -15,7 +15,7 @@ afterAll(async () => h.close());
 describe('account', () => {
   it('changes the password with the current one, revokes other sessions, and rejects weak or wrong input', async () => {
     const other = await h.api.login(); // a second session that must be revoked
-    await h.api.expectError(401, 'UNAUTHENTICATED', 'PUT', '/v1/account/password', { currentPassword: 'nope', newPassword: 'a-new-Password-1234' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'PUT', '/v1/account/password', { currentPassword: 'nope', newPassword: 'a-new-Password-1234' });
     await h.api.expectError(422, 'INVALID_REQUEST', 'PUT', '/v1/account/password', { currentPassword: ADMIN.password, newPassword: 'short' });
     const r = await h.api.expect<{ revokedSessions: number }>(200, 'PUT', '/v1/account/password', { currentPassword: ADMIN.password, newPassword: 'a-new-Password-1234' });
     expect(r.revokedSessions).toBeGreaterThanOrEqual(1);

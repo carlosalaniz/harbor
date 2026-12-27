@@ -61,6 +61,15 @@ export async function openSealed(privateKey: Key, sessionId: string, s: Sealed):
   return JSON.parse(dec.decode(pt));
 }
 
+// Letters and digits that are not taken for one another (no 0/O, 1/I/L, U/V).
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTWXYZ23456789';
+/** The short code of one sign-in ("ABC-234"). Harbor and the relay's page each work it out, so the person can compare. */
+export async function matchCode(sessionId: string, publicKey: string): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`harbor github code v1\n${sessionId}\n${publicKey}`)));
+  const c = [...h.slice(0, 6)].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+  return `${c.slice(0, 3)}-${c.slice(3)}`;
+}
+
 /** A public key the relay accepts: an uncompressed P-256 point (65 bytes, 0x04 first). */
 export function isSealPublicKey(s: unknown): s is string {
   if (typeof s !== 'string' || s.length > 100) return false;

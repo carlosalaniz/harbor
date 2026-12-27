@@ -147,7 +147,7 @@
     },
     "/v1/sessions": {
       "post": {
-        "description": "Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL.",
+        "description": "Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL. `device` is the mark an earlier login returned: a browser that sends it has login limits of its own, so failed logins of others do not lock it out.",
         "requestBody": {
           "required": true,
           "content": {
@@ -177,6 +177,10 @@
                   },
                   "remember": {
                     "type": "boolean"
+                  },
+                  "device": {
+                    "type": "string",
+                    "maxLength": 128
                   }
                 }
               }
@@ -197,11 +201,15 @@
                     },
                     "expiresAt": {
                       "type": "string"
+                    },
+                    "device": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "token",
-                    "expiresAt"
+                    "expiresAt",
+                    "device"
                   ]
                 }
               }
@@ -332,7 +340,7 @@
     },
     "/v1/instances/{id}/login/reveal": {
       "post": {
-        "description": "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones count against the login limits and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
+        "description": "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
         "requestBody": {
           "required": true,
           "content": {
@@ -393,7 +401,7 @@
     },
     "/v1/instances/{id}/secrets/reveal": {
       "post": {
-        "description": "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones count against the login limits and answer 422).",
+        "description": "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422).",
         "requestBody": {
           "required": true,
           "content": {
@@ -509,7 +517,7 @@
         }
       },
       "put": {
-        "description": "Turn developer mode on (the administrator password is required, wrong ones count against the login limits) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).",
+        "description": "Turn developer mode on (the administrator password is required, wrong ones are limited to five in ten minutes) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).",
         "requestBody": {
           "required": true,
           "content": {
@@ -1298,7 +1306,7 @@
         }
       },
       "post": {
-        "description": "Add a git repository as an app source: fetch the branch, import harbor/ as a package (services may build from source; provenance is the commit).",
+        "description": "Add a git repository as an app source (403 CONFIRM_PASSWORD until the password was confirmed): fetch the branch, import harbor/ as a package (services may build from source; provenance is the commit).",
         "requestBody": {
           "required": true,
           "content": {
@@ -1956,7 +1964,7 @@
     },
     "/v1/account/unlock": {
       "post": {
-        "description": "Unlock this machine's key with the administrator password after a daemon restart (decision 164), so encrypted installs, restores and backups work without logging out and in. Wrong passwords count against the login limits.",
+        "description": "Unlock this machine's key with the administrator password after a daemon restart (decision 164), so encrypted installs, restores and backups work without logging out and in. Wrong passwords are limited to five in ten minutes.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1981,6 +1989,58 @@
         "responses": {
           "200": {
             "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/account/confirm": {
+      "post": {
+        "description": "Type the administrator password again (and the two-factor code when it is on). For ten minutes this session, from this address, may then do what otherwise answers 403 CONFIRM_PASSWORD: open the terminal, restart or shut down the machine, add your own package or repository, remove an app with its data, turn on two-factor login. Programs on the machine itself are only asked for two-factor login. Five wrong passwords in ten minutes, then RATE_LIMITED.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 6,
+                    "maxLength": 12
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "confirmedUntil"
+                  ],
+                  "properties": {
+                    "confirmedUntil": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -2030,7 +2090,7 @@
     },
     "/v1/account/totp/setup": {
       "post": {
-        "description": "Start two-factor setup: returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.",
+        "description": "Start two-factor setup (403 CONFIRM_PASSWORD until the password was confirmed): returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.",
         "responses": {
           "200": {
             "description": "Default Response"
@@ -2040,7 +2100,7 @@
     },
     "/v1/account/totp/enable": {
       "post": {
-        "description": "Confirm the new authenticator with its current code; two-factor login is on from now.",
+        "description": "Confirm the new authenticator with its current code; two-factor login is on from now. 403 CONFIRM_PASSWORD until the password was confirmed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2895,7 +2955,7 @@
     },
     "/v1/packages": {
       "post": {
-        "description": "Upload a package zip. Harbor validates it like a bundled package, pins tag images by digest at the registry and writes release.json. A higher revision of an already uploaded id becomes an update for its instances.",
+        "description": "Upload a package zip (403 CONFIRM_PASSWORD until the password was confirmed). Harbor validates it like a bundled package, pins tag images by digest at the registry and writes release.json. A higher revision of an already uploaded id becomes an update for its instances.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2963,7 +3023,7 @@
     },
     "/v1/system/power": {
       "post": {
-        "description": "Restart or shut down the machine (apps come back on their own after a restart).",
+        "description": "Restart or shut down the machine (apps come back on their own after a restart). 403 CONFIRM_PASSWORD until the password was confirmed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3853,7 +3913,7 @@
     },
     "/v1/operations": {
       "post": {
-        "description": "Submit an exact plan ID, or queue an action (decision 183). Requires Idempotency-Key. Plan form {planId, …}: install-location plans also need the encryption passphrase, and plans that ask for operator-provided secrets (decision 125) carry their values in `secrets` — neither is ever stored in the plan, an operation or a response. Plans that list settings with ask (decision 180: install, the settings an update adds) may carry chosen values in `settings` (not secret; SETTING_INVALID when a value is not allowed). A plan for a busy app is refused (BUSY). Action form {action: {kind, instanceId}}: a start, stop, restart, update, remove, reinstall or purge for an existing app, busy or not, joins the queue without a plan; Harbor plans it when its turn comes (an item that then needs a person stops as REVIEW_NEEDED, nothing changed). Returns 202 with the (possibly existing) operation.",
+        "description": "Submit an exact plan ID, or queue an action (decision 183). Requires Idempotency-Key. Plan form {planId, …}: install-location plans also need the encryption passphrase, and plans that ask for operator-provided secrets (decision 125) carry their values in `secrets` — neither is ever stored in the plan, an operation or a response. Plans that list settings with ask (decision 180: install, the settings an update adds) may carry chosen values in `settings` (not secret; SETTING_INVALID when a value is not allowed). A plan for a busy app is refused (BUSY). A purge (plan or action) answers 403 CONFIRM_PASSWORD until the password was confirmed. Action form {action: {kind, instanceId}}: a start, stop, restart, update, remove, reinstall or purge for an existing app, busy or not, joins the queue without a plan; Harbor plans it when its turn comes (an item that then needs a person stops as REVIEW_NEEDED, nothing changed). Returns 202 with the (possibly existing) operation.",
         "requestBody": {
           "required": true,
           "content": {

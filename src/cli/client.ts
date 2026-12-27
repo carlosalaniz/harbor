@@ -43,9 +43,11 @@ export class ApiClient {
   constructor(
     readonly baseUrl: string,
     public token: string | null,
+    /** Asks the person for the password again when Harbor wants it (CONFIRM_PASSWORD); without it the refusal is shown. */
+    private readonly askPassword?: (needsCode: boolean) => Promise<{ password: string; code?: string }>,
   ) {}
 
-  private async call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
+  private async call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}, confirmed = false): Promise<{ status: number; body: T }> {
     const h: Record<string, string> = { accept: 'application/json', ...headers };
     if (this.token) h['authorization'] = `Bearer ${this.token}`;
     if (body !== undefined) h['content-type'] = 'application/json';
@@ -68,6 +70,11 @@ export class ApiClient {
     }
     if (res.status >= 400) {
       const err = (parsed as ApiErrorBody | null)?.error;
+      if (err?.code === 'CONFIRM_PASSWORD' && this.askPassword && !confirmed) {
+        const { twoFactor } = await this.get<{ twoFactor: boolean }>('/v1/account/security');
+        await this.call('POST', '/v1/account/confirm', await this.askPassword(twoFactor), {}, true);
+        return this.call<T>(method, url, body, headers, true);
+      }
       const opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {};
       if (err?.nextAction) opts.nextAction = err.nextAction;
       if (isErrorReason(err?.reason)) opts.reason = err.reason;

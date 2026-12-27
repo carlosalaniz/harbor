@@ -204,10 +204,21 @@ export function readSettingOverrides(stateDir: string, instanceId: string): Reco
 }
 
 // Decision 184: the operator's internet choice for this app lives in the same file (`internet`), so backups,
-// restores and update rollbacks carry it with the setting values. null = follow the package's default.
-export function readInternetChoice(stateDir: string, instanceId: string): InternetMode | null {
-  const v = readSettingsDoc(stateDir, instanceId)?.internet;
-  return v === 'direct' || v === 'vpn' || v === 'offline' ? v : null;
+// restores and update rollbacks carry it with the setting values. null = follow the package's default. 'unknown' = the
+// file is there but the choice in it cannot be read; it is stored as such when another setting is written meanwhile, so
+// the app never goes back to its default by accident (only a new choice clears it).
+export type StoredInternetChoice = InternetMode | null | 'unknown';
+export function readInternetChoice(stateDir: string, instanceId: string): StoredInternetChoice {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(settingsFile(stateDir, instanceId), 'utf8'));
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unknown';
+  }
+  if (!doc || typeof doc !== 'object') return 'unknown';
+  const v = (doc as { internet?: unknown }).internet;
+  if (v === undefined) return null;
+  return v === 'direct' || v === 'vpn' || v === 'offline' ? v : 'unknown';
 }
 
 // Decision 194: the operator's app-login switches (endpoint -> on) live here too, so backups and restores carry them.
@@ -244,7 +255,7 @@ function keepUnreadableAside(file: string): void {
   renameSync(file, `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 }
 
-function writeSettingsDoc(stateDir: string, instanceId: string, values: Record<string, SettingValue>, internet: InternetMode | null, login: Record<string, boolean> = readLoginChoices(stateDir, instanceId), resources: ResourceChoice = readResourceChoice(stateDir, instanceId)): void {
+function writeSettingsDoc(stateDir: string, instanceId: string, values: Record<string, SettingValue>, internet: StoredInternetChoice, login: Record<string, boolean> = readLoginChoices(stateDir, instanceId), resources: ResourceChoice = readResourceChoice(stateDir, instanceId)): void {
   const file = settingsFile(stateDir, instanceId);
   keepUnreadableAside(file);
   const logins = Object.fromEntries(Object.entries(login).filter(([, on]) => on).sort(([a], [b]) => a.localeCompare(b)));
@@ -265,7 +276,7 @@ export function writeSettingOverrides(stateDir: string, instanceId: string, valu
   writeSettingsDoc(stateDir, instanceId, values, readInternetChoice(stateDir, instanceId));
 }
 
-export function writeInternetChoice(stateDir: string, instanceId: string, choice: InternetMode | null): void {
+export function writeInternetChoice(stateDir: string, instanceId: string, choice: StoredInternetChoice): void {
   writeSettingsDoc(stateDir, instanceId, readSettingOverrides(stateDir, instanceId), choice);
 }
 

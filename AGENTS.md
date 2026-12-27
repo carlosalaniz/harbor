@@ -20,7 +20,7 @@ ships the latest one as an offline seed.
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
   LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **250**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **256**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -170,7 +170,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **250**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **256**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
@@ -249,7 +249,8 @@ The non-negotiable subset:
 - Every action has an accessible name; dialogs are `<dialog>`; focus visible; color never the
   only signal. Phone width must work (bottom tabs, two-column tiles, full-screen dialogs).
 - Auth: bearer token in memory; `localStorage` holds ONLY the 30-day remember token (when the
-  user ticks the box), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
+  user ticks the box), the device mark of the last login (opens nothing; keeps others' failed logins from locking
+  this browser out), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
 - Logout lives in Settings → Account (with the session list + log-out-others). Do not add
   logout buttons elsewhere.
 

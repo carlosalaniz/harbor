@@ -22,8 +22,11 @@ npx wrangler deploy
 npx wrangler secret put GITHUB_CLIENT_SECRET   # once; never in the repository
 ```
 
+`wrangler.toml` also sets how many sign-ins one address may start in a minute (`[[ratelimits]]`, wrangler 4.36 or later).
+Harbors of every age use this Worker: a request from an old Harbor must keep working.
+
 ## Pages
 
-- `/github/callback`: GitHub returns here; the person confirms, then goes back to their Harbor.
+- `/github/callback`: GitHub returns here; the person compares the code with the one in their Harbor and confirms, then goes back to their Harbor.
 - `/success`: after installing the app or choosing repositories; goes back to the same Harbor.
 - `/v1/sessions`: Harbor opens a session and collects the sealed result once.

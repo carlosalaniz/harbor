@@ -57,6 +57,8 @@
     "upgrade-jump.test.ts": 9,
     "usage.test.ts": 7,
     "vpn.test.ts": 5,
-    "widgets.test.ts": 2
+    "widgets.test.ts": 2,
+    "session-guards.test.ts": 60,
+    "backup-honesty.test.ts": 15
   }
 }
