@@ -1151,6 +1151,9 @@ Every app has an **Internet access** choice (decision 184):
   notification then goes away. Settings → VPN shows the rules' state meanwhile.
 - **What stays direct**: Harbor itself (updates, the catalog, Tailscale, Let's Encrypt) and image downloads for
   updates (Docker pulls them on the host), so offline and VPN apps still update.
+- **Raw network access**: an app that is offline or goes through the VPN cannot build its own network packets, so
+  some `ping` and network-scan tools inside it do not work. An app that already ran in one of these modes gets this
+  the next time Harbor re-creates its containers (an update, a repair, a restart).
 - **Apps that only go through the VPN** (since 0.48.0, decision 208; e.g. IP Lookup): the package says so, Direct is
   not offered (Offline is), and installing one waits until a VPN is set up.
 - **Packages** may ask for a default (`network.internet`, e.g. *offline* for an app that never needs the internet);

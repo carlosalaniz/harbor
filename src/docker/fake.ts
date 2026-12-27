@@ -218,7 +218,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     this.assertUp();
     if ([...this.networks.values()].some((n) => n.name === name)) throw new DockerError('conflict', `network with name ${name} already exists`, { statusCode: 409 });
     const ipam = opts.subnet ? this.chosenSubnet(opts.subnet, name) : this.nextSubnet('172.29');
-    const net: NetworkInfo = { id: this.id('n'), name, labels: { ...labels }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet] };
+    const id = this.id('n');
+    const net: NetworkInfo = { id, name, labels: { ...labels }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet], bridge: `br-${id.slice(1, 13)}` };
     this.networks.set(net.id, net);
     if (opts.internal) this.internal.add(net.id);
     this.log.push(`network create ${name}${opts.internal ? ' --internal' : ''}`);
@@ -360,7 +361,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
       } catch (e) {
         throw new ComposeError(`docker compose up failed: ${(e as Error).message}`, { command: ['up'], exitCode: 1, stderrTail: (e as Error).message, timedOut: false });
       }
-      net = { id: this.id('n'), name: netName, labels: { ...(doc.networks?.['default']?.labels ?? {}), 'com.docker.compose.project': inv.projectName, 'com.docker.compose.network': 'default' }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet] };
+      const netId = this.id('n');
+      net = { id: netId, name: netName, labels: { ...(doc.networks?.['default']?.labels ?? {}), 'com.docker.compose.project': inv.projectName, 'com.docker.compose.network': 'default' }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet], bridge: `br-${netId.slice(1, 13)}` };
       this.networks.set(net.id, net);
     }
     for (const [service, def] of Object.entries(doc.services)) {

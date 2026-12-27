@@ -12,7 +12,7 @@ import type { InternetMode, Manifest } from '../contracts/types.js';
 import type { InternetDto, VpnDto } from '../contracts/api.js';
 import { instanceDir, loadReleaseSnapshot, readInternetChoice } from '../lifecycle/instance-dir.js';
 import { defaultNetworkName, identityFor } from '../planner/identity.js';
-import { effectiveInternet, isAppSubnet, type EgressApp, type EgressState } from './rules.js';
+import { effectiveInternet, isAppBridge, isAppSubnet, type EgressApp, type EgressState } from './rules.js';
 import { packageInternet, packageRequiresVpn } from '../planner/internet.js';
 import { parseWireguardConfig, tunnelSummary, type TunnelSummary } from './wireguard.js';
 import type { EgressProvider, TunnelReport } from './provider.js';
@@ -114,7 +114,7 @@ export class EgressService {
           nextAction: 'Set this app to Direct, or check Docker\'s default address pools (an IPv6 subnet on Harbor\'s app networks is not supported).',
         });
       }
-      apps.push({ instanceId: inst.id, mode, subnets: [...net.subnets].sort() });
+      apps.push({ instanceId: inst.id, mode, subnets: [...net.subnets].sort(), ...(isAppBridge(net.bridge) ? { interfaces: [net.bridge] } : {}) });
     }
     apps.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
     return { format: 1, apps };

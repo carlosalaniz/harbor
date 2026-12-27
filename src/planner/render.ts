@@ -197,6 +197,9 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     // decision 163: the only privileges a package can ask for, rendered from Harbor's fixed table
     const perms = manifest.permissions?.[service] ?? [];
     if (perms.includes('net-admin')) def['cap_add'] = ['NET_ADMIN'];
+    // A VPN or offline app gets no raw sockets: it has no use for hand-made packets, and the firewall reads their
+    // headers. A service the operator allowed to manage networks keeps Docker's default.
+    if ((input.internet ?? 'direct') !== 'direct' && !perms.includes('net-admin') && !perms.includes('privileged')) def['cap_drop'] = ['NET_RAW'];
     if (perms.includes('tun')) def['devices'] = ['/dev/net/tun:/dev/net/tun'];
     // decision 223: hardware virtualization only, the one device node (added to tun's, never replacing it)
     if (perms.includes('kvm')) def['devices'] = [...((def['devices'] as string[] | undefined) ?? []), '/dev/kvm:/dev/kvm'];
