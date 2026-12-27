@@ -514,6 +514,9 @@ export interface GithubSignInDto {
   userCode: string | null;
   verificationUri: string | null;
   authorizeUrl: string | null;
+  // relay: getharbor.app shows this code too, so the person sees that the page belongs to this Harbor (null = device,
+  // or a relay that shows none)
+  matchCode: string | null;
   expiresAt: string;
   intervalSeconds: number;
   account: GithubAccountDto | null;

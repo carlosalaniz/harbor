@@ -26,6 +26,17 @@ export interface Env {
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string; // wrangler secret put GITHUB_CLIENT_SECRET
   CALLBACK_URL: string;
+  OPEN_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> }; // [[ratelimits]] in wrangler.toml
+}
+
+// One visitor = one IPv4 address, or one IPv6 /64 (a home or a server has a whole one).
+export function visitorKey(ip: string | null): string {
+  if (!ip?.includes(':')) return ip ?? 'unknown';
+  const [head = '', tail] = ip.toLowerCase().split('::');
+  const groups = head ? head.split(':') : [];
+  const rest = tail ? tail.split(':') : [];
+  while (tail !== undefined && groups.length + rest.length < 8) groups.push('0');
+  return [...groups, ...rest].slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
 }
 
 // The Durable Object: one session, operations over a tiny internal HTTP protocol.
@@ -75,6 +86,8 @@ function store(env: Env): SessionStore {
 
 export default {
   fetch(req: Request, env: Env): Promise<Response> {
-    return handle(req, { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, callbackUrl: env.CALLBACK_URL, now: () => Date.now(), fetch: (i, init) => fetch(i, init), store: store(env) });
+    const limiter = env.OPEN_LIMIT;
+    const mayOpen = async () => !limiter || (await limiter.limit({ key: visitorKey(req.headers.get('cf-connecting-ip')) })).success;
+    return handle(req, { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, callbackUrl: env.CALLBACK_URL, now: () => Date.now(), fetch: (i, init) => fetch(i, init), store: store(env), mayOpen });
   },
 };

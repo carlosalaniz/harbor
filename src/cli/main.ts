@@ -1199,7 +1199,7 @@ githubCmd
     let r = await api.post<GithubSignInDto>('/v1/github/sign-in', opts.code ? { method: 'device' } : {});
     if (!globals().json)
       process.stdout.write(
-        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
+        `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}${r.matchCode ? `\nBefore Connect, check that the page shows this code: ${r.matchCode}` : ''}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
       );
     while (r.state === 'pending') {
       await new Promise((res) => setTimeout(res, Math.max(1, r.intervalSeconds) * 1000));

@@ -2595,6 +2595,7 @@ test('your own app from GitHub: account, repository, branch, check, then the ins
   await dlg.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click();
   const tab = await opened;
   await tab.waitForURL(/github\.com\/login\/oauth\/authorize/);
+  await expect(dlg.getByLabel('Code to compare')).toHaveText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
   // back from the relay: Harbor's own page wakes this console and closes the tab
   await tab.goto(`${new URL(page.url()).origin}/#/github-done`).catch(() => undefined);
   await expect.poll(() => tab.isClosed()).toBe(true);
