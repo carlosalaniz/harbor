@@ -2158,7 +2158,7 @@ function Rotation({ c }: { c: Console }) {
       </div>
       <div className="stack rotation-body">
         <div role="radiogroup" aria-label="Picture source" className="sources">
-          {(['bing', 'wikimedia', 'reddit'] as WallpaperSource[]).map((src) => (
+          {(['wikimedia', 'bing', 'reddit'] as WallpaperSource[]).map((src) => (
             <label key={src} className={`source ${(optSource ?? r.source) === src ? 'active' : ''}`}>
               <input
                 type="radio"
@@ -2366,7 +2366,7 @@ function Access({ c }: { c: Console }) {
             ['harbor update <app>', 'update to the newest package revision'],
             ['harbor expose <app> --via tailnet', 'publish on your tailnet'],
             ['harbor packages add my-app.zip', 'upload your own app'],
-            ['harbor wallpaper set --on --source bing', 'rotating wallpapers'],
+            ['harbor wallpaper set --on --source wikimedia', 'rotating wallpapers'],
             ['harbor logs <app>', 'container logs'],
           ].map(([cmd, what]) => (
             <li key={cmd}>

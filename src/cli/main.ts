@@ -2017,7 +2017,7 @@ networkCmd
   });
 
 // --- appearance: rotating wallpapers and the look of an app, from the terminal
-const wallpaperCmd = program.command('wallpaper').description('rotating wallpapers: status, turn on/off, choose the source (bing, wikimedia, or reddit with your app credentials), skip to the next one');
+const wallpaperCmd = program.command('wallpaper').description('rotating wallpapers: status, turn on/off, choose the source (wikimedia, bing, or reddit with your app credentials), skip to the next one');
 wallpaperCmd.action(async () => {
   const a = await client().get<AppearanceDto>('/v1/appearance');
   const r = a.rotation;
@@ -2030,10 +2030,10 @@ wallpaperCmd.action(async () => {
 });
 wallpaperCmd
   .command('set')
-  .description('change rotation settings; e.g. `harbor wallpaper set --on --source bing`, `--source reddit --subreddits EarthPorn,wallpapers --reddit-client-id ID --reddit-secret-stdin`')
+  .description('change rotation settings; e.g. `harbor wallpaper set --on --source wikimedia`, `--source reddit --subreddits EarthPorn,wallpapers --reddit-client-id ID --reddit-secret-stdin`')
   .option('--on', 'turn rotating wallpapers on')
   .option('--off', 'turn rotating wallpapers off')
-  .option('--source <source>', 'bing | wikimedia | reddit')
+  .option('--source <source>', 'wikimedia | bing | reddit')
   .option('--subreddits <list>', 'comma-separated subreddits (reddit source)')
   .option('--every <hours>', 'hours between pictures (1-720)')
   .option('--reddit-client-id <id>', 'client id of your Reddit "script" app (reddit.com/prefs/apps)')

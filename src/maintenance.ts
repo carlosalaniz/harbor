@@ -10,9 +10,10 @@ import { initializeState, openState } from './state/db.js';
 import { Repo } from './state/repo.js';
 import { systemClock, systemIds } from './util.js';
 
-// Decision 132: a fresh install starts with Bing's picture of the day (keyless, daily). Existing
-// installations keep whatever they had: this is only seeded when the state is created.
-export const FRESH_INSTALL_SETTINGS: Record<string, unknown> = { 'appearance.rotation': { enabled: true, source: 'bing', everyHours: 24 } };
+// #64 (before: decision 132, Bing's daily picture on by default): a new Harbor uses the flat look and asks nobody for
+// a picture until a person chooses one in the wizard or in Settings. Existing installations keep whatever they had:
+// this is only seeded when the state is created.
+export const FRESH_INSTALL_SETTINGS: Record<string, unknown> = { 'appearance.rotation': { enabled: false, source: 'wikimedia', everyHours: 24 } };
 
 export function initState(config: DaemonConfig): { installationId: string } {
   const result = initializeState(config.stateDir, {
