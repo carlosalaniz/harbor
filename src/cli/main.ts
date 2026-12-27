@@ -2391,7 +2391,7 @@ selfUpdateCmd
 
 program
   .command('tools-install <tool>')
-  .description('ROOT, run by harbor-tools-install@<tool>.service: install cockpit|portainer with the bootstrap recipe and record it in state')
+  .description('ROOT, run by harbor-tools-install@<tool>.service: install cockpit|portainer with the bootstrap recipe; the daemon records the result')
   .action(async (tool: string) => {
     const { applyToolInstall } = await import('../bootstrap/tools-install-apply.js');
     await applyToolInstall(tool, (m) => process.stderr.write(`[tools-install] ${m}\n`));
