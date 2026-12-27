@@ -3,7 +3,7 @@
 //   release/harbor-<version>-linux-x64.tar.gz  (+ SHA256SUMS, + SHA256SUMS.sig when a signing key is given)
 // Contents: bin/ launchers, dist/ (compiled daemon+CLI+bootstrap), web/ (built UI), gate/ (app login), seccomp/ (browser-sandbox profile), catalog/,
 // targets/, node/ (official Node.js linux-x64 runtime, checksum-verified), node_modules/ (production
-// deps, hoisted, with better-sqlite3's shipped linux-x64 prebuild), docs/, package.json, release.json.
+// deps, hoisted, with better-sqlite3's shipped linux-x64 prebuild), docs/, package.json, release.json, THIRD_PARTY_NOTICES.
 // No npm/pnpm/compilation happens on the destination host.
 // catalog/ is the offline seed (decision 158): the latest bundle published by carlosalaniz/harbor-apps,
 // downloaded over HTTPS, catalog.json.sig checked when present (decision 168), zip checked against its catalog.json, extracted (index.json + package
@@ -13,15 +13,19 @@
 //                                    (recorded in release.json as official: false)
 // Signing (decision 168, docs/design/SIGNING.md): SHA256SUMS.sig = base64 Ed25519 signature over SHA256SUMS.
 //   HARBOR_SIGNING_KEY=<PEM text> or HARBOR_SIGNING_KEY_FILE=<path>   sign with that private key
-//   --require-signature   (CI) fail without a key, or with a key Harbor does not pin (src/release-keys.ts);
-//                         with HARBOR_REQUIRE_SIGNED_CATALOG=1 also fail when the seed catalog has no catalog.json.sig
+//   --require-signature   fail without a key, with a key Harbor does not pin (src/release-keys.ts), or when the seed
+//                         catalog has no catalog.json.sig
+//   HARBOR_REQUIRE_SIGNED_CATALOG=1   the seed catalog alone must be signed (CI builds without the key: release.yml's
+//                         sign job has it, scripts/sign-release.mjs)
 // A seed catalog that carries catalog.json.sig is always verified; a bad signature always fails the build.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, lstatSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { extractCatalog, fetchCatalogBundle, loadCatalogLibs } from './catalog-fetch.mjs';
 import { takeSigningEnv } from './signing-env.mjs';
+import { installedPackages, renderNotices } from './third-party-notices.mjs';
 
 // The private key leaves process.env before anything else runs: no child process (pnpm build, tar, pnpm install)
 // inherits it. Only this script reads it, once, to sign SHA256SUMS.
@@ -29,7 +33,9 @@ const signingEnv = takeSigningEnv(process.env);
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const NODE_VERSION = process.env.HARBOR_NODE_VERSION ?? 'v24.22.1';
+// The Node.js security release this Harbor ships, with the sha256 nodejs.org publishes for its linux-x64 .tar.xz.
+const NODE_PIN = { version: 'v24.24.0', sha256: 'e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17' };
+const NODE_VERSION = process.env.HARBOR_NODE_VERSION ?? NODE_PIN.version;
 const TARGET = 'linux-x64';
 const name = `harbor-${pkg.version}-${TARGET}`;
 const releaseDir = path.join(ROOT, 'release');
@@ -37,7 +43,7 @@ const cacheDir = path.join(releaseDir, 'cache');
 const stage = path.join(releaseDir, 'stage', name);
 const skipBuild = process.argv.includes('--skip-build');
 const requireSignature = process.argv.includes('--require-signature');
-const requireSignedCatalog = requireSignature && process.env.HARBOR_REQUIRE_SIGNED_CATALOG === '1';
+const requireSignedCatalog = requireSignature || process.env.HARBOR_REQUIRE_SIGNED_CATALOG === '1';
 if (requireSignature && !signingEnv.HARBOR_SIGNING_KEY?.trim() && !signingEnv.HARBOR_SIGNING_KEY_FILE?.trim()) {
   console.error('--require-signature: set HARBOR_SIGNING_KEY (the PEM text, CI secret) or HARBOR_SIGNING_KEY_FILE; no release archive was built');
   process.exit(1);
@@ -62,7 +68,7 @@ async function download(url, dest) {
 if (!skipBuild) {
   run('pnpm', ['build']);
 }
-for (const f of ['dist/daemon.js', 'dist/cli/main.js', 'dist/packages/catalog-bundle.js', 'web/dist/index.html', 'targets/s3/manifest.yaml']) {
+for (const f of ['dist/daemon.js', 'dist/cli/main.js', 'dist/packages/catalog-bundle.js', 'web/dist/index.html', 'web/dist/bundled-packages.json', 'targets/s3/manifest.yaml']) {
   if (!existsSync(path.join(ROOT, f))) throw new Error(`missing build output ${f}`);
 }
 
@@ -103,6 +109,7 @@ const expected = readFileSync(sumsPath, 'utf8').split('\n').find((l) => l.endsWi
 if (!expected) throw new Error(`no checksum for ${tarball} in SHASUMS256.txt`);
 const actual = sha256(tarballPath);
 if (actual !== expected) throw new Error(`Node tarball checksum mismatch: ${actual} != ${expected}`);
+if (NODE_VERSION === NODE_PIN.version && actual !== NODE_PIN.sha256) throw new Error(`Node tarball is not the pinned one: ${actual} != ${NODE_PIN.sha256}`);
 console.log(`node ${NODE_VERSION} ${TARGET} sha256 ${actual} verified`);
 
 // 3. Stage
@@ -121,6 +128,8 @@ for (const f of ['CHANGELOG.md', 'README.md', 'bin/npm', 'bin/npx', 'bin/corepac
 }
 cpSync(path.join(ROOT, 'dist'), path.join(stage, 'dist'), { recursive: true });
 cpSync(path.join(ROOT, 'web', 'dist'), path.join(stage, 'web'), { recursive: true });
+const webPackages = JSON.parse(readFileSync(path.join(stage, 'web', 'bundled-packages.json'), 'utf8')).map((d) => path.join(ROOT, d));
+rmSync(path.join(stage, 'web', 'bundled-packages.json'));
 const stageCatalog = path.join(stage, 'catalog');
 const catalogIndex = extractCatalog(stageCatalog, fetched, catalogLibs);
 const catalogIds = Object.keys(catalogIndex.packages);
@@ -151,9 +160,13 @@ if (!existsSync(path.join(prebuilds, 'linux-x64.node'))) throw new Error('better
 for (const f of readdirSync(prebuilds)) if (f !== 'linux-x64.node') rmSync(path.join(prebuilds, f));
 rmSync(path.join(stage, 'node_modules', 'better-sqlite3', 'deps'), { recursive: true, force: true });
 rmSync(depStage, { recursive: true, force: true });
+const notices = renderNotices({ daemon: installedPackages(path.join(stage, 'node_modules')), web: webPackages, node: NODE_VERSION });
+writeFileSync(path.join(stage, 'THIRD_PARTY_NOTICES'), notices);
 writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, private: true, type: 'module' }, null, 2));
 
 // 5. Release manifest
+// the database version this release reads: an older release is refused over newer data (src/bootstrap/schema-guard.ts)
+const { SCHEMA_VERSION } = await import(pathToFileURL(path.join(ROOT, 'dist', 'state', 'db.js')).href);
 let commit = null;
 try {
   commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
@@ -169,6 +182,7 @@ writeFileSync(
       target: TARGET,
       builtAt: new Date().toISOString(),
       commit,
+      stateSchema: SCHEMA_VERSION,
       node: { version: NODE_VERSION, tarball, sha256: actual, source: `https://nodejs.org/dist/${NODE_VERSION}/` },
       packages: Object.fromEntries(Object.entries(catalogIndex.packages).map(([id, e]) => [id, e.revision])),
       catalog: { serial: bundle.meta.serial, commit: bundle.meta.commit, createdAt: bundle.meta.createdAt, source: catalogSource, official: fetched.official, signedBy: fetched.signedBy },

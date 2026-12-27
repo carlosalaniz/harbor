@@ -54,7 +54,7 @@ import {
 // Design mode: the whole console renders from in-memory fixtures, no daemon, no login.
 // Every mutating call pretends to succeed after a beat so dialogs, drawers, wizards and the
 // tray can be exercised. Enable with `pnpm dev:ui` (sets VITE_HARBOR_UI_MOCK=1),
-// with `?mock=1` in the URL, or with localStorage `harbor.ui-mock = 1`.
+// or on that dev server with `?mock=1` in the URL or localStorage `harbor.ui-mock = 1`. A build has ./off.ts instead.
 export const isMockUi = (): boolean => {
   try {
     const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
