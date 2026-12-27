@@ -12,6 +12,7 @@ import { FakeDocker } from './docker/fake.js';
 import { realPortObserver, type PortObserver } from './docker/ports.js';
 import { FakeGpu, HostGpuObserver, type GpuObserver } from './system/gpu.js';
 import { HarborError } from './errors.js';
+import { onUnexpectedError } from './unexpected-error.js';
 import { jsonLogger, LOG_ORDER, type Ctx, type Logger, type LogLevel } from './lifecycle/context.js';
 import { Observer } from './lifecycle/observer.js';
 import { OperationRunner } from './lifecycle/runner.js';
@@ -474,6 +475,11 @@ async function main(): Promise<void> {
     daemon.ctx.log.info(`received ${signal}, shutting down`);
     void daemon.close().then(() => process.exit(0));
   };
+  onUnexpectedError({
+    log: daemon.ctx.log,
+    context: () => ({ version: daemon.ctx.version, running: daemon.service.queue(0).active.filter((o) => o.state !== 'queued').map((o) => `${o.kind} ${o.id}`) }),
+    close: () => daemon.close(),
+  });
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
 }
