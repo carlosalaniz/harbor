@@ -912,6 +912,24 @@ export class Repo {
     return (this.db.prepare('SELECT * FROM (SELECT * FROM events WHERE instance_id = ? ORDER BY cursor DESC LIMIT ?) ORDER BY cursor').all(instanceId, limit) as Raw[]).map(eventFrom);
   }
 
+  // #64: finished operations that ended before `before`, with their events and plans. Kept: an operation an app or a
+  // backup run still points at. Also removed: old events of no operation, and old plans nobody submitted.
+  deleteHistoryBefore(before: string): number {
+    return this.transaction(() => {
+      const removed = this.db
+        .prepare(
+          `DELETE FROM operations WHERE state NOT IN ('queued','applying','verifying') AND COALESCE(finished_at, created_at) < ?
+           AND id NOT IN (SELECT last_operation_id FROM instances WHERE last_operation_id IS NOT NULL)
+           AND id NOT IN (SELECT active_operation_id FROM instances WHERE active_operation_id IS NOT NULL)
+           AND id NOT IN (SELECT operation_id FROM backup_runs WHERE operation_id IS NOT NULL)`,
+        )
+        .run(before).changes;
+      this.db.prepare('DELETE FROM events WHERE at < ? AND (operation_id IS NULL OR operation_id NOT IN (SELECT id FROM operations))').run(before);
+      this.db.prepare('DELETE FROM plans WHERE expires_at < ? AND id NOT IN (SELECT plan_id FROM operations WHERE plan_id IS NOT NULL)').run(before);
+      return removed;
+    });
+  }
+
   // exposures
   exposures(instanceId?: string): ExposureRow[] {
     const rows = instanceId
