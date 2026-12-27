@@ -510,7 +510,7 @@ export class OperationRunner {
       const choice = planned.find((s) => s.id === claim.id);
       if (choice?.hostPath) {
         // Operator-chosen folder: re-checked now (the plan may be minutes old); recorded as a 'bind' resource. Never created or chowned.
-        const { path: hostPath } = checkHostDirectory(choice.hostPath);
+        const { path: hostPath } = this.ctx.service.checkOwnFolder(choice.hostPath);
         // App-generated drive identity: a fresh folder (or a replacement drive) gets a new
         // random id stamped into its marker; a restored folder keeps the id it carries, so a
         // dead drive recovered from backup keeps working. The id is stored on the resource

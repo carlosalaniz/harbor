@@ -31,7 +31,7 @@ import { HarborError, personCanResolve } from '../errors.js';
 import { copyNote, identityFor, oneCopyNextAction, ownedVolumeName, proposeName, type InstanceIdentity } from '../planner/identity.js';
 import { allocateEndpoints } from '../planner/ports.js';
 import { renderCompose } from '../planner/render.js';
-import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../storage/host-path.js';
+import { checkHostDirectory, checkOwnFolder, hostPathsOverlap, normalizeHostPath, type HostPathCheck } from '../storage/host-path.js';
 import { isRealDir } from '../storage/real-dir.js';
 import { assertHomeFolders } from '../storage/home-layout.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
@@ -504,6 +504,13 @@ export class ApplicationService {
       dataWritable = false;
     }
     return installCandidates(mounts, { path: this.ctx.config.userDataDir, exists: true, writable: dataWritable });
+  }
+  // A folder of the operator's own for one app: what it may not be (storage/host-path.ts). Asked at plan time and
+  // again when the install runs.
+  checkOwnFolder(input: string): HostPathCheck {
+    const homes = this.ctx.repo.resourcesByKind('volume').filter((r) => r.role === '__home__').map((r) => r.name);
+    const appFolders = [...homes, ...this.installCandidates().map((c) => c.dir).filter((d) => existsSync(d))];
+    return checkOwnFolder(input, { stateDir: this.ctx.config.stateDir, dataDir: this.ctx.config.userDataDir, appFolders });
   }
   // The Harbor data folder (system disk, not portable) is the default-encrypt
   // location (decision 94): apps there seal with Harbor's own key, need no
@@ -2924,7 +2931,7 @@ export class ApplicationService {
         if (claim.external?.required) throw new HarborError('INVALID_REQUEST', `${pkg.manifest.metadata.name} needs a folder for ${claim.purpose} (storage claim ${claim.id})`, { nextAction: `Pass storage.${claim.id}.hostPath (CLI: --storage ${claim.id}=/path). ${claim.external.hint}` });
         return { id: claim.id, composeVolume: claim.composeVolume, volumeName: ownedVolumeName(identity, claim.composeVolume), purpose: claim.purpose };
       }
-      const { path: hostPath } = checkHostDirectory(choice.hostPath);
+      const { path: hostPath } = this.checkOwnFolder(choice.hostPath);
       assertMarkerWritable(hostPath); // decision 121: the drive guard needs this app's marker in it
       const clash = inUse.find((u) => hostPathsOverlap(u.path, hostPath));
       if (clash) throw new HarborError('OWNERSHIP_CONFLICT', `${hostPath} overlaps ${clash.path}, already used by instance ${clash.instance}`, { nextAction: 'Choose a different folder; two apps must not share or nest their storage.' });

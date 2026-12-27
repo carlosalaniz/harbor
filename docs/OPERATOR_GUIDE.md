@@ -501,7 +501,10 @@ Rules and behaviour:
   subfolders; *Create folder here* works wherever the `harbor` account may write (the data folder
   always). Typing a path is still possible under *Type a path instead*.
 - Absolute path, must exist and be a directory; system locations (`/etc`, `/usr`, `/var/lib/docker`,
-  `/var/lib/harbor`, …) and the root are refused, also when a symlink points there.
+  `/var/lib/harbor`, …) and the root are refused, also when a symlink points there. So is any folder that
+  holds one of them, Harbor's data folder itself (`/srv/harbor`; a folder inside it is fine) and a folder or
+  drive that holds encrypted apps (`harbor-apps`). Choose a folder with only this app's files. This is checked
+  when you choose the folder: an app that already uses one keeps it.
 - Two instances cannot share or nest their folders; the plan says which instance uses a folder.
 - Remove leaves the folder untouched. Reinstall and start check that it still exists; a missing
   folder blocks with `DATA_MISSING` (mount or restore it at the same path, then retry).
