@@ -39,6 +39,13 @@ export function fsyncPath(p: string): void {
   }
 }
 
+/** Copies that a cut swap left beside `to`; only Harbor uses these names. Returns the ones it removed. */
+export function clearSwapLeftovers(to: string): string[] {
+  const found = LEFTOVERS.map((suffix) => `${to}${suffix}`).filter((p) => existsSync(p));
+  for (const p of found) rmSync(p, { recursive: true, force: true });
+  return found;
+}
+
 export function swapTree(from: string, to: string, opts: SwapOptions): void {
   const sync = opts.sync ?? syncFilesystem;
   const step = opts.onStep ?? (() => {});
@@ -50,7 +57,7 @@ export function swapTree(from: string, to: string, opts: SwapOptions): void {
     const whole = [`${to}.rollback`, outgoing].find((p) => p !== from && existsSync(p));
     if (whole) renameSync(whole, to);
   }
-  for (const suffix of LEFTOVERS) rmSync(`${to}${suffix}`, { recursive: true, force: true });
+  clearSwapLeftovers(to);
   try {
     cpSync(from, incoming, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
     chmodSync(incoming, 0o755);

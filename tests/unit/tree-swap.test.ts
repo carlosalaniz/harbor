@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { swapTree, type SwapOptions, type SwapStep } from '../../src/bootstrap/tree-swap.js';
+import { clearSwapLeftovers, swapTree, type SwapOptions, type SwapStep } from '../../src/bootstrap/tree-swap.js';
 import { treeSwapRecovery } from '../../src/bootstrap/systemd.js';
 
 const FILES = ['release.json', 'bin/harbor', 'dist/daemon.js', 'node/bin/node'];
@@ -114,5 +114,13 @@ describe('swapTree', () => {
     swapTree(from, opt, { as: 'incoming', sync: () => {} });
     expect(whole(opt)).toBe('new');
     expect(existsSync(`${opt}.failed`)).toBe(false);
+  });
+
+  it('uninstall clears what a cut swap left, and nothing else beside it', () => {
+    release(`${opt}.failed`, 'old');
+    release(`${opt}.incoming`, 'new');
+    mkdirSync(`${opt}-mine`);
+    expect(clearSwapLeftovers(opt)).toEqual([`${opt}.failed`, `${opt}.incoming`]);
+    expect(readdirSync(path.dirname(opt)).sort()).toEqual(['harbor', 'harbor-mine']);
   });
 });

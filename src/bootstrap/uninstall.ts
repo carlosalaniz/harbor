@@ -16,6 +16,7 @@ import { exec } from './exec.js';
 import { closeLanFirewall } from './firewall.js';
 import { AVAHI_CONF } from './mdns.js';
 import { CONFIRM_WORD, dataLines, leftOnMachine, markForRepair, readApps, type UninstallApp } from './uninstall-plan.js';
+import { clearSwapLeftovers } from './tree-swap.js';
 import { loadConfig } from '../config.js';
 import { gatherHostFacts, UNIT_MARKER, type HostFacts } from './host.js';
 import { POLKIT_RULE_PATH, SELF_UPDATE_UNIT_FILE, TAILSCALE_OPERATOR_UNIT, TOOLS_INSTALL_UNIT, DEVICE_MOUNT_UNIT, APP_CRYPTO_UNIT_FILE, BACKUP_UNIT_FILE, EGRESS_UNIT_FILE, EGRESS_BOOT_UNIT, VPN_UNIT, KERNEL_UNIT_FILE, GUARD_UNIT_FILE, GUARD_BOOT_UNIT } from './systemd.js';
@@ -204,6 +205,7 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
   } else if (facts.existing.optDir === 'foreign') {
     kept.push(`foreign ${PRODUCT.paths.opt}`);
   }
+  if (facts.existing.optDir !== 'foreign') removed.push(...clearSwapLeftovers(PRODUCT.paths.opt)); // an update cut by a power loss
   // LAN mode's ufw rules (decision 160), read from the config before it goes.
   try {
     const cfg = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
