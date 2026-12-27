@@ -2217,9 +2217,10 @@ program
   .option('--release-dir <dir>', 'extracted release directory (default: the one containing this CLI)')
   .option('--setup-in-browser', 'do not ask for an administrator here; print a setup code and finish in the browser wizard', false)
   .option('--lan', 'LAN mode (home network): console on port 80 and app ports on every interface, mDNS name <hostname>.local', false)
-  .option('--lan-force', 'allow --lan on a machine without a private-network address (cloud server: everything faces the internet)', false)
+  .option('--lan-auto', 'first install only: turn LAN mode on when this machine is clearly on a home network, else leave it off', false)
+  .option('--lan-force', 'allow --lan where Harbor is not sure this is a home network (cloud server: everything faces the internet)', false)
   .option('--hostname <name>', 'set the machine hostname (the mDNS name becomes <name>.local)')
-  .action(async (opts: { yes: boolean; force: boolean; withTools: boolean; installDocker: boolean; port: number; adminUsername?: string; passwordStdin?: boolean; bindCockpit?: string; bindPortainer?: string; withTailscale: boolean; tailscaleAuthkeyStdin?: boolean; withPublicProxy: boolean; releaseDir?: string; setupInBrowser: boolean; lan: boolean; lanForce: boolean; hostname?: string }) => {
+  .action(async (opts: { yes: boolean; force: boolean; withTools: boolean; installDocker: boolean; port: number; adminUsername?: string; passwordStdin?: boolean; bindCockpit?: string; bindPortainer?: string; withTailscale: boolean; tailscaleAuthkeyStdin?: boolean; withPublicProxy: boolean; releaseDir?: string; setupInBrowser: boolean; lan: boolean; lanAuto: boolean; lanForce: boolean; hostname?: string }) => {
     const { bootstrap, accessInstructions } = await import('../bootstrap/bootstrap.js');
     const releaseDir = opts.releaseDir ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
     const log = (m: string) => process.stderr.write(`[bootstrap] ${m}\n`);
@@ -2269,6 +2270,7 @@ program
       withPublicProxy: opts.withPublicProxy,
       setupInBrowser: opts.setupInBrowser,
       lan: opts.lan,
+      lanAuto: opts.lanAuto,
       lanForce: opts.lanForce,
       hostname: opts.hostname ?? null,
       log,
@@ -2282,6 +2284,7 @@ program
       installationId: result.installationId,
       adminCreated: result.adminCreated,
       versions: result.versions,
+      notes: result.notes,
       tools: result.tools.map((t) => ({ id: t.id, mode: t.mode, browserUrl: t.browserUrl, installationState: t.installationState, note: t.note })),
     };
     out(summary, () =>
@@ -2296,6 +2299,7 @@ program
             : []),
         '',
         ...accessInstructions(Number(new URL(result.managementUrl).port), toolPorts, [PRODUCT.defaults.appPortRange.from, PRODUCT.defaults.appPortRange.from + 1, PRODUCT.defaults.appPortRange.from + 2]),
+        ...result.notes.flatMap((n) => ['', `NOTE: ${n}`]),
       ].join('\n'),
     );
   });

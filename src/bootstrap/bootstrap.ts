@@ -17,9 +17,10 @@ import { prepareDataFolderForSealing } from './app-crypto-apply.js';
 import { installBackupTools } from './backup-tools.js';
 import { configureAvahiForLan, restartAvahi, unpinAvahiHostName } from './mdns.js';
 import { openLanFirewall } from './firewall.js';
+import { decideLan, gatherNetworkFacts, lanExposedNote, networkVerdict } from './lan-detect.js';
 import { ensureCliLink } from './cli-link.js';
 import { chownTree } from './safe-write.js';
-import { privateInterfaces, lanUrl as lanUrlFor } from '../system/lan.js';
+import { lanUrl as lanUrlFor } from '../system/lan.js';
 import { readSetupCode, writeSetupCode } from '../auth/setup.js';
 import { hostname as osHostname } from 'node:os';
 import { caddyPreview, cockpitPreview, externalToolRecord, portainerPreview, setupCaddy, setupCockpit, setupPortainer, setupTailscale, tailscalePreview, type ToolRecord } from './tools.js';
@@ -41,7 +42,8 @@ export interface BootstrapOptions {
   setupInBrowser: boolean;
   // LAN mode (home network): console on port 80 + app ports on every interface, mDNS name <hostname>.local
   lan: boolean;
-  lanForce: boolean; // allow LAN mode without a private-network interface (cloud VM: everything becomes public)
+  lanAuto: boolean; // first install: turn LAN mode on only when this is clearly a home network (lan-detect.ts)
+  lanForce: boolean; // allow LAN mode where Harbor is not sure, or knows the ports face the internet
   hostname: string | null; // set the machine's hostname (mDNS name becomes <hostname>.local)
   // escape hatch for the distro whitelist: allow Debian/Ubuntu DERIVATIVES (ID_LIKE) that are not
   // a tested configuration. Never overrides the hard gates (root, x86-64, systemd) or an unknown distro.
@@ -58,6 +60,7 @@ export interface BootstrapResult {
   lanUrl: string | null;
   managementUrl: string;
   tools: ToolRecord[];
+  notes: string[]; // things the person must read, printed last
   versions: { harbor: string; node: string; docker: string | null; compose: string | null };
 }
 
@@ -89,6 +92,18 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
     opts.port = existing.listen.port;
   }
 
+  // 1b. LAN mode: before anything changes on the machine. On a server its ports would face the internet.
+  const notes: string[] = [];
+  const network = networkVerdict(await gatherNetworkFacts());
+  const lan = decideLan({ lan: opts.lan, auto: opts.lanAuto, force: opts.lanForce, configured: facts.existing.config, verdict: network });
+  opts.lan = lan.lan;
+  const exposed = facts.existing.config ? lanExposedNote(loadConfig(CONFIG_FILE).lan.enabled, opts.lanForce, network) : null;
+  for (const note of [lan.note, exposed]) {
+    if (!note) continue;
+    log(note);
+    notes.push(note);
+  }
+
   // 2. Docker
   if (!facts.docker.binary || !facts.docker.daemonActive || !facts.docker.composeVersion) {
     const why = !facts.docker.binary ? 'Docker Engine is not installed' : !facts.docker.daemonActive ? 'Docker daemon is not running' : 'Docker Compose plugin is missing';
@@ -105,11 +120,6 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
     Object.assign(facts, await gatherHostFacts());
   } else {
     log(`Docker Engine ${facts.docker.version}, Compose ${facts.docker.composeVersion} found; not modified`);
-  }
-
-  // 2b. LAN mode sanity: on a cloud VM "every interface" means the public internet
-  if (opts.lan && !opts.lanForce && privateInterfaces().length === 0) {
-    throw new HarborError('UNSUPPORTED_CAPABILITY', 'LAN mode asked for, but this machine has no private-network address (it looks like a cloud server): its ports would face the internet', { nextAction: 'Leave LAN mode off here (use Tailscale or publishing), or pass --lan-force if you really want that.' });
   }
 
   // 3. Preview of the Harbor installation itself. An existing administrator is
@@ -140,7 +150,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
     await execOk('/usr/bin/systemctl', ['stop', PRODUCT.paths.systemdUnit], { timeoutMs: 60_000 });
   }
   try {
-    return await bootstrapAfterStop(opts, { facts, release, log, unitActive });
+    return await bootstrapAfterStop(opts, { facts, release, log, unitActive, notes });
   } catch (e) {
     if (unitActive) {
       // Never leave Harbor down because an upgrade step failed: bring the previous (or new) release back up.
@@ -151,7 +161,7 @@ export async function bootstrap(opts: BootstrapOptions): Promise<BootstrapResult
   }
 }
 
-async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<ReturnType<typeof gatherHostFacts>>; release: ReturnType<typeof readReleaseManifest>; log: (m: string) => void; unitActive: boolean }): Promise<BootstrapResult> {
+async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<ReturnType<typeof gatherHostFacts>>; release: ReturnType<typeof readReleaseManifest>; log: (m: string) => void; unitActive: boolean; notes: string[] }): Promise<BootstrapResult> {
   const { facts, release, log } = s;
   if (path.resolve(opts.releaseDir) !== PRODUCT.paths.opt) {
     replaceReleaseFiles(opts.releaseDir, PRODUCT.paths.opt);
@@ -436,7 +446,7 @@ async function bootstrapAfterStop(opts: BootstrapOptions, s: { facts: Awaited<Re
   if (toolFailure) throw toolFailure;
 
   const nodeVersion = (await exec(`${PRODUCT.paths.opt}/node/bin/node`, ['--version'], { timeoutMs: 10_000 })).stdout.trim();
-  return { facts, installationId, adminCreated, setupCode, lanUrl: config.lan.enabled ? lanUrlFor(config.lan.port) : null, managementUrl, tools, versions: { harbor: release.version, node: nodeVersion, docker: facts.docker.version, compose: facts.docker.composeVersion } };
+  return { facts, installationId, adminCreated, setupCode, lanUrl: config.lan.enabled ? lanUrlFor(config.lan.port) : null, managementUrl, tools, notes: s.notes, versions: { harbor: release.version, node: nodeVersion, docker: facts.docker.version, compose: facts.docker.composeVersion } };
 }
 
 // Release files are replaced wholesale (state lives in /var/lib/harbor, config in /etc/harbor).

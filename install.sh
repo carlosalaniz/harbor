@@ -11,7 +11,8 @@
 # Options (environment variables):
 #   HARBOR_VERSION=0.8.0     install a specific release instead of the newest
 #   HARBOR_HOSTNAME=harbor   mDNS name (default harbor -> http://harbor.local); empty keeps the current hostname
-#   HARBOR_LAN=auto|on|off   LAN mode (default auto: on when the machine has a private-network address)
+#   HARBOR_LAN=auto|on|off   LAN mode, on the first install only (default auto: on when the machine is clearly on a
+#                            home network behind a router; off on a cloud server and whenever Harbor is not sure)
 #   HARBOR_TOOLS=1           also set up Cockpit and Portainer
 #   HARBOR_FORCE=1           allow a Debian/Ubuntu DERIVATIVE (Linux Mint, Pop!_OS, Raspberry Pi OS, ...):
 #                            not a tested configuration; you keep the pieces
@@ -101,6 +102,29 @@ version_lt() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
 }
 
+# lan_flags <auto|on|off> <config-file> <harbor-cli>: the LAN flags for bootstrap. Bootstrap decides what "auto"
+# means on this machine (src/bootstrap/lan-detect.ts). A machine that already has Harbor keeps its LAN mode.
+lan_flags() {
+  if [ -e "$2" ]; then
+    case "$1" in
+      on)  warn "Harbor is already installed, so HARBOR_LAN changes nothing. To turn LAN mode on: sudo /opt/harbor/bin/harbor bootstrap --yes --lan --lan-force" ;;
+      off) warn "Harbor is already installed, so HARBOR_LAN changes nothing. To turn LAN mode off: change \"enabled\" to false under \"lan\" in $2, then run: sudo systemctl restart harbor" ;;
+    esac
+    return 0
+  fi
+  case "$1" in
+    on)  echo "--lan --lan-force" ;;
+    off) ;;
+    *)
+      lan_help=$("$3" bootstrap --help 2>/dev/null) || lan_help=""
+      case "$lan_help" in
+        *--lan-auto*) echo "--lan-auto" ;;
+        *) warn "this Harbor release cannot check if LAN mode is safe here, so it stays off. On a home network, turn it on afterwards: sudo /opt/harbor/bin/harbor bootstrap --yes --lan --lan-force" ;;
+      esac
+      ;;
+  esac
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root:  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo bash"
 command -v curl >/dev/null || die "curl is required (apt-get install -y curl)"
 command -v tar  >/dev/null || die "tar is required"
@@ -174,14 +198,7 @@ rm -rf "harbor-${VERSION}-linux-x64"
 tar -xzf "$ARCHIVE"
 echo "    $SIGNED, checksum OK, Harbor $VERSION"
 
-# LAN mode: on when there is a private-network address (home/office); a cloud server would expose everything
-HAS_PRIVATE=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | grep -Ec '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' || true)
-LAN_FLAGS=""
-case "$LAN" in
-  on)   LAN_FLAGS="--lan --lan-force" ;;
-  off)  LAN_FLAGS="" ;;
-  *)    if [ "$HAS_PRIVATE" -gt 0 ]; then LAN_FLAGS="--lan"; else warn "no private-network address found (cloud server?): LAN mode stays off; use Tailscale or SSH forwarding to reach Harbor"; fi ;;
-esac
+LAN_FLAGS=$(lan_flags "$LAN" /etc/harbor/harbor.json "./harbor-${VERSION}-linux-x64/bin/harbor")
 HOST_FLAGS=""
 if [ -n "$WANT_HOSTNAME" ] && [ "$(hostname)" != "$WANT_HOSTNAME" ]; then HOST_FLAGS="--hostname $WANT_HOSTNAME"; fi
 TOOL_FLAGS="--with-tailscale --with-public-proxy"

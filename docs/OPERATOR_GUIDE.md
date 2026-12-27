@@ -49,7 +49,15 @@ is typed on the terminal.
   If avahi's config pinned an old name (`host-name=` in `/etc/avahi/avahi-daemon.conf`), Harbor
   comments that line out so `<name>.local` follows the machine's hostname. Machine already renamed but
   still answering the old `.local` name? `sudo /opt/harbor/bin/harbor bootstrap --yes --hostname <name>` fixes it.
-- `HARBOR_LAN=off` keeps LAN mode off (console and apps then answer only on the machine, over Tailscale, or via SSH forwarding). On a cloud server LAN mode stays off automatically: there, "every interface" would be the public internet.
+- `HARBOR_LAN=off` keeps LAN mode off (console and apps then answer only on the machine, over Tailscale, or via SSH
+  forwarding). By default the first install turns LAN mode on only when the machine is clearly on a home network behind
+  a router. It stays off when the machine has a public address, runs at a known cloud provider, or Harbor is not sure:
+  there, "every interface" could be the public internet. The installer then says so and prints the command that turns it
+  on: `sudo /opt/harbor/bin/harbor bootstrap --yes --lan --lan-force`. Harbor cannot recognize every provider: on a
+  rented server, use `HARBOR_LAN=off`.
+- Running the installer again never changes LAN mode. If LAN mode is on and the machine is on the public internet, it
+  says so. To turn LAN mode off: change `"enabled"` to `false` under `"lan"` in `/etc/harbor/harbor.json`, run
+  `sudo systemctl restart harbor`, then restart each app (an app keeps its open port until you restart it).
 - `HARBOR_TOOLS=1` also sets up Cockpit and Portainer. `HARBOR_VERSION=<version>` pins a release (e.g. `HARBOR_VERSION=0.12.5`).
   The installer takes the newest release; pinning is for troubleshooting only. Releases older than 0.17.0 said
   "installed encrypted" and were not — do not install them (`docs/releases/v0.17.0.md`).
