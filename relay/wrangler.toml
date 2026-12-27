@@ -5,6 +5,22 @@ compatibility_date = "2026-12-01"
 workers_dev = false
 routes = [{ pattern = "getharbor.app", custom_domain = true }]
 
+# Refuses to deploy while the privacy page does not name who runs this service.
+[build]
+command = "node check.mjs"
+
+# No request logs: they would hold IP addresses and the callback address with its one-time code. The privacy page
+# (src/github/relay-privacy.ts) says so; keep these off, also in the dashboard.
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[observability.traces]
+enabled = false
+
 [vars]
 GITHUB_CLIENT_ID = "Iv23liMOvswbWxiayVy2"
 CALLBACK_URL = "https://getharbor.app/github/callback"

@@ -1,4 +1,5 @@
 import { isSealPublicKey, matchCode, seal, type Sealed } from './seal.js';
+import { privacyHtml, RELAY_OPERATOR } from './relay-privacy.js';
 
 // getharbor.app: Harbor's GitHub sign-in relay (decision 226). GitHub's web sign-in needs a fixed callback address and
 // the app's client secret, and a self-hosted Harbor has neither. So:
@@ -50,10 +51,12 @@ const json = (value: unknown, status = 200): Response => new Response(JSON.strin
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function page(title: string, body: string, status = 200, refreshTo?: string): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refreshTo ? `<meta http-equiv="refresh" content="1;url=${esc(refreshTo)}">` : ''}<title>${esc(title)} · Harbor</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 24px;color:#e6e9ef;background:#131820}h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:#9aa4b2;margin:0 0 16px}button,a.btn{display:inline-block;text-decoration:none;font:inherit;font-weight:500;padding:9px 16px;border-radius:10px;border:0;background:#5aa2f7;color:#0b0f14;cursor:pointer}.quiet{font-size:13px}.code{font:600 28px/1.2 ui-monospace,monospace;letter-spacing:.08em;color:#e6e9ef}</style></head>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 24px;color:#e6e9ef;background:#131820}h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:#9aa4b2;margin:0 0 16px}button,a.btn{display:inline-block;text-decoration:none;font:inherit;font-weight:500;padding:9px 16px;border-radius:10px;border:0;background:#5aa2f7;color:#0b0f14;cursor:pointer}.quiet{font-size:13px}a:not(.btn){color:#8ab8f5}h2{font-size:16px;font-weight:600;margin:24px 0 8px}ul{color:#9aa4b2;margin:0 0 16px;padding-left:20px}strong{color:#e6e9ef;font-weight:500}.code{font:600 28px/1.2 ui-monospace,monospace;letter-spacing:.08em;color:#e6e9ef}</style></head>
 <body><main>${body}</main></body></html>`;
   return new Response(html, { status, headers: { ...SECURITY_HEADERS, 'content-type': 'text/html; charset=utf-8' } });
 }
+
+const PRIVACY_LINK = '<p class="quiet"><a href="/privacy">Privacy: what this service sees and keeps</a></p>';
 
 /** An http(s) origin and nothing more (no path, no user), or null. */
 export function returnOrigin(v: unknown): string | null {
@@ -98,7 +101,8 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
   const now = env.now();
 
   if (path === '/' && req.method === 'GET')
-    return page('GitHub sign-in relay', `<h1>harbor</h1><p>This address finishes GitHub sign-ins for Harbor, the self-hosted app manager. It keeps nothing it can read.</p><p class="quiet">Source: github.com/carlosalaniz/harbor (relay/, src/github/)</p>`);
+    return page('GitHub sign-in relay', `<h1>harbor</h1><p>This address finishes GitHub sign-ins for Harbor, the self-hosted app manager. It keeps nothing it can read.</p><p class="quiet">Source: github.com/carlosalaniz/harbor (relay/, src/github/)</p>${PRIVACY_LINK}`);
+  if (path === '/privacy' && req.method === 'GET') return page('Privacy', privacyHtml(RELAY_OPERATOR, esc));
 
   // 1. Harbor opens a session
   if (path === '/v1/sessions' && req.method === 'POST') {
@@ -158,7 +162,7 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
       return page(
         'Connect GitHub',
         `<h1>Connect GitHub to your Harbor?</h1>${check}<p>That Harbor will be able to read the repositories you gave the Harbor App Manager.</p>
-<form method="post" action="/github/callback"><input type="hidden" name="code" value="${esc(code)}"><input type="hidden" name="state" value="${esc(state)}"><button type="submit">Connect</button></form>`,
+<form method="post" action="/github/callback"><input type="hidden" name="code" value="${esc(code)}"><input type="hidden" name="state" value="${esc(state)}"><button type="submit">Connect</button></form>${PRIVACY_LINK}`,
       );
     }
     if (req.method === 'POST') {
