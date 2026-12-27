@@ -33,6 +33,7 @@ import { allocateEndpoints } from '../planner/ports.js';
 import { renderCompose } from '../planner/render.js';
 import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../storage/host-path.js';
 import { isRealDir } from '../storage/real-dir.js';
+import { assertHomeFolders } from '../storage/home-layout.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { installCandidates } from '../storage/install-location.js';
 import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
@@ -1979,6 +1980,7 @@ export class ApplicationService {
   // app. Ports re-allocate locally; identity (UUID) travels in the manifest.
   async adoptApp(home: string, passphrase: string, opts: { name?: string; acceptPermissions?: boolean } | undefined, actor: string): Promise<InstanceSummary> {
     const { manifest } = describeAppHome(home);
+    assertHomeFolders(home, [], { mayMiss: true });
     const masterKey = await unlockAppHome(home, passphrase);
     try {
       // decision 183: a row freed by an adopt cancelled before it ran is not "adopted here" (acceptPlan brings it back)

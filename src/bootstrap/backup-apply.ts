@@ -19,6 +19,7 @@ import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
 import { exec } from './exec.js';
 import { describeAppHome } from '../storage/app-home.js';
+import { assertHomeFolders } from '../storage/home-layout.js';
 import { isAllowedHomePath, sealedDir } from '../storage/fscrypt.js';
 import { dirStatus } from './app-crypto-apply.js';
 import {
@@ -224,6 +225,7 @@ function checkHome(home: string, instanceId: string): void {
   if (real !== home) throw new HarborError('INVALID_REQUEST', `app home ${home} resolves through a symlink; refusing`);
   const { manifest } = describeAppHome(home);
   if (manifest.instanceId !== instanceId) throw new HarborError('INVALID_REQUEST', `app home ${home} belongs to instance ${manifest.instanceId}, not ${instanceId}`);
+  assertHomeFolders(home);
 }
 
 async function checkSealedOpen(home: string): Promise<void> {

@@ -536,6 +536,10 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   When the right folder is back, Harbor starts the app again by itself
   (*Automatically start apps when their drive returns*, on by default) and the
   bell row disappears.
+- An encrypted app starts only when its folders on the drive are the ones Harbor made (real folders, not
+  links to another place) and its data is encrypted and unlocked. Otherwise the start is refused with
+  `DATA_MISSING`. If Harbor finds this while the app runs, it stops the app and the bell says why. Put the
+  right drive or folder back, or restore the app from a backup.
 - A drive on the wrong filesystem (exFAT, NTFS, vfat — shown as *cannot hold
   apps as-is*) can be converted in place: **Format as ext4…** next to the drive
   erases everything on it and formats it as ext4, then remounts it at the usual

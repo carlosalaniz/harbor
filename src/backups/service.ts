@@ -13,6 +13,7 @@ import { UUID_RE } from '../contracts/patterns.js';
 import { rfc3339 } from '../util.js';
 import { unwrapMasterKeyForMachine, unwrapSecretForMachine, wrapSecretForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
+import { readFileNoFollow } from '../bootstrap/safe-write.js';
 import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.js';
 import { instanceDir, loadReleaseSnapshot, readSecret, readSettingsBytes, SETTINGS_FILE } from '../lifecycle/instance-dir.js';
 import type { BackupPlaceSpec } from '../contracts/types.js';
@@ -820,9 +821,11 @@ export class BackupService {
   private buildStage(inst: InstanceRow, home: string, masterKey: Buffer): StageFile[] {
     const dir = instanceDir(this.ctx.config.stateDir, inst.id);
     const record: InstanceRecord = { format: 1, instanceId: inst.id, name: inst.name, displayName: inst.displayName, packageId: inst.packageId, revision: inst.revision, home, installationId: this.ctx.installationId, harborVersion: this.ctx.version, at: this.ctx.repo.now() };
+    const manifest = readFileNoFollow(path.join(home, 'manifest.json'));
+    if (!manifest) throw new HarborError('DATA_MISSING', `app home ${home} carries no Harbor manifest`, { nextAction: 'Re-insert the drive that holds this app, then back it up again.' });
     const files: StageFile[] = [
       { path: 'instance.json', base64: Buffer.from(JSON.stringify(record, null, 2)).toString('base64') },
-      { path: 'home-manifest.json', base64: readFileSync(path.join(home, 'manifest.json')).toString('base64') },
+      { path: 'home-manifest.json', base64: Buffer.from(manifest).toString('base64') },
       // inside the encrypted repository only: whoever opens it already reads the app's data in clear
       { path: 'app-key', base64: Buffer.from(masterKey.toString('hex')).toString('base64') },
       ...readStageTree(path.join(dir, 'secrets'), 'secrets'),

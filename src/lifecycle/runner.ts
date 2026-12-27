@@ -26,6 +26,8 @@ import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { protectorFor } from '../storage/crypto-provider.js';
+import { ensureClaimFolder } from '../storage/home-layout.js';
+import { assertHomeReady } from './home-guard.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
@@ -502,14 +504,6 @@ export class OperationRunner {
     if (!ping.available) throw new HarborError('DOCKER_UNAVAILABLE', `Docker Engine is not reachable: ${ping.error ?? 'unknown error'}`);
   }
 
-  // App-home root for an install-location instance: <dir>/<name>/volumes/<claim>.
-  // The home itself is created by createAppHome (manifest + vault); the
-  // per-claim subdirectories are Harbor-owned (created here, never chowned
-  // away) and each managed volume is rooted at its own subdirectory.
-  private homeVolumeDir(home: string, composeVolume: string): string {
-    return path.join(home, 'volumes', composeVolume);
-  }
-
   private async createOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, planned: PlanRow['proposal']['storage'], homeDir: string | null = null): Promise<void> {
     const { docker, repo, ids } = this.ctx;
     for (const claim of pkg.manifest.storage ?? []) {
@@ -536,12 +530,7 @@ export class OperationRunner {
       const token = ids.token(16).toString('hex');
       if (homeDir) {
         // Install-location: the volume lives inside the encrypted app home.
-        const device = this.homeVolumeDir(homeDir, claim.composeVolume);
-        try {
-          mkdirSync(device, { recursive: true, mode: 0o700 });
-        } catch (e) {
-          throw new HarborError('STATE_UNAVAILABLE', `cannot create app data folder ${device}: ${(e as Error).message}`);
-        }
+        const device = ensureClaimFolder(homeDir, claim.composeVolume);
         const created = await docker.createVolume(name, volumeLabels(identity, claim.composeVolume, token), { driverOpts: { type: 'none', o: 'bind', device } });
         repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id, homePath: device } });
         this.event(op, 'preparing', `created retained volume ${name} on the drive (${device})`);
@@ -2075,6 +2064,7 @@ export class OperationRunner {
   }
 
   private async upAndRecord(op: OperationRow, inv: { projectDir: string; projectName: string; file: string }, identity: InstanceIdentity, inst: InstanceRow, opts: { forceRecreate?: boolean } = {}): Promise<ContainerInfo[]> {
+    await assertHomeReady(this.ctx.crypto, inst.id, this.ctx.repo.resources(inst.id));
     try {
       await this.ensureKernel(op, inst);
       await this.removeDroppedGates(op, identity, inst, inv.projectDir);
@@ -2180,6 +2170,7 @@ export class OperationRunner {
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
     await this.verifyOwnedVolumes(op, pkg, identity, inst);
+    await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
     this.readSecrets(pkg, dirs.secrets, []);
     const recorded = repo.resources(inst.id).filter((r) => r.kind === 'container');
     if (!recorded.length) throw new HarborError('DATA_MISSING', 'no recorded containers for this instance; start cannot recreate them', { nextAction: 'Use remove and then reinstall if the instance was previously installed.' });
@@ -2488,8 +2479,7 @@ export class OperationRunner {
       await crypto.importVolumes({ instanceId: inst.id, home }, sources);
       this.event(op, 'copying', `copied and verified ${plain.map((r) => r.name).join(', ')}`);
       for (const r of plain) {
-        const device = this.homeVolumeDir(home, r.role);
-        mkdirSync(device, { recursive: true, mode: 0o700 });
+        const device = ensureClaimFolder(home, r.role);
         const name = `${r.name}-sealed`;
         if (await docker.inspectVolume(name)) throw new HarborError('OWNERSHIP_CONFLICT', `volume ${name} already exists and was not created by this operation`, { nextAction: 'Inspect it manually; Harbor never reuses a volume it did not create.' });
         const token = this.ctx.ids.token(16).toString('hex');
@@ -2594,8 +2584,7 @@ export class OperationRunner {
         await crypto.transferHome({ instanceId: inst.id, home: source }, target);
         this.event(op, 'copying', 'copied and verified the data');
         for (const r of volumes) {
-          const device = this.homeVolumeDir(target, r.role);
-          mkdirSync(device, { recursive: true, mode: 0o700 });
+          const device = ensureClaimFolder(target, r.role);
           const name = `${ownedVolumeName(identity, r.role)}-${this.ctx.ids.token(3).toString('hex')}`;
           const token = this.ctx.ids.token(16).toString('hex');
           const v = await docker.createVolume(name, volumeLabels(identity, r.role, token), { driverOpts: { type: 'none', o: 'bind', device } });
@@ -2679,6 +2668,7 @@ export class OperationRunner {
     await this.syncLinkMembers(op, inst, 'own');
     await this.syncSpaceMembers(op, inst);
     if (this.needsEgress(inst)) await this.applyEgress(op, inst);
+    await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
     await this.ensureKernel(op, inst);
     await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file: path.join(dirs.runtime, 'compose.yaml') }, config.startTimeoutMs);
     const containers = await this.recordProjectResources(op, identity, inst);
@@ -2783,6 +2773,7 @@ export class OperationRunner {
         repo.updateInstanceRelease(inst.id, { revision: before.revision, releaseHashes: before.releaseHashes, endpoints: inst.endpoints });
         const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
         const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+        await this.ensureKernelUnlocked(op, inst, homeRow);
         const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
         await this.checkReadiness(op, pkg, inst, containers);
         repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
