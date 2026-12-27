@@ -373,9 +373,9 @@ describe('Also on Tailscale at install (decision 186)', () => {
 describe('Tailscale by default (decisions 196-197)', () => {
   it('an app address reaches the app through its relay, and an address from before 0.42.0 is moved onto it', async () => {
     const name = 'relayed';
+    await setPolicy(false); // before the install, or Harbor may give the app its address first
     await install(name);
     const row = (await h.api.instances()).find((i) => i.id === ids[name])!;
-    await setPolicy(false);
     expect((await h.api.run({ kind: 'expose', instanceId: row.id, via: 'tailnet' })).op.state).toBe('succeeded');
     const e = (await tailnetOf()).find((x) => x.instanceId === row.id)!;
     const want = tailnetServeTarget(row.endpoints[0]!.hostPort);

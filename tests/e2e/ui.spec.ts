@@ -2126,6 +2126,7 @@ network:
 
 // After decision 177's test (which turns the policy off again): the bulk list works on whatever apps exist.
 test('decision 186: Apps on Tailscale — select all, review, apply; select none withdraws; Also on Tailscale at install', async ({ page }) => {
+  test.setTimeout(240_000); // one operation per app, twice, then an install
   await login(page);
   await page.getByRole('link', { name: 'Publishing' }).click();
   await expect(page.getByRole('heading', { name: 'Apps on Tailscale', exact: true })).toBeVisible();
