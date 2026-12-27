@@ -74,7 +74,7 @@ release:
     dockerd → `none` + `NVIDIA_DOCKER_RESTART_NEEDED` (nothing is rendered, the app keeps running on the CPU); with
     an Intel/AMD node too, `dri` + the problem.
   - **dri**: a `/dev/dri/renderD*` whose `/sys/class/drm/<node>/device/driver` is i915, xe, amdgpu or radeon. An
-    nvidia-drm node (harbor-old's renderD128) does not count. `renderNode` = its name, `renderGid` = its gid. The
+    nvidia-drm node (the test machine's renderD128) does not count. `renderNode` = its name, `renderGid` = its gid. The
     `video` group is not read: it opens the `card<N>` primary nodes, which compute and transcoding do not need.
 - **What gets rendered** for a service granted `gpu`:
   - nvidia: `deploy.resources.reservations.devices: [{driver: nvidia, count: all, capabilities: [gpu, compute,
@@ -258,7 +258,7 @@ Live: docs/evidence/live-comfyui-2026-10-14.
 - E2E: "decision 179" (review, drawer, Settings row) and "decision 180" (Options in the install review, the app page's
   Settings → Change… → review → new value).
 - Live (not yet):
-  - **NVIDIA** on harbor-old (RTX 3090, driver 550, no toolkit yet): CPU install + the toolkit-missing line first;
+  - **NVIDIA** on the test machine (RTX 3090, driver 550, no toolkit yet): CPU install + the toolkit-missing line first;
     after Carlos installs the toolkit, Restart → `ollama ps` shows `100% GPU` after a prompt through Open WebUI.
   - Settings on a real Docker engine: change Ollama's context length on the app page and check
     `docker exec <ollama> env | grep OLLAMA_CONTEXT_LENGTH` and Ollama's own log line.

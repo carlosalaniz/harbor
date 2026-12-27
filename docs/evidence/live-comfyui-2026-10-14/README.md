@@ -3,7 +3,7 @@
 Proves the harbor-apps `comfyui` package (revision 1) and the optional `comfyui` link of `open-webui` (revision 5)
 and `open-webui-shared` (revision 2), decision 182, on real hardware. The fake engine cannot prove these.
 
-**Host:** harbor-old, the physical test box (the same machine as
+**Host:** the physical test machine (the same machine as
 [live-gpu-2026-10-14](../live-gpu-2026-10-14/README.md)): RTX 3090 24 GiB, driver 595.99.02 open, container toolkit
 1.20.1, Docker 29.8.1, Harbor 0.34.1.
 
@@ -109,7 +109,7 @@ readiness passed after 6 attempts. The new container logged `Using image-bundled
 again: `/root/ComfyUI` is not a volume, so an update runs the new image's ComfyUI. `models/checkpoints/SDXL/`
 and `output/` were kept.
 
-## Left on harbor-old
+## Left on the test machine
 
 - `comfyui-gpu` revision 2, unencrypted, with SDXL base downloaded, linked from `open-webui-gpu`.
 - `open-webui-gpu` revision 2 (revision 3 is offered; it only adds first-start defaults, which an existing install

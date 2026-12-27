@@ -61,13 +61,13 @@ active
 + sudo -n journalctl --since -4min --no-pager -o short-precise -u harbor-egress.service -u docker.service -u harbor-vpn.service
 + grep -E 'Starting|Started|Finished|egress-boot|egress-tunnel-up'
 + head -20
-Oct 20 02:16:07.481512 harbor-old systemd[1]: Starting harbor-egress.service - Harbor firewall for VPN and offline apps (loaded before Docker starts)...
-Oct 20 02:16:07.818935 harbor-old harbor[1028760]: [egress-boot] routing: VPN apps use table 4842 (no tunnel: unreachable)
-Oct 20 02:16:07.827561 harbor-old systemd[1]: Finished harbor-egress.service - Harbor firewall for VPN and offline apps (loaded before Docker starts).
-Oct 20 02:16:07.842319 harbor-old systemd[1]: Starting docker.service - Docker Application Container Engine...
-Oct 20 02:16:07.872916 harbor-old dockerd[1028798]: time="2026-10-20T02:16:07.872878040-05:00" level=info msg="Starting up"
-Oct 20 02:16:07.915406 harbor-old dockerd[1028798]: time="2026-10-20T02:16:07.915402605-05:00" level=info msg="Starting daemon with containerd snapshotter integration enabled"
-Oct 20 02:16:09.067809 harbor-old systemd[1]: Started docker.service - Docker Application Container Engine.
-Oct 20 02:16:09.270278 harbor-old systemd[1]: Starting harbor-vpn.service - Harbor VPN tunnel for apps...
-Oct 20 02:16:09.594865 harbor-old harbor[1029598]: [egress-tunnel-up] tunnel hb-vpn0 up (server <droplet-ip>:51840)
-Oct 20 02:16:09.603978 harbor-old systemd[1]: Finished harbor-vpn.service - Harbor VPN tunnel for apps.
+Oct 20 02:16:07.481512 test-machine systemd[1]: Starting harbor-egress.service - Harbor firewall for VPN and offline apps (loaded before Docker starts)...
+Oct 20 02:16:07.818935 test-machine harbor[1028760]: [egress-boot] routing: VPN apps use table 4842 (no tunnel: unreachable)
+Oct 20 02:16:07.827561 test-machine systemd[1]: Finished harbor-egress.service - Harbor firewall for VPN and offline apps (loaded before Docker starts).
+Oct 20 02:16:07.842319 test-machine systemd[1]: Starting docker.service - Docker Application Container Engine...
+Oct 20 02:16:07.872916 test-machine dockerd[1028798]: time="2026-10-20T02:16:07.872878040-05:00" level=info msg="Starting up"
+Oct 20 02:16:07.915406 test-machine dockerd[1028798]: time="2026-10-20T02:16:07.915402605-05:00" level=info msg="Starting daemon with containerd snapshotter integration enabled"
+Oct 20 02:16:09.067809 test-machine systemd[1]: Started docker.service - Docker Application Container Engine.
+Oct 20 02:16:09.270278 test-machine systemd[1]: Starting harbor-vpn.service - Harbor VPN tunnel for apps...
+Oct 20 02:16:09.594865 test-machine harbor[1029598]: [egress-tunnel-up] tunnel hb-vpn0 up (server <droplet-ip>:51840)
+Oct 20 02:16:09.603978 test-machine systemd[1]: Finished harbor-vpn.service - Harbor VPN tunnel for apps.

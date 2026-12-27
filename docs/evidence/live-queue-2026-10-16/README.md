@@ -1,6 +1,6 @@
-# Live: the operation queue on harbor-old (Harbor 0.35.0, 2026-10-16, decision 183)
+# Live: the operation queue on the test machine (Harbor 0.35.0, 2026-10-16, decision 183)
 
-Real Docker on harbor-old (x86-64, Ubuntu 24.04), driven with the `harbor` CLI over SSH. Throwaway apps named `q-*`
+Real Docker on the test machine (x86-64, Ubuntu 24.04), driven with the `harbor` CLI over SSH. Throwaway apps named `q-*`
 (unencrypted); the box's own apps (Ollama, Open WebUI, ComfyUI, a retained Nextcloud) were not touched and were
 still healthy at the end.
 

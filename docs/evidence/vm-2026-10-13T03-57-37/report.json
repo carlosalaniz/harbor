@@ -6109,9 +6109,9 @@
       "status": "fail",
       "at": "2026-10-13T04:13:43.571Z",
       "details": {
-        "error": "harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.apein.space --protect none --primary --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; n8n is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose n8n --via <via>), then retry: harbor retry n8n\"\n  }\n}\n",
+        "error": "harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.example.net --protect none --primary --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; n8n is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose n8n --via <via>), then retry: harbor retry n8n\"\n  }\n}\n",
         "stack": [
-          "Error: harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.apein.space --protect none --primary --yes exited 3:  {",
+          "Error: harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.example.net --protect none --primary --yes exited 3:  {",
           "  \"error\": {",
           "    \"code\": \"INVALID_STATE\",",
           "    \"message\": \"exposure changes require an installed app; n8n is needs_action\",",
@@ -6120,7 +6120,7 @@
         ]
       },
       "notes": [
-        "harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.apein.space --protect none --primary --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; n8n is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose n8n --via <via>), then retry: harbor retry n8n\"\n  }\n}\n"
+        "harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.example.net --protect none --primary --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; n8n is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose n8n --via <via>), then retry: harbor retry n8n\"\n  }\n}\n"
       ]
     },
     {
@@ -6129,9 +6129,9 @@
       "status": "fail",
       "at": "2026-10-13T04:13:50.474Z",
       "details": {
-        "error": "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.apein.space --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n",
+        "error": "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.example.net --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n",
         "stack": [
-          "Error: harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.apein.space --yes exited 3:  {",
+          "Error: harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.example.net --yes exited 3:  {",
           "  \"error\": {",
           "    \"code\": \"INVALID_STATE\",",
           "    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",",
@@ -6140,7 +6140,7 @@
         ]
       },
       "notes": [
-        "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.apein.space --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n"
+        "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.example.net --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n"
       ]
     },
     {
@@ -6149,9 +6149,9 @@
       "status": "fail",
       "at": "2026-10-13T04:13:57.395Z",
       "details": {
-        "error": "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.apein.space --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n",
+        "error": "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.example.net --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n",
         "stack": [
-          "Error: harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.apein.space --protect none --yes exited 3:  {",
+          "Error: harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.example.net --protect none --yes exited 3:  {",
           "  \"error\": {",
           "    \"code\": \"INVALID_STATE\",",
           "    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",",
@@ -6160,7 +6160,7 @@
         ]
       },
       "notes": [
-        "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.apein.space --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n"
+        "harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.example.net --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"exposure changes require an installed app; bentopdf is needs_action\",\n    \"nextAction\": \"Withdraw the address that is in the way (harbor unexpose bentopdf --via <via>), then retry: harbor retry bentopdf\"\n  }\n}\n"
       ]
     },
     {

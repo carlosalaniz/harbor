@@ -22,7 +22,7 @@
 | A13 | UI login/logout, bearer auth, Host/Origin/content type controls; no secrets in DTOs or browser storage | **PASS** | 401/403/422/400 controls verified over the tunnel<br>no secret values or bearer tokens in DTOs or journal<br>browser: no localStorage/sessionStorage/cookies; logout revokes the token<br>login rate limiting (429) is covered by tests/integration/auth.test.ts to avoid locking this run out |
 | A14 | Cockpit and Portainer bootstrapped with approval; onboarding works; real Open links; absent/external tools honest | **PASS** | Cockpit external (pre-installed fixture bound without reconfiguring its listener): login with an OS account succeeded<br>Portainer managed: card showed setup_required before; first-run admin created in its own form with the setup token from the container log; card now installed (admin check HTTP 204)<br>tools absent before --with-tools were shown as not_installed with no fake link (A01 evidence)<br>binding a managed tool is rejected (undefined) |
 | B01 | Exposure providers bootstrapped with approval; tool cards honest; re-run idempotent | **PASS** | proxy: installed/reachable<br>tailscale: setup_required/unreachable — Installed but not logged in (state NeedsLogin). Run: sudo tailscale up  (then approve the printed login URL).<br>bootstrap re-run with providers succeeded (idempotent) |
-| B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **FAIL** | harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.apein.space --protect none --primary --yes exited 3:  {
+| B04 | Public exposure of n8n as primary: HTTPS via Let's Encrypt, owner login and workflow through the public URL | **FAIL** | harbor expose 6f21d745-b1a8-4eb7-9784-66decbf88d40 --via public --host harbor-n8n-mv661sez.example.net --protect none --primary --yes exited 3:  {
   "error": {
     "code": "INVALID_STATE",
     "message": "exposure changes require an installed app; n8n is needs_action",
@@ -30,7 +30,7 @@
   }
 }
  |
-| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **FAIL** | harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.apein.space --yes exited 3:  {
+| B05 | Public exposure of BentoPDF with basic protection: 401 without credentials, merge works with them | **FAIL** | harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-pdf-mv661xf1.example.net --yes exited 3:  {
   "error": {
     "code": "INVALID_STATE",
     "message": "exposure changes require an installed app; bentopdf is needs_action",
@@ -38,7 +38,7 @@
   }
 }
  |
-| B07 | Provider down: exposures degrade, apps stay fine on loopback; recovery | **FAIL** | harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.apein.space --protect none --yes exited 3:  {
+| B07 | Provider down: exposures degrade, apps stay fine on loopback; recovery | **FAIL** | harbor expose 7784f346-eb85-452f-9e73-07da5842422d --via public --host harbor-b07-mv6622kr.example.net --protect none --yes exited 3:  {
   "error": {
     "code": "INVALID_STATE",
     "message": "exposure changes require an installed app; bentopdf is needs_action",

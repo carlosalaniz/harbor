@@ -1314,15 +1314,15 @@
       "status": "pass",
       "at": "2026-09-15T01:14:24.324Z",
       "details": {
-        "host": "harbor-n8n-mu1zalzb.apein.space",
+        "host": "harbor-n8n-mu1zalzb.example.net",
         "exposure": {
           "id": "ee2483d7-aee7-4421-b3ab-76fc0498a323",
           "instanceId": "a2380688-36e0-41ba-9902-13fab07da823",
           "instanceName": "n8n",
           "endpointId": "web",
           "via": "public",
-          "url": "https://harbor-n8n-mu1zalzb.apein.space/",
-          "hostname": "harbor-n8n-mu1zalzb.apein.space",
+          "url": "https://harbor-n8n-mu1zalzb.example.net/",
+          "hostname": "harbor-n8n-mu1zalzb.example.net",
           "port": 443,
           "protection": "none",
           "state": "active",
@@ -1331,8 +1331,8 @@
           "isPrimary": true
         },
         "baseUrlEnv": [
-          "N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1zalzb.apein.space/\"",
-          "      WEBHOOK_URL: \"https://harbor-n8n-mu1zalzb.apein.space/\""
+          "N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1zalzb.example.net/\"",
+          "      WEBHOOK_URL: \"https://harbor-n8n-mu1zalzb.example.net/\""
         ],
         "workflow": {
           "workflowId": "SGa1Qj2Yseee7yRP",
@@ -1351,19 +1351,19 @@
         "cookies": [
           {
             "secure": true,
-            "domain": "harbor-n8n-mu1zalzb.apein.space"
+            "domain": "harbor-n8n-mu1zalzb.example.net"
           }
         ],
         "certificate": [
           "issuer=C = US, O = Let's Encrypt, CN = YE1",
-          "subject=CN = harbor-n8n-mu1zalzb.apein.space",
+          "subject=CN = harbor-n8n-mu1zalzb.example.net",
           "notBefore=Sep 15 00:15:22 2026 GMT",
           "notAfter=Dec 14 00:15:21 2026 GMT"
         ]
       },
       "notes": [
-        "n8n published at https://harbor-n8n-mu1zalzb.apein.space/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE1",
-        "primary switched to public: N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1zalzb.apein.space/\" |       WEBHOOK_URL: \"https://harbor-n8n-mu1zalzb.apein.space/\"",
+        "n8n published at https://harbor-n8n-mu1zalzb.example.net/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE1",
+        "primary switched to public: N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1zalzb.example.net/\" |       WEBHOOK_URL: \"https://harbor-n8n-mu1zalzb.example.net/\"",
         "owner login + credentialed workflow through the public URL: success"
       ]
     },
@@ -1373,13 +1373,13 @@
       "status": "pass",
       "at": "2026-09-15T01:14:42.362Z",
       "details": {
-        "host": "harbor-pdf-mu1zbf9a.apein.space",
+        "host": "harbor-pdf-mu1zbf9a.example.net",
         "anonStatus": 401,
         "authedStatus": 200,
         "mergedPages": 2
       },
       "notes": [
-        "https://harbor-pdf-mu1zbf9a.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
+        "https://harbor-pdf-mu1zbf9a.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
         "credentials appeared once in the operation result and not in later DTOs"
       ]
     },
@@ -1391,23 +1391,23 @@
       "details": {
         "degraded": [
           [
-            "harbor-n8n-mu1zalzb.apein.space",
+            "harbor-n8n-mu1zalzb.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ],
           [
-            "harbor-pdf-mu1zbf9a.apein.space",
+            "harbor-pdf-mu1zbf9a.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ]
         ],
         "recovered": [
           [
-            "harbor-n8n-mu1zalzb.apein.space",
+            "harbor-n8n-mu1zalzb.example.net",
             "active"
           ],
           [
-            "harbor-pdf-mu1zbf9a.apein.space",
+            "harbor-pdf-mu1zbf9a.example.net",
             "active"
           ]
         ],
@@ -1448,7 +1448,7 @@
         },
         "duplicate": {
           "code": "NAME_CONFLICT",
-          "message": "https://harbor-dup-mu1zcln0.apein.space/ is already used by another exposure",
+          "message": "https://harbor-dup-mu1zcln0.example.net/ is already used by another exposure",
           "nextAction": "Choose a different instance name and create a new plan."
         },
         "alreadyExposed": {
