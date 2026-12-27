@@ -379,8 +379,8 @@
                   "properties": {
                     "password": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     }
                   }
@@ -491,8 +491,8 @@
                     },
                     "since": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "untrustedApps": {
@@ -553,8 +553,8 @@
                     },
                     "since": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "untrustedApps": {
@@ -615,8 +615,8 @@
                   "properties": {
                     "source": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "serial": {
@@ -624,14 +624,14 @@
                     },
                     "commit": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "createdAt": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "origin": {
@@ -646,14 +646,14 @@
                     },
                     "checkedAt": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "error": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     }
                   }
@@ -688,8 +688,8 @@
                   "properties": {
                     "source": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "serial": {
@@ -697,14 +697,14 @@
                     },
                     "commit": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "createdAt": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "origin": {
@@ -719,14 +719,14 @@
                     },
                     "checkedAt": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     },
                     "error": {
                       "type": [
-                        "null",
-                        "string"
+                        "string",
+                        "null"
                       ]
                     }
                   }
