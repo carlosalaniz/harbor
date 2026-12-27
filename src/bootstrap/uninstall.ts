@@ -1,16 +1,21 @@
 // `harbor uninstall`: remove Harbor itself from this host (root only).
-// Every step is previewed and approved (or --yes). Only Harbor-owned things are
+// Every step is previewed, with the apps by name, and approved by typing a word (or --yes). Only Harbor-owned things are
 // touched: the systemd unit, Docker objects carrying the installation label,
 // the four Harbor paths, the polkit rule, and the service account. Operator
 // folders ("bind" resources), Docker itself, and optional tools installed from
 // OS packages (Cockpit, Tailscale, Caddy) are left alone.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { CLI_LINK, removeCliLink } from './cli-link.js';
 import { DockerodeAdapter } from '../docker/dockerode-adapter.js';
+import type { DockerAdapter } from '../docker/adapter.js';
+import { BACKUP_ROOT_STATE } from '../backups/step.js';
 import { HarborError } from '../errors.js';
 import { LABELS, PRODUCT } from '../naming.js';
 import { exec } from './exec.js';
 import { closeLanFirewall } from './firewall.js';
+import { AVAHI_CONF } from './mdns.js';
+import { CONFIRM_WORD, dataLines, leftOnMachine, markForRepair, readApps, type UninstallApp } from './uninstall-plan.js';
 import { loadConfig } from '../config.js';
 import { gatherHostFacts, UNIT_MARKER, type HostFacts } from './host.js';
 import { POLKIT_RULE_PATH, SELF_UPDATE_UNIT_FILE, TAILSCALE_OPERATOR_UNIT, TOOLS_INSTALL_UNIT, DEVICE_MOUNT_UNIT, APP_CRYPTO_UNIT_FILE, BACKUP_UNIT_FILE, EGRESS_UNIT_FILE, EGRESS_BOOT_UNIT, VPN_UNIT, KERNEL_UNIT_FILE, GUARD_UNIT_FILE, GUARD_BOOT_UNIT } from './systemd.js';
@@ -20,14 +25,16 @@ import { removeGuard } from './guard-apply.js';
 
 export interface UninstallOptions {
   yes: boolean;
-  keepData: boolean; // keep /var/lib/harbor (state, secrets, release snapshots)
+  keepData: boolean; // keep the app volumes, /var/lib/harbor (state, secrets), /etc/harbor and the service account
   log: (m: string) => void;
-  confirm: (question: string, preview: string[]) => Promise<boolean>;
+  // the person types `word`; --yes approves without asking (scripts)
+  confirm: (question: string, preview: string[], word: string) => Promise<boolean>;
 }
 
 export interface UninstallResult {
   removed: string[];
   kept: string[];
+  left: string[]; // what Harbor added to the machine and uninstall does not undo
 }
 
 function unitIsOurs(unitPath: string): boolean {
@@ -38,23 +45,83 @@ function unitIsOurs(unitPath: string): boolean {
   }
 }
 
-export function uninstallPreview(facts: HostFacts, opts: { keepData: boolean }): string[] {
+export function uninstallPreview(facts: HostFacts, opts: { keepData: boolean; apps: UninstallApp[] | null }): string[] {
+  return [...dataLines(opts.apps, opts.keepData), 'The details:', ...detailLines(facts, opts)];
+}
+
+function detailLines(facts: HostFacts, opts: { keepData: boolean }): string[] {
   const lines = [
     `Stop and disable systemd unit ${PRODUCT.paths.systemdUnit} (only if written by Harbor bootstrap)`,
-    `Remove Harbor-labelled Docker objects (label ${LABELS.installation}=<this installation>): containers (stop + remove), volumes, networks — including platform projects ${PRODUCT.platformProjectPrefix}*`,
+    `Remove Harbor-labelled Docker objects (label ${LABELS.installation}=<this installation>): containers (stop + remove), ${opts.keepData ? 'networks; volumes stay' : 'volumes, networks'} — including platform projects ${PRODUCT.platformProjectPrefix}*`,
     `Remove ${PRODUCT.paths.opt} (release files)`,
     `Remove ${CLI_LINK} (only Harbor's own link to the CLI)`,
-    `Remove ${PRODUCT.paths.etc} (daemon config)`,
+    `${opts.keepData ? 'Keep' : 'Remove'} ${PRODUCT.paths.etc} (daemon config)`,
     opts.keepData ? `Keep ${PRODUCT.paths.var} (state, secrets, release snapshots)` : `Remove ${PRODUCT.paths.var} (state, secrets, release snapshots — apps' data volumes are already gone above)`,
     `Remove ${PRODUCT.paths.data} only if empty (your folders inside it are never deleted)`,
-    `Remove Harbor-owned systemd units (${TAILSCALE_OPERATOR_UNIT}, ${SELF_UPDATE_UNIT_FILE}, ${TOOLS_INSTALL_UNIT.replace('.service', '@.service')}, ${DEVICE_MOUNT_UNIT.replace('.service', '@.service')}, ${APP_CRYPTO_UNIT_FILE}, ${BACKUP_UNIT_FILE}, ${EGRESS_UNIT_FILE}, ${EGRESS_BOOT_UNIT}, ${VPN_UNIT}, ${KERNEL_UNIT_FILE}, ${GUARD_UNIT_FILE}, ${GUARD_BOOT_UNIT}), the backup tools and their root-only state, the apps' VPN tunnel, firewall table and routing rules, the Access Guard table, the boot-time binder files (${BINDER.loadFile}, ${BINDER.optionsFile}), and ${POLKIT_RULE_PATH}`,
+    `Remove Harbor-owned systemd units (${TAILSCALE_OPERATOR_UNIT}, ${SELF_UPDATE_UNIT_FILE}, ${TOOLS_INSTALL_UNIT.replace('.service', '@.service')}, ${DEVICE_MOUNT_UNIT.replace('.service', '@.service')}, ${APP_CRYPTO_UNIT_FILE}, ${BACKUP_UNIT_FILE}, ${EGRESS_UNIT_FILE}, ${EGRESS_BOOT_UNIT}, ${VPN_UNIT}, ${KERNEL_UNIT_FILE}, ${GUARD_UNIT_FILE}, ${GUARD_BOOT_UNIT}), the backup tools${opts.keepData ? '' : ' and their root-only state'}, the apps' VPN tunnel, firewall table and routing rules, the Access Guard table, the boot-time binder files (${BINDER.loadFile}, ${BINDER.optionsFile}), and ${POLKIT_RULE_PATH}`,
     'LAN mode: delete the ufw rules Harbor added (comment "harbor")',
-    `Delete service user ${PRODUCT.serviceUser} and its group (even when Caddy is still a member — otherwise the next install fails at useradd)`,
+    opts.keepData
+      ? `Keep service user ${PRODUCT.serviceUser} (it owns the kept data)`
+      : `Delete service user ${PRODUCT.serviceUser} and its group (even when Caddy is still a member — otherwise the next install fails at useradd)`,
     'Leave untouched: Docker Engine, Cockpit/Tailscale/Caddy packages, your own folders, non-Harbor Docker objects',
   ];
   if (facts.existing.unit === 'foreign') lines[0] = `Keep foreign systemd unit ${PRODUCT.paths.systemdUnit} (not written by Harbor bootstrap)`;
   if (facts.existing.optDir === 'foreign') lines[2] = `Keep foreign ${PRODUCT.paths.opt} (no Harbor release marker)`;
   return lines;
+}
+
+// Containers and networks always go; volumes hold the apps' data, so --keep-data leaves them. Without an
+// installation id, everything with a Harbor label is meant.
+export async function removeDockerObjects(adapter: DockerAdapter, o: { installationId: string | null; keepVolumes: boolean }, log: (m: string) => void): Promise<{ removed: string[]; kept: string[] }> {
+  const removed: string[] = [];
+  const kept: string[] = [];
+  const labelFilter = o.installationId ? { [LABELS.installation]: o.installationId } : undefined;
+  // Containers: stop then remove. Without an installation id, match the Harbor label prefix instead.
+  const containers = labelFilter
+    ? await adapter.listContainers({ all: true, labels: labelFilter })
+    : (await adapter.listContainers({ all: true })).filter((c) => Object.keys(c.labels).some((k) => k.startsWith(PRODUCT.labelPrefix)));
+  for (const c of containers) {
+    if (c.state !== 'exited' && c.state !== 'created' && c.state !== 'dead') {
+      try {
+        await adapter.stopContainer(c.id, 15);
+      } catch {
+        /* already stopping */
+      }
+    }
+    await adapter.removeContainer(c.id);
+    log(`removed container ${c.name}`);
+  }
+  if (containers.length) removed.push(`${containers.length} container(s)`);
+  // Volumes: only those carrying this installation's label (never by name).
+  const volumes = labelFilter
+    ? await adapter.listVolumes(labelFilter)
+    : (await adapter.listVolumes()).filter((v) => Object.keys(v.labels).some((k) => k.startsWith(PRODUCT.labelPrefix)));
+  if (o.keepVolumes) {
+    if (volumes.length) kept.push(`${volumes.length} volume(s) with the data of your apps`);
+  } else {
+    for (const v of volumes) {
+      await adapter.removeVolume(v.name);
+      log(`removed volume ${v.name}`);
+    }
+    if (volumes.length) removed.push(`${volumes.length} volume(s)`);
+  }
+  // Networks: only Harbor-labelled ones with no attached containers left.
+  const networks = labelFilter
+    ? await adapter.listNetworks(labelFilter)
+    : (await adapter.listNetworks()).filter((n) => Object.keys(n.labels).some((k) => k.startsWith(PRODUCT.labelPrefix)));
+  let networksRemoved = 0;
+  for (const n of networks) {
+    const fresh = await adapter.inspectNetwork(n.id);
+    if (fresh && fresh.containerIds.length) {
+      kept.push(`network ${n.name} (still has attached containers)`);
+      continue;
+    }
+    await adapter.removeNetwork(n.id);
+    log(`removed network ${n.name}`);
+    networksRemoved += 1;
+  }
+  if (networksRemoved) removed.push(`${networksRemoved} network(s)`);
+  return { removed, kept };
 }
 
 export async function uninstall(opts: UninstallOptions): Promise<UninstallResult> {
@@ -65,8 +132,32 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
     throw new HarborError('NOT_FOUND', 'no Harbor installation found on this host', { nextAction: 'Nothing to remove.' });
   }
 
-  const preview = uninstallPreview(facts, opts);
-  if (!(await opts.confirm('Remove Harbor from this machine?', preview))) throw new HarborError('INVALID_REQUEST', 'uninstall not approved');
+  // The installation id and the apps come from state when it can be read; without them every Harbor-labelled
+  // object is meant.
+  let installationId: string | null = null;
+  let apps: UninstallApp[] | null = null;
+  if (facts.existing.state) {
+    try {
+      const { openState } = await import('../state/db.js');
+      const { Repo } = await import('../state/repo.js');
+      const { systemClock } = await import('../util.js');
+      const db = openState(PRODUCT.paths.var, { readonly: true });
+      try {
+        const repo = new Repo(db, systemClock);
+        installationId = repo.installation().id;
+        apps = readApps(repo);
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      log(`could not read Harbor's state (${(e as Error).message}); all Harbor-labelled objects are meant`);
+    }
+  }
+
+  const preview = uninstallPreview(facts, { keepData: opts.keepData, apps });
+  if (!(await opts.confirm(opts.keepData ? 'Remove Harbor from this machine and keep the data of your apps?' : 'Remove Harbor and its apps from this machine?', preview, CONFIRM_WORD))) {
+    throw new HarborError('INVALID_REQUEST', 'uninstall stopped: nothing was changed', { nextAction: `Run it in a terminal and type ${CONFIRM_WORD} when it asks. In a script, add --yes.` });
+  }
 
   const removed: string[] = [];
   const kept: string[] = [];
@@ -82,68 +173,26 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
     kept.push(`foreign systemd unit ${PRODUCT.paths.systemdUnit}`);
   }
 
-  // 2. Docker objects owned by this installation. The installation id comes from
-  // state when present; otherwise fall back to sweeping every Harbor-labelled object.
-  let installationId: string | null = null;
-  if (facts.existing.state) {
-    try {
+  // 2. Docker objects owned by this installation.
+  if (facts.docker.binary && facts.docker.daemonActive) {
+    const swept = await removeDockerObjects(new DockerodeAdapter(facts.docker.socket), { installationId, keepVolumes: opts.keepData }, log);
+    removed.push(...swept.removed);
+    kept.push(...swept.kept);
+    if (opts.keepData && apps?.length) {
       const { openState } = await import('../state/db.js');
       const { Repo } = await import('../state/repo.js');
       const { systemClock } = await import('../util.js');
-      const db = openState(PRODUCT.paths.var, { readonly: true });
       try {
-        installationId = new Repo(db, systemClock).installation().id;
-      } finally {
-        db.close();
-      }
-    } catch (e) {
-      log(`could not read installation id from state (${(e as Error).message}); sweeping all Harbor-labelled objects`);
-    }
-  }
-  if (facts.docker.binary && facts.docker.daemonActive) {
-    const adapter = new DockerodeAdapter(facts.docker.socket);
-    const labelFilter = installationId ? { [LABELS.installation]: installationId } : undefined;
-    // Containers: stop then remove. Without an installation id, match the Harbor label prefix instead.
-    const containers = labelFilter
-      ? await adapter.listContainers({ all: true, labels: labelFilter })
-      : (await adapter.listContainers({ all: true })).filter((c) => Object.keys(c.labels).some((k) => k.startsWith(PRODUCT.labelPrefix)));
-    for (const c of containers) {
-      if (c.state !== 'exited' && c.state !== 'created' && c.state !== 'dead') {
+        const db = openState(PRODUCT.paths.var);
         try {
-          await adapter.stopContainer(c.id, 15);
-        } catch {
-          /* already stopping */
+          markForRepair(new Repo(db, systemClock));
+        } finally {
+          db.close();
         }
+      } catch (e) {
+        log(`could not note in Harbor's state that the apps have no containers (${(e as Error).message}); after a new install, use Remove and then Reinstall on each app (its data is kept)`);
       }
-      await adapter.removeContainer(c.id);
-      log(`removed container ${c.name}`);
     }
-    if (containers.length) removed.push(`${containers.length} container(s)`);
-    // Volumes: only those carrying this installation's label (never by name).
-    const volumes = labelFilter
-      ? await adapter.listVolumes(labelFilter)
-      : (await adapter.listVolumes()).filter((v) => Object.keys(v.labels).some((k) => k.startsWith(PRODUCT.labelPrefix)));
-    for (const v of volumes) {
-      await adapter.removeVolume(v.name);
-      log(`removed volume ${v.name}`);
-    }
-    if (volumes.length) removed.push(`${volumes.length} volume(s)`);
-    // Networks: only Harbor-labelled ones with no attached containers left.
-    const networks = labelFilter
-      ? await adapter.listNetworks(labelFilter)
-      : (await adapter.listNetworks()).filter((n) => Object.keys(n.labels).some((k) => k.startsWith(PRODUCT.labelPrefix)));
-    let networksRemoved = 0;
-    for (const n of networks) {
-      const fresh = await adapter.inspectNetwork(n.id);
-      if (fresh && fresh.containerIds.length) {
-        kept.push(`network ${n.name} (still has attached containers)`);
-        continue;
-      }
-      await adapter.removeNetwork(n.id);
-      log(`removed network ${n.name}`);
-      networksRemoved += 1;
-    }
-    if (networksRemoved) removed.push(`${networksRemoved} network(s)`);
   } else {
     kept.push('Docker objects (Docker daemon not running; re-run uninstall once it is)');
   }
@@ -165,7 +214,9 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
   } catch {
     /* no readable config: nothing of ours to remove */
   }
-  if (existsSync(PRODUCT.paths.etc)) {
+  if (opts.keepData && existsSync(PRODUCT.paths.etc)) {
+    kept.push(`${PRODUCT.paths.etc} (--keep-data)`);
+  } else if (existsSync(PRODUCT.paths.etc)) {
     rmSync(PRODUCT.paths.etc, { recursive: true, force: true });
     removed.push(PRODUCT.paths.etc);
   }
@@ -219,8 +270,12 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
   if (removeCliLink()) removed.push(CLI_LINK);
   // Backup tools and root-only backup state (rclone sessions, restic cache). Backups stored at the
   // operator's places are theirs and stay where they are.
-  for (const dir of ['/usr/local/lib/harbor', '/var/lib/harbor-backup', '/var/cache/harbor']) {
+  for (const dir of ['/usr/local/lib/harbor', BACKUP_ROOT_STATE, '/var/cache/harbor']) {
     if (existsSync(dir)) {
+      if (opts.keepData && dir === BACKUP_ROOT_STATE) {
+        kept.push(`${dir} (--keep-data: the logins of your backup places)`);
+        continue;
+      }
       rmSync(dir, { recursive: true, force: true });
       removed.push(dir);
     }
@@ -245,7 +300,9 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
   // Caddy-owns-443 fix adds caddy to the harbor group, and userdel leaves the
   // group behind while it has members). Remove other members first, then the
   // user, then the group.
-  if (facts.existing.user) {
+  if (facts.existing.user && opts.keepData) {
+    kept.push(`user ${PRODUCT.serviceUser} (it owns the kept data)`);
+  } else if (facts.existing.user) {
     const members = await exec('getent', ['group', PRODUCT.serviceUser], { timeoutMs: 10_000 });
     const names = members.stdout.trim().split(':')[3]?.split(',').filter(Boolean) ?? [];
     for (const m of names) {
@@ -270,5 +327,11 @@ export async function uninstall(opts: UninstallOptions): Promise<UninstallResult
   // 6. Optional tool packages stay installed (they are useful without Harbor).
   // The ports are free because the unit is stopped and every Harbor container is gone.
   log(`Harbor removed (${removed.length} item(s)); ${kept.length ? `kept: ${kept.join('; ')}` : 'nothing kept'}`);
-  return { removed, kept };
+  let avahiPinned = false;
+  try {
+    avahiPinned = /^\s*allow-interfaces\s*=/m.test(readFileSync(AVAHI_CONF, 'utf8'));
+  } catch {
+    /* no avahi */
+  }
+  return { removed, kept, left: leftOnMachine({ hostname: hostname(), exists: existsSync, avahiPinned }) };
 }

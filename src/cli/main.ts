@@ -2301,23 +2301,24 @@ program
 
 program
   .command('uninstall')
-  .description('remove Harbor itself from this Ubuntu host (run as root): stop the daemon, delete Harbor-labelled Docker objects, release/config/state, units and the service account')
-  .option('--yes', 'approve all previewed steps non-interactively', false)
-  .option('--keep-data', 'keep /var/lib/harbor (state, secrets, release snapshots)', false)
+  .description('remove Harbor and its apps from this machine (run as root). Names the apps and what is deleted, then asks you to type a word; --keep-data keeps the data of your apps')
+  .option('--yes', 'do not ask (for scripts): deletes the data of your apps unless --keep-data is there too', false)
+  .option('--keep-data', 'keep the data of your apps (their volumes and folders) and the settings and keys of Harbor, for a later install', false)
   .action(async (opts: { yes: boolean; keepData: boolean }) => {
     const { uninstall } = await import('../bootstrap/uninstall.js');
+    const { wordMatches } = await import('../bootstrap/uninstall-plan.js');
     const log = (m: string) => process.stderr.write(`[uninstall] ${m}\n`);
-    const confirmStep = async (question: string, preview: string[]) => {
+    const confirmStep = async (question: string, preview: string[], word: string) => {
       process.stderr.write(`\n${question}\n${preview.map((p) => `  - ${p}`).join('\n')}\n`);
       if (opts.yes) {
         process.stderr.write('  (approved with --yes)\n');
         return true;
       }
-      return confirm('Proceed?');
+      return process.stdin.isTTY && wordMatches(await promptVisible(`Type ${word} to go on, or press Enter to stop: `), word);
     };
     const result = await uninstall({ yes: opts.yes, keepData: opts.keepData, log, confirm: confirmStep });
     out(result, () =>
-      [`Harbor removed from this machine.`, ...result.removed.map((r) => `  - removed ${r}`), ...result.kept.map((k) => `  - kept ${k}`), 'Your own folders were left alone.'].join('\n'),
+      [`Harbor removed from this machine.`, ...result.removed.map((r) => `  - removed ${r}`), ...result.kept.map((k) => `  - kept ${k}`), 'Your own folders were left alone.', ...(result.left.length ? ['Still on this machine:', ...result.left.map((l) => `  - ${l}`)] : [])].join('\n'),
     );
   });
 

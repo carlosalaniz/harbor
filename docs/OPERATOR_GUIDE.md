@@ -1436,15 +1436,21 @@ disks, log tail; never secrets). File it at
 ## 9. Uninstall
 
 ```sh
-sudo /opt/harbor/bin/harbor uninstall        # previewed; stops the daemon, deletes Harbor-labelled
-                                             # Docker objects (apps, platform tools), release/config/state,
-                                             # units and the service account; frees every port
-sudo /opt/harbor/bin/harbor uninstall --yes  # non-interactive
-sudo /opt/harbor/bin/harbor uninstall --keep-data  # keep /var/lib/harbor (state, secrets, snapshots)
+sudo harbor uninstall              # removes Harbor and its apps, and deletes the data of the apps
+sudo harbor uninstall --keep-data  # removes Harbor and its apps, and keeps their data
 ```
 
-Your own folders are never deleted (`/srv/harbor` is removed only when empty). Docker Engine and the
-Cockpit/Tailscale/Caddy packages stay installed. Non-Harbor Docker objects are never touched.
+Both name your apps, say what is deleted and what stays, and then ask you to type `harbor`. Any other answer stops
+and changes nothing. `--yes` does not ask (for scripts); without `--keep-data` it deletes the data of your apps.
+
+- **Deleted without `--keep-data`:** everything your apps stored in Docker volumes, Harbor's settings and keys, and the
+  `harbor` user. If an app's folder is encrypted, only the app's passphrase or your recovery key opens it afterwards.
+- **Kept with `--keep-data`:** the volumes of your apps, `/var/lib/harbor`, `/etc/harbor`, the logins of your backup
+  places and the `harbor` user. To get the apps back, install Harbor again, log in, open each app and choose *Repair*.
+- **Always kept:** the folders of apps that have their own folder, your own folders (`/srv/harbor` is removed only when
+  empty), your backups, and everything in Docker that is not Harbor's.
+- **Still installed afterwards:** Docker, Cockpit, Tailscale and Caddy. The command ends with a list of what Harbor
+  changed on the machine and left there, with the command to undo it where there is one.
 
 ## 10. The catalog
 
