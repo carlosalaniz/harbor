@@ -108,7 +108,7 @@ Key separations (do not blur them):
    `HARBOR_LIVE_DOCKER_SOCKET=… pnpm test:integration` (opt-in) and `pnpm test:vm` on a disposable
    droplet. Never claim a live result you did not run.
 2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e`,
-   `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
+   `audit` (no High advisory in what ships), `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
    (decision 229; a push that did not bump the version releases nothing). A red `main` blocks releases. Keep it green.
 3. **Secrets never touch the repo.** Tokens/keys live in git-ignored `.env.vm.local` (0600).
    Test fixtures must look scanner-safe (`*-FIXTURE-*`, `tskey-fixture-*`) — a past incident
