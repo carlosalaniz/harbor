@@ -5,6 +5,7 @@ Everything about running Harbor, building for it, and working on it.
 | Doc | For | What |
 |---|---|---|
 | [OPERATOR_GUIDE.md](OPERATOR_GUIDE.md) | **Operators** | Install, access, lifecycle, publishing, settings, troubleshooting, trust boundary |
+| [PRIVACY.md](PRIVACY.md) | **Operators** | Every service Harbor calls: when, what is sent, how to turn it off |
 | [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) | **App authors** | Package template, Compose subset, uploads, git sources, updates |
 | [AGENTS.md](../AGENTS.md) | **Contributors + AI agents** | Rules of engagement: what/where/why/HOW, gates, safety boundaries, definition of done |
 | [AI_CONTEXT.md](AI_CONTEXT.md) | Contributors | Session map: layout, versions, conventions, gotchas, live droplets |

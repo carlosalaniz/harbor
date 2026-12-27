@@ -1398,13 +1398,16 @@ internet:
 | Tailnet address stays `degraded` | `tailscale status` must show the node online; enable HTTPS certificates in the admin console; `tailscale serve status` lists Harbor's entries. |
 | Portainer login page loads but no admin form, or the form refuses to submit | The 5-minute window expired (restart its container, above) or the setup token is missing (read it from the container log). |
 
-**Report a problem:** run `harbor diagnostics` on the machine and paste the whole block into
-your bug report (see `SECURITY.md` for what it contains — versions, host facts, app states,
-disks, log tail; never secrets). File it at
-`https://github.com/carlosalaniz/harbor/issues/new?template=bug.md`.
+**Report a problem:** run `harbor diagnostics` on the machine and paste the whole block into the
+[bug form](https://github.com/carlosalaniz/harbor/issues/new?template=bug.yml). User names, machine and app names,
+domains, IP and email addresses, repositories, your own folders and secrets are replaced by labels such as `[app-1]`;
+the first lines of the output say what it still contains. Harbor cannot recognise every private word in a log line, so
+read the block before you paste it. A security problem does not go there: see `SECURITY.md`.
 
 ## 8. Trust boundary and limits (read this)
 
+- Harbor has no telemetry. `docs/PRIVACY.md` lists every service it calls, what is sent and how to turn each one off.
+  The history of operations is kept for 12 months.
 - The `harbor` service user is in the `docker` group and is therefore root-equivalent. The API is
   not a sandbox against anyone with Docker or root access.
 - Loopback by default; LAN mode, tailnet and public HTTPS are opt-in providers (section 6a).
