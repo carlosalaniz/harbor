@@ -11,6 +11,7 @@ import { Guard } from './Guard';
 import { BackupsSettings } from './Backups';
 import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
+import { RecoveryReconnect } from '../RecoveryReconnect';
 import { recoveryCheckLines, type RecoveryCheckLine } from '../../../../src/recovery-check-text';
 import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
@@ -596,6 +597,7 @@ function RecoveryKey() {
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<{ words: string; restamped: string[]; unreachable: string[] } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const needed = sec?.recoveryKey?.wordsNeeded === true;
   const load = useCallback(() => api.security().then(setSec, () => setSec(null)), []);
   useEffect(() => void load(), [load]);
   const rotate = async (e: FormEvent) => {
@@ -626,6 +628,7 @@ function RecoveryKey() {
           No recovery key yet on this Harbor. The next app you install encrypted issues one and shows it once.
         </p>
       )}
+      {needed && <RecoveryReconnect onDone={() => void load()} />}
       {sec?.recoveryKey && <p className="muted small">Issued {new Date(sec.recoveryKey.createdAt).toLocaleDateString()}.</p>}
       {fresh && (
         <>
@@ -650,6 +653,7 @@ function RecoveryKey() {
       )}
       {asking ? (
         <form className="stack" onSubmit={rotate}>
+          {needed && <p className="warn small">Only if the paper is lost. Apps encrypted with the old words stay locked, except those with their own passphrase, and your old backups open only with the old words.</p>}
           <label>
             Your Harbor password
             <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required aria-label="Password to replace the recovery key" />
@@ -666,11 +670,11 @@ function RecoveryKey() {
       ) : (
         <div className="row">
           <button className="btn" onClick={() => setAsking(true)} aria-label="Replace the recovery key">
-            Replace it…
+            {needed ? 'I lost them: make new words…' : 'Replace it…'}
           </button>
         </div>
       )}
-      <RecoveryCheck />
+      {!needed && <RecoveryCheck />}
     </section>
   );
 }

@@ -761,6 +761,7 @@ export interface SystemDto {
   // (an app home that unlocks with it, or a backup place). A session that outlived the restart shows the
   // lock screen, which types the password once (POST /v1/account/unlock) instead of logging out and in.
   unlockNeeded: boolean;
+  recovery: RecoveryStatusDto; // the Harbor recovery key (12 words)
   // Decision 193: developer mode lets packages that are not from the official catalog ask for the trusted-only
   // permissions (privileged, binder); the console shows a banner while it is on.
   developerMode: DeveloperModeDto;
@@ -1122,7 +1123,8 @@ export interface SecurityDto {
   // The Harbor recovery key: when it was issued, never the words themselves.
   // Null on an installation that predates it; the next encrypted install
   // mints one and shows it once.
-  recoveryKey: { createdAt: string } | null;
+  // wordsNeeded: the password was reset, so Harbor needs the words typed once (recovery-key/reconnect).
+  recoveryKey: { createdAt: string; wordsNeeded: boolean } | null;
 }
 export interface RecoveryKeyRotationDto {
   recoveryKey: string; // the new 12 words, shown once
@@ -1141,6 +1143,17 @@ export interface RecoveryKeyCheckDto {
   // Every encrypted app and whether these words open it (as its Harbor card, or as its own 12 words).
   // opens null = its folder cannot be read right now (drive unplugged). Empty when the words are malformed.
   apps: { instanceId: string; name: string; opens: boolean | null }[];
+}
+// After `harbor enroll --reset`: the 12 words, typed once, open the encrypted apps and backup places again.
+export interface RecoveryReconnectDto {
+  // ready: opens by itself at login. own-passphrase: opens with its own passphrase, as before. other-words: these words
+  // do not open it. unreachable: its folder or place did not answer now.
+  apps: { instanceId: string; name: string; state: 'ready' | 'own-passphrase' | 'other-words' | 'unreachable' }[];
+  places: { targetId: string; name: string; state: 'ready' | 'other-words' | 'unreachable' }[];
+}
+export interface RecoveryStatusDto {
+  // none: not made yet (the first encrypted app makes it). words-needed: the password was reset; type the words once.
+  key: 'none' | 'words-needed' | 'held';
 }
 export interface PassphraseCheckDto {
   opens: boolean; // the secret opens this app: its passphrase, its own 12 words or the Harbor recovery key

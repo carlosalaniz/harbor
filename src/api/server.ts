@@ -703,6 +703,12 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     async (req) => service.checkRecoveryKey((req.body as { words: string }).words),
   );
 
+  app.post(
+    '/v1/account/recovery-key/reconnect',
+    { preHandler: requireAuth, schema: { description: 'After a password reset (system.recovery.key is words-needed): type the 12 words once, so encrypted apps open at login again and backups go on. Wrong words count like recovery-key/check.', body: { type: 'object', additionalProperties: false, required: ['words'], properties: { words: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    async (req) => service.reconnectRecoveryKey((req.body as { words: string }).words),
+  );
+
   // --- device name
   app.put(
     '/v1/system/name',

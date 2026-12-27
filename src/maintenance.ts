@@ -48,9 +48,8 @@ export async function enrollAdministrator(config: DaemonConfig, username: string
       if (!existing) {
         // Fresh enrollment seals a machine key under the new password (AFU on
         // first login). A --reset without the old password cannot re-seal:
-        // the sealed blob is destroyed instead, and app homes stay recoverable
-        // through their own passphrases. The reset caller is told (created=false
-        // path returns revoked only); the log line below says it out loud.
+        // the sealed blob is destroyed instead; the next login makes a new key
+        // and the 12 recovery words, typed once, open the apps and backups again.
         const { sealed, machineKey } = await createSealedMachineKey(password);
         try {
           repo.transaction(() => {
@@ -66,12 +65,10 @@ export async function enrollAdministrator(config: DaemonConfig, username: string
           repo.setAdministrator({ username, passwordHash: hashed.hash, salt: hashed.salt, params: hashed.params });
           revoked = repo.revokeAllSessions();
           // Password reset without the old password: the sealed machine key
-          // can never be re-sealed, so destroy it. Encrypted apps stay locked
-          // until unlocked with their own passphrases.
+          // can never be re-sealed, so destroy it (lifecycle/recovery-words.ts).
           repo.deleteSetting('security.machineKey');
         });
         sealedDestroyed = hadSealed;
-        if (hadSealed) console.error('[enroll] password reset: the sealed machine key was destroyed. Encrypted apps unlock with their own passphrases.');
       }
       return { created: !existing, revokedSessions: revoked, sealedDestroyed };
     } finally {

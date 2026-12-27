@@ -2162,6 +2162,37 @@
         }
       }
     },
+    "/v1/account/recovery-key/reconnect": {
+      "post": {
+        "description": "After a password reset (system.recovery.key is words-needed): type the 12 words once, so encrypted apps open at login again and backups go on. Wrong words count like recovery-key/check.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "words"
+                ],
+                "properties": {
+                  "words": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/v1/system/name": {
       "put": {
         "description": "Name this machine (shown in Settings and on the login page); empty resets to the hostname.",

@@ -149,10 +149,10 @@ Re-running bootstrap is safe: it updates the release files and unit, and keeps s
 administrator and applications. A conflicting unrelated `/opt/harbor` or `harbor.service` is an
 error, never overwritten.
 
-**Reset the administrator** (daemon stopped; invalidates all sessions; touches nothing else).
-Resetting destroys the sealed machine key, so data-folder apps lose silent unlock until each is
-unlocked with its own passphrase or recovery key. Export a recovery bundle first (section 4f),
-then:
+**Reset the administrator** (you forgot the password). Harbor must be stopped, and every session ends.
+Your old password also protected the key that opens your encrypted apps and your backups. A reset
+cannot keep that key, so have your **12 recovery words** ready. Export a recovery file first
+(section 4f), then:
 
 ```sh
 sudo systemctl stop harbor
@@ -160,6 +160,20 @@ sudo /opt/harbor/bin/harbor recovery export --config /etc/harbor/harbor.json --f
 sudo /opt/harbor/bin/harbor enroll --config /etc/harbor/harbor.json --reset --username admin --i-understand-data-loss
 sudo systemctl start harbor
 ```
+
+Then log in with the new password and type the 12 words once: Settings → Account → Recovery key (or
+`harbor recovery reconnect`). After that:
+
+- **Encrypted apps** open by themselves at login again. An app with its own passphrase still needs that passphrase.
+- **Backups** go on at every place that answers. A place that is offline gets the new key on the next backup.
+- **GitHub sign-ins and access tokens** of private repositories are gone: sign in or type the token again.
+
+Before you type the words you can already install apps, encrypted ones too. Backups wait.
+
+**Lost the 12 words too?** Make new ones in the same place (*I lost them*). New encrypted apps and new
+backups work with the new words. Apps encrypted with the old words stay locked, except those with
+their own passphrase, and the old backups stay where they are but open only with the old words. Keep the
+locked apps: if you find the paper later, type the old words on the app's page to open it.
 
 ## 3. Access: browser and SSH forwarding
 

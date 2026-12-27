@@ -1,7 +1,7 @@
 import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue } from '../../src/contracts/api';
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
 import type { AddressOptionsDto, ApiErrorBody, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
-  RecoveryKeyCheckDto,
+  RecoveryKeyCheckDto, RecoveryReconnectDto,
   PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
 export interface SpaceChange {
@@ -296,6 +296,7 @@ const realApi = {
   setDisplayName: (name: string | null) => call<{ username: string; displayName: string | null }>('PUT', '/v1/account/name', { name }),
   rotateRecoveryKey: (password: string) => call<RecoveryKeyRotationDto>('POST', '/v1/account/recovery-key', { password }),
   checkRecoveryKey: (words: string) => call<RecoveryKeyCheckDto>('POST', '/v1/account/recovery-key/check', { words }),
+  reconnectRecoveryKey: (words: string) => call<RecoveryReconnectDto>('POST', '/v1/account/recovery-key/reconnect', { words }),
   // decision 164: after a daemon restart, the password unlocks this machine's key in place
   unlockMachine: (password: string) => call<{ unlocked: boolean }>('POST', '/v1/account/unlock', { password }),
   totpSetup: () => call<TotpSetupDto>('POST', '/v1/account/totp/setup', {}),

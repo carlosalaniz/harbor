@@ -7,6 +7,7 @@ import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.
 import { newTotpSecret, otpauthUrl, verifyTotp } from './totp.js';
 import { unsealMachineKey, zeroMachineKey, type SealedMachineKey } from './machine-key.js';
 import type { MachineKeyHolder } from './machine-holder.js';
+import { newMachineKey } from './new-machine-key.js';
 
 export interface Session {
   actor: string;
@@ -71,9 +72,9 @@ export class SessionService {
       return;
     }
     const sealed = this.repo.setting<SealedMachineKey>('security.machineKey');
-    if (!sealed) return;
     try {
-      const key = await unsealMachineKey(sealed, password);
+      // none after a password reset: a new key, so encrypted installs and backups work again
+      const key = sealed ? await unsealMachineKey(sealed, password) : await newMachineKey(this.repo, password);
       try {
         this.machineKey.hold(key);
       } finally {
@@ -200,15 +201,15 @@ export class SessionService {
   // Password change by the logged-in administrator: current password required, policy applied,
   // every other session revoked so a stolen token does not outlive the change.
   // ---- two-factor (TOTP): setup creates a pending secret; enable confirms it with a live code; disable needs the password.
-  security(): { username: string; displayName: string | null; twoFactor: boolean; pending: boolean; recoveryKey: { createdAt: string } | null } {
-    const card = this.repo.setting<{ createdAt?: string }>(INSTALLATION_RECOVERY_SETTING);
+  security(): { username: string; displayName: string | null; twoFactor: boolean; pending: boolean; recoveryKey: { createdAt: string; wordsNeeded: boolean } | null } {
+    const card = this.repo.setting<{ createdAt?: string; wrapped?: unknown }>(INSTALLATION_RECOVERY_SETTING);
     return {
       username: this.repo.administrator()?.username ?? 'admin',
       displayName: this.repo.setting<string>('account.displayName'),
       twoFactor: this.repo.setting('security.totp') !== null,
       pending: this.repo.setting('security.totp.pending') !== null,
       // Only when it was issued, never the words: they were shown once.
-      recoveryKey: card?.createdAt ? { createdAt: card.createdAt } : null,
+      recoveryKey: card?.createdAt ? { createdAt: card.createdAt, wordsNeeded: !card.wrapped } : null,
     };
   }
   /** What Home greets ("Carlos"): the chosen display name, else the login name. Never empty. */

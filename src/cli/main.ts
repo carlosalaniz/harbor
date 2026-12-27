@@ -3,8 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
-import type { PassphraseCheckDto, RecoveryKeyCheckDto, SpaceDto, SpacesDto } from '../contracts/api.js';
-import { recoveryCheckLines } from '../recovery-check-text.js';
+import type { PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryReconnectDto, SpaceDto, SpacesDto } from '../contracts/api.js';
+import { recoveryCheckLines, recoveryReconnectLines } from '../recovery-check-text.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
 import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
 import { loadConfig } from '../config.js';
@@ -2511,6 +2511,16 @@ recoveryCmd
     out(r, () => recoveryCheckLines(r).map((l) => l.text).join('\n'));
   });
 recoveryCmd
+  .command('reconnect')
+  .description('after a password reset (harbor enroll --reset): type your 12 recovery words once, so encrypted apps and backups work again')
+  .option('--stdin', 'read the words from stdin instead of a hidden prompt', false)
+  .action(async (opts: { stdin: boolean }) => {
+    const api = client();
+    const words = opts.stdin ? (await readStdinAll()).trim() : await promptHidden('The 12 words: ');
+    const r = await api.post<RecoveryReconnectDto>('/v1/account/recovery-key/reconnect', { words });
+    out(r, () => recoveryReconnectLines(r).map((l) => l.text).join('\n'));
+  });
+recoveryCmd
   .command('export')
   .description('write a passphrase-wrapped recovery file (state DB, secrets, settings, releases, uploaded packages, app-home envelopes)')
   .requiredOption('--config <file>', 'daemon config JSON (usually /etc/harbor/harbor.json)')
@@ -2586,12 +2596,12 @@ program
   .option('--username <name>')
   .option('--password-stdin', 'read the password from stdin (protected pipe only)')
   .option('--reset', 'replace existing credentials and revoke all sessions', false)
-  .option('--i-understand-data-loss', 'required with --reset: data-folder apps lose silent unlock until their own passphrases are used', false)
+  .option('--i-understand-data-loss', 'required with --reset: encrypted apps and backups wait until you type your 12 recovery words once', false)
   .action(async (opts: { config: string; username?: string; passwordStdin?: boolean; reset: boolean; iUnderstandDataLoss?: boolean }) => {
     const cfg = loadConfig(opts.config);
     if (opts.reset && !opts.iUnderstandDataLoss) {
-      throw new HarborError('INVALID_REQUEST', 'enroll --reset destroys the sealed machine key: data-folder apps lose silent unlock until each is unlocked with its own passphrase', {
-        nextAction: 'Export a recovery bundle first (`harbor recovery export --config <file> --file <out>`), then re-run with --i-understand-data-loss.',
+      throw new HarborError('INVALID_REQUEST', 'enroll --reset destroys the key your old password protected: encrypted apps and backups wait until you type your 12 recovery words once after the next login', {
+        nextAction: 'Export a recovery file first (`harbor recovery export --config <file> --file <out>`), then re-run with --i-understand-data-loss.',
       });
     }
     const username = opts.username ?? (await promptVisible('Administrator username: '));
@@ -2605,7 +2615,7 @@ program
     const r = await enrollAdministrator(cfg, username, password, { reset: opts.reset });
     out({ username, created: r.created, revokedSessions: r.revokedSessions }, () => {
       const base = `${r.created ? 'Enrolled' : 'Reset'} administrator ${username}${r.revokedSessions ? ` (revoked ${r.revokedSessions} session(s))` : ''}.`;
-      return r.sealedDestroyed ? `${base}\nWARNING: the sealed machine key was destroyed. Data-folder apps stay locked until each is unlocked with its own passphrase or recovery key.` : base;
+      return r.sealedDestroyed ? `${base}\nNext: start Harbor, log in, and type your 12 recovery words once (Settings → Account → Recovery key, or: harbor recovery reconnect). They open your encrypted apps and your backups again; until then those stay locked. An app with its own passphrase still opens with that passphrase.` : base;
     });
   });
 

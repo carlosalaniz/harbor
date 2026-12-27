@@ -412,6 +412,7 @@ export function mockSystem(): SystemDto {
     installationId: 'mock-installation',
     managementOrigin: 'http://localhost:5173',
     unlockNeeded: false,
+    recovery: { key: 'held' },
     // decision 193: ?devmode=on previews the banner
     developerMode: { enabled: devModeParam() === 'on', since: devModeParam() === 'on' ? t : null, untrustedApps: [] },
   };

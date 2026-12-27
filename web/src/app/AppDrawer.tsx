@@ -293,10 +293,10 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             <p className="muted small">
               This app lives sealed at <code className="path">{home!.path}</code>
               {home!.sealed ? ': its files are ciphertext on the disk right now — nothing on this machine can read them, Docker included.' : '.'}{' '}
-              {home!.defaultKey ? <>Log in again to unlock it silently.</> : home!.silentUnlock ? <>Its passphrase is your Harbor password: logging in again unlocks it, or type the passphrase (or the 12-word recovery key) below. A reboot locks it again.</> : <>Type the app passphrase (or the 12-word recovery key) to unlock it for this boot. A reboot locks it again.</>}
+              {home!.defaultKey && home!.silentUnlock ? <>Log in again to unlock it silently.</> : home!.defaultKey ? <>The Harbor password was reset. Type your 12 Harbor recovery words here, or in Settings → Account → Recovery key for all apps at once.</> : home!.silentUnlock ? <>Its passphrase is your Harbor password: logging in again unlocks it, or type the passphrase (or the 12-word recovery key) below. A reboot locks it again.</> : <>Type the app passphrase (or the 12-word recovery key) to unlock it for this boot. A reboot locks it again.</>}
             </p>
           </div>
-          {!home!.defaultKey && (
+          {!(home!.defaultKey && home!.silentUnlock) && (
             <UnlockForm
               inst={inst}
               onUnlocked={() => {
