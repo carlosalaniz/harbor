@@ -13,6 +13,7 @@ import { gpuChanges, gpuDto, gpuFromRendered, gpuServicesOf } from '../planner/g
 import { linkAlias, linkNetworkName, linkValue } from '../planner/links.js';
 import { checkSubmittedSecrets, plannedSecrets } from '../planner/secrets.js';
 import { checkSubmittedSettings, formatSettingValue, installSettingChanges, plannedConfigureSettings, plannedInstallSettings, plannedUpdateSettings, settingDtos } from '../planner/settings.js';
+import { widgetAnswer } from '../system/app-answer.js';
 import { plannedConfigureInternet, plannedInstallInternet, plannedUpdateInternet, packageInternet, packageRequiresVpn } from '../planner/internet.js';
 import type { LinkRow, PlannedLink, PlannedSecret } from '../state/repo.js';
 import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, LoginChange, StorageUsageDto, SystemDto, SystemMetricsDto, WidgetDto } from '../contracts/api.js';
@@ -445,10 +446,8 @@ export class ApplicationService {
     const alloc = row.endpoints.find((e) => e.id === w!.endpoint);
     if (!alloc) return null;
     try {
-      const res = await fetch(`http://127.0.0.1:${alloc.hostPort}${w!.path}`, { signal: AbortSignal.timeout(2000), headers: { accept: 'application/json', connection: 'close' } });
-      if (!res.ok) return null;
-      const text = await res.text();
-      if (text.length > 64 * 1024) return null;
+      const text = await widgetAnswer(alloc.hostPort, w!.path);
+      if (text === null) return null;
       const body = JSON.parse(text) as { items?: unknown };
       if (!body || !Array.isArray(body.items)) return null;
       if (w!.kind === 'metrics') {
