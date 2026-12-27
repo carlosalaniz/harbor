@@ -618,13 +618,19 @@ export function endpointUrlHere(endpoint: InstanceSummary['endpoints'][number]):
 // first-run setup and on rotation (the Harbor recovery key). The "Done"
 // button stays disabled until the operator confirms they wrote it down,
 // because Harbor genuinely cannot show it again.
-export function RecoveryCard({ words, note, title, onDismiss }: { words: string; note: string | null; title?: string; onDismiss: () => void }) {
+// harbor = these are the Harbor recovery key's words: Done confirms them, and only then Harbor stops showing them.
+export function RecoveryCard({ words, note, title, onDismiss, harbor = false, onConfirmed }: { words: string; note: string | null; title?: string; onDismiss: () => void; harbor?: boolean; onConfirmed?: () => void }) {
   const [copied, setCopied] = useState(false);
   const [acked, setAcked] = useState(false);
+  const done = () => {
+    onDismiss();
+    // when this fails the words just stay unconfirmed: Home goes on reminding and can show them again
+    if (harbor) void api.confirmRecoveryKey(words).then(onConfirmed, () => undefined);
+  };
   return (
     <div className="recovery-card" role="alert">
       <p>
-        <strong>{title ?? 'Write down these 12 words.'}</strong> {note ?? 'They unlock this app if the passphrase is forgotten.'} Harbor never shows them again.
+        <strong>{title ?? 'Write down these 12 words.'}</strong> {note ?? 'They unlock this app if the passphrase is forgotten.'} {harbor ? 'After you press Done, Harbor does not show them again.' : 'Harbor never shows them again.'}
       </p>
       <p className="recovery-words">
         <code>{words}</code>{' '}
@@ -646,7 +652,7 @@ export function RecoveryCard({ words, note, title, onDismiss }: { words: string;
         <input type="checkbox" checked={acked} onChange={(e) => setAcked(e.target.checked)} aria-label="I wrote down the recovery key" /> I wrote it down
       </label>
       <div className="row end">
-        <button className="btn primary small" type="button" disabled={!acked} onClick={onDismiss} aria-label="Dismiss recovery key" title={acked ? undefined : 'Confirm you wrote it down first'}>
+        <button className="btn primary small" type="button" disabled={!acked} onClick={done} aria-label="Dismiss recovery key" title={acked ? undefined : 'Confirm you wrote it down first'}>
           Done
         </button>
       </div>

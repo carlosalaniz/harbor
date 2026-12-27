@@ -11,6 +11,8 @@ import { Guard } from './Guard';
 import { BackupsSettings } from './Backups';
 import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
+import { RecoveryReconnect } from '../RecoveryReconnect';
+import { ShowRecoveryKey } from '../RecoveryReminder';
 import { recoveryCheckLines, type RecoveryCheckLine } from '../../../../src/recovery-check-text';
 import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
@@ -596,6 +598,8 @@ function RecoveryKey() {
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<{ words: string; restamped: string[]; unreachable: string[] } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const needed = sec?.recoveryKey?.state === 'words-needed';
+  const [showing, setShowing] = useState(false);
   const load = useCallback(() => api.security().then(setSec, () => setSec(null)), []);
   useEffect(() => void load(), [load]);
   const rotate = async (e: FormEvent) => {
@@ -618,22 +622,34 @@ function RecoveryKey() {
     <section className="card" aria-labelledby="rec-h">
       <h2 id="rec-h">Recovery key</h2>
       <p className="muted small">
-        Twelve words that open every app this Harbor encrypts, on any machine, even if this one is lost. Harbor showed them once when you set it up and keeps
-        them only behind your password, so it cannot show them again. Replace them if the paper is lost or someone else has seen it.
+        Twelve words that open every app this Harbor encrypts, and every backup it makes, on any machine. They are not a backup themselves. Once you
+        confirm that you wrote them down, Harbor does not show them again. Replace them if the paper is lost or someone else has seen it.
       </p>
       {sec && !sec.recoveryKey && (
         <p className="muted small">
           No recovery key yet on this Harbor. The next app you install encrypted issues one and shows it once.
         </p>
       )}
+      {sec?.recoveryKey?.state === 'unconfirmed' && !fresh && (
+        <div className="row between wrap">
+          <p className="warn small">You did not confirm yet that you wrote them down.</p>
+          <button className="btn" onClick={() => setShowing(true)}>
+            Show my words
+          </button>
+        </div>
+      )}
+      {showing && <ShowRecoveryKey onClose={() => setShowing(false)} onConfirmed={() => void load()} />}
+      {needed && <RecoveryReconnect onDone={() => void load()} />}
       {sec?.recoveryKey && <p className="muted small">Issued {new Date(sec.recoveryKey.createdAt).toLocaleDateString()}.</p>}
       {fresh && (
         <>
           <RecoveryCard
+            harbor
             words={fresh.words}
             title="Your new Harbor recovery key."
             note={`It replaces the previous one${fresh.restamped.length ? ` for ${fresh.restamped.join(', ')}` : ''}.`}
             onDismiss={() => setFresh(null)}
+            onConfirmed={() => void load()}
           />
           {fresh.unreachable.length > 0 && (
             <p className="warn" role="alert">
@@ -650,6 +666,7 @@ function RecoveryKey() {
       )}
       {asking ? (
         <form className="stack" onSubmit={rotate}>
+          {needed && <p className="warn small">Only if the paper is lost. Apps encrypted with the old words stay locked, except those with their own passphrase, and your old backups open only with the old words.</p>}
           <label>
             Your Harbor password
             <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required aria-label="Password to replace the recovery key" />
@@ -666,11 +683,11 @@ function RecoveryKey() {
       ) : (
         <div className="row">
           <button className="btn" onClick={() => setAsking(true)} aria-label="Replace the recovery key">
-            Replace it…
+            {needed ? 'I lost them: make new words…' : 'Replace it…'}
           </button>
         </div>
       )}
-      <RecoveryCheck />
+      {!needed && <RecoveryCheck />}
     </section>
   );
 }

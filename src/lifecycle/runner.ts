@@ -27,6 +27,7 @@ import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { protectorFor } from '../storage/crypto-provider.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
+import { remakeHomeVolume } from './home-volumes.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
@@ -576,7 +577,7 @@ export class OperationRunner {
         this.event(op, 'preparing', `verified your folder ${bind.name}`);
         continue;
       }
-      const rec = resources.find((r) => r.role === claim.composeVolume);
+      let rec = resources.find((r) => r.role === claim.composeVolume);
       const name = ownedVolumeName(identity, claim.composeVolume);
       if (!rec) throw new HarborError('DATA_MISSING', `no ownership record for volume ${name}`);
       // Install-location volumes live on the drive: the home must exist and
@@ -591,7 +592,12 @@ export class OperationRunner {
           throw new HarborError('DATA_MISSING', `app home ${home.name} is not available: ${e instanceof Error ? e.message : String(e)}`, { nextAction: 'Re-insert the drive that holds this app at the same path, then retry. Harbor will not start the app against a missing drive.' });
         }
       }
-      const vol = await docker.inspectVolume(rec.name);
+      let vol = await docker.inspectVolume(rec.name);
+      const remade = vol ? null : await remakeHomeVolume(this.ctx, identity, rec);
+      if (remade) {
+        ({ rec, vol } = remade);
+        this.event(op, 'preparing', `made volume ${rec.name} again for the data that is in the app's encrypted home`);
+      }
       if (!vol) throw new HarborError('DATA_MISSING', `retained volume ${rec.name} no longer exists`, { nextAction: 'The data volume is gone. Restore it from your own backup or remove the instance; Harbor will not create an empty replacement.' });
       const createdAt = (rec.metadata?.['createdAt'] as string | null) ?? null;
       if (vol.labels[LABELS.token] !== rec.token || vol.labels[LABELS.instance] !== inst.id || (createdAt && vol.createdAt && vol.createdAt !== createdAt)) {
@@ -1745,8 +1751,7 @@ export class OperationRunner {
     this.phase(op, 'applying', 'preparing', `reading the restore point of ${r.time}`);
     const meta = restoredFiles(await backups.engine.restoreMeta(call, r.snapshotId, r.sourceStage));
     const masterKey = restoredKey(meta);
-    const manifestBytes = meta.get('home-manifest.json');
-    if (!manifestBytes) throw new HarborError('DATA_MISSING', 'the restore point carries no app home manifest');
+    const manifestBytes = restoredManifest(meta);
     const manifest = JSON.parse(manifestBytes.toString('utf8')) as { instanceId?: string; driveId?: string; encryption?: { recovery?: unknown } };
     const expected = r.fromInstanceId ?? inst.id;
     if (manifest.instanceId !== expected) throw new HarborError('STATE_CHANGED', `the restore point belongs to instance ${manifest.instanceId}, not ${expected}`);
@@ -2120,10 +2125,11 @@ export class OperationRunner {
       if (pkg.hashes[f as keyof typeof pkg.hashes] !== h) throw new HarborError('DATA_MISSING', `stored release snapshot ${f} does not match the recorded hash`);
     }
     const identity = identityFor(this.ctx.installationId, inst.id);
-    await this.verifyOwnedVolumes(op, pkg, identity, inst);
-    // decision 190: a retained encrypted app comes back only once its data opens in the kernel
+    // decision 190: a retained encrypted app comes back only once its data opens in the kernel (first: a locked home
+    // hides its folders)
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-    if (home) await this.ensureKernelUnlocked(op, inst, home);
+    if (home && existsSync(home.name)) await this.ensureKernelUnlocked(op, inst, home);
+    await this.verifyOwnedVolumes(op, pkg, identity, inst);
     const values = this.readSecrets(pkg, dirs.secrets, sink);
     this.event(op, 'preparing', `verified ${Object.keys(values).length} retained secret(s)`);
     await this.revive(op, inst, sink);
@@ -2731,6 +2737,7 @@ export class OperationRunner {
     const before = { secrets: snapshotTree(dirs.secrets), release: snapshotTree(dirs.release), settings: readSettingsBytes(this.ctx.config.stateDir, inst.id), revision: inst.revision, releaseHashes: inst.releaseHashes };
     const stamp = this.ctx.clock.now().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const aside = `${home}.before-restore-${stamp}`;
+    const lost = !existsSync(home); // a new machine after `harbor recovery import`: there is no current data to keep aside
     let movedAside = false;
     let made = false;
     const identity = identityFor(this.ctx.installationId, inst.id);
@@ -2738,12 +2745,15 @@ export class OperationRunner {
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} and deleting its containers (data stays)`);
       await this.teardownContainers(op, inst, 'stopping');
       repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown' });
-      renameSync(home, aside);
-      movedAside = true;
-      this.event(op, 'preparing', `kept the current data aside at ${aside}`);
-      mkdirSync(home, { mode: 0o700 });
+      if (!lost) {
+        renameSync(home, aside);
+        movedAside = true;
+        this.event(op, 'preparing', `kept the current data aside at ${aside}`);
+      }
+      mkdirSync(home, { mode: 0o700, recursive: lost });
       made = true;
-      cpSync(path.join(aside, 'manifest.json'), path.join(home, 'manifest.json'));
+      if (lost) writeFileSync(path.join(home, 'manifest.json'), restoredManifest(meta), { mode: 0o644 });
+      else cpSync(path.join(aside, 'manifest.json'), path.join(home, 'manifest.json'));
       mkdirSync(path.join(home, 'vault'), { mode: 0o700 });
       mkdirSync(path.join(home, 'volumes'), { mode: 0o700 });
       await crypto.sealApp({ instanceId: inst.id, home }, masterKey.toString('hex'), protectorFor(inst.name, inst.id));
@@ -2759,6 +2769,11 @@ export class OperationRunner {
         this.event(op, 'restoring', `back on package revision ${pkg.revision} (as at the restore point); Updates offers the newer one again`);
       }
       repo.upsertResource({ ...homeRow, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } });
+      // a new machine has no Docker volumes yet: they point into the home that was just filled
+      for (const v of lost ? repo.resources(inst.id).filter((x) => x.kind === 'volume' && x.metadata?.['homePath']) : []) {
+        mkdirSync(String(v.metadata!['homePath']), { recursive: true, mode: 0o700 });
+        if (!(await this.ctx.docker.inspectVolume(v.name))) await remakeHomeVolume(this.ctx, identity, v);
+      }
       const fresh = repo.instance(inst.id) ?? inst;
       const file = await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
       this.phase(op, 'applying', 'starting', `starting ${inst.name} as it was at ${r.time}`);
@@ -2766,8 +2781,8 @@ export class OperationRunner {
       const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
       await this.checkReadiness(op, pkg, fresh, containers);
       repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-      backups.setPrevious(inst.id, { path: aside, createdAt: repo.now() });
-      this.opResult = { restoredFrom: r.time, previous: aside };
+      if (movedAside) backups.setPrevious(inst.id, { path: aside, createdAt: repo.now() });
+      this.opResult = { restoredFrom: r.time, ...(movedAside ? { previous: aside } : {}) };
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       this.event(op, 'rollback', `restoring failed (${reason}); putting ${inst.name} back as it was`);
@@ -2776,7 +2791,7 @@ export class OperationRunner {
         if (movedAside) {
           if (made) await this.destroyHome(inst, home);
           renameSync(aside, home);
-        }
+        } else if (lost && made) await this.destroyHome(inst, home);
         restoreTree(dirs.secrets, before.secrets);
         restoreTree(dirs.release, before.release);
         writeSettingsBytes(this.ctx.config.stateDir, inst.id, before.settings);
@@ -3008,6 +3023,11 @@ function restoredKey(meta: Map<string, Buffer>): Buffer {
   const hex = meta.get('app-key')?.toString('utf8').trim() ?? '';
   if (!/^[0-9a-f]{64}$/i.test(hex)) throw new HarborError('DATA_MISSING', 'the restore point carries no app key');
   return Buffer.from(hex, 'hex');
+}
+function restoredManifest(meta: Map<string, Buffer>): Buffer {
+  const bytes = meta.get('home-manifest.json');
+  if (!bytes) throw new HarborError('DATA_MISSING', 'the restore point carries no app home manifest');
+  return bytes;
 }
 function writeRestoredTree(dir: string, meta: Map<string, Buffer>, prefix: string): void {
   for (const [p, bytes] of meta) {

@@ -7,10 +7,11 @@ import { RecoveryCard } from './components';
 
 // First run: this Harbor has no administrator yet. Three screens, Umbrel-style: name it, create the
 // account (with the setup code from the installer), pick a look; then straight into the console, logged in.
-export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone: () => void }) {
-  const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
-  // Shown once, on the screen between the account and the look.
-  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
+// resume: the 12 words, when a login found that the recovery step was never finished.
+export function SetupWizard({ status, onDone, resume }: { status: SetupStatusDto; onDone: () => void; resume?: string }) {
+  const [step, setStep] = useState<0 | 1 | 2 | 3>(resume ? 2 : 0);
+  // On the screen between the account and the look; in memory only.
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(resume ?? null);
   const [deviceName, setDeviceName] = useState(status.deviceName ?? '');
   const [username, setUsername] = useState('admin');
   const [displayName, setDisplayName] = useState('');
@@ -145,11 +146,18 @@ export function SetupWizard({ status, onDone }: { status: SetupStatusDto; onDone
           <div className="stack">
             <h2 id="setup-h">Your recovery key</h2>
             <p className="muted small">
-              Harbor encrypts every app you install. These 12 words are the master key to all of them: they open your apps on a new machine even if this one
-              is lost, stolen or wiped. Harbor stores them only behind your password, so this is the one time you will see them. Write them on paper and keep
-              them somewhere safe, away from this machine.
+              Harbor encrypts the apps you install. If this machine is lost, stolen or broken, these 12 words <strong>together with a backup</strong> open your
+              apps on a new one. The words alone are not a backup: after your first app, set up backups in Settings. Write the words on paper and keep them
+              somewhere safe, away from this machine.
             </p>
-            {recoveryKey && <RecoveryCard words={recoveryKey} title="Your Harbor recovery key." note="It opens every app this Harbor encrypts, on any machine." onDismiss={() => setStep(3)} />}
+            {recoveryKey && <RecoveryCard harbor words={recoveryKey} title="Your Harbor recovery key." note="It opens every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setStep(3)} />}
+            {resume && (
+              <div className="row end">
+                <button className="btn ghost" type="button" onClick={onDone}>
+                  Later
+                </button>
+              </div>
+            )}
           </div>
         )}
         {step === 3 && (

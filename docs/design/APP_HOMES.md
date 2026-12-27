@@ -91,8 +91,9 @@ and memory lifetime.
   restart returns to BFU.
 - **Password change** re-seals the live key under the new password (the change
   flow already requires the current password). A password *reset* without the
-  old password destroys the sealed blob — app homes stay recoverable through
-  their own passphrases, which is the honest recovery story.
+  old password destroys the sealed blob. The next login makes a new key, and
+  the 12 words of the Harbor recovery key, typed once, wrap the app keys and
+  the backup key under it again (`src/lifecycle/recovery-words.ts`).
 - Stealing the disk gets ciphertext twice over (sealed machine key + sealed
   app vaults). Stealing a live machine gets what root always gets — consistent
   with the trust model.

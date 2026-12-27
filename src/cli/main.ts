@@ -3,8 +3,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
-import type { PassphraseCheckDto, RecoveryKeyCheckDto, SpaceDto, SpacesDto } from '../contracts/api.js';
-import { recoveryCheckLines } from '../recovery-check-text.js';
+import type { PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto, SpaceDto, SpacesDto } from '../contracts/api.js';
+import { oneTimeValues, refuseExistingFile, saveOneTimeValues } from './one-time.js';
+import { recoveryCheckLines, recoveryReconnectLines } from '../recovery-check-text.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
 import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
 import { loadConfig } from '../config.js';
@@ -15,7 +16,7 @@ import { readSetupCode } from '../auth/setup.js';
 import { productVersion } from '../daemon.js';
 import { ApiClient, clearCliState, readCliState, writeCliState } from './client.js';
 import path from 'node:path';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js';
 import { exitAfterFlush } from './exit.js';
@@ -169,21 +170,6 @@ function encryptedCell(home: InstanceSummary['home']): string {
   return home ? (home.state === 'locked' ? 'yes (locked)' : 'yes') : 'no';
 }
 
-// Decision 138: values an operation shows once (a provisioned login, basic-auth, a recovery key, values a
-// package marks showOnce). With --credentials-file they go to a 0600 file and the terminal only says where.
-function oneTimeValues(o: OperationDto): string[] {
-  const creds = o.result?.['credentials'] as { username: string; password: string } | undefined;
-  const label = typeof o.result?.['credentialsLabel'] === 'string' ? (o.result['credentialsLabel'] as string) : 'Login';
-  const note = typeof o.result?.['credentialsNote'] === 'string' ? (o.result['credentialsNote'] as string) : null;
-  const recoveryKey = typeof o.result?.['recoveryKey'] === 'string' ? (o.result['recoveryKey'] as string) : null;
-  const shown = (o.result?.['shownOnce'] as { id: string; label: string; value: string }[] | undefined) ?? [];
-  return [
-    ...(creds ? [`${label}: ${creds.username} / ${creds.password}${note ? ` (${note})` : ''}`] : []),
-    ...shown.map((x) => `${x.label}: ${x.value}`),
-    ...(recoveryKey ? [`Recovery key (write down these 12 words): ${recoveryKey}`] : []),
-  ];
-}
-
 function operationSummary(o: OperationDto, credentialsFile?: string): string {
   const lines = [`Operation ${o.id}: ${o.kind} ${o.state} (${o.phase})`];
   if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])} (${String(o.result['exposureState'] ?? '')})`);
@@ -213,7 +199,7 @@ async function waitOperation(api: ApiClient, id: string, follow: boolean): Promi
 }
 
 async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string }): Promise<void> {
-  if (opts.credentialsFile && existsSync(opts.credentialsFile)) throw new HarborError('INVALID_REQUEST', `${opts.credentialsFile} already exists`, { nextAction: 'Name a new file: one-time values are never written over another file.' });
+  refuseExistingFile(opts.credentialsFile);
   // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
   const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
   if (!globals().json) process.stderr.write(planSummary(plan) + '\n');
@@ -247,8 +233,8 @@ async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: bool
     return;
   }
   const op = await waitOperation(api, submitted.operationId, true);
-  if (opts.credentialsFile && oneTimeValues(op).length) writeFileSync(opts.credentialsFile, `# ${plan.kind} of ${plan.name}, operation ${op.id}\n${oneTimeValues(op).join('\n')}\n`, { mode: 0o600, flag: 'wx' });
-  out(globals().json && opts.credentialsFile ? { ...op, result: op.result ? { ...op.result, credentials: undefined, shownOnce: undefined, recoveryKey: undefined, oneTimeValuesFile: opts.credentialsFile } : null } : op, () => operationSummary(op, opts.credentialsFile));
+  const once = opts.credentialsFile ? saveOneTimeValues(op, opts.credentialsFile, `${plan.kind} of ${plan.name}, operation ${op.id}`) : null;
+  out(once?.shown ?? op, () => operationSummary(op, once?.saved ? opts.credentialsFile : undefined));
   if (op.state !== 'succeeded') {
     // The operation (with its error) was already printed; exit with the error's category without a second document.
     alreadyReported = true;
@@ -2506,16 +2492,13 @@ program
 
 // ---------------- recovery bundle (local maintenance, daemon stopped)
 //
-// The bundle is Harbor-owned state + recovery secrets only (the spec's
-// preserved backup boundary): the state DB with its WAL sidecars, per-instance
-// secrets + release snapshots, uploaded packages, and app-home manifests
-// (envelopes — the vault payload travels on the drive). Application data
-// volumes are never included; the operator guide says so out loud.
+// Harbor-owned state + recovery secrets only (the spec's preserved backup boundary), never application data; the
+// operator guide says so out loud. What is in the file: storage/recovery-bundle.ts; writing and placing it: recovery-file.ts.
 const recoveryCmd = program.command('recovery').description('disaster recovery: export or import a passphrase-wrapped bundle of Harbor state (daemon stopped)');
 // Decision 233: check the 12 words of a recovery key against the running Harbor (changes nothing).
 recoveryCmd
   .command('check')
-  .description('check 12 words: are they your Harbor recovery key, and which encrypted apps do they open (changes nothing; exit 1 when they open nothing)')
+  .description('check 12 words: are they your Harbor recovery key, and which encrypted apps do they open (changes no key; exit 1 when they open nothing)')
   .option('--stdin', 'read the words from stdin instead of a hidden prompt', false)
   .action(async (opts: { stdin: boolean }) => {
     const api = client();
@@ -2526,8 +2509,28 @@ recoveryCmd
     out(r, () => recoveryCheckLines(r).map((l) => l.text).join('\n'));
   });
 recoveryCmd
+  .command('show')
+  .description('show your 12 recovery words again, as long as you did not confirm that you wrote them down (asks for your Harbor password)')
+  .option('--password-stdin', 'read the password from stdin instead of a hidden prompt', false)
+  .action(async (opts: { passwordStdin: boolean }) => {
+    const api = client();
+    const password = opts.passwordStdin ? ((await readStdinAll()).split('\n')[0] ?? '') : await promptHidden('Your Harbor password: ');
+    const r = await api.post<RecoveryKeyShownDto>('/v1/account/recovery-key/show', { password });
+    out(r, () => `Your Harbor recovery key:\n  ${r.recoveryKey}\nWrite these 12 words on paper and keep them away from this machine. Then type them back once: ${PRODUCT.cliName} recovery check. Harbor does not show them after that.`);
+  });
+recoveryCmd
+  .command('reconnect')
+  .description('after a password reset (harbor enroll --reset): type your 12 recovery words once, so encrypted apps and backups work again')
+  .option('--stdin', 'read the words from stdin instead of a hidden prompt', false)
+  .action(async (opts: { stdin: boolean }) => {
+    const api = client();
+    const words = opts.stdin ? (await readStdinAll()).trim() : await promptHidden('The 12 words: ');
+    const r = await api.post<RecoveryReconnectDto>('/v1/account/recovery-key/reconnect', { words });
+    out(r, () => recoveryReconnectLines(r).map((l) => l.text).join('\n'));
+  });
+recoveryCmd
   .command('export')
-  .description('write a passphrase-wrapped recovery file (state DB, secrets, releases, uploaded packages, app-home envelopes)')
+  .description('write a passphrase-wrapped recovery file (state DB, secrets, settings, releases, uploaded packages, app-home envelopes)')
   .option('--config <file>', 'daemon config JSON', LOCAL_CONFIG)
   .requiredOption('--file <path>', 'where to write the .harbor-recovery file')
   .option('--passphrase-stdin', 'read the recovery passphrase from stdin (protected pipe only)', false)
@@ -2540,71 +2543,29 @@ recoveryCmd
       const again = await promptHidden('Repeat recovery passphrase: ');
       if (passphrase !== again) throw new HarborError('INVALID_REQUEST', 'the two recovery passphrases differ');
     }
-    const { acquireLock } = await import('../state/lock.js');
-    const { addAppHomeManifests, collectRecoveryFiles, sealRecoveryBundle } = await import('../storage/recovery-bundle.js');
-    const lock = acquireLock(cfg.stateDir, 'recovery-export');
-    try {
-      const files = collectRecoveryFiles(cfg.stateDir);
-      // App-home manifests: every adopted home recorded in state contributes
-      // its envelope (the vault payload itself travels on the drive).
-      const { openState } = await import('../state/db.js');
-      const { Repo } = await import('../state/repo.js');
-      const { systemClock } = await import('../util.js');
-      const db = openState(cfg.stateDir, { readonly: true });
-      try {
-        const repo = new Repo(db, systemClock);
-        const { existsSync: exists, readFileSync: read } = await import('node:fs');
-        const homes: { home: string; manifest: Buffer }[] = [];
-        for (const inst of repo.listInstances()) {
-          const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-          if (!home) continue;
-          const manifestFile = `${home.name}/manifest.json`;
-          if (exists(manifestFile)) homes.push({ home: home.name, manifest: read(manifestFile) });
-        }
-        addAppHomeManifests(files, homes);
-      } finally {
-        db.close();
-      }
-      const bundle = await sealRecoveryBundle(files, passphrase);
-      passphrase = '';
-      const { mkdirSync: mkdir, writeFileSync: write } = await import('node:fs');
-      const { default: path } = await import('node:path');
-      mkdir(path.dirname(path.resolve(opts.file)), { recursive: true });
-      write(opts.file, bundle, { mode: 0o600 });
-      const instances = new Set([...files.keys()].filter((k) => k.startsWith('instances/')).map((k) => k.split('/')[1]));
-      const secrets = [...files.keys()].filter((k) => k.includes('/secrets/')).length;
-      const appHomes = [...files.keys()].filter((k) => k.startsWith('app-homes/')).length;
-      out({ file: opts.file, bytes: bundle.length, instances: instances.size, secrets, appHomes }, () => `Recovery bundle written to ${opts.file} (${(bundle.length / 1024).toFixed(1)} KiB, ${instances.size} app(s), ${secrets} secret(s), ${appHomes} app-home envelope(s)).\nStore it somewhere that is not this machine, with the passphrase. Without the passphrase it is unreadable.`);
-    } finally {
-      lock.release();
-    }
+    const { exportRecoveryFile } = await import('../storage/recovery-file.js');
+    const r = await exportRecoveryFile(cfg.stateDir, opts.file, passphrase, productVersion());
+    out({ ...r }, () => `Recovery file written to ${r.file} and opened again to check it (${(r.bytes / 1024).toFixed(1)} KiB, ${r.instances} app(s), ${r.secrets} secret(s), ${r.appHomes} encrypted app(s)).\nStore it somewhere that is not this machine, with the passphrase. Without the passphrase it is unreadable. It holds Harbor itself, not the data inside your apps: that is what app backups are for.`);
   });
 recoveryCmd
   .command('import')
-  .description('restore a recovery file over a FRESH state dir (refuses to overwrite existing state; daemon stopped)')
-  .option('--config <file>', 'daemon config JSON pointing at the fresh state dir', LOCAL_CONFIG)
+  .description('restore a recovery file on a machine where Harbor is installed but not set up yet (refuses a Harbor with an administrator or apps; daemon stopped)')
+  .option('--config <file>', 'daemon config JSON of this machine', LOCAL_CONFIG)
   .requiredOption('--file <path>', 'the .harbor-recovery file written by `harbor recovery export`')
   .option('--passphrase-stdin', 'read the recovery passphrase from stdin (protected pipe only)', false)
   .action(async (opts: { config: string; file: string; passphraseStdin?: boolean }) => {
     const cfg = loadConfig(opts.config);
     const passphrase = opts.passphraseStdin ? (await readStdinAll()).replace(/\r?\n$/, '') : await promptHidden('Recovery passphrase: ');
-    const { readFileSync: read } = await import('node:fs');
-    let bytes: Buffer;
-    try {
-      bytes = read(opts.file);
-    } catch {
-      throw new HarborError('DATA_MISSING', `cannot read recovery file ${opts.file}`);
-    }
-    const { acquireLock } = await import('../state/lock.js');
-    const { openRecoveryBundle, restoreRecoveryFiles } = await import('../storage/recovery-bundle.js');
-    const lock = acquireLock(cfg.stateDir, 'recovery-import');
-    try {
-      const files = await openRecoveryBundle(bytes, passphrase);
-      const r = restoreRecoveryFiles(cfg.stateDir, files);
-      out({ stateDir: cfg.stateDir, ...r }, () => `Restored state into ${cfg.stateDir} (${r.instances} app(s), ${r.secrets} secret(s), ${r.appHomes} app-home envelope(s)).\nNext: re-insert the drives that hold your apps (adopt each with its passphrase), then start the daemon and log in.`);
-    } finally {
-      lock.release();
-    }
+    const { importRecoveryFile } = await import('../storage/recovery-file.js');
+    const r = await importRecoveryFile(cfg.stateDir, opts.file, passphrase);
+    out({ ...r }, () =>
+      [
+        `Restored Harbor into ${r.stateDir} (${r.instances} app(s), ${r.secrets} secret(s), ${r.appHomes} encrypted app(s)).`,
+        ...(r.movedAside ? [`The empty state that was here is kept in ${r.movedAside}.`] : []),
+        ...(r.settingsUnknown.length ? [`WARNING: this file was made by Harbor 0.57 or older, which did not save each app's own settings. For ${r.settingsUnknown.join(', ')}: check the internet setting (offline, VPN), the password in front of the app, and the limits BEFORE you start it.`] : []),
+        `Next: start Harbor (sudo systemctl start harbor), log in with the username and password of the old machine, then bring each app back (operator guide, section 4f).`,
+      ].join('\n'),
+    );
   });
 
 function catalogStatusText(s: CatalogStatusDto): string {
@@ -2643,12 +2604,12 @@ program
   .option('--username <name>')
   .option('--password-stdin', 'read the password from stdin (protected pipe only)')
   .option('--reset', 'replace existing credentials and revoke all sessions', false)
-  .option('--i-understand-data-loss', 'required with --reset: data-folder apps lose silent unlock until their own passphrases are used', false)
+  .option('--i-understand-data-loss', 'required with --reset: encrypted apps and backups wait until you type your 12 recovery words once', false)
   .action(async (opts: { config: string; username?: string; passwordStdin?: boolean; reset: boolean; iUnderstandDataLoss?: boolean }) => {
     const cfg = loadConfig(opts.config);
     if (opts.reset && !opts.iUnderstandDataLoss) {
-      throw new HarborError('INVALID_REQUEST', 'enroll --reset destroys the sealed machine key: data-folder apps lose silent unlock until each is unlocked with its own passphrase', {
-        nextAction: 'Export a recovery bundle first (`harbor recovery export --config <file> --file <out>`), then re-run with --i-understand-data-loss.',
+      throw new HarborError('INVALID_REQUEST', 'enroll --reset destroys the key your old password protected: encrypted apps and backups wait until you type your 12 recovery words once after the next login', {
+        nextAction: 'Export a recovery file first (`harbor recovery export --config <file> --file <out>`), then re-run with --i-understand-data-loss.',
       });
     }
     const username = opts.username ?? (await promptVisible('Administrator username: '));
@@ -2662,7 +2623,7 @@ program
     const r = await enrollAdministrator(cfg, username, password, { reset: opts.reset });
     out({ username, created: r.created, revokedSessions: r.revokedSessions }, () => {
       const base = `${r.created ? 'Enrolled' : 'Reset'} administrator ${username}${r.revokedSessions ? ` (revoked ${r.revokedSessions} session(s))` : ''}.`;
-      return r.sealedDestroyed ? `${base}\nWARNING: the sealed machine key was destroyed. Data-folder apps stay locked until each is unlocked with its own passphrase or recovery key.` : base;
+      return r.sealedDestroyed ? `${base}\nNext: start Harbor, log in, and type your 12 recovery words once (Settings → Account → Recovery key, or: harbor recovery reconnect). They open your encrypted apps and your backups again; until then those stay locked. An app with its own passphrase still opens with that passphrase.` : base;
     });
   });
 

@@ -46,14 +46,15 @@ import { listMounts } from '../system/host-storage.js';
 import { FINAL_OPERATION_STATES, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PackageSourceRow, type PlanProposal, type PlanRow } from '../state/repo.js';
 import { addSeconds, rfc3339 } from '../util.js';
 import { repoFullNameOf } from '../github/client.js';
-import { sourceRefused, validateGitSourceInput, validateGitToken, type GitAuth, type GitHead } from '../packages/git.js';
+import { credentialLost, isCredentialLost, sourceRefused, validateGitSourceInput, validateGitToken, type GitAuth, type GitHead } from '../packages/git.js';
+import { afterManualUnlock, confirmRecoveryKey, keepHomeKeyFromCard, reconnectRecoveryKey, recoveryStatus, recoveryWordsNeeded, showRecoveryKey } from './recovery-words.js';
 import { unwrapSecretForMachine, wrapSecretForMachine } from '../storage/app-home.js';
 import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
-import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
+import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../contracts/api.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
@@ -185,7 +186,12 @@ export class ApplicationService {
     const mk = this.ctx.machineKey.take();
     if (!mk) throw this.sourceKeyLocked();
     try {
-      const b = unwrapSecretForMachine(wrapped, mk);
+      let b: Buffer;
+      try {
+        b = unwrapSecretForMachine(wrapped, mk);
+      } catch {
+        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token.');
+      }
       try {
         return { token: b.toString('utf8') };
       } finally {
@@ -198,12 +204,12 @@ export class ApplicationService {
   // A refusal ("sign-in wanted" / "token refused") is recorded on the source and raised once in the bell; the next
   // successful contact clears both.
   private static isRefusalNote(note: string | null): boolean {
-    return note === sourceRefused(true).message || note === sourceRefused(false).message || Boolean(note?.startsWith(ACCOUNT_REFUSED_PREFIX));
+    return note === sourceRefused(true).message || note === sourceRefused(false).message || Boolean(note?.startsWith(ACCOUNT_REFUSED_PREFIX)) || isCredentialLost(note);
   }
   // decision 226: a refusal through a GitHub account names the account and the two ways to repair it
   private refusalFor(s: PackageSourceRow, e: HarborError): HarborError {
     const account = this.ctx.github?.accountOfSource(s.id);
-    if (!account || e.code !== 'SOURCE_REFUSED') return e;
+    if (!account || e.code !== 'SOURCE_REFUSED' || isCredentialLost(e.message)) return e;
     return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
   }
   private recordSourceRefused(s: PackageSourceRow, e: HarborError): void {
@@ -354,9 +360,10 @@ export class ApplicationService {
   async checkPackageSource(id: string, actor: string): Promise<PackageSourceDto> {
     const s = this.ctx.repo.packageSource(id);
     if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    const auth = this.sourceAuth(id);
+    let auth: GitAuth | undefined;
     let head: GitHead;
     try {
+      auth = this.sourceAuth(id);
       head = await this.ctx.git.head(s.url, s.ref, auth);
     } catch (e) {
       if (e instanceof HarborError && e.code === 'SOURCE_REFUSED') {
@@ -851,6 +858,7 @@ export class ApplicationService {
       network: { https: this.networkHttps() },
       update: this.ctx.selfUpdate.status(),
       unlockNeeded: this.unlockNeeded(),
+      recovery: recoveryStatus(this.ctx.repo),
       developerMode: this.developerModeDto(),
     };
   }
@@ -951,11 +959,11 @@ export class ApplicationService {
       nextAction: 'Install it from the App Store instead, or, if you trust where this package comes from, turn on developer mode (Settings → Advanced access; CLI: harbor developer-mode on) and try again.',
     });
   }
-  // Decision 190: the machine key is sealed but not in memory (the daemon restarted since the last password),
+  // Decision 190: the machine key is not in memory (the daemon restarted since the last password),
   // and something waits on it: an app home that unlocks with it, or a backup place (nightly runs need it).
   private unlockNeeded(): boolean {
     const { repo, machineKey } = this.ctx;
-    if (machineKey.unlocked || !repo.setting('security.machineKey')) return false;
+    if (machineKey.unlocked) return false; // without a sealed key (password reset) the next password makes a new one
     if (this.ctx.backups?.hasTargets()) return true;
     return repo.listInstances().some((i) => !i.purgedAt && this.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
   }
@@ -1535,6 +1543,7 @@ export class ApplicationService {
       }
     }
     await this.backfillLoginKey(inst.id, masterKey, passphrase);
+    await afterManualUnlock(this.ctx, inst.id, masterKey, passphrase);
     this.ctx.log.info(sealed ? 'app unlocked for this boot (kernel key added)' : 'app unlocked for this boot (not sealed yet; Start seals it)', { instanceId: inst.id });
     return this.summaryOf(inst.id);
   }
@@ -1652,6 +1661,7 @@ export class ApplicationService {
         }
         continue;
       }
+      if (await keepHomeKeyFromCard(this.ctx, home)) continue;
       if (defaultKey || this.unlockedApps.has(inst.id)) continue;
       // Custom home with no wrapping: does the login password open it?
       let master: Buffer;
@@ -1713,6 +1723,7 @@ export class ApplicationService {
   async rotateInstallationRecoveryKey(): Promise<{ recoveryKey: string; restamped: string[]; unreachable: string[] }> {
     const machineKey = this.ctx.machineKey.take();
     if (!machineKey) throw new HarborError('INVALID_STATE', 'Harbor cannot reach its own keys right now', { nextAction: 'Log in again, then replace the recovery key.' });
+    const wordsLost = recoveryWordsNeeded(this.ctx.repo);
     const words = newInstallationRecoveryKey();
     const restamped: string[] = [];
     const unreachable: string[] = [];
@@ -1750,6 +1761,7 @@ export class ApplicationService {
     } finally {
       zeroMachineKey(machineKey);
     }
+    if (wordsLost) this.ctx.backups?.oldWordsLost();
     this.ctx.log.info('replaced the Harbor recovery key', { restamped: restamped.length, unreachable: unreachable.length });
     return { recoveryKey: words, restamped, unreachable };
   }
@@ -1765,12 +1777,30 @@ export class ApplicationService {
   private missedSecretCheck(): void {
     this.checkMisses.push(this.ctx.clock.now().getTime());
   }
+  /** Done was pressed on the card that showed these words: right ones are not shown again. */
+  confirmRecoveryKey(text: string): { confirmed: boolean } {
+    this.guardSecretCheck();
+    const stored = this.installationRecoveryKey();
+    const confirmed = stored !== null && sameSecret(stored, parseRecoveryWords(text).words);
+    if (confirmed) confirmRecoveryKey(this.ctx.repo);
+    else this.missedSecretCheck();
+    return { confirmed };
+  }
+  showRecoveryKey(): RecoveryKeyShownDto {
+    return showRecoveryKey(this.ctx);
+  }
+  /** The words, typed once after a password reset (lifecycle/recovery-words.ts). */
+  async reconnectRecoveryKey(text: string): Promise<RecoveryReconnectDto> {
+    this.guardSecretCheck();
+    return reconnectRecoveryKey(this.ctx, text, () => this.missedSecretCheck());
+  }
   async checkRecoveryKey(text: string): Promise<RecoveryKeyCheckDto> {
     this.guardSecretCheck();
     const parsed = parseRecoveryWords(text);
     if (parsed.count !== RECOVERY_WORD_COUNT || parsed.unknown.length) return { wordCount: parsed.count, unknownWords: parsed.unknown, current: null, apps: [] };
     const stored = this.installationRecoveryKey();
     const current = stored === null ? null : sameSecret(stored, parsed.words);
+    if (current) confirmRecoveryKey(this.ctx.repo); // whoever types them right has them: the reminder goes away
     const apps: RecoveryKeyCheckDto['apps'] = [];
     for (const inst of this.ctx.repo.listInstances()) {
       if (inst.purgedAt) continue;
@@ -2537,6 +2567,7 @@ export class ApplicationService {
           ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
           // an app's backup holds its home only; a folder of the operator's own is theirs to back up
           ...storage.filter((s) => s.hostPath).map((s) => `Your folder ${s.hostPath} is not part of Harbor's backups. Back it up yourself.`),
+          ...(location && recoveryWordsNeeded(repo) ? ['The Harbor password was reset, and Harbor does not have your 12 recovery words since then. They open this app only after you type them once in Settings → Account → Recovery key.'] : []),
           // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
           ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && (pkg.manifest.setup || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${pkg.manifest.metadata.name}'s ${pkg.manifest.setup ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${pkg.manifest.setup ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
         ],
@@ -3072,6 +3103,10 @@ export class ApplicationService {
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
     if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
     if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
+    // After `harbor recovery import` on a new machine the app is known but its home is not there: it is made again from
+    // the backup, but only where Harbor may put one (never under the mount point of a drive that is not plugged in).
+    const lost = !existsSync(home.name);
+    if (lost) this.resolveInstallLocation(path.dirname(home.name), repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const point = backups.resolvePoint(inst.id, runId, targetId);
     const proposal: PlanProposal = {
       packageId: inst.packageId,
@@ -3084,11 +3119,11 @@ export class ApplicationService {
       secrets: inst.secrets.map((s) => ({ id: s.id })),
       changes: [
         `Stop ${pkgName} ("${inst.name}") and delete its containers`,
-        `Keep its current data aside at ${home.name}.before-restore-… (delete it later from the Backups tab)`,
+        lost ? `Its data is not on this machine (${home.name} does not exist): nothing to keep aside` : `Keep its current data aside at ${home.name}.before-restore-… (delete it later from the Backups tab)`,
         `Create a fresh sealed home at ${home.name} with the same key and restore the data of ${point.snapshot.time} from ${point.target.name} into it`,
         `Put back its secrets, settings and release as they were then, start it and check it answers (same name, ports, addresses and links)`,
       ],
-      warnings: [`Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
+      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`] : [`Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
       releaseHashes: inst.releaseHashes,
       restore: { runId, targetId: point.target.id, snapshotId: point.snapshot.id, sourceHome: point.home, sourceStage: point.stage, time: point.snapshot.time },
     };
