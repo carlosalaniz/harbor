@@ -1191,7 +1191,7 @@ export interface BackupAppPolicyDto {
 export interface BackupTargetFieldDto {
   id: string;
   label: string;
-  type: 'text' | 'secret' | 'textarea' | 'number';
+  type: 'text' | 'secret' | 'textarea' | 'number' | 'folder'; // folder: a path on this machine
   required: boolean;
   default: string | null;
   hint: string | null;

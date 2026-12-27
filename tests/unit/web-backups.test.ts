@@ -1,8 +1,9 @@
 // Decision 228, Settings → Backups in words (web/src/app/backup-text.ts, pure): the retention presets, the sentence
 // that says how far back you can restore, and the run's total progress by size.
 import { describe, expect, it } from 'vitest';
-import type { BackupActivityDto, BackupAppDto, BackupRunDto } from '../../src/contracts/api.js';
-import { appShare, failingHeadline, keepPresetOf, keepSentence, notIncludedText, nothingBackedUp, policyIn, runLabel, runTotal, upToDateText, windowIn } from '../../web/src/app/backup-text.js';
+import type { BackupActivityDto, BackupAppDto, BackupRunDto, HostStorageDto } from '../../src/contracts/api.js';
+import { appShare, backupDrives, driveOf, failingHeadline, folderOnDrive, keepPresetOf, keepSentence, notIncludedText, nothingBackedUp, policyIn, runLabel, runTotal, upToDateText, windowIn } from '../../web/src/app/backup-text.js';
+import { fmtWhen, localTimes } from '../../web/src/app/format.js';
 import { DEFAULT_BACKUP_POLICY } from '../../src/backups/schedule.js';
 
 const act = (phase: BackupActivityDto['phase'], percent: number | null = null): BackupActivityDto => ({ instanceId: 'x', name: 'x', phase, percent, since: '2026-12-23T00:00:00Z' });
@@ -88,5 +89,34 @@ describe('the Home reminder', () => {
     expect(nothingBackedUp({ available: true, apps: [app(false), app(true)] })).toBe(false);
     expect(nothingBackedUp({ available: true, apps: [] })).toBe(false);
     expect(nothingBackedUp({ available: false, apps: [app(false)] })).toBe(false);
+  });
+});
+
+describe('a drive to back up to', () => {
+  const device = (over: Partial<HostStorageDto['devices'][number]>): HostStorageDto['devices'][number] => ({ name: 'sdb1', device: '/dev/sdb1', size: '1T', fsType: 'ext4', label: 'USB', uuid: null, removable: true, mounted: true, mountpoint: '/mnt/sdb1', mountedBy: 'harbor', attention: null, dismissed: false, ...over });
+  const mount = (mountpoint: string): HostStorageDto['mounts'][number] => ({ mountpoint, device: '/dev/x', fsType: 'ext4', totalBytes: 100, usedBytes: 40, writable: true, label: `Drive "${mountpoint}"` });
+  it('lists mounted drives once, never the system disk', () => {
+    expect(backupDrives({ mounts: [mount('/'), mount('/srv/harbor'), mount('/mnt/sdb1'), mount('/mnt/nas')], devices: [device({}), device({ name: 'sdc1', mounted: false, mountpoint: null })] })).toEqual([
+      { mountpoint: '/mnt/nas', label: 'Drive "/mnt/nas"', freeBytes: 60, desktop: false },
+      { mountpoint: '/mnt/sdb1', label: 'USB', freeBytes: 60, desktop: false },
+    ]);
+  });
+  it('a drive the desktop opened is marked', () => {
+    expect(backupDrives({ mounts: [], devices: [device({ mountpoint: '/media/me/USB', attention: 'foreign' })] })[0]).toMatchObject({ desktop: true });
+  });
+  it('the drive itself becomes a folder on it; other folders stay', () => {
+    const drives = backupDrives({ mounts: [mount('/mnt/sdb1')], devices: [] });
+    expect(folderOnDrive('/mnt/sdb1', '/mnt/sdb1')).toBe('/mnt/sdb1/harbor-backups');
+    expect(folderOnDrive('/mnt/sdb1/mine', '/mnt/sdb1')).toBe('/mnt/sdb1/mine');
+    expect(driveOf('/mnt/sdb1/mine', drives)?.mountpoint).toBe('/mnt/sdb1');
+    expect(driveOf('/mnt/sdb10/mine', drives)).toBeUndefined();
+  });
+});
+
+describe('times in a plan', () => {
+  it('read like the restore points above it', () => {
+    const at = '2026-12-26T14:54:06.431Z';
+    expect(localTimes(`Everything Memos saved after ${at} is only in the copy kept aside.`)).toBe(`Everything Memos saved after ${fmtWhen(at)} is only in the copy kept aside.`);
+    expect(localTimes('revision 2026-12-26 stays')).toBe('revision 2026-12-26 stays');
   });
 });

@@ -680,7 +680,7 @@ rclone:
 fields:
   - id: user                     # ^[a-z][A-Za-z0-9]{0,31}$
     label: Email
-    type: text                   # text | secret | textarea | number
+    type: text                   # text | secret | textarea | number | folder
     required: true
     rclone: user                 # the rclone option this answer fills
   - id: pass
@@ -702,6 +702,8 @@ Rules the loader enforces (`src/backups/targets.ts`):
   `privateKey` (+ optional `port`, `hostKey`); `rest` → `url` (+ optional `username`, `password`). A
   field the transport does not read is refused.
 - `rclone` targets need `rclone.backend`, and every field except `path` must name its rclone option.
+- `folder` is only for the `local` transport: the console offers the mounted drives and a folder picker for
+  it, and the answer is still a plain path. An older Harbor refuses a place that uses it.
 - `obscure` and `rclone` only apply to rclone targets; a secret cannot have a default.
 - Any cloud rclone supports is a new package, not a Harbor release. One rclone does not support needs
   a new transport in the engine.

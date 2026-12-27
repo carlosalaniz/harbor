@@ -6,6 +6,7 @@ import type { AppBackupsDto, BackupAppDto, BackupPolicyDto, BackupsOverviewDto, 
 import { ApiError, api } from '../../api';
 import { Dialog, Pill, RecoveryCard, TimePicker } from '../components';
 import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, failingHeadline, runLabel, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, notIncludedText, plural, upToDateText, type KeepPreset } from '../backup-text';
+import { BackupFolderPicker, FolderField } from '../backup-folder';
 import { fmtAgo, fmtBytes, fmtWhen as fmtTime } from '../format';
 import type { Action, Console } from '../store';
 
@@ -32,6 +33,7 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
   const pkg = packages.find((p) => p.id === type) ?? null;
   const [name, setName] = useState(existing?.name ?? '');
   const [values, setValues] = useState<Record<string, string>>(existing?.values ?? {});
+  const [picking, setPicking] = useState<string | null>(null); // the folder field being browsed for
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Decision 169: an SFTP server Harbor has not seen before answers with its key fingerprint; the operator
@@ -81,7 +83,9 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
           <label>
             Name <input value={name} onChange={(e) => setName(e.target.value)} placeholder={pkg.name} maxLength={64} />
           </label>
-          {pkg.fields.map((f) => (
+          {pkg.fields.map((f) => f.type === 'folder' ? (
+            <FolderField key={f.id} field={f} value={values[f.id] ?? ''} onChange={(v) => setValues((cur) => ({ ...cur, [f.id]: v }))} onBrowse={() => setPicking(f.id)} />
+          ) : (
             <label key={f.id}>
               {f.label}
               {f.required ? '' : ' (optional)'}
@@ -136,6 +140,7 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
           </div>
         </form>
       )}
+      {picking && <BackupFolderPicker value={values[picking] ?? ''} onClose={() => setPicking(null)} onPick={(v) => (setValues((cur) => ({ ...cur, [picking]: v })), setPicking(null))} />}
     </Dialog>
   );
 }

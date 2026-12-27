@@ -385,7 +385,7 @@ password).
 
 | Place | You fill in | Notes |
 |---|---|---|
-| Another disk | a folder under `/mnt/…` or `/media/…` (a mounted drive) | fast; same house as the original |
+| Another disk | pick a mounted drive from the list (its folder is then `harbor-backups`), *Choose a folder…*, or type a folder under `/mnt/…` or `/media/…` | fast; same house as the original. A drive your desktop opened must first be handed to Harbor in Settings → Storage |
 | S3-compatible | endpoint, bucket, folder, access key ID + secret | Backblaze B2, Cloudflare R2, Wasabi, AWS, MinIO; a bucket with object lock keeps backups even a hacked machine cannot delete |
 | SFTP server | server, port, user, folder, a private key (no passphrase) | put the key's public half in the server's `authorized_keys`; Harbor shows the server key's fingerprint and pins it only after you click **Trust this key** (compare it first: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server). CLI: `harbor backup add sftp NAS … --host-key SHA256:…`, or answer *yes* at the prompt |
 | Proton Drive (beta) | Proton email, password, the current 2FA code | through rclone's unofficial Proton backend: it can break when Proton changes things, pair it with another place |

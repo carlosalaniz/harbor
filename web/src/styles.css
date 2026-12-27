@@ -3173,6 +3173,7 @@ pre.code.wrap {
   color: inherit;
   cursor: pointer;
 }
+.place-type.active,
 .place-type:hover,
 .place-type:focus-visible {
   border-color: var(--accent, currentColor);

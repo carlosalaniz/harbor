@@ -119,6 +119,12 @@ describe('target packages (decision 152)', () => {
     expect(() => validateTargetManifest({ ...base, transport: 'local', fields: [{ id: 'path', label: 'P', type: 'secret', default: 'x' }] })).toThrow(/secret cannot have a default/);
   });
 
+  it('a folder answer is for a place on this machine only', () => {
+    const local = { apiVersion: 'harbor/v1alpha1', kind: 'BackupTarget', metadata: { id: 'disk', name: 'Disk', description: 'x', status: 'stable' }, release: { revision: '1' }, transport: 'local', fields: [{ id: 'path', label: 'Folder', type: 'folder', required: true }] };
+    expect(checkTargetValues(validateTargetManifest(local), { path: ' /mnt/usb/b ' }).config).toEqual({ path: '/mnt/usb/b' });
+    expect(() => validateTargetManifest({ ...local, transport: 'rest', fields: [{ id: 'url', label: 'URL', type: 'folder' }] })).toThrow(/transport local/);
+  });
+
   it('splits answers into config and secrets; the redacted marker keeps a stored secret', () => {
     const s3 = loadTargetPackages(targetsDirFor(REPO_CATALOG)).find((p) => p.manifest.metadata.id === 's3')!.manifest;
     const v = checkTargetValues(s3, { endpoint: ' s3.example.com ', bucket: 'b1', accessKeyId: 'k', secretAccessKey: 's' });

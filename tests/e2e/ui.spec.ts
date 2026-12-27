@@ -1373,6 +1373,8 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Review restore');
   await expect(review).toContainText('kept aside');
+  await expect(review).not.toContainText(/\d{4}-\d{2}-\d{2}|UTC/); // #54: dates the way this browser writes them
+  await expect(review).toContainText(/\d{1,2}:\d{2} [AP]M/);
   await review.getByRole('button', { name: 'Restore now' }).click();
   await trayDone(page, 'Restore');
   await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
@@ -1413,6 +1415,37 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   await expect(row).toContainText('Up to date, except your own folder');
   await expect(row).toContainText(/Not in the backup: .*Media e2e/);
   await expect(page.getByText('Every app is backed up')).toHaveCount(0);
+});
+
+test('#54: a backup place on a drive is chosen from a list, without typing a path', async ({ page }) => {
+  await login(page);
+  // the desktop-mounted fixture drive, once Harbor manages it, is mounted at /mnt/sdc1
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  const disk = page.locator('.disk', { hasText: 'PHOTOS' });
+  await expect(disk).toBeVisible();
+  const manage = disk.getByRole('button', { name: 'Let Harbor manage PHOTOS', exact: true });
+  if (await manage.count()) await manage.click();
+  await expect(disk).toContainText('/mnt/sdc1', { timeout: 15_000 });
+  await page.getByRole('button', { name: /^Backups/ }).click();
+  await page.getByRole('button', { name: 'Add a place' }).click();
+  const add = page.getByRole('dialog');
+  await add.getByRole('button', { name: 'Choose Another disk' }).click();
+  const drive = add.getByRole('group', { name: 'Mounted drives' }).getByRole('button', { name: /PHOTOS/ });
+  await drive.click();
+  await expect(drive).toHaveAttribute('aria-pressed', 'true');
+  await expect(add.getByLabel('Folder', { exact: false })).toHaveValue('/mnt/sdc1/harbor-backups');
+  // the folder picker of the install page opens for the same answer, and Cancel keeps it
+  await add.getByRole('button', { name: 'Choose a folder…' }).click();
+  const picker = page.getByRole('dialog', { name: 'Where to keep the backups' });
+  await expect(picker).toBeVisible();
+  await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const back = page.getByRole('dialog');
+  await expect(back.getByLabel('Folder', { exact: false })).toHaveValue('/mnt/sdc1/harbor-backups');
+  await back.getByLabel('Name', { exact: true }).fill('Photos drive'); // "Another disk" is the place of the test above
+  await back.getByRole('button', { name: 'Test and add' }).click();
+  await expect(page.getByRole('status')).toContainText('Photos drive is ready');
+  await expect(page.locator('.place', { hasText: 'Photos drive' })).toContainText('Ready');
 });
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {
