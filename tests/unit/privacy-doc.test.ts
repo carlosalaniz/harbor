@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 // docs/PRIVACY.md lists every service Harbor calls (#64). A new address in the code fails here until the page names it.
 const doc = readFileSync('docs/PRIVACY.md', 'utf8');
 // addresses that are only shown, linked or compared, never called by Harbor
-const NOT_CALLED = new Set(['json-schema.org', 'harbor.local', 'login.tailscale.com', 'db-ip.com', 'maxmind.github.io', 'hub.docker.com', 'commons.wikimedia.org']);
+const NOT_CALLED = new Set(['json-schema.org', 'harbor.local', 'login.tailscale.com', 'db-ip.com', 'maxmind.github.io', 'hub.docker.com', 'commons.wikimedia.org', 'docs.docker.com']);
 
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile() && /\.(ts|tsx)$/.test(e.name)).map((e) => path.join(e.parentPath, e.name));
 
