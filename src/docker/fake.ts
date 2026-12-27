@@ -24,6 +24,15 @@ interface FakeContainer extends ContainerInfo {
   resources?: ContainerResources;
 }
 
+export interface FakeDockerState {
+  containers: FakeContainer[];
+  volumes: VolumeInfo[];
+  networks: NetworkInfo[];
+  internal: string[];
+  builtTags: string[];
+  netSeq: number;
+}
+
 export interface FakeBehaviour {
   // Per-service HTTP responder: return status code for a path. Default 200.
   // Return { status, body } to serve a custom body (e.g. widget JSON in tests).
@@ -517,6 +526,23 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   }
   async shutdown(): Promise<void> {
     for (const id of [...this.listeners.keys()]) await this.unlisten(id);
+  }
+
+  // --- `pnpm dev`: a real Docker keeps its containers while Harbor restarts, so the fake one can too (src/dev.ts)
+  snapshot(): FakeDockerState {
+    return structuredClone({ containers: [...this.containers.values()], volumes: [...this.volumes.values()], networks: [...this.networks.values()], internal: [...this.internal], builtTags: this.builtTags, netSeq: this.netSeq });
+  }
+  async restore(s: FakeDockerState): Promise<void> {
+    for (const v of s.volumes) this.volumes.set(v.name, v);
+    for (const n of s.networks) this.networks.set(n.id, n);
+    for (const id of s.internal) this.internal.add(id);
+    this.builtTags = [...s.builtTags];
+    this.netSeq = s.netSeq;
+    for (const c of s.containers) {
+      this.containers.set(c.id, c);
+      // a port something else took meanwhile: listen() leaves that container stopped, and Harbor shows it so
+      if (c.state === 'running') await this.listen(c).catch(() => undefined);
+    }
   }
 }
 
