@@ -146,6 +146,8 @@ ordinary `expose` plan `{ via: 'tailnet', makePrimary: false }` with actor `tail
 
 - Bootstrap installs `caddy` from Caddy's signed apt repo, keeps the admin API on 127.0.0.1:2019,
   and replaces the default Caddyfile with a Harbor-owned JSON config (marker + `@id` on every route).
+- A Caddy that already has sites of its own is left alone: bootstrap skips this part, and the daemon talks to Caddy only
+  when `/etc/caddy/harbor.json` exists (the file bootstrap writes when it sets Caddy up).
 - Per exposure Harbor pushes one route: `host == <fqdn>` → `reverse_proxy 127.0.0.1:<hostPort>`,
   optional `basic_auth`, security headers, request body limit. TLS is automatic (HTTP-01 / TLS-ALPN)
   and needs ports 80/443 reachable from the internet plus an A/AAAA record; Harbor verifies the

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { uninstallPreview } from '../../src/bootstrap/uninstall.js';
+import { removeDockerObjects, uninstallPreview } from '../../src/bootstrap/uninstall.js';
+import { dataLines, leftOnMachine, wordMatches, type UninstallApp } from '../../src/bootstrap/uninstall-plan.js';
+import { FakeDocker } from '../../src/docker/fake.js';
+import { LABELS } from '../../src/naming.js';
 import type { HostFacts } from '../../src/bootstrap/host.js';
 
 function facts(over: Partial<HostFacts['existing']> = {}): HostFacts {
@@ -19,7 +22,7 @@ function facts(over: Partial<HostFacts['existing']> = {}): HostFacts {
 
 describe('uninstall preview', () => {
   it('lists every Harbor-owned removal and names what stays', () => {
-    const lines = uninstallPreview(facts(), { keepData: false });
+    const lines = uninstallPreview(facts(), { keepData: false, apps: [] });
     const text = lines.join('\n');
     expect(text).toContain('Stop and disable systemd unit harbor.service');
     expect(text).toContain('io.harbor.preview/installation');
@@ -36,10 +39,81 @@ describe('uninstall preview', () => {
     expect(text).toContain('Leave untouched');
   });
   it('--keep-data keeps state; foreign unit and release are never deleted', () => {
-    const keep = uninstallPreview(facts(), { keepData: true }).join('\n');
+    const keep = uninstallPreview(facts(), { keepData: true, apps: [] }).join('\n');
     expect(keep).toContain('Keep /var/lib/harbor');
-    const foreign = uninstallPreview(facts({ unit: 'foreign', optDir: 'foreign' }), { keepData: false }).join('\n');
+    expect(keep).toContain('Keep /etc/harbor');
+    expect(keep).toContain('Keep service user harbor');
+    expect(keep).toContain('volumes stay');
+    expect(keep).not.toContain('DELETED');
+    const foreign = uninstallPreview(facts({ unit: 'foreign', optDir: 'foreign' }), { keepData: false, apps: [] }).join('\n');
     expect(foreign).toContain('Keep foreign systemd unit harbor.service');
     expect(foreign).toContain('Keep foreign /opt/harbor');
+  });
+});
+
+describe('what uninstall says about the apps (issue #59)', () => {
+  const app = (over: Partial<UninstallApp>): UninstallApp => ({ name: 'App', volumes: 0, home: null, encrypted: false, folders: [], ...over });
+  const apps = [
+    app({ name: 'Notes', volumes: 2 }),
+    app({ name: 'Photos', home: '/srv/harbor/photos', encrypted: true }),
+    app({ name: 'Movies', volumes: 1, folders: ['/mnt/media'] }),
+  ];
+
+  it('names every app, whose data goes, and what only a passphrase opens afterwards', () => {
+    const lines = dataLines(apps, false);
+    const text = lines.join('\n');
+    expect(text).toContain('Apps that stop and are removed (3): Notes, Photos, Movies');
+    expect(lines.find((l) => l.startsWith('DELETED'))).toContain('Notes, Movies.');
+    expect(lines.find((l) => l.startsWith('DELETED'))).not.toContain('Photos');
+    expect(text).toContain('KEPT: the folders of Photos (/srv/harbor/photos)');
+    expect(lines.find((l) => l.startsWith('ENCRYPTED: Photos'))).toContain('recovery key');
+    expect(text).toContain('KEPT: your own folders (/mnt/media)');
+  });
+
+  it('--keep-data deletes no data, and the key of encrypted apps stays', () => {
+    const text = dataLines(apps, true).join('\n');
+    expect(text).not.toMatch(/DELETED|ENCRYPTED/);
+    expect(text).toContain('choose Repair');
+  });
+
+  it('a list it cannot read is never shown as "no apps"', () => {
+    expect(dataLines(null, false).join('\n')).toMatch(/could not read its list[\s\S]*DELETED/);
+    expect(dataLines(null, true).join('\n')).not.toContain('DELETED');
+    expect(dataLines([], false)).toEqual(['No apps are installed']);
+  });
+
+  it('goes on only with the word itself', () => {
+    for (const yes of ['harbor', ' Harbor ', 'HARBOR']) expect(wordMatches(yes), yes).toBe(true);
+    for (const no of ['', 'y', 'yes', 'harbo', 'harbor!']) expect(wordMatches(no), no).toBe(false);
+  });
+
+  it('says what stays on the machine, and nothing when nothing does', () => {
+    const files = ['/etc/apt/sources.list.d/docker.list', '/etc/apt/sources.list.d/caddy-stable.list', '/etc/systemd/system/caddy.service.d/harbor.conf', '/root/harbor-install'];
+    const text = leftOnMachine({ hostname: 'harbor', exists: (f) => files.includes(f), avahiPinned: true }).join('\n');
+    for (const part of ['Docker, Caddy: still installed', 'Caddy still starts', 'hostnamectl set-hostname', 'allow-interfaces', 'sudo rm -r /root/harbor-install']) expect(text).toContain(part);
+    expect(leftOnMachine({ hostname: 'attic', exists: () => false, avahiPinned: false })).toEqual([]);
+  });
+});
+
+describe('uninstall in Docker', () => {
+  const fill = async () => {
+    const docker = new FakeDocker();
+    await docker.createVolume('mine', { [LABELS.installation]: 'me' });
+    await docker.createVolume('other', { [LABELS.installation]: 'someone-else' });
+    await docker.createVolume('foreign', {});
+    await docker.createNetwork('mine-net', { [LABELS.installation]: 'me' }, { internal: false });
+    return docker;
+  };
+  it.each([
+    [{ installationId: 'me', keepVolumes: false }, ['foreign', 'other']],
+    [{ installationId: 'me', keepVolumes: true }, ['foreign', 'mine', 'other']],
+    [{ installationId: null, keepVolumes: false }, ['foreign']],
+    [{ installationId: null, keepVolumes: true }, ['foreign', 'mine', 'other']],
+  ])('%o leaves the volumes %o', async (o, left) => {
+    const docker = await fill();
+    const r = await removeDockerObjects(docker, o, () => {});
+    expect([...docker.volumes.keys()].sort()).toEqual(left);
+    expect(docker.networks.size).toBe(0);
+    expect(r.kept.length > 0).toBe(o.keepVolumes);
   });
 });

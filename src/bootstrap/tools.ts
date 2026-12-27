@@ -7,8 +7,9 @@ import { ComposeCli } from '../docker/compose-cli.js';
 import { DockerodeAdapter } from '../docker/dockerode-adapter.js';
 import { loopbackPortFree } from '../docker/ports.js';
 import type { PlatformToolRow } from '../state/repo.js';
-import { exec, execOk, aptGet, httpGetStatus } from './exec.js';
+import { exec, execOk, aptGet, download, httpGetStatus } from './exec.js';
 import { cockpitSocketDropIn } from './systemd.js';
+import { CADDY_CONFIG } from '../exposure/caddy.js';
 import { suggestedUpArgs, tailnetStateOf } from '../exposure/tailscale.js';
 
 // Platform tool recipes (host infrastructure; deliberately specialized, unlike app packages).
@@ -197,12 +198,8 @@ export async function setupTailscale(log: (m: string) => void, existing: { insta
   if (!existing.installed) {
     const repo = tailscaleAptRepo(aptRepo);
     log(`installing tailscale from pkgs.tailscale.com (${repo.suite})`);
-    const key = await fetch(repo.keyUrl);
-    if (!key.ok) throw new HarborError('OPERATION_FAILED', `cannot download tailscale keyring: HTTP ${key.status}`);
-    writeFileSync(TS_KEYRING, Buffer.from(await key.arrayBuffer()), { mode: 0o644 });
-    const list = await fetch(repo.listUrl);
-    if (!list.ok) throw new HarborError('OPERATION_FAILED', `cannot download tailscale apt list: HTTP ${list.status}`);
-    const listText = await list.text();
+    writeFileSync(TS_KEYRING, await download(repo.keyUrl, "Tailscale's signing key"), { mode: 0o644 });
+    const listText = (await download(repo.listUrl, "Tailscale's package list")).toString('utf8');
     if (!listText.includes('pkgs.tailscale.com') || !listText.includes(TS_KEYRING)) throw new HarborError('OPERATION_FAILED', 'unexpected tailscale apt list content');
     writeFileSync(TS_LIST, listText, { mode: 0o644 });
     await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000 });
@@ -269,7 +266,6 @@ export async function setupTailscale(log: (m: string) => void, existing: { insta
 
 const CADDY_KEYRING = '/usr/share/keyrings/caddy-stable-archive-keyring.gpg';
 const CADDY_LIST = '/etc/apt/sources.list.d/caddy-stable.list';
-export const CADDY_CONFIG = '/etc/caddy/harbor.json';
 
 export function caddyPreview(existing: { installed: boolean; harborConfig: boolean }): string[] {
   return [
@@ -279,22 +275,22 @@ export function caddyPreview(existing: { installed: boolean; harborConfig: boole
   ];
 }
 
-export async function setupCaddy(log: (m: string) => void, existing: { installed: boolean; harborConfig: boolean }, now: string): Promise<ToolRecord> {
+export async function setupCaddy(log: (m: string) => void, existing: { installed: boolean; harborConfig: boolean }, now: string, stopHarbor: () => Promise<void>): Promise<ToolRecord> {
   if (!existing.installed) {
     log('installing caddy from cloudsmith stable repository');
-    const key = await fetch('https://dl.cloudsmith.io/public/caddy/stable/gpg.key');
-    if (!key.ok) throw new HarborError('OPERATION_FAILED', `cannot download caddy gpg key: HTTP ${key.status}`);
-    const armored = await key.text();
+    const armored = (await download('https://dl.cloudsmith.io/public/caddy/stable/gpg.key', "Caddy's signing key")).toString('utf8');
     if (!armored.includes('BEGIN PGP PUBLIC KEY BLOCK')) throw new HarborError('OPERATION_FAILED', 'downloaded caddy key is not an OpenPGP public key');
     const tmp = '/tmp/caddy-stable.gpg.asc';
     writeFileSync(tmp, armored, { mode: 0o644 });
     await execOk('/usr/bin/gpg', ['--dearmor', '--yes', '-o', CADDY_KEYRING, tmp], { timeoutMs: 30_000 });
-    const list = await fetch('https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt');
-    if (!list.ok) throw new HarborError('OPERATION_FAILED', `cannot download caddy apt list: HTTP ${list.status}`);
-    writeFileSync(CADDY_LIST, await list.text(), { mode: 0o644 });
+    writeFileSync(CADDY_LIST, await download('https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt', "Caddy's package list"), { mode: 0o644 });
     await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000 });
-    await aptGet(log, ['install', '-y', '-q', 'caddy'], { timeoutMs: 20 * 60_000 });
+    // Download first, so Harbor is stopped for seconds, not for the whole download.
+    await aptGet(log, ['install', '-y', '-q', '--download-only', 'caddy'], { timeoutMs: 20 * 60_000 });
   }
+  // Caddy must get ports 80 and 443 before Harbor does: with Caddy there, Harbor's LAN page is served through it.
+  await stopHarbor();
+  if (!existing.installed) await aptGet(log, ['install', '-y', '-q', 'caddy'], { timeoutMs: 20 * 60_000 });
   // Caddy terminates TLS for the LAN hostnames using the Harbor-minted cert (decision 109 + Caddy-owns-443
   // fix): the server cert/key are group-readable by the `harbor` group, so the caddy user must be in it.
   // Idempotent: `usermod -aG` is a no-op when the user is already a member. Bare name: the binary moves

@@ -1,9 +1,12 @@
 // CaddyAdminClient against a loopback HTTP server standing in for Caddy's admin API (issue #16): the request it
 // sends for /load and /config/, and how answers, refusals and a dead socket become results or HarborErrors.
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CaddyAdminClient } from '../../src/exposure/caddy.js';
+import { CaddyAdminClient, harborOwnsCaddy } from '../../src/exposure/caddy.js';
 import { HarborError } from '../../src/errors.js';
 
 interface Seen {
@@ -122,5 +125,22 @@ describe('CaddyAdminClient reads', () => {
 
   it('describes itself by its address', () => {
     expect(new CaddyAdminClient('127.0.0.1', 2019).description).toBe('caddy admin http://127.0.0.1:2019');
+  });
+});
+
+describe('a Caddy Harbor did not set up', () => {
+  it('is never asked and never changed', async () => {
+    const { seen } = await caddy(() => ({ status: 200 }));
+    const client = new CaddyAdminClient('127.0.0.1', (servers.at(-1)!.address() as AddressInfo).port, () => false);
+    expect(await client.available()).toBe(false);
+    expect((await harborError(client.load({ apps: {} }))).code).toBe('OWNERSHIP_CONFLICT');
+    expect(seen).toEqual([]);
+  });
+  it('is told apart by the config file bootstrap writes', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'harbor-caddy-'));
+    const file = path.join(dir, 'harbor.json');
+    expect(harborOwnsCaddy(file)).toBe(false);
+    writeFileSync(file, '{}');
+    expect(harborOwnsCaddy(file)).toBe(true);
   });
 });

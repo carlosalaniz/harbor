@@ -23,7 +23,7 @@ import { PlatformToolsService } from './tools/service.js';
 import { systemClock, systemIds, type Clock, type Ids } from './util.js';
 import { FakeTailscale, TailscaleCli, type TailscaleProvider } from './exposure/tailscale.js';
 import { FakeNet, RealNet, type NetProvider } from './system/net.js';
-import { CaddyAdminClient, FakeCaddyAdmin, type CaddyAdmin } from './exposure/caddy.js';
+import { CaddyAdminClient, FakeCaddyAdmin, harborOwnsCaddy, type CaddyAdmin } from './exposure/caddy.js';
 import { FakeVerifier, httpsVerifier } from './exposure/verify.js';
 import type { UrlVerifier } from './lifecycle/context.js';
 import { AppearanceService } from './appearance/service.js';
@@ -166,7 +166,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     // Exposure providers: real host CLIs/APIs in socket mode, in-memory fakes in fake mode (tests, pnpm dev).
     const fakeMode = config.docker.mode === 'fake';
     const tailscale = overrides.tailscale ?? (fakeMode ? new FakeTailscale() : new TailscaleCli());
-    const caddy = overrides.caddy ?? (fakeMode ? new FakeCaddyAdmin() : new CaddyAdminClient());
+    const caddy = overrides.caddy ?? (fakeMode ? new FakeCaddyAdmin() : new CaddyAdminClient(undefined, undefined, harborOwnsCaddy));
     const verify = overrides.verify ?? (fakeMode ? new FakeVerifier().fn : httpsVerifier);
     const net = overrides.net ?? (fakeMode ? new FakeNet() : new RealNet());
     const registry = overrides.registry ?? (fakeMode ? demoRegistry() : new RegistryResolver());

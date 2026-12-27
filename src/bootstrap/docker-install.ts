@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { exec, execOk, aptGet } from './exec.js';
+import { exec, execOk, aptGet, download } from './exec.js';
 import { HarborError } from '../errors.js';
 
 // Approved Docker Engine installation from Docker's authenticated apt repository. Only runs when
@@ -49,9 +49,7 @@ export async function installDocker(log: (m: string) => void): Promise<void> {
   mkdirSync('/etc/apt/keyrings', { recursive: true, mode: 0o755 });
   if (!existsSync(KEYRING)) {
     log('downloading Docker apt signing key');
-    const res = await fetch(repo.keyUrl);
-    if (!res.ok) throw new HarborError('OPERATION_FAILED', `cannot download ${repo.keyUrl}: HTTP ${res.status}`);
-    const key = await res.text();
+    const key = (await download(repo.keyUrl, "Docker's signing key")).toString('utf8');
     if (!key.includes('BEGIN PGP PUBLIC KEY BLOCK')) throw new HarborError('OPERATION_FAILED', 'downloaded key is not an OpenPGP public key');
     writeFileSync(KEYRING, key, { mode: 0o644 });
   }

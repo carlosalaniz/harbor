@@ -62,7 +62,7 @@ export class SetupService {
         this.blocks += 1;
         this.failures = 0;
       }
-      throw new HarborError('UNAUTHENTICATED', 'wrong setup code', { nextAction: 'Type the 6-digit code the installer printed (or run `harbor setup-code` on the machine).' });
+      throw new HarborError('UNAUTHENTICATED', 'wrong setup code', { nextAction: 'Type the 6-digit code the installer printed (or run `sudo /opt/harbor/bin/harbor setup-code` on the machine).' });
     }
     const username = req.username.trim();
     if (!/^[a-z][a-z0-9._-]{1,31}$/i.test(username)) throw new HarborError('INVALID_REQUEST', 'the username must be 2-32 letters, digits, dots, dashes or underscores, starting with a letter');

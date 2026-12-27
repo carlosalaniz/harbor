@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { HarborError } from '../errors.js';
 import { LAN_PEER_RANGES } from '../system/lan.js';
@@ -14,6 +15,17 @@ export interface CaddyRoute {
 }
 
 export const CADDY_MARKER = 'harbor-managed';
+// Written by bootstrap when it sets Caddy up for Harbor. Without it, a Caddy on this machine belongs to somebody
+// else: Harbor never loads its own configuration into it (POST /load replaces every site it serves).
+export const CADDY_CONFIG = '/etc/caddy/harbor.json';
+export function harborOwnsCaddy(file: string = CADDY_CONFIG): boolean {
+  try {
+    statSync(file);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ENOENT'; // not allowed to look is not "absent"
+  }
+}
 
 // LAN mode with Caddy installed: Caddy owns port 80 (ACME challenges, redirects), so it also serves the console
 // to LAN names and addresses by proxying to the management port. Public hostnames still get HTTPS on :443.
@@ -158,6 +170,7 @@ export class CaddyAdminClient implements CaddyAdmin {
   constructor(
     private readonly host = '127.0.0.1',
     private readonly port = 2019,
+    private readonly ours: () => boolean = () => true,
   ) {
     this.description = `caddy admin http://${host}:${port}`;
   }
@@ -179,6 +192,7 @@ export class CaddyAdminClient implements CaddyAdmin {
   // Short timeout: platform tools and the address picker ask this on every console refresh, and a wedged
   // Caddy answering nothing made each of those wait the full 15 s.
   async available(): Promise<boolean> {
+    if (!this.ours()) return false;
     try {
       return (await this.call('GET', '/config/', undefined, 3_000)).status === 200;
     } catch {
@@ -196,6 +210,7 @@ export class CaddyAdminClient implements CaddyAdmin {
   }
 
   async load(config: Record<string, unknown>): Promise<void> {
+    if (!this.ours()) throw new HarborError('OWNERSHIP_CONFLICT', 'Caddy on this machine was not set up by Harbor, so Harbor does not change it', { nextAction: 'Add the site to your own Caddy, or give Caddy to Harbor (operator guide, section 6a).' });
     let r: { status: number; body: string };
     try {
       r = await this.call('POST', '/load', JSON.stringify(config));
