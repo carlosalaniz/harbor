@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Harbor does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. A security problem goes to the [private form](https://github.com/carlosalaniz/harbor/security/advisories/new) instead.
+        A problem inside one app (not in Harbor) is best reported to that app's own project.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened?
+      description: What you clicked or typed, what you expected, and what you got.
+      placeholder: |
+        1. ...
+        2. ...
+        Expected: ...
+        Got: ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Output of harbor diagnostics
+      description: Run `harbor diagnostics` on the machine and paste the whole block. It replaces names, addresses, repositories, your folders and secrets with labels, but it cannot recognise every private word in a log line. Read it before you paste it. If Harbor does not start, write that here and paste the error.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Harbor version
+      description: From `harbor --version`, or Settings → Overview.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install Harbor?
+      options:
+        - One-line installer
+        - Release archive and bootstrap
+        - Updated from an earlier version
+        - From source (pnpm dev)
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, the app's name, how your drives are set up. Never paste passwords, recovery keys or tokens.

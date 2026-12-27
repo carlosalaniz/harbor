@@ -33,8 +33,9 @@ Docker (root-equivalent) authority. This policy describes what that means for re
 
 ## How to report a security issue
 
-**Do not open a public issue for anything that could be a vulnerability.** Email the maintainer
-directly (see the repository owner) with:
+**Do not open a public issue for anything that could be a vulnerability.** Use GitHub's
+[private report form](https://github.com/carlosalaniz/harbor/security/advisories/new): only the maintainer reads it. If the
+form does not open for you, open an issue that says only that you have a security report, with no details. Tell us:
 
 1. What you did, step by step, and what you expected vs what happened.
 2. The output of `harbor diagnostics` (versions, host facts, app states, disks, log tail). Names, addresses,
