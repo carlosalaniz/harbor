@@ -13,14 +13,21 @@
 //   GATE_PORT           listen port (default 8080)
 import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
-import { connect } from 'node:net';
+import { readFileSync } from 'node:fs';
+import { connect, isIP } from 'node:net';
 import { pathToFileURL, URLSearchParams } from 'node:url';
 
 export const PREFIX = '/.harbor-gate';
 const SESSION_SECONDS = 30 * 24 * 3600;
 const FAILURE_WINDOW_MS = 10 * 60_000;
 const FAILURES_PER_CLIENT = 10;
-const FAILURES_GLOBAL = 50;
+// Wrong passwords from everyone together: past this the gate is busy. It then gives each visitor fewer tries and makes
+// every check wait, but it never refuses someone for what others did.
+const FAILURES_BUSY = 50;
+const FAILURES_PER_CLIENT_BUSY = 3;
+const BUSY_DELAY_MS = 2000;
+const BUSY_WAITING_MAX = 8;
+const FORM_MAX = 8192;
 // hop-by-hop headers are never forwarded (RFC 9110 §7.6.1); upgrade requests are handled on the raw socket
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
@@ -87,14 +94,63 @@ export function basicPassword(header) {
 export function safeNext(next) {
   const v = String(next ?? '');
   if (!v.startsWith('/') || v.startsWith('//') || v.startsWith('/\\') || v.startsWith(PREFIX) || v.length > 2048) return '/';
-  return v;
+  // it goes into a Location header: encoded, without the line breaks and letters a header cannot carry
+  try {
+    const u = new URL(v, 'http://gate');
+    const path = u.pathname + u.search + u.hash;
+    return u.host === 'gate' && !path.startsWith('//') && !path.startsWith(PREFIX) ? path : '/';
+  } catch {
+    return '/';
+  }
 }
+
+// what the app may answer; anything else (an interim or made-up status) cannot be passed on
+const passableStatus = (n) => Number.isInteger(n) && n >= 200 && n <= 599;
 
 // a browser navigation gets the login page; anything else (scripts, fetch from the app's own page) gets a 401
 export function wantsPage(req) {
   const accept = String(req.headers['accept'] ?? '');
   const mode = req.headers['sec-fetch-mode'];
   return (req.method === 'GET' || req.method === 'HEAD') && accept.includes('text/html') && (mode === undefined || mode === 'navigate');
+}
+
+// Who is asking, for the failure limits. Caddy (a public domain), Harbor's secure LAN relay and its Tailscale relay all
+// run on the machine: through Docker they reach the gate from the machine's own address on the app's network (`proxies`,
+// the default gateway), and each puts the visitor's address last in X-Forwarded-For, whatever the visitor sent. Anyone
+// else reached the app's port directly: then the socket's address counts and the header is only something they wrote.
+// (Docker also passes IPv6 visitors of a LAN port on from the machine's address; the busy limit covers those.)
+export function clientAddress(peer, forwarded, proxies) {
+  const from = String(peer ?? '').replace(/^::ffff:(?=\d+\.)/i, '') || 'unknown';
+  if (!proxies.includes(from)) return bucketOf(from);
+  const last = String(forwarded ?? '').split(',').pop().trim().replace(/^::ffff:(?=\d+\.)/i, '');
+  return isIP(last) ? bucketOf(last) : from;
+}
+
+// One public IPv6 visitor owns a whole /64, so that is what is counted; local addresses count one by one.
+function bucketOf(ip) {
+  if (isIP(ip) !== 6 || /^f[cd]|^fe[89ab]/i.test(ip)) return ip;
+  const [head, tail] = ip.split('::');
+  const groups = head ? head.split(':') : [];
+  if (tail !== undefined) while (groups.length + (tail ? tail.split(':').length : 0) < 8) groups.push('0');
+  return `${groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(':')}::/64`;
+}
+
+// /proc/net/route: the default gateway of this container, which is the machine itself (hex, little-endian).
+export function gatewaysOf(table) {
+  const out = [];
+  for (const line of String(table).split('\n').slice(1)) {
+    const [, destination, gateway] = line.split('\t').map((x) => x.trim());
+    if (destination !== '00000000' || !/^[0-9A-F]{8}$/i.test(gateway ?? '') || gateway === '00000000') continue;
+    out.push([6, 4, 2, 0].map((i) => parseInt(gateway.slice(i, i + 2), 16)).join('.'));
+  }
+  return out;
+}
+function machineAddresses() {
+  try {
+    return gatewaysOf(readFileSync('/proc/net/route', 'utf8'));
+  } catch {
+    return []; // not Linux (tests): no address is trusted to speak for another
+  }
 }
 
 export class FailureLimiter {
@@ -108,15 +164,19 @@ export class FailureLimiter {
     while (list.length && list[0] < since) list.shift();
     return list;
   }
+  busy() {
+    return this.#recent(this.all).length >= FAILURES_BUSY;
+  }
   blocked(client) {
-    return this.#recent(this.byClient.get(client) ?? []).length >= FAILURES_PER_CLIENT || this.#recent(this.all).length >= FAILURES_GLOBAL;
+    return this.#recent(this.byClient.get(client) ?? []).length >= (this.busy() ? FAILURES_PER_CLIENT_BUSY : FAILURES_PER_CLIENT);
   }
   fail(client) {
     const list = this.byClient.get(client) ?? [];
     list.push(this.now());
+    this.byClient.delete(client); // back in at the end: the first key is always the one that failed longest ago
     this.byClient.set(client, list);
     this.all.push(this.now());
-    if (this.byClient.size > 10_000) this.byClient.clear();
+    if (this.byClient.size > 10_000) this.byClient.delete(this.byClient.keys().next().value);
   }
 }
 
@@ -179,18 +239,32 @@ export function createGate(env, opts = {}) {
   if (!key || !/^[0-9a-f]{32,}$/i.test(key) || !hash) throw new Error('GATE_COOKIE_KEY and GATE_PASSWORD_HASH are required');
   const limiter = new FailureLimiter(now);
   const nowSeconds = () => Math.floor(now() / 1000);
-  const clientOf = (req) => req.socket.remoteAddress ?? 'unknown';
+  const proxies = opts.proxies ?? machineAddresses();
+  const clientOf = (req) => clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], proxies);
   const secure = (req) => String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() === 'https';
 
+  // one password check: 'ok', 'wrong', 'blocked' (this visitor failed too often) or 'busy' (too many checks waiting)
+  let waiting = 0;
+  const check = async (req, password) => {
+    const client = clientOf(req);
+    if (limiter.blocked(client)) return 'blocked';
+    if (limiter.busy()) {
+      if (waiting >= BUSY_WAITING_MAX) return 'busy';
+      waiting += 1;
+      await new Promise((r) => setTimeout(r, BUSY_DELAY_MS));
+      waiting -= 1;
+      if (limiter.blocked(client)) return 'blocked'; // their other tries failed meanwhile
+    }
+    if (verifyPassword(password, hash)) return 'ok';
+    limiter.fail(client);
+    return 'wrong';
+  };
+
   // signed in through the cookie, or (scripts) basic auth; the result says which, so the credential is not forwarded
-  const authed = (req) => {
+  const authed = async (req) => {
     if (sessionValid(key, parseCookies(req.headers['cookie']).get(cookieName), nowSeconds())) return 'cookie';
     const pw = basicPassword(req.headers['authorization']);
-    if (pw === null) return null;
-    if (limiter.blocked(clientOf(req))) return null;
-    if (verifyPassword(pw, hash)) return 'basic';
-    limiter.fail(clientOf(req));
-    return null;
+    return pw !== null && (await check(req, pw)) === 'ok' ? 'basic' : null;
   };
 
   const forwardHeaders = (req, how) => {
@@ -201,7 +275,8 @@ export function createGate(env, opts = {}) {
     else delete h['cookie'];
     if (how === 'basic') delete h['authorization'];
     const fwd = req.headers['x-forwarded-for'];
-    h['x-forwarded-for'] = fwd ? `${fwd}, ${clientOf(req)}` : clientOf(req);
+    const peer = req.socket.remoteAddress ?? 'unknown';
+    h['x-forwarded-for'] = fwd ? `${fwd}, ${peer}` : peer;
     if (!req.headers['x-forwarded-proto']) h['x-forwarded-proto'] = 'http';
     if (!req.headers['x-forwarded-host'] && req.headers['host']) h['x-forwarded-host'] = req.headers['host'];
     return h;
@@ -219,30 +294,48 @@ export function createGate(env, opts = {}) {
     res.end(html);
   };
 
+  // the login form, or null when it is larger than any login form
   const readForm = (req) =>
     new Promise((resolve) => {
       let body = '';
       req.setEncoding('utf8');
       req.on('data', (c) => {
-        body += c;
-        if (body.length > 8192) req.destroy();
+        if (body !== null) body += c;
+        if (body !== null && body.length > FORM_MAX) {
+          body = null;
+          resolve(null);
+        }
       });
-      req.on('end', () => resolve(new URLSearchParams(body)));
+      req.on('end', () => resolve(new URLSearchParams(body ?? '')));
       req.on('error', () => resolve(new URLSearchParams()));
+      req.on('close', () => resolve(new URLSearchParams())); // left mid-way: nobody reads the answer
     });
 
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://gate');
+  const text = (res, status, message) => {
+    res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
+    res.end(message);
+  };
+
+  const handle = async (req, res) => {
+    let url;
+    try {
+      url = new URL(req.url ?? '/', 'http://gate');
+    } catch {
+      return text(res, 400, 'That address is not valid.\n');
+    }
 
     if (url.pathname === `${PREFIX}/login`) {
       if (req.method === 'POST') {
         const form = await readForm(req);
-        const next = safeNext(form.get('next'));
-        if (limiter.blocked(clientOf(req))) return page(res, 429, loginPage({ app, next, error: 'Too many wrong passwords. Wait ten minutes, then try again.' }));
-        if (!verifyPassword(form.get('password') ?? '', hash)) {
-          limiter.fail(clientOf(req));
-          return page(res, 401, loginPage({ app, next, error: 'That password is not right.' }));
+        if (!form) {
+          text(res, 413, 'That form is too large.\n');
+          return res.on('finish', () => req.destroy());
         }
+        const next = safeNext(form.get('next'));
+        const result = await check(req, form.get('password') ?? '');
+        if (result === 'blocked') return page(res, 429, loginPage({ app, next, error: 'Too many wrong passwords. Wait ten minutes, then try again.' }));
+        if (result === 'busy') return page(res, 429, loginPage({ app, next, error: 'Too many people are trying passwords right now. Try again in a few seconds.' }), { 'retry-after': '5' });
+        if (result !== 'ok') return page(res, 401, loginPage({ app, next, error: 'That password is not right.' }));
         const cookie = `${cookieName}=${signSession(key, nowSeconds())}; Path=/; Max-Age=${SESSION_SECONDS}; HttpOnly; SameSite=Lax${secure(req) ? '; Secure' : ''}`;
         res.writeHead(303, { location: next, 'set-cookie': cookie, 'cache-control': 'no-store' });
         return res.end();
@@ -254,7 +347,7 @@ export function createGate(env, opts = {}) {
       return res.end();
     }
 
-    const how = authed(req);
+    const how = await authed(req);
     if (!how) {
       if (wantsPage(req)) {
         res.writeHead(303, { location: `${PREFIX}/login?next=${encodeURIComponent(safeNext(url.pathname + url.search))}`, 'cache-control': 'no-store' });
@@ -265,7 +358,7 @@ export function createGate(env, opts = {}) {
       if (healthPath && url.pathname === healthPath && !url.search && (req.method === 'GET' || req.method === 'HEAD')) {
         const probe = httpRequest({ host: upstream.hostname, port: upstream.port || 80, path: healthPath, method: 'GET', headers: { host: req.headers['host'] ?? upstream.host, 'user-agent': 'harbor-gate' }, timeout: 10_000 }, (up) => {
           up.resume();
-          res.writeHead(up.statusCode ?? 502, { 'cache-control': 'no-store', 'content-length': '0' });
+          res.writeHead(passableStatus(up.statusCode) ? up.statusCode : 502, { 'cache-control': 'no-store', 'content-length': '0' });
           res.end();
         });
         probe.on('timeout', () => probe.destroy(new Error('timeout')));
@@ -283,7 +376,13 @@ export function createGate(env, opts = {}) {
     const up = httpRequest({ host: upstream.hostname, port: upstream.port || 80, method: req.method, path: req.url, headers: forwardHeaders(req, how) }, (ur) => {
       const headers = {};
       for (const [k, v] of Object.entries(ur.headers)) if (!HOP.has(k)) headers[k] = v;
-      res.writeHead(ur.statusCode ?? 502, ur.statusMessage, headers);
+      try {
+        if (!passableStatus(ur.statusCode)) throw new Error(`status ${ur.statusCode}`);
+        res.writeHead(ur.statusCode, ur.statusMessage, headers);
+      } catch {
+        ur.resume();
+        return text(res, 502, `${app} gave an answer that is not valid.\n`);
+      }
       ur.pipe(res);
     });
     up.on('error', () => {
@@ -291,11 +390,22 @@ export function createGate(env, opts = {}) {
       res.end(`${app} is not answering yet.\n`);
     });
     req.pipe(up);
+  };
+
+  // nothing a visitor or the app sends may end this process: it is the only way in to the app
+  const server = createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      process.stderr.write(`harbor gate: ${e?.code ?? e?.name ?? 'error'} while answering a request\n`);
+      if (!res.headersSent) text(res, 400, 'That request is not valid.\n');
+      else res.destroy();
+    });
   });
 
   // WebSockets and other upgrades: the same login, then the raw connection
-  server.on('upgrade', (req, socket, head) => {
-    const how = authed(req);
+  server.on('upgrade', async (req, socket, head) => {
+    socket.on('error', () => socket.destroy()); // from the start: a visitor may leave while the login is checked
+    const how = await authed(req);
+    if (socket.destroyed) return;
     if (!how) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
