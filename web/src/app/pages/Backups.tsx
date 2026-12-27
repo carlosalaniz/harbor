@@ -244,7 +244,7 @@ export function BackupsSettings({ c }: { c: Console }) {
 
   return (
     <>
-      {card && <RecoveryCard words={card} title="Your Harbor recovery key" note="Write these 12 words down and keep them away from this machine. They open every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
+      {card && <RecoveryCard harbor words={card} title="Your Harbor recovery key" note="Write these 12 words down and keep them away from this machine. They open every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
       <section className="card bk-status" aria-labelledby="bk-places-h">
         <h2 id="bk-places-h">Backups</h2>
         <div className="bk-head">
@@ -835,7 +835,7 @@ export function BackupPlaces({ onAdded }: { onAdded?: () => void }) {
     <section aria-labelledby="store-backup-h" className="git-sources">
       <h3 id="store-backup-h">Backup places</h3>
       <p className="muted small">Where your apps' backups go. Add as many as you like; each app picks its own.</p>
-      {card && <RecoveryCard words={card} title="Your Harbor recovery key" note="It opens every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
+      {card && <RecoveryCard harbor words={card} title="Your Harbor recovery key" note="It opens every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
       {msg && (
         <p className="notice small" role="status">
           {msg}

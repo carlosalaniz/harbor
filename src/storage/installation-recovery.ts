@@ -29,6 +29,8 @@ export interface StoredInstallationRecovery {
   format: 1;
   createdAt: string; // RFC3339, shown in Settings so the operator knows which card is current
   wrapped: MachineWrappedKey | null; // null: the password was reset, so Harbor needs the words typed once
+  confirmed?: boolean; // the operator said, or showed, that they have these words
+  setup?: boolean; // issued by the setup wizard: a login shows them again until they are confirmed
 }
 
 export function newInstallationRecoveryKey(): string {

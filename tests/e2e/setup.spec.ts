@@ -21,8 +21,36 @@ test('first-run wizard: name the machine, create the account with the setup code
   const card = page.getByRole('alert');
   await expect(card).toContainText('Your Harbor recovery key.');
   await expect(card).toContainText('opens every app this Harbor encrypts');
+  await expect(page.getByText('together with a backup')).toBeVisible();
   await expect(card.locator('code')).toHaveText(/^(\S+ ){11}\S+$/);
   const words = (await card.locator('code').textContent())!;
+  // #44: a reload here must not lose them. They are in no storage and no address; the next login shows the step again.
+  await page.reload();
+  expect(await page.evaluate('JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, history.state])')).not.toContain(words.split(' ').slice(0, 2).join(' '));
+  const logIn = async () => {
+    await page.getByLabel('Username', { exact: true }).fill('carlos');
+    await page.getByLabel('Password', { exact: true }).fill('first-run-FIXTURE-password');
+    await page.getByLabel('Stay logged in on this browser for 30 days').uncheck();
+    await page.getByRole('button', { name: 'Log in' }).click();
+  };
+  await logIn();
+  await expect(page.getByRole('heading', { name: 'Your recovery key' })).toBeVisible();
+  await expect(card.locator('code')).toHaveText(words);
+  // Later: Home reminds, and shows them for the password
+  await page.getByRole('button', { name: 'Later' }).click();
+  const reminder = page.getByRole('region', { name: 'If this machine dies' });
+  await expect(reminder).toContainText('Write down your 12 recovery words.');
+  await reminder.getByRole('button', { name: 'Show my words' }).click();
+  await page.getByLabel('Password to show the recovery words').fill('wrong-FIXTURE-password');
+  await page.getByRole('button', { name: 'Show the words' }).click();
+  await expect(page.getByRole('alert')).toContainText('password is wrong');
+  await page.getByLabel('Password to show the recovery words').fill('first-run-FIXTURE-password');
+  await page.getByRole('button', { name: 'Show the words' }).click();
+  await expect(card.locator('code')).toHaveText(words);
+  await page.getByRole('button', { name: 'Close dialog' }).click();
+  // the next login shows the step once more; Done ends it
+  await page.reload();
+  await logIn();
   const done = page.getByRole('button', { name: 'Dismiss recovery key' });
   await expect(done).toBeDisabled();
   await page.getByLabel('I wrote down the recovery key').check();
@@ -31,6 +59,7 @@ test('first-run wizard: name the machine, create the account with the setup code
   await page.getByRole('option', { name: 'Wallpaper Harbor' }).click();
   await page.getByRole('button', { name: 'Open Harbor' }).click();
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+  await expect(reminder).toHaveCount(0);
   await expect(page).toHaveTitle('Attic box · Harbor');
   // the door is closed: a reload shows the normal login, and the setup route says so
   await page.reload();
@@ -62,4 +91,41 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(page.getByText(/^App catalog (from|bundled with this Harbor)/)).toBeVisible();
   await expect(page.getByText('· Catalog updates are off', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check for new apps' })).toHaveCount(0);
+});
+
+// #43: after `harbor enroll --reset` Home asks for the 12 words and Settings takes them. The engine's side is proven in
+// tests/integration/password-reset.test.ts; here only the two answers it gives are replaced.
+test('after a password reset: Home asks for the 12 words, Settings takes them once and says what works again', async ({ page }) => {
+  let needed = true;
+  await page.route('**/v1/system', async (route) => {
+    const r = await route.fetch();
+    const body = (await r.json()) as { recovery: { key: string } };
+    await route.fulfill({ response: r, json: { ...body, recovery: { ...body.recovery, key: needed ? 'words-needed' : 'confirmed', setup: false } } });
+  });
+  await page.route('**/v1/account/security', async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...((await r.json()) as object), recoveryKey: { createdAt: '2026-01-01T00:00:00Z', state: needed ? 'words-needed' : 'confirmed' } } });
+  });
+  await page.route('**/v1/account/recovery-key/reconnect', async (route) => {
+    needed = false;
+    await route.fulfill({ json: { apps: [{ instanceId: 'a', name: 'Memos', state: 'ready' }, { instanceId: 'b', name: 'Notes', state: 'own-passphrase' }], places: [{ targetId: 'c', name: 'NAS', state: 'unreachable' }] } });
+  });
+  await page.goto('/');
+  await page.getByLabel('Username', { exact: true }).fill('carlos');
+  await page.getByLabel('Password', { exact: true }).fill('first-run-FIXTURE-password');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  const reminder = page.getByRole('region', { name: 'If this machine dies' });
+  await expect(reminder).toContainText('Type your 12 recovery words.');
+  await reminder.getByRole('link', { name: 'Type them' }).click();
+  const rec = page.locator('section', { has: page.getByRole('heading', { name: 'Recovery key' }) });
+  await expect(rec.getByRole('button', { name: 'Replace the recovery key' })).toHaveText('I lost them: make new words…');
+  await expect(rec.getByRole('button', { name: 'Check a recovery key' })).toHaveCount(0);
+  await rec.getByLabel('Your 12 recovery words').fill('one two three');
+  await rec.getByRole('button', { name: 'Open my apps and backups' }).click();
+  const result = rec.getByRole('status', { name: 'Recovery words result' });
+  await expect(result).toContainText('Works again by itself: Memos.');
+  await expect(result).toContainText('Opens with its own passphrase, as before: Notes.');
+  await expect(result).toContainText('NAS');
+  await rec.getByRole('button', { name: 'OK' }).click();
+  await expect(rec.getByRole('button', { name: 'Check a recovery key' })).toBeVisible();
 });

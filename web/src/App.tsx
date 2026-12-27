@@ -22,7 +22,8 @@ import type { SetupStatusDto } from '../../src/contracts/api';
 import { useConsole, type Console } from './app/store';
 import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf } from './app/queue';
 
-type View = { kind: 'login' } | { kind: 'console' };
+// setup-words: the setup wizard's recovery step again, after a reload (the words are in memory only)
+type View = { kind: 'login' } | { kind: 'console' } | { kind: 'setup-words'; words: string; status: SetupStatusDto };
 applyTheme(readTheme());
 bootWallpaper();
 applySurfacesOpacity(readSurfacesOpacity());
@@ -71,14 +72,15 @@ export function App() {
         <AuthHero />
         <Login
           notice={notice}
-          onDone={() => {
+          onDone={(password) => {
             setNotice(null);
-            setView({ kind: 'console' });
+            void unconfirmedSetupWords(password).then((v) => setView(v ?? { kind: 'console' }));
           }}
         />
       </main>
     );
   }
+  if (view.kind === 'setup-words') return <SetupWizard status={view.status} resume={view.words} onDone={() => setView({ kind: 'console' })} />;
   return <ConsoleShell onAuthLost={onAuthLost} />;
 }
 
@@ -105,7 +107,18 @@ function AuthHero({ name, sub }: { name?: string | null; sub?: string }) {
   );
 }
 
-function Login({ onDone, notice }: { onDone: () => void; notice: string | null }) {
+// The page was reloaded (or closed) on the wizard's recovery step: the password just typed shows the words again.
+async function unconfirmedSetupWords(password: string): Promise<View | null> {
+  try {
+    if (!(await api.system()).recovery.setup) return null;
+    const [{ recoveryKey }, status] = await Promise.all([api.showRecoveryKey(password), api.setupStatus()]);
+    return { kind: 'setup-words', words: recoveryKey, status };
+  } catch {
+    return null; // Home still reminds
+  }
+}
+
+function Login({ onDone, notice }: { onDone: (password: string) => void; notice: string | null }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -125,7 +138,7 @@ function Login({ onDone, notice }: { onDone: () => void; notice: string | null }
       await api.login(username, password, needCode ? code.replace(/\s/g, '') : undefined, remember);
       setPassword('');
       setCode('');
-      onDone();
+      onDone(password);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'TOTP_REQUIRED') setNeedCode(true);
       else setError(err instanceof ApiError ? `${err.message}. ${err.nextAction}` : 'Cannot reach the Harbor daemon.');
@@ -879,7 +892,7 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
           {x.label}, shown once: <code>{x.value}</code> <Copy text={x.value} />
         </p>
       ))}
-      {harborKey && <RecoveryCard words={harborKey} note={harborNote} title="Your Harbor recovery key" onDismiss={dismiss} />}
+      {harborKey && <RecoveryCard harbor words={harborKey} note={harborNote} title="Your Harbor recovery key" onDismiss={dismiss} />}
       {recoveryKey && <RecoveryCard words={recoveryKey} note={recoveryNote} onDismiss={dismiss} />}
       {op.error && op.state === 'cancelled' && <p className="muted small">{[op.error.message, op.error.nextAction].filter(Boolean).join(' ')}</p>}
       {op.error && op.state !== 'cancelled' && (

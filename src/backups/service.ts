@@ -256,6 +256,10 @@ export class BackupService {
   hasTargets(): boolean {
     return this.targetsStored().length > 0;
   }
+  /** At least one restore point is known at a place. */
+  hasBackup(): boolean {
+    return Object.values(this.snapshotCache()).some((c) => c.items.length > 0);
+  }
   private targetsStored(): StoredTarget[] {
     return this.ctx.repo.setting<StoredTarget[]>(S.targets) ?? [];
   }

@@ -3,7 +3,8 @@ import type { Repo } from '../state/repo.js';
 import { HarborError } from '../errors.js';
 import { addSeconds, rfc3339, type Clock, type Ids } from '../util.js';
 import { hashPassword, validatePasswordPolicy, verifyPassword } from './password.js';
-import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.js';
+import type { SecurityDto } from '../contracts/api.js';
+import { recoveryKeyInfo } from '../lifecycle/recovery-words.js';
 import { newTotpSecret, otpauthUrl, verifyTotp } from './totp.js';
 import { unsealMachineKey, zeroMachineKey, type SealedMachineKey } from './machine-key.js';
 import type { MachineKeyHolder } from './machine-holder.js';
@@ -201,15 +202,14 @@ export class SessionService {
   // Password change by the logged-in administrator: current password required, policy applied,
   // every other session revoked so a stolen token does not outlive the change.
   // ---- two-factor (TOTP): setup creates a pending secret; enable confirms it with a live code; disable needs the password.
-  security(): { username: string; displayName: string | null; twoFactor: boolean; pending: boolean; recoveryKey: { createdAt: string; wordsNeeded: boolean } | null } {
-    const card = this.repo.setting<{ createdAt?: string; wrapped?: unknown }>(INSTALLATION_RECOVERY_SETTING);
+  security(): { username: string; displayName: string | null; twoFactor: boolean; pending: boolean; recoveryKey: SecurityDto['recoveryKey'] } {
     return {
       username: this.repo.administrator()?.username ?? 'admin',
       displayName: this.repo.setting<string>('account.displayName'),
       twoFactor: this.repo.setting('security.totp') !== null,
       pending: this.repo.setting('security.totp.pending') !== null,
       // Only when it was issued, never the words: they were shown once.
-      recoveryKey: card?.createdAt ? { createdAt: card.createdAt, wordsNeeded: !card.wrapped } : null,
+      recoveryKey: recoveryKeyInfo(this.repo),
     };
   }
   /** What Home greets ("Carlos"): the chosen display name, else the login name. Never empty. */

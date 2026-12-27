@@ -1123,8 +1123,7 @@ export interface SecurityDto {
   // The Harbor recovery key: when it was issued, never the words themselves.
   // Null on an installation that predates it; the next encrypted install
   // mints one and shows it once.
-  // wordsNeeded: the password was reset, so Harbor needs the words typed once (recovery-key/reconnect).
-  recoveryKey: { createdAt: string; wordsNeeded: boolean } | null;
+  recoveryKey: { createdAt: string; state: 'words-needed' | 'unconfirmed' | 'confirmed' } | null;
 }
 export interface RecoveryKeyRotationDto {
   recoveryKey: string; // the new 12 words, shown once
@@ -1153,7 +1152,13 @@ export interface RecoveryReconnectDto {
 }
 export interface RecoveryStatusDto {
   // none: not made yet (the first encrypted app makes it). words-needed: the password was reset; type the words once.
-  key: 'none' | 'words-needed' | 'held';
+  // unconfirmed: nobody said yet that the words are written down; recovery-key/show gives them again, with the password.
+  key: 'none' | 'words-needed' | 'unconfirmed' | 'confirmed';
+  setup: boolean; // the setup wizard made it and it is unconfirmed: the console shows it after the next login
+  backupMissing: boolean; // an encrypted app is installed and no backup of any app exists at a place
+}
+export interface RecoveryKeyShownDto {
+  recoveryKey: string; // the 12 words
 }
 export interface PassphraseCheckDto {
   opens: boolean; // the secret opens this app: its passphrase, its own 12 words or the Harbor recovery key

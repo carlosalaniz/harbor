@@ -699,10 +699,24 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   // Decision 233: is this the Harbor recovery key, and which apps do these words open? Read-only.
   app.post(
     '/v1/account/recovery-key/check',
-    { preHandler: requireAuth, schema: { description: 'Check 12 words without changing anything: whether they are the Harbor recovery key Harbor holds now (current, null when it cannot tell), which encrypted apps they open, and which words are not on the list (typos). Ten wrong checks per ten minutes, then RATE_LIMITED.', body: { type: 'object', additionalProperties: false, required: ['words'], properties: { words: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    { preHandler: requireAuth, schema: { description: 'Check 12 words without changing any key: whether they are the Harbor recovery key Harbor holds now (current, null when it cannot tell), which encrypted apps they open, and which words are not on the list (typos). Ten wrong checks per ten minutes, then RATE_LIMITED.', body: { type: 'object', additionalProperties: false, required: ['words'], properties: { words: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
     async (req) => service.checkRecoveryKey((req.body as { words: string }).words),
   );
 
+  app.post(
+    '/v1/account/recovery-key/confirm',
+    { preHandler: requireAuth, schema: { description: 'The operator wrote these 12 words down. True when they are the current recovery key: Harbor stops reminding, and does not show them again.', body: { type: 'object', additionalProperties: false, required: ['words'], properties: { words: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    async (req) => service.confirmRecoveryKey((req.body as { words: string }).words),
+  );
+  app.post(
+    '/v1/account/recovery-key/show',
+    { preHandler: requireAuth, schema: { description: 'The 12 words again, while system.recovery.key is unconfirmed. Password required; wrong ones count against the login limits. After recovery-key/confirm (or a right recovery-key/check) Harbor does not show them any more.', body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } } } },
+    async (req) => {
+      const who = clientOf(req);
+      await sessions.unlock((req.body as { password: string }).password, who.id, { local: who.local });
+      return service.showRecoveryKey();
+    },
+  );
   app.post(
     '/v1/account/recovery-key/reconnect',
     { preHandler: requireAuth, schema: { description: 'After a password reset (system.recovery.key is words-needed): type the 12 words once, so encrypted apps open at login again and backups go on. Wrong words count like recovery-key/check.', body: { type: 'object', additionalProperties: false, required: ['words'], properties: { words: { type: 'string', minLength: 1, maxLength: 1024 } } } } },

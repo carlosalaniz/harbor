@@ -597,16 +597,24 @@ prompt until the drive is mounted). A machine that cannot seal (no ext4, no
 `fscrypt`) refuses the install with the exact fix — Harbor never installs an
 app it would later call encrypted on plaintext.
 
-**Your Harbor recovery key.** Setting Harbor up shows you twelve words, once,
-and never again. They are the master key to everything this Harbor encrypts:
-with them you open your apps on another machine even if this one is stolen,
-wiped or dead. Harbor keeps them only behind your password, which is why it
-cannot show them twice. Write them on paper and keep them away from the
-machine, the way you would a spare house key. When an install issues words (the Harbor key the
-first time, or an app's own words), the tray shows them; Harbor keeps them in memory for a day and
-never writes them to its database, so a daemon restart before you have copied them loses them —
-then make new ones (*Replace it…* below, or *Change passphrase…* for an app's own words). Settings → Account tells you
-when they were issued and lets you *Replace it…* if the paper is lost or
+**Your Harbor recovery key.** Setting Harbor up shows you twelve words. They open everything this Harbor
+encrypts: together with a backup you open your apps on another machine, even if this one is stolen,
+wiped or dead. **The words are not a backup.** Without a backup (section 4g) or the app's own drive there
+is nothing for them to open. Write them on paper and keep them away from the machine, the way you would
+a spare house key.
+
+- **Until you confirm** that you wrote them down, Harbor can show them again: *Show my words* on Home or in
+  Settings → Account → Recovery key, or `harbor recovery show`. It asks for your password. If you closed or
+  reloaded the browser during setup, your next login shows that step again.
+- **After you confirm** (*I wrote it down* → *Done*, or type them right once with `harbor recovery check`),
+  Harbor does not show them again.
+- **Home reminds you** until the words are confirmed and, once you have an encrypted app, until one backup exists.
+
+When an install issues words (the Harbor key the first time, or an app's own words), the tray and the CLI show
+them (`--credentials-file` saves them to a file instead). Harbor keeps an app's own words in memory for a day and
+never writes them to its database, so a restart before you have copied them loses them: then use
+*Change passphrase…* on that app. Settings → Account tells you when the Harbor key was issued and
+lets you *Replace it…* if the paper is lost or
 someone saw it. Replacing re-stamps every app Harbor can reach at that moment
 and names any it could not, for example an app on an unplugged drive: those
 keep opening with the old words until you plug the drive in and replace again,
@@ -695,7 +703,8 @@ passphrase equal to your Harbor password unlocks at login, any other one must be
 reboot. Switching back to Harbor's own key removes the app's own words. The data is never re-encrypted —
 only the key that opens it is wrapped anew, so it takes a second.
 
-**Check a passphrase or your recovery key** (decision 233). Nothing changes; Harbor only answers.
+**Check a passphrase or your recovery key** (decision 233). No key changes; Harbor only answers. (Typing your
+Harbor recovery key right also stops the reminder on Home.)
 - App details → *Check passphrase…*, or `harbor passphrase <app> --check`: does this passphrase, the app's own
   12 words or your Harbor recovery key open the app? It works while the app is locked, too.
 - Settings → Account → Recovery key → *Check it…*, or `harbor recovery check`: are these 12 words your current

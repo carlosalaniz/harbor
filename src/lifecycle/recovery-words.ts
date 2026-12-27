@@ -5,7 +5,7 @@
 // The first login afterwards makes a NEW machine key (auth/sessions.ts) and calls forgetOldMachineKey, which removes
 // those dead wrappings and leaves the card marked "words needed". Typing the 12 words once (reconnectRecoveryKey)
 // puts everything back: they open the `installation` envelope of every home and are a key at every backup place.
-import type { RecoveryReconnectDto, RecoveryStatusDto } from '../contracts/api.js';
+import type { RecoveryKeyShownDto, RecoveryReconnectDto, RecoveryStatusDto, SecurityDto } from '../contracts/api.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { HarborError } from '../errors.js';
 import type { Repo, ResourceRow } from '../state/repo.js';
@@ -45,9 +45,35 @@ export function wordsNeededError(what: string): HarborError {
   return new HarborError('INVALID_STATE', `${what} until you type your 12 recovery words once, because the Harbor password was reset`, { nextAction: 'Type them in Settings → Account → Recovery key (CLI: harbor recovery reconnect). If you lost them, make new ones there.' });
 }
 
-export function recoveryStatus(repo: Repo): RecoveryStatusDto {
+const keyState = (card: StoredInstallationRecovery): 'words-needed' | 'unconfirmed' | 'confirmed' => (!card.wrapped ? 'words-needed' : card.confirmed ? 'confirmed' : 'unconfirmed');
+
+export function recoveryStatus(repo: Repo, hasBackup: boolean): RecoveryStatusDto {
   const card = repo.setting<StoredInstallationRecovery>(INSTALLATION_RECOVERY_SETTING);
-  return { key: !card ? 'none' : !card.wrapped ? 'words-needed' : 'held' };
+  const key = card ? keyState(card) : 'none';
+  return { key, setup: key === 'unconfirmed' && card?.setup === true, backupMissing: !hasBackup && repo.listInstances().some((i) => i.installState === 'installed' && homeOf(repo, i.id) !== undefined) };
+}
+/** For Settings: when it was issued and its state, never the words. */
+export function recoveryKeyInfo(repo: Repo): SecurityDto['recoveryKey'] {
+  const card = repo.setting<StoredInstallationRecovery>(INSTALLATION_RECOVERY_SETTING);
+  return card ? { createdAt: card.createdAt, state: keyState(card) } : null;
+}
+
+/** The operator has these words (pressed Done on the card, or typed them right). A new key starts unconfirmed. */
+export function confirmRecoveryKey(repo: Repo): void {
+  const card = repo.setting<StoredInstallationRecovery>(INSTALLATION_RECOVERY_SETTING);
+  if (!card?.wrapped || card.confirmed) return;
+  const { setup: _shown, ...rest } = card;
+  repo.setSetting(INSTALLATION_RECOVERY_SETTING, { ...rest, confirmed: true });
+}
+
+/** The words again, while nobody confirmed them. The caller has just checked the password. */
+export function showRecoveryKey(ctx: Ctx): RecoveryKeyShownDto {
+  const state = recoveryKeyInfo(ctx.repo)?.state;
+  if (state === 'confirmed') throw new HarborError('INVALID_STATE', 'you confirmed that you have your recovery words, so Harbor does not show them again', { nextAction: 'If the paper is lost, make new words in Settings → Account → Recovery key.' });
+  if (state === 'words-needed') throw wordsNeededError('Harbor cannot show your recovery words');
+  const words = ctx.service.installationRecoveryKey();
+  if (!words) throw new HarborError('INVALID_STATE', state ? 'Harbor cannot read its recovery key' : 'this Harbor has no recovery key yet; it makes one with the first encrypted app', { nextAction: state ? 'Make new words in Settings → Account → Recovery key.' : 'Install an app with encryption on.' });
+  return { recoveryKey: words };
 }
 
 /** Harbor's own copy of a home's key, wrapped so the login opens it on this machine; the home opens now if it was locked. */
@@ -125,7 +151,7 @@ export async function reconnectRecoveryKey(ctx: Ctx, text: string, onWrong: () =
       onWrong();
       throw new HarborError('INVALID_REQUEST', 'these 12 words open no app and no backup place that Harbor can reach now', { nextAction: 'Check the words. If your apps or backups are on a drive, connect the drive first. If you lost the words, make new ones in Settings → Account.' });
     }
-    repo.setSetting(INSTALLATION_RECOVERY_SETTING, { ...sealInstallationRecovery(words, machineKey, ctx.clock.now()), createdAt: card.createdAt });
+    repo.setSetting(INSTALLATION_RECOVERY_SETTING, { ...sealInstallationRecovery(words, machineKey, ctx.clock.now()), createdAt: card.createdAt, confirmed: true });
 
     const apps: RecoveryReconnectDto['apps'] = [];
     for (const { inst, home, name } of homes) {

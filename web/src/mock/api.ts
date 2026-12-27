@@ -851,11 +851,13 @@ export const mockApi = {
   },
   setInstanceAppearance: async (id: string) => instances.find((i) => i.id === id) ?? instances[0]!,
   systemHost: async (): Promise<SystemHostDto> => mockHost(),
-  security: async () => ({ username: 'carlos', displayName: 'Carlos', twoFactor: false, pending: false, recoveryKey: { createdAt: new Date(Date.now() - 86_400_000).toISOString(), wordsNeeded: false } }),
+  security: async () => ({ username: 'carlos', displayName: 'Carlos', twoFactor: false, pending: false, recoveryKey: { createdAt: new Date(Date.now() - 86_400_000).toISOString(), state: 'confirmed' as const } }),
   setDisplayName: async (name: string | null) => {
     await beat(150);
     return { username: 'carlos', displayName: name?.trim() ? name.trim() : null };
   },
+  confirmRecoveryKey: async () => ({ confirmed: true }),
+  showRecoveryKey: async () => ({ recoveryKey: 'abandon ability able about above absent absorb abstract absurd abuse access accident' }),
   reconnectRecoveryKey: async () => ({ apps: [{ instanceId: 'mock-immich', name: 'Immich', state: 'ready' as const }], places: [] }),
   rotateRecoveryKey: async () => {
     await beat();

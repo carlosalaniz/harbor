@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
-import type { PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryReconnectDto, SpaceDto, SpacesDto } from '../contracts/api.js';
+import type { PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto, SpaceDto, SpacesDto } from '../contracts/api.js';
+import { oneTimeValues, refuseExistingFile, saveOneTimeValues } from './one-time.js';
 import { recoveryCheckLines, recoveryReconnectLines } from '../recovery-check-text.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
 import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
@@ -15,7 +16,7 @@ import { readSetupCode } from '../auth/setup.js';
 import { productVersion } from '../daemon.js';
 import { ApiClient, clearCliState, readCliState, writeCliState } from './client.js';
 import path from 'node:path';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js';
 import { exitAfterFlush } from './exit.js';
@@ -162,21 +163,6 @@ function encryptedCell(home: InstanceSummary['home']): string {
   return home ? (home.state === 'locked' ? 'yes (locked)' : 'yes') : 'no';
 }
 
-// Decision 138: values an operation shows once (a provisioned login, basic-auth, a recovery key, values a
-// package marks showOnce). With --credentials-file they go to a 0600 file and the terminal only says where.
-function oneTimeValues(o: OperationDto): string[] {
-  const creds = o.result?.['credentials'] as { username: string; password: string } | undefined;
-  const label = typeof o.result?.['credentialsLabel'] === 'string' ? (o.result['credentialsLabel'] as string) : 'Login';
-  const note = typeof o.result?.['credentialsNote'] === 'string' ? (o.result['credentialsNote'] as string) : null;
-  const recoveryKey = typeof o.result?.['recoveryKey'] === 'string' ? (o.result['recoveryKey'] as string) : null;
-  const shown = (o.result?.['shownOnce'] as { id: string; label: string; value: string }[] | undefined) ?? [];
-  return [
-    ...(creds ? [`${label}: ${creds.username} / ${creds.password}${note ? ` (${note})` : ''}`] : []),
-    ...shown.map((x) => `${x.label}: ${x.value}`),
-    ...(recoveryKey ? [`Recovery key (write down these 12 words): ${recoveryKey}`] : []),
-  ];
-}
-
 function operationSummary(o: OperationDto, credentialsFile?: string): string {
   const lines = [`Operation ${o.id}: ${o.kind} ${o.state} (${o.phase})`];
   if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])} (${String(o.result['exposureState'] ?? '')})`);
@@ -206,7 +192,7 @@ async function waitOperation(api: ApiClient, id: string, follow: boolean): Promi
 }
 
 async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string }): Promise<void> {
-  if (opts.credentialsFile && existsSync(opts.credentialsFile)) throw new HarborError('INVALID_REQUEST', `${opts.credentialsFile} already exists`, { nextAction: 'Name a new file: one-time values are never written over another file.' });
+  refuseExistingFile(opts.credentialsFile);
   // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
   const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
   if (!globals().json) process.stderr.write(planSummary(plan) + '\n');
@@ -240,8 +226,8 @@ async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: bool
     return;
   }
   const op = await waitOperation(api, submitted.operationId, true);
-  if (opts.credentialsFile && oneTimeValues(op).length) writeFileSync(opts.credentialsFile, `# ${plan.kind} of ${plan.name}, operation ${op.id}\n${oneTimeValues(op).join('\n')}\n`, { mode: 0o600, flag: 'wx' });
-  out(globals().json && opts.credentialsFile ? { ...op, result: op.result ? { ...op.result, credentials: undefined, shownOnce: undefined, recoveryKey: undefined, oneTimeValuesFile: opts.credentialsFile } : null } : op, () => operationSummary(op, opts.credentialsFile));
+  const once = opts.credentialsFile ? saveOneTimeValues(op, opts.credentialsFile, `${plan.kind} of ${plan.name}, operation ${op.id}`) : null;
+  out(once?.shown ?? op, () => operationSummary(op, once?.saved ? opts.credentialsFile : undefined));
   if (op.state !== 'succeeded') {
     // The operation (with its error) was already printed; exit with the error's category without a second document.
     alreadyReported = true;
@@ -2500,7 +2486,7 @@ const recoveryCmd = program.command('recovery').description('disaster recovery: 
 // Decision 233: check the 12 words of a recovery key against the running Harbor (changes nothing).
 recoveryCmd
   .command('check')
-  .description('check 12 words: are they your Harbor recovery key, and which encrypted apps do they open (changes nothing; exit 1 when they open nothing)')
+  .description('check 12 words: are they your Harbor recovery key, and which encrypted apps do they open (changes no key; exit 1 when they open nothing)')
   .option('--stdin', 'read the words from stdin instead of a hidden prompt', false)
   .action(async (opts: { stdin: boolean }) => {
     const api = client();
@@ -2509,6 +2495,16 @@ recoveryCmd
     const opened = r.apps.filter((a) => a.opens === true);
     if (r.current !== true && opened.length === 0) process.exitCode = 1;
     out(r, () => recoveryCheckLines(r).map((l) => l.text).join('\n'));
+  });
+recoveryCmd
+  .command('show')
+  .description('show your 12 recovery words again, as long as you did not confirm that you wrote them down (asks for your Harbor password)')
+  .option('--password-stdin', 'read the password from stdin instead of a hidden prompt', false)
+  .action(async (opts: { passwordStdin: boolean }) => {
+    const api = client();
+    const password = opts.passwordStdin ? ((await readStdinAll()).split('\n')[0] ?? '') : await promptHidden('Your Harbor password: ');
+    const r = await api.post<RecoveryKeyShownDto>('/v1/account/recovery-key/show', { password });
+    out(r, () => `Your Harbor recovery key:\n  ${r.recoveryKey}\nWrite these 12 words on paper and keep them away from this machine. Then type them back once: ${PRODUCT.cliName} recovery check. Harbor does not show them after that.`);
   });
 recoveryCmd
   .command('reconnect')

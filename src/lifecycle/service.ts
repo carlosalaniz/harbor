@@ -46,13 +46,13 @@ import { FINAL_OPERATION_STATES, type EndpointAllocation, type FinalOperationSta
 import { addSeconds, rfc3339 } from '../util.js';
 import { repoFullNameOf } from '../github/client.js';
 import { credentialLost, isCredentialLost, sourceRefused, validateGitSourceInput, validateGitToken, type GitAuth, type GitHead } from '../packages/git.js';
-import { afterManualUnlock, keepHomeKeyFromCard, reconnectRecoveryKey, recoveryStatus, recoveryWordsNeeded } from './recovery-words.js';
+import { afterManualUnlock, confirmRecoveryKey, keepHomeKeyFromCard, reconnectRecoveryKey, recoveryStatus, recoveryWordsNeeded, showRecoveryKey } from './recovery-words.js';
 import { unwrapSecretForMachine, wrapSecretForMachine } from '../storage/app-home.js';
 import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
-import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryReconnectDto } from '../contracts/api.js';
+import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../contracts/api.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
@@ -858,7 +858,7 @@ export class ApplicationService {
       network: { https: this.networkHttps() },
       update: this.ctx.selfUpdate.status(),
       unlockNeeded: this.unlockNeeded(),
-      recovery: recoveryStatus(this.ctx.repo),
+      recovery: recoveryStatus(this.ctx.repo, this.ctx.backups?.hasBackup() ?? false),
       developerMode: this.developerModeDto(),
     };
   }
@@ -1777,6 +1777,18 @@ export class ApplicationService {
   private missedSecretCheck(): void {
     this.checkMisses.push(this.ctx.clock.now().getTime());
   }
+  /** Done was pressed on the card that showed these words: right ones are not shown again. */
+  confirmRecoveryKey(text: string): { confirmed: boolean } {
+    this.guardSecretCheck();
+    const stored = this.installationRecoveryKey();
+    const confirmed = stored !== null && sameSecret(stored, parseRecoveryWords(text).words);
+    if (confirmed) confirmRecoveryKey(this.ctx.repo);
+    else this.missedSecretCheck();
+    return { confirmed };
+  }
+  showRecoveryKey(): RecoveryKeyShownDto {
+    return showRecoveryKey(this.ctx);
+  }
   /** The words, typed once after a password reset (lifecycle/recovery-words.ts). */
   async reconnectRecoveryKey(text: string): Promise<RecoveryReconnectDto> {
     this.guardSecretCheck();
@@ -1788,6 +1800,7 @@ export class ApplicationService {
     if (parsed.count !== RECOVERY_WORD_COUNT || parsed.unknown.length) return { wordCount: parsed.count, unknownWords: parsed.unknown, current: null, apps: [] };
     const stored = this.installationRecoveryKey();
     const current = stored === null ? null : sameSecret(stored, parsed.words);
+    if (current) confirmRecoveryKey(this.ctx.repo); // whoever types them right has them: the reminder goes away
     const apps: RecoveryKeyCheckDto['apps'] = [];
     for (const inst of this.ctx.repo.listInstances()) {
       if (inst.purgedAt) continue;

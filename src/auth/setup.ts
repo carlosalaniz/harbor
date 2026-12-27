@@ -84,7 +84,7 @@ export class SetupService {
     // install can stamp its envelope without asking for the card again.
     const recoveryKey = newInstallationRecoveryKey();
     try {
-      const storedRecovery = sealInstallationRecovery(recoveryKey, machineKey, new Date());
+      const storedRecovery = { ...sealInstallationRecovery(recoveryKey, machineKey, new Date()), setup: true };
       this.repo.transaction(() => {
         if (this.repo.administrator()) throw new HarborError('INVALID_STATE', 'this Harbor already has an administrator');
         this.repo.setAdministrator({ username, passwordHash: hashed.hash, salt: hashed.salt, params: hashed.params });
