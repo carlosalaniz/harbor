@@ -48,7 +48,10 @@ function format(n: number, prefix: number): string {
 export function subnetsOverlap(a: string, b: string): boolean {
   const x = parseCidr(a);
   const y = parseCidr(b);
-  if (!x || !y) return false;
+  return x !== null && y !== null && rangesOverlap(x, y);
+}
+
+function rangesOverlap(x: Cidr, y: Cidr): boolean {
   const p = Math.min(x.prefix, y.prefix);
   return ((x.base & mask(p)) >>> 0) === ((y.base & mask(p)) >>> 0);
 }
@@ -68,8 +71,8 @@ export function pickSubnet(taken: readonly string[]): string | null {
   const step = 2 ** (32 - HARBOR_SUBNET_PREFIX);
   const count = 2 ** (HARBOR_SUBNET_PREFIX - block.prefix);
   for (let i = 0; i < count; i++) {
-    const candidate = format(block.base + i * step, HARBOR_SUBNET_PREFIX);
-    if (!used.some((u) => subnetsOverlap(candidate, format(u.base, u.prefix)))) return candidate;
+    const candidate = { base: (block.base + i * step) >>> 0, prefix: HARBOR_SUBNET_PREFIX };
+    if (!used.some((u) => rangesOverlap(candidate, u))) return format(candidate.base, candidate.prefix);
   }
   return null;
 }

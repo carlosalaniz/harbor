@@ -400,13 +400,13 @@ presentation:
     const name = (await h.api.instances()).find((i) => i.id === driveInstanceId)!.name;
     const cliDir = mkdtempSync(path.join(tmpdir(), 'harbor-cli-'));
     writeFileSync(path.join(cliDir, 'cli.json'), JSON.stringify({ url: h.baseUrl, token: h.api.token }));
-    const cli = (args: string[], stdin: string) =>
+    const cli = (args: string[], stdin: string, seen: (stderr: string) => void = () => {}) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const c = spawn(process.execPath, ['--import', TSX, path.join(ROOT, 'src', 'cli', 'main.ts'), ...args], { cwd: ROOT, env: { ...process.env, HARBOR_CLI_CONFIG_DIR: cliDir, HARBOR_URL: h.baseUrl }, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         c.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
-        c.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
+        c.stderr.on('data', (d: Buffer) => seen((stderr += d.toString())));
         c.on('close', (code) => resolve({ code, stdout, stderr }));
         c.stdin.end(stdin);
       });
@@ -430,8 +430,9 @@ presentation:
       const other = await h.api.submit((await h.api.plan({ kind: 'install', packageId: 'bentopdf', name: 'r2-busy' })).id);
       await until(async () => (await h.api.expect<{ phase: string }>(200, 'GET', `/v1/operations/${other.operationId}`)).phase === 'checking', 'the other install in its readiness check', 20_000);
       await h.api.expect(202, 'POST', '/v1/operations', { action: { kind: 'restart', instanceId: driveInstanceId } }, { 'idempotency-key': 'r2-busy-restart' });
-      const pending = cli(['start', name, '--yes', '--passphrase-stdin'], `${PASS}\n`);
-      await new Promise((r) => setTimeout(r, 1500));
+      let said = '';
+      const pending = cli(['start', name, '--yes', '--passphrase-stdin'], `${PASS}\n`, (s) => (said = s));
+      await until(async () => said.includes('Queued start of'), 'the start queued behind the restart', 30_000);
       delete h.fake.behaviour.respond;
       const busy = await pending;
       expect(busy.code, busy.stderr).toBe(0);

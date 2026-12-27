@@ -360,8 +360,8 @@ test('second package installs on a distinct port; drawer shows owned resources',
   await dismissRecovery(page);
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.instance')).toHaveCount(2);
-  const hrefs = await page.getByRole('link', { name: /^Open / }).evaluateAll((els) => els.map((e) => (e as { href: string }).href));
-  expect(new Set(hrefs).size).toBe(2);
+  const hrefs = () => page.getByRole('link', { name: /^Open / }).evaluateAll((els) => new Set(els.map((e) => (e as { href: string }).href)).size);
+  await expect.poll(hrefs).toBe(2); // the new app's link appears once it runs
   await page.getByRole('button', { name: 'Details of bentopdf' }).click();
   const drawerOf = page.getByRole('dialog', { name: /bentopdf|BentoPDF/ }).first();
   await tab(drawerOf, 'Settings');
