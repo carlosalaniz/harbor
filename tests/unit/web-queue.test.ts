@@ -107,10 +107,10 @@ describe('what the tray keeps once an operation finishes (C12, C17, R9)', () => 
     expect(keepFinished(ok, true)).toBe(true); // accepted from this console: kept whatever the actor
     expect(keepFinished(op({ state: 'failed', actor: 'auto-update', error: { code: 'REVIEW_NEEDED', message: 'm', nextAction: 'n' } }))).toBe(true);
     expect(keepFinished(op({ state: 'needs_action', actor: 'drive-guard' }))).toBe(true);
-    expect(keepFinished(op({ state: 'succeeded', actor: 'auto-update', result: { credentials: { username: 'a' } } }))).toBe(true);
+    expect(keepFinished(op({ state: 'succeeded', actor: 'auto-update', result: { instanceId: 'i', name: 'n', credentials: { username: 'a', password: 'FIXTURE' } } }))).toBe(true);
   });
   it('Clear finished leaves only the items whose values are shown once', () => {
-    const words = op({ id: 'w', state: 'succeeded', result: { recoveryKey: 'x y z' } });
+    const words = op({ id: 'w', state: 'succeeded', result: { instanceId: 'i', name: 'n', recoveryKey: 'x y z' } });
     const failed = op({ id: 'f', state: 'failed' });
     expect(clearFinished([op({ id: 's', state: 'succeeded' }), words, failed])).toEqual([words]);
   });

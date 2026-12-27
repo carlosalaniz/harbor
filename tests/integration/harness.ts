@@ -20,6 +20,7 @@ import { initializeState } from '../../src/state/db.js';
 import { enrollAdministrator } from '../../src/maintenance.js';
 import { systemClock, systemIds, type Clock } from '../../src/util.js';
 import type { ApiErrorBody, InstanceSummary, OperationDto, PlanDto } from '../../src/contracts/api.js';
+import { answerProblem } from './api-answers.js';
 
 export const ADMIN = { username: 'admin', password: 'correct-horse-battery-staple' };
 export const REPO_CATALOG = path.resolve(import.meta.dirname, '../fixtures/catalog');
@@ -80,6 +81,11 @@ export interface Harness {
 }
 
 export class Api {
+  // An install that says nothing about its place is encrypted in the data folder (issue #70). Most tests are about
+  // something else and look at Docker volumes, so theirs asks for no encryption unless it names a location.
+  // Set false to send exactly what the test wrote.
+  plainInstalls = true;
+
   constructor(
     public baseUrl: string,
     public token: string | null,
@@ -88,8 +94,13 @@ export class Api {
   async raw(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
     const h: Record<string, string> = { connection: 'close', ...headers };
     if (this.token && !('authorization' in h)) h['authorization'] = `Bearer ${this.token}`;
+    if (this.plainInstalls && method === 'POST' && url === '/v1/plans' && typeof body === 'object' && body !== null && (body as { kind?: unknown }).kind === 'install' && !('location' in body)) body = { ...body, location: null };
     if (body !== undefined && !('content-type' in h)) h['content-type'] = 'application/json';
-    return fetch(`${this.baseUrl}${url}`, { method, headers: h, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+    const res = await fetch(`${this.baseUrl}${url}`, { method, headers: h, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+    // issue #70: every answer a test gets is what docs/openapi.json says
+    const problem = answerProblem(method, url, res.status, res.headers.get('content-type') ?? '', await res.clone().text());
+    if (problem) throw new Error(problem);
+    return res;
   }
 
   async json<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {

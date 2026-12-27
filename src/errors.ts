@@ -76,6 +76,8 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   INTERNAL: 500,
 };
 
+export const ERROR_CODES = Object.keys(HTTP_STATUS) as ErrorCode[];
+
 // CLI exit categories: 0 success, 1 operation failure, 2 invalid request,
 // 3 conflict/action required, 4 dependency unavailable, 5 authentication.
 const EXIT_CODE: Record<ErrorCode, number> = {

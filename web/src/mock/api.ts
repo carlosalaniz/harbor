@@ -572,7 +572,7 @@ export const mockApi = {
   submit: async (planId: string) => {
     await beat();
     const op = opFor('install', instances[0]!.id, planId);
-    op.result = { recoveryKey: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', recoveryNote: 'Mock recovery key: write down these 12 words in the real console.' };
+    op.result = { instanceId: instances[0]!.id, name: instances[0]!.name, recoveryKey: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', recoveryNote: 'Mock recovery key: write down these 12 words in the real console.' };
     finishedOps.set(op.id, op);
     return { operationId: op.id, created: true, operation: op };
   },

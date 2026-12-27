@@ -1,5 +1,5 @@
 import { permissionDto } from '../planner/permissions.js';
-import type { EventDto, InstanceSummary, OperationDto, PlanDto } from '../contracts/api.js';
+import type { EventDto, InstanceSummary, OperationDto, OperationResultDto, PlanDto } from '../contracts/api.js';
 import { browserUrlFor } from '../config.js';
 import type { EventRow, ExposureRow, InstanceRow, OperationRow, PlanRow } from '../state/repo.js';
 import { endpointUrls, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
@@ -130,7 +130,7 @@ export function operationDto(o: OperationRow, events: EventRow[], instanceName =
     startedAt: o.startedAt,
     finishedAt: o.finishedAt,
     error: o.errorCode ? { code: o.errorCode, message: o.errorMessage ?? '', nextAction: o.nextAction ?? '' } : null,
-    result: o.result,
+    result: o.result as OperationResultDto | null,
     events: events.map(eventDto),
   };
 }

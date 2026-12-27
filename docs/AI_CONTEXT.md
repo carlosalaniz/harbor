@@ -28,7 +28,7 @@ is also a `harbor` CLI command against the same local API. Owner/user: Carlos (o
 | Design addenda | `docs/design/UI.md`, `docs/design/CATALOG.md`, `docs/design/EXPOSURE.md`, `docs/design/ROUND9.md` |
 | Deliberately not built | `docs/FUTURE.md` |
 | Wanted, not built yet (found on real hosts) | `docs/TODO.md` |
-| Generated API description | `docs/openapi.json` (`pnpm openapi`; unit test asserts the exact route list — update `tests/unit/openapi.test.ts` when adding routes) |
+| Generated API description | `docs/openapi.json` (`pnpm openapi`; every route has one line in `src/contracts/api-routes.ts`, the answer schemas are generated from the DTO types, the integration harness checks real answers against them; a running Harbor serves it at `GET /v1/openapi.json` after login) |
 | Persistent memory (Claude Code auto-memory) | `~/.claude/projects/-Users-carlos-Documents-devshit-harbor/memory/` (`harbor-project-context.md`, `user-working-style.md`) |
 
 ## 3. Repository layout (TypeScript strict ESM, Node 24.22, pnpm 10.16)
