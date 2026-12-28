@@ -259,6 +259,9 @@ export function Settings({ c, initialSection, onSection, onOpenApp }: { c: Conso
 
 // Harbor updating itself: newest GitHub release, one button, progress that survives the daemon's restart.
 // Decision 164: it leads Overview, so the version and an available update are the first thing you see.
+/** Harbor refused because an app is in the middle of a change (REL-8): the person may still go ahead. */
+const cutsAnApp = (e: unknown): boolean => e instanceof ApiError && e.code === 'BUSY' && !!e.operationId;
+
 function HarborUpdate({ c }: { c: Console }) {
   const initial = c.data.system?.update ?? null;
   const [st, setSt] = useState<SelfUpdateStatusDto | null>(initial);
@@ -305,15 +308,18 @@ function HarborUpdate({ c }: { c: Console }) {
       setBusy(false);
     }
   };
-  const apply = async () => {
+  const [cuts, setCuts] = useState(false); // refused because an app is being changed: offer to go ahead
+  const apply = async (anyway = false) => {
     setConfirm(false);
     setBusy(true);
     setMsg(null);
+    setCuts(false);
     try {
-      setSt(await api.selfUpdateApply());
+      setSt(await api.selfUpdateApply(anyway));
       expectRestart('update');
       setWatching(true);
     } catch (e) {
+      setCuts(cutsAnApp(e));
       setMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     } finally {
       setBusy(false);
@@ -371,6 +377,11 @@ function HarborUpdate({ c }: { c: Console }) {
           {msg}
         </p>
       )}
+      {cuts && (
+        <button className="btn danger" disabled={busy} onClick={() => void apply(true)}>
+          Update anyway
+        </button>
+      )}
       {confirm && st.latest && (
         <Dialog title={`Update Harbor to ${st.latest.version}?`} onClose={() => setConfirm(false)}>
           <p>Harbor downloads the release from GitHub, verifies its checksum, installs it and restarts. Your apps keep running; the console is unavailable for about a minute. The database is migrated automatically.</p>
@@ -416,6 +427,7 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
   const [host, setHost] = useState<SystemHostDto | null>(null);
   const [confirm, setConfirm] = useState<'reboot' | 'poweroff' | null>(null);
   const [powerMsg, setPowerMsg] = useState<string | null>(null);
+  const [powerCuts, setPowerCuts] = useState<'reboot' | 'poweroff' | null>(null); // refused because an app is being changed
   const [live, setLive] = useState(false);
   const wasDown = useRef(false);
   useEffect(() => {
@@ -437,15 +449,17 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
   };
   const temp = m?.temperatureC ?? null;
   const tempTone = temp === null ? 'muted' : temp < 70 ? 'ok' : temp < 85 ? 'warn' : 'bad';
-  const doPower = async (a: 'reboot' | 'poweroff') => {
+  const doPower = async (a: 'reboot' | 'poweroff', anyway = false) => {
     setConfirm(null);
+    setPowerCuts(null);
     try {
       expectRestart(a); // before the answer: the machine can be gone first
-      await api.power(a);
+      await api.power(a, anyway);
       setPowerMsg(a === 'reboot' ? 'Restarting… this page will reconnect when Harbor is back (usually under a minute).' : 'Shutting down. Turn the machine back on to use Harbor again.');
     } catch (e) {
       if (isNoAnswer(e)) return; // it went down: the line at the top says so
       expectRestart(null);
+      setPowerCuts(cutsAnApp(e) ? a : null);
       setPowerMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     }
   };
@@ -482,6 +496,11 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
           <p className="notice small" role="status">
             {powerMsg}
           </p>
+        )}
+        {powerCuts && (
+          <button className="btn danger" onClick={() => void doPower(powerCuts, true)}>
+            {powerCuts === 'reboot' ? 'Restart anyway' : 'Shut down anyway'}
+          </button>
         )}
         {editing ? (
           <form

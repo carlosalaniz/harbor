@@ -296,7 +296,8 @@ export interface ExposureDto {
 
 export interface AppRecoveryDto {
   message: string;
-  actions: { kind: 'reinstall' | 'restart' | 'seal' | 'move'; label: string; location?: { dir: string } }[];
+  // location: for a move; runId and targetId: for a restore
+  actions: { kind: 'reinstall' | 'restart' | 'seal' | 'move' | 'restore' | 'remove' | 'purge'; label: string; location?: { dir: string }; runId?: string; targetId?: string }[];
 }
 
 export interface InstanceSummary {
@@ -760,6 +761,8 @@ export interface OperationResultDto {
   // restore: the time of the restore point, and where the data from before it is kept
   restoredFrom?: string;
   previous?: string;
+  /** repair of a restore or an update that was cut short: one sentence that says which side the app runs on now. */
+  outcome?: string;
 }
 
 // GET /v1/operations (decision 183): the queue. `active` in run order (the running one first); `recent` finished,

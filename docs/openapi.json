@@ -587,7 +587,10 @@
                     "reinstall",
                     "restart",
                     "seal",
-                    "move"
+                    "move",
+                    "restore",
+                    "remove",
+                    "purge"
                   ]
                 },
                 "label": {
@@ -603,6 +606,12 @@
                   "required": [
                     "dir"
                   ]
+                },
+                "runId": {
+                  "type": "string"
+                },
+                "targetId": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -5376,6 +5385,10 @@
           },
           "previous": {
             "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "repair of a restore or an update that was cut short: one sentence that says which side the app runs on now."
           }
         },
         "required": [
@@ -8728,7 +8741,26 @@
           "System"
         ],
         "summary": "Update Harbor to the newest release",
-        "description": "Update Harbor to the newest release: downloads, verifies, installs in place and restarts the daemon (the console reconnects).",
+        "description": "Update Harbor to the newest release: downloads, verifies, installs in place and restarts the daemon (the console reconnects). 409 BUSY while an app is being changed, unless `anyway`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "anyway": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": "Accepted; it goes on in the background.",
@@ -8736,6 +8768,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SelfUpdateStatusDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -8762,6 +8804,16 @@
           },
           "409": {
             "description": "Not possible in the current state; `error.nextAction` says what to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18012,7 +18064,7 @@
           "System"
         ],
         "summary": "Restart or shut down the machine",
-        "description": "Restart or shut down the machine (apps come back on their own after a restart). 403 CONFIRM_PASSWORD until the password was confirmed.",
+        "description": "Restart or shut down the machine (apps come back on their own after a restart). 409 BUSY while an app is being changed, unless `anyway`. 403 CONFIRM_PASSWORD until the password was confirmed.",
         "requestBody": {
           "required": true,
           "content": {
@@ -18029,6 +18081,9 @@
                       "reboot",
                       "poweroff"
                     ]
+                  },
+                  "anyway": {
+                    "type": "boolean"
                   }
                 }
               }

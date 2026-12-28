@@ -155,7 +155,7 @@ const realApi = {
   // Harbor's own updates
   selfUpdate: () => call<SelfUpdateStatusDto>('GET', '/v1/system/update'),
   selfUpdateCheck: () => call<SelfUpdateStatusDto>('POST', '/v1/system/update/check', {}),
-  selfUpdateApply: () => call<SelfUpdateStatusDto>('POST', '/v1/system/update/apply', {}),
+  selfUpdateApply: (anyway = false) => call<SelfUpdateStatusDto>('POST', '/v1/system/update/apply', anyway ? { anyway } : {}),
   async logout(): Promise<void> {
     try {
       await call<void>('DELETE', '/v1/sessions/current');
@@ -357,7 +357,7 @@ const realApi = {
   // your own apps
   uploadPackage: (fileName: string, dataUrl: string) => call<PackageImportResultDto>('POST', '/v1/packages', { fileName, dataUrl }),
   removePackage: (id: string) => call<void>('DELETE', `/v1/packages/${encodeURIComponent(id)}`),
-  power: (action: 'reboot' | 'poweroff') => call<{ action: string; accepted: boolean }>('POST', '/v1/system/power', { action }),
+  power: (action: 'reboot' | 'poweroff', anyway = false) => call<{ action: string; accepted: boolean }>('POST', '/v1/system/power', { action, ...(anyway ? { anyway } : {}) }),
   setWallpaper: (dataUrl: string) => call<void>('PUT', '/v1/appearance/wallpaper', { dataUrl }),
   clearWallpaper: () => call<void>('DELETE', '/v1/appearance/wallpaper'),
   hasWallpaper: async (): Promise<boolean> => {
