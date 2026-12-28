@@ -12,7 +12,7 @@ import { effectiveResources, renderedResourceKeys } from '../planner/resources.j
 import { hostCapacity } from '../system/capacity.js';
 import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET } from '../planner/gate.js';
 import { asNoSpaceError } from '../state/no-space.js';
-import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, writeHomeManifest, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
+import { describeAppHome, unlockAppHome, writeHomeManifest, unwrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { protectorFor } from '../storage/crypto-provider.js';
 import { readFileNoFollow } from '../bootstrap/safe-write.js';
 import { ensureClaimFolder } from '../storage/home-layout.js';
@@ -27,7 +27,7 @@ import type { SettingValue } from '../contracts/types.js';
 import { exposureUrl } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
 import { HOME_ROLE, homeAway } from './drive-guard.js';
-import { discardLeftovers, healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished } from './unfinished.js';
+import { healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
 import { deleteKeptCopy } from './kept-copy.js';
@@ -48,6 +48,8 @@ import { endpointUrlsFor, renderAndValidate, renderedResourcesStale, renderedInt
 import { PROVISIONED_SECRET, generateSecrets, storeSettings, readSecrets, readProvisioned, generateLogin, provisionedLabel, shownOnce } from './operations/secrets.js';
 import { createOwnedVolumes, verifyOwnedVolumes } from './operations/volumes.js';
 import { restoreExposures, withdrawExposure, expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
+import { createAppHomeForInstall, clearLeftovers, createSealedHome, ensureKernelUnlocked, reconcileAdoptedSeal, destroyHome } from './operations/app-home.js';
+import { restoredFiles, restoredKey, restoredManifest, replaceTree } from './operations/restore-files.js';
 
 type OpScope = {
   opId: string | null;
@@ -601,7 +603,7 @@ export class OperationRunner implements AddressRun {
     // machine's wrapping (the daemon restarted between plan and apply, and nobody logged in since).
     if (plan.proposal.location?.defaultKey && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then install again.' });
     if (retry) {
-      await this.clearLeftovers(op, inst, 'preparing', true);
+      await clearLeftovers(this, op, inst, 'preparing', true);
       inst = this.takeRetryPorts(op, plan, inst);
     }
     const release = retry ? retryRelease(this.ctx, inst) : { pkg: planPackage(this, inst.packageId, inst.revision, plan.proposal.releaseHashes), stored: false };
@@ -627,12 +629,12 @@ export class OperationRunner implements AddressRun {
     // key. Adopt path: createAppHomeForInstall reuses the pre-recorded home.
     let homeDir: string | null = null;
     if (plan.proposal.location) {
-      homeDir = await this.createAppHomeForInstall(op, plan, inst, pkg);
+      homeDir = await createAppHomeForInstall(this, op, plan, inst, pkg);
     } else if (retry) {
       const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
       if (home) {
-        await this.reconcileAdoptedSeal(op, inst, home);
-        await this.ensureKernelUnlocked(op, inst, home);
+        await reconcileAdoptedSeal(this, op, inst, home);
+        await ensureKernelUnlocked(this, op, inst, home);
         homeDir = home.name;
       }
     }
@@ -702,318 +704,15 @@ export class OperationRunner implements AddressRun {
     return repo.instance(inst.id) ?? inst;
   }
 
-  // Create the encrypted app home for an install-location install. Returns the
-  // home dir. Records a 'home' resource (the home itself) plus, for
-  // default-key homes, the machine wrapping of the master key so this machine
-  // unlocks silently while AFU. Custom-passphrase homes get no wrapping (they
-  // stay locked until Start with the passphrase). Adopt plans skip creation
-  // (the home already exists) but still consume the pre-seeded secret so
-  // single-use semantics hold for every location plan.
-  private async createAppHomeForInstall(op: OperationRow, plan: PlanRow, inst: InstanceRow, pkg: LoadedPackage): Promise<string> {
-    const { repo } = this.ctx;
-    const loc = plan.proposal.location!;
-    // Default-key homes (data folder) carry no passphrase: the secret check
-    // is pre-seeded at submit time, so takeInstallLocationSecret returns
-    // { kind: 'default-key' }. Custom-passphrase homes consume the single-use
-    // secret like before.
-    const secret = this.ctx.service.takeInstallLocationSecret(plan.id);
-    if (!secret) throw new HarborError('STATE_CHANGED', 'the encryption passphrase for this install is gone', { nextAction: 'Create a new plan and submit it with the passphrase.' });
-    if (plan.proposal.restore) return this.createRestoredHome(op, plan, inst);
-    let passphrase: string | null;
-    switch (secret.kind) {
-      case 'adopted': {
-        const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-        if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Adopt the app again from Storage.' });
-        // A folder from another machine: the record does not know whether it
-        // is sealed. Ask root once, then unlock it (or seal a never-sealed one
-        // in place) before any volume is rooted inside.
-        await this.reconcileAdoptedSeal(op, inst, home);
-        await this.ensureKernelUnlocked(op, inst, home);
-        return home.name;
-      }
-      case 'default-key':
-        passphrase = null;
-        break;
-      case 'passphrase':
-        passphrase = loc.defaultKey === true ? null : secret.value;
-        break;
-      default:
-        // the kind only: the shared assertNever prints its value, and this one may hold a passphrase
-        return assertNever((secret as { kind: never }).kind, 'install-location secret kind');
-    }
-    // Nested layout (decision 97): loc.dir is the package dir
-    // (<candidate>/<packageId>); the home itself is <dir>/<instanceName>.
-    // createAppHome takes the parent + the home name separately.
-    // The secret is single-use (taken from the service above); a JS string cannot be zeroed, so nothing here claims to wipe it.
-    this.beginInstallHome(op, inst, path.join(loc.dir, plan.proposal.name));
-    const home = await this.createSealedHome(op, inst, pkg, loc.dir, plan.proposal.name, passphrase);
-    repo.transaction(() => {
-      repo.upsertResource(home);
-      setUnfinished(repo, inst.id, null);
-    });
-    return home.name;
-  }
-
-  // REL-23: the home an install is about to make is written down first, so a cut one is found again (and is known to be
-  // Harbor's) instead of blocking the next try with "already exists".
-  private beginInstallHome(op: OperationRow, inst: InstanceRow, home: string): void {
-    if (existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`, { nextAction: 'Harbor did not make that folder for this app. Move it away, or install the app under another name.' });
-    setUnfinished(this.ctx.repo, inst.id, { kind: 'install', operationId: op.id, stage: 'copying', newHome: home, newVolumes: [], oldHome: null, oldVolumes: [] });
-  }
-
-  // The copy a cut operation left behind. `strict` = the caller cannot go on while it is there.
-  private async clearLeftovers(op: OperationRow, inst: InstanceRow, phase: string, strict: boolean): Promise<boolean> {
-    try {
-      await discardLeftovers(this.ctx, inst, (m) => this.event(op, phase, m), op.kind === 'purge');
-      return true;
-    } catch (e) {
-      if (strict || !(e instanceof Error) || e instanceof InterruptedError) throw e;
-      this.event(op, phase, `could not delete the copy ${inst.name} does not use: ${e.message}`);
-      return false;
-    }
-  }
-
-  // Decision 153: an install that restores an app from a backup place. The home is created from the restore
-  // point (its manifest, its key, its data); the state slice puts the app's secrets back before the install
-  // continues exactly like an adopt (fresh ports, this machine's card stamped onto the home).
-  private async createRestoredHome(op: OperationRow, plan: PlanRow, inst: InstanceRow): Promise<string> {
-    const { repo } = this.ctx;
-    const r = plan.proposal.restore!;
-    const loc = plan.proposal.location!;
-    const backups = this.ctx.backups;
-    if (!backups) throw new HarborError('UNSUPPORTED_CAPABILITY', 'backups are not available on this machine');
-    const call = backups.callFor(r.targetId);
-    this.phase(op, 'applying', 'preparing', `reading the restore point of ${r.time}`);
-    const meta = restoredFiles(await backups.engine.restoreMeta(call, r.snapshotId, r.sourceStage));
-    const masterKey = restoredKey(meta);
-    const manifestBytes = restoredManifest(meta);
-    const manifest = JSON.parse(manifestBytes.toString('utf8')) as { instanceId?: string; driveId?: string; encryption?: { recovery?: unknown } };
-    const expected = r.fromInstanceId ?? inst.id;
-    if (manifest.instanceId !== expected) throw new HarborError('STATE_CHANGED', `the restore point belongs to instance ${manifest.instanceId}, not ${expected}`);
-    // a copy restored under a fresh identity (the original was uninstalled here): the home names the new one
-    const homeManifest = r.fromInstanceId ? Buffer.from(JSON.stringify({ ...JSON.parse(manifestBytes.toString('utf8')), instanceId: inst.id }, null, 2)) : manifestBytes;
-    const home = path.join(loc.dir, plan.proposal.name);
-    this.beginInstallHome(op, inst, home);
-    mkdirSync(loc.dir, { recursive: true, mode: 0o700 });
-    mkdirSync(home, { mode: 0o700 });
-    try {
-      mkdirSync(path.join(home, 'vault'), { mode: 0o700 });
-      mkdirSync(path.join(home, 'volumes'), { mode: 0o700 });
-      writeHomeManifest(home, homeManifest);
-      const crypto = this.ctx.crypto;
-      if (crypto) {
-        await crypto.sealApp({ instanceId: inst.id, home }, masterKey.toString('hex'), protectorFor(plan.proposal.name, inst.id));
-        this.event(op, 'preparing', `kernel-sealed ${home}/volumes with the app's own key`);
-      }
-      this.phase(op, 'applying', 'restoring', `restoring the data into ${home} as root (written sealed)`);
-      await backups.engine.restoreData(call, { instanceId: inst.id, snapshotId: r.snapshotId, sourceHome: r.sourceHome, destHome: home });
-      this.event(op, 'restoring', 'restored the data');
-      writeRestoredTree(this.dirs(inst).secrets, meta, 'secrets/');
-      this.event(op, 'restoring', 'put back the app\'s secrets');
-      const settingsBytes = meta.get(SETTINGS_FILE);
-      if (settingsBytes) {
-        writeSettingsBytes(this.ctx.config.stateDir, inst.id, settingsBytes);
-        this.event(op, 'restoring', 'put back the settings it had');
-      }
-      const defaultKey = manifest.encryption?.recovery === undefined;
-      const machineKey = defaultKey ? this.ctx.machineKey.take() : null;
-      let wrapped: MachineWrappedKey | null = null;
-      if (machineKey) {
-        try {
-          wrapped = wrapMasterKeyForMachine(masterKey, machineKey);
-        } finally {
-          zeroMachineKey(machineKey);
-        }
-      }
-      const card = this.ctx.service.ensureInstallationRecoveryKey();
-      if (card) await stampInstallationRecovery(home, masterKey, card.words);
-      repo.transaction(() => {
-        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: '__home__', dockerId: null, name: home, token: null, metadata: { home: true, driveId: manifest.driveId ?? null, kernelSealed: Boolean(crypto), restored: true, ...(defaultKey ? { defaultKey: true } : {}), ...(wrapped ? { machineWrapped: wrapped } : {}) } });
-        setUnfinished(repo, inst.id, null);
-      });
-      if (!defaultKey) this.ctx.service.holdAppUnlock(inst.id, Buffer.from(masterKey));
-      return home;
-    } catch (e) {
-      if (e instanceof InterruptedError) throw e; // the unfinished record names the half-made home; Try again removes it
-      await this.destroyHome(inst, home).catch(() => rmSync(home, { recursive: true, force: true }));
-      this.event(op, 'preparing', `restoring failed; removed the unfinished home ${home}`);
-      throw e;
-    } finally {
-      zeroKey(masterKey);
-    }
-  }
-
   // The last step of a seal or move. The app runs on its new copy by now; saying "done" with the old one still there
   // would hide data from its owner.
   private async clearOldCopy(op: OperationRow, inst: InstanceRow, what: string): Promise<void> {
     try {
-      await this.clearLeftovers(op, inst, 'cleaning', true);
+      await clearLeftovers(this, op, inst, 'cleaning', true);
     } catch (e) {
       if (e instanceof InterruptedError) throw e;
       throw new HarborError('OPERATION_FAILED', `${what} could not be deleted: ${e instanceof Error ? e.message : String(e)}`, { nextAction: `Open ${inst.name} and choose Repair: it deletes the old copy.` });
     }
-  }
-
-  // A new app home at <parentDir>/<homeName>: manifest + envelopes, machine wrapping when this machine
-  // should unlock it at login, <home>/volumes kernel-sealed (hard failure: the half-made home is removed).
-  // passphrase null = Harbor's own key. Shared by install and seal. Returns the `__home__` record; the CALLER stores it,
-  // once the home holds what the app needs (REL-2: an app is never called encrypted before its data is in there).
-  private async createSealedHome(op: OperationRow, inst: InstanceRow, pkg: LoadedPackage, parentDir: string, homeName: string, passphrase: string | null): Promise<Omit<ResourceRow, 'id' | 'createdAt'>> {
-    const defaultKey = passphrase === null;
-    // The Harbor recovery key: one card per installation, stamped onto every
-    // home so a single set of words restores all of them. Issued lazily here
-    // for installations that predate it, and then shown once in this result.
-    const card = this.ctx.service.ensureInstallationRecoveryKey();
-    {
-      const { descriptor, masterKey, recoveryKey } = await createAppHome({
-        parentDir,
-        name: homeName,
-        instanceId: inst.id,
-        packageId: pkg.id,
-        packageRevision: pkg.revision,
-        displayName: pkg.manifest.metadata.name,
-        ...(passphrase === null ? {} : { passphrase }),
-        ...(card ? { installationRecoveryKey: card.words } : {}),
-        harborVersion: this.ctx.version,
-        now: this.ctx.clock.now(),
-      });
-      try {
-        // Machine wrapping for silent unlock: needs AFU (a live machine key).
-        // BFU installs cannot happen (submit requires a session, sessions
-        // unlock) — but if the key is somehow absent, the install still
-        // succeeds; the app just unlocks via passphrase until first login.
-        // Custom-passphrase homes (portable drives) deliberately get NO
-        // machine wrapping: they stay locked until the operator types the
-        // passphrase at Start (per-app lock). Default-key homes wrap so the
-        // data folder unlocks silently at login.
-        // A custom passphrase that IS the Harbor password gets the same
-        // wrapping: it unlocks at login here, and still travels by passphrase.
-        const loginKey = passphrase !== null && (await this.ctx.service.matchesAdminPassword(passphrase));
-        const machineKey = defaultKey || loginKey ? this.ctx.machineKey.take() : null;
-        // Decision 120: never seal a default-key home this machine cannot reopen at login (the plan
-        // refuses this too; the daemon may have restarted between plan and apply).
-        if (defaultKey && !machineKey) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then install again.' });
-        let wrapped: MachineWrappedKey | null = null;
-        if (machineKey) {
-          try {
-            wrapped = wrapMasterKeyForMachine(masterKey, machineKey);
-          } finally {
-            zeroMachineKey(machineKey);
-          }
-        }
-        // Kernel sealing: seal the EMPTY <home>/volumes with fscrypt (v2
-        // policy) under the app's own master key, BEFORE any volume is rooted
-        // inside. Hard failure: a host that cannot seal fails the install
-        // here, the half-made home is deleted so a retry is clean, and the
-        // error carries the root step's next action. Harbor never continues
-        // with plaintext it would later call "encrypted".
-        const crypto = this.ctx.crypto;
-        if (crypto) {
-          try {
-            await crypto.sealApp({ instanceId: inst.id, home: descriptor.home }, masterKey.toString('hex'), protectorFor(homeName, inst.id));
-          } catch (e) {
-            if (e instanceof InterruptedError) throw e;
-            rmSync(descriptor.home, { recursive: true, force: true });
-            this.event(op, 'preparing', `could not seal ${descriptor.home}/volumes; removed the unfinished app home`);
-            throw e;
-          }
-          this.event(op, 'preparing', `kernel-sealed ${descriptor.home}/volumes (fscrypt v2, per-app key)`);
-        }
-        const sealedNote = crypto ? ' (kernel-sealed)' : '';
-        const record = { instanceId: inst.id, kind: 'volume' as const, role: '__home__', dockerId: null, name: descriptor.home, token: null, metadata: { home: true, driveId: descriptor.manifest.driveId, kernelSealed: Boolean(crypto), ...(defaultKey ? { defaultKey: true } : {}), ...(wrapped ? { machineWrapped: wrapped } : {}), ...(loginKey && wrapped ? { loginKey: true } : {}) } };
-        // A fresh custom install just proved the passphrase: hold the unlock
-        // for this boot so Start needs no retyping until reboot/lock.
-        if (!defaultKey) {
-          this.ctx.service.holdAppUnlock(inst.id, Buffer.from(masterKey));
-        }
-        // Cards are shown once in the operation result (same UX as
-        // provisioned credentials / exposure basic-auth). Never logged, never
-        // stored (decision 165: the runner keeps these keys out of the
-        // operations table) — the operator writes them down or loses them.
-        // A custom passphrase earns the app its OWN words; every home is also
-        // covered by the Harbor card, which is only ever displayed the once it
-        // is issued.
-        if (recoveryKey) {
-          this.opResult = { ...(this.opResult ?? {}), recoveryKey, recoveryNote: 'Write down these 12 words. They unlock THIS app on any Harbor machine if its passphrase is forgotten. Hand them over with the drive to give someone this one app.' };
-        }
-        if (card?.minted) {
-          this.opResult = { ...(this.opResult ?? {}), installationRecoveryKey: card.words, installationRecoveryNote: 'This is your Harbor recovery key, shown once. Write it down and keep it somewhere safe: it opens every app this Harbor encrypts, on any machine, even if this one dies.' };
-        }
-        this.event(op, 'preparing', defaultKey
-          ? `created encrypted app home ${descriptor.home}${wrapped ? ' (this machine unlocks it silently)' : ' (unlock with your Harbor recovery key until first login)'}${sealedNote}`
-          : `created encrypted app home ${descriptor.home} (${loginKey && wrapped ? 'its passphrase is your Harbor password: this machine unlocks it at login' : 'locked with its own passphrase — Start prompts for it'})${sealedNote}`);
-        return record;
-      } finally {
-        zeroKey(masterKey);
-      }
-    }
-  }
-
-  // Make <home>/volumes readable in the kernel before Docker touches it.
-  // Sealed + open: nothing to do (idempotent; survives daemon restarts).
-  // Sealed + locked: add the key — the machine key for default-key homes,
-  // this boot's held key for custom ones. Never sealed (installed before
-  // sealing worked, or adopted from such a machine): seal it in place now —
-  // a one-time migration, verified, rolled back on failure. Every failure is
-  // HARD: the operation fails with the root step's message and next action.
-  // Harbor never starts an app on plaintext it calls encrypted.
-  private async ensureKernelUnlocked(op: OperationRow, inst: InstanceRow, homeRow: ResourceRow): Promise<void> {
-    const crypto = this.ctx.crypto;
-    if (!crypto) return;
-    const home = this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__') ?? homeRow;
-    const defaultKey = home.metadata?.['defaultKey'] === true;
-    const sealed = home.metadata?.['kernelSealed'] === true;
-    if (sealed && crypto.kernelState(home.name) === 'open') return;
-    // Key sources, in order: this boot's held copy (passphrase typed), then
-    // the machine wrapping while AFU (default-key homes, and custom homes
-    // whose passphrase is the Harbor password).
-    let masterKey: Buffer | null = this.ctx.service.takeAppUnlockCopy(inst.id);
-    const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-    if (!masterKey && wrapped) {
-      const machineKey = this.ctx.machineKey.take();
-      if (machineKey) {
-        try {
-          masterKey = unwrapMasterKeyForMachine(wrapped, machineKey);
-        } finally {
-          zeroMachineKey(machineKey);
-        }
-      }
-    }
-    if (!masterKey) {
-      throw new HarborError('INVALID_STATE', `${inst.name} is locked`, {
-        nextAction: defaultKey
-          ? wrapped
-            ? 'Log in again to unlock apps on this machine, then Start again.'
-            : 'This app has no key on this machine; unlock it with its 12-word recovery key from the app drawer, then Start again.'
-          : wrapped
-            ? 'Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then Start again.'
-            : 'Unlock it with its encryption passphrase (or recovery key), then Start again.',
-      });
-    }
-    const ref = { instanceId: inst.id, home: home.name };
-    try {
-      if (!sealed) {
-        this.event(op, 'preparing', `sealing existing data at ${home.name}/volumes in place (one-time migration; rolled back on failure)`);
-        await crypto.migrateApp(ref, masterKey.toString('hex'), protectorFor(inst.name, inst.id));
-        this.ctx.service.markHomeSealed(inst.id);
-        this.event(op, 'preparing', `kernel-sealed ${home.name}/volumes (fscrypt v2, per-app key)`);
-      } else {
-        await crypto.unlockApp(ref, masterKey.toString('hex'));
-        this.event(op, 'preparing', `kernel-unlocked ${home.name}/volumes`);
-      }
-    } finally {
-      zeroKey(masterKey);
-    }
-  }
-
-  // An adopted home carries no record of its seal: ask root (fscrypt
-  // status) once and record the answer so the read model and Start agree.
-  private async reconcileAdoptedSeal(op: OperationRow, inst: InstanceRow, home: ResourceRow): Promise<void> {
-    const crypto = this.ctx.crypto;
-    if (!crypto || home.metadata?.['kernelSealed'] !== undefined) return;
-    const st = await crypto.statusApp({ instanceId: inst.id, home: home.name });
-    this.ctx.service.markHomeSealed(inst.id, st.encrypted);
-    this.event(op, 'preparing', st.encrypted ? `adopted home ${home.name} is kernel-sealed` : `adopted home ${home.name} is not sealed yet; it will be sealed in place before the app starts`);
   }
 
   // Restart (decision 116): today's addresses into the Compose file, every container recreated (same
@@ -1027,7 +726,7 @@ export class OperationRunner implements AddressRun {
     await engineOrThrow(this);
     // A cut seal or move: before the switch its unfinished copy goes first and the app runs on its original data;
     // after it the app runs on the new copy, and the old one goes once that has answered.
-    if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
+    if (cut?.stage === 'copying') await clearLeftovers(this, op, inst, 'preparing', false);
     this.phase(op, 'applying', 'preparing', `re-rendering ${inst.name} with its current addresses`);
     const identity = identityFor(this.ctx.installationId, inst.id);
     const values = readSecrets(pkg, dirs.secrets, sink);
@@ -1036,14 +735,14 @@ export class OperationRunner implements AddressRun {
     repo.updateInstance(inst.id, { runtime: 'starting' });
     const repair = inst.installState !== 'installed';
     const home = repair ? this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__') : undefined;
-    if (home) await this.ensureKernelUnlocked(op, inst, home);
+    if (home) await ensureKernelUnlocked(this, op, inst, home);
     // whatever was cut short may have been the download (REL-5)
     if (repair) await fetchImages(this, op, pkg, { projectDir: dirs.runtime, projectName: identity.project, file }, dirs.release, false);
     const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst, { forceRecreate: true });
     await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now(), ...(repair ? { installState: 'installed', desired: 'running' } : {}) });
     if (repair) this.event(op, 'checking', `${inst.name} is repaired and runs revision ${inst.revision}`);
-    if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
+    if (cut?.stage === 'switched') await clearLeftovers(this, op, inst, 'cleaning', false);
   }
 
   // #48: start the app on what its records and its stored release say now, after a restore or an update. `must`: its
@@ -1072,7 +771,7 @@ export class OperationRunner implements AddressRun {
     const say = (m: string) => this.event(op, 'preparing', m);
     const unlock = async () => {
       const home = this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-      if (home) await this.ensureKernelUnlocked(op, inst, home);
+      if (home) await ensureKernelUnlocked(this, op, inst, home);
     };
     const done = (runsOn: 'new' | 'old', why: string | null = null) => {
       forgetBefore(this.ctx, inst, cut, runsOn);
@@ -1126,11 +825,11 @@ export class OperationRunner implements AddressRun {
     }
     const identity = identityFor(this.ctx.installationId, inst.id);
     const cut = isSwap(swap) ? null : swap;
-    if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
+    if (cut?.stage === 'copying') await clearLeftovers(this, op, inst, 'preparing', false);
     // decision 190: a retained encrypted app comes back only once its data opens in the kernel (first: a locked home
     // hides its folders)
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-    if (home && existsSync(home.name)) await this.ensureKernelUnlocked(op, inst, home);
+    if (home && existsSync(home.name)) await ensureKernelUnlocked(this, op, inst, home);
     await verifyOwnedVolumes(this, op, pkg, identity, inst);
     const values = readSecrets(pkg, dirs.secrets, sink);
     this.event(op, 'preparing', `verified ${Object.keys(values).length} retained secret(s)`);
@@ -1155,7 +854,7 @@ export class OperationRunner implements AddressRun {
     const containers = await upAndRecord(this, op, inv, identity, inst);
     await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-    if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
+    if (cut?.stage === 'switched') await clearLeftovers(this, op, inst, 'cleaning', false);
     if (isSwap(swap)) forgetBefore(this.ctx, inst, swap, swap.stage === 'switched' ? 'new' : 'old');
   }
 
@@ -1193,7 +892,7 @@ export class OperationRunner implements AddressRun {
         this.ctx.service.holdAppUnlock(inst.id, masterKey);
         this.event(op, 'preparing', `unlocked ${inst.name} for this boot`);
       }
-      await this.ensureKernelUnlocked(op, inst, home);
+      await ensureKernelUnlocked(this, op, inst, home);
     }
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
@@ -1287,7 +986,7 @@ export class OperationRunner implements AddressRun {
     this.phase(op, 'applying', 'purging', 'deleting retained data of this app (verified as Harbor-created first)');
     const notDeleted: string[] = []; // REL-20: what is still there afterwards, and where
     const cut = unfinishedOf(repo, inst.id);
-    const cleared = await this.clearLeftovers(op, inst, 'purging', false);
+    const cleared = await clearLeftovers(this, op, inst, 'purging', false);
     if (!cleared) setUnfinished(repo, inst.id, null); // said above; the rest still goes
     const cutHome = cut ? leftoversOf(cut).home : null;
     if (cutHome && (homeAway(cutHome) || (!cleared && existsSync(cutHome)))) notDeleted.push(cutHome);
@@ -1319,7 +1018,7 @@ export class OperationRunner implements AddressRun {
           // Unreadable home: still remove the folder (it is recorded as ours
           // and purge means delete); a missing folder is already gone.
         }
-        await this.destroyHome(inst, r.name);
+        await destroyHome(this, inst, r.name);
         repo.deleteResource(inst.id, 'volume', r.role);
         this.event(op, 'purging', `deleted encrypted app home ${r.name}`);
         continue;
@@ -1368,7 +1067,7 @@ export class OperationRunner implements AddressRun {
     // approved while the app was still locked after a reboot deleted the containers, then neither the new nor the
     // old revision could mount the encrypted volumes, so the rollback failed too. A locked app now stops here.
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-    if (home) await this.ensureKernelUnlocked(op, inst, home);
+    if (home) await ensureKernelUnlocked(this, op, inst, home);
     // keep the old release for rollback (and a record of what ran before)
     const before = keepBefore(this.ctx, inst, 'update', next.revision);
     let cut: Swap = { kind: 'update', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [], before };
@@ -1492,7 +1191,7 @@ export class OperationRunner implements AddressRun {
     if (!crypto) throw new HarborError('UNSUPPORTED_CAPABILITY', 'this machine has no app sealing', { nextAction: 'Re-run bootstrap so Harbor installs its sealing step.' });
     const has = homeRowOf(repo.resources(inst.id));
     if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-    await this.clearLeftovers(op, inst, 'preparing', true);
+    await clearLeftovers(this, op, inst, 'preparing', true);
     this.phase(op, 'applying', 'preparing', `verifying the data of ${inst.name} before encrypting it`);
     await engineOrThrow(this);
     const dirs = this.dirs(inst);
@@ -1502,7 +1201,7 @@ export class OperationRunner implements AddressRun {
     const plain = plainPartsOf(repo.resources(inst.id));
     if (!plain.length) throw new HarborError('STATE_CHANGED', has ? `${inst.name} is already encrypted` : `${inst.name} keeps no data in Harbor volumes any more`);
     const sources = await this.importsOf(plain, Boolean(has));
-    if (has) await this.ensureKernelUnlocked(op, inst, has);
+    if (has) await ensureKernelUnlocked(this, op, inst, has);
     this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
     await teardownContainers(this, op, inst, 'stopping');
     const home = has?.name ?? path.join(loc.dir, inst.name);
@@ -1512,7 +1211,7 @@ export class OperationRunner implements AddressRun {
       if (!has && existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`);
       cut = { kind: 'seal', operationId: op.id, stage: 'copying', newHome: has ? null : home, newVolumes: [], oldHome: null, oldVolumes: plain.map(volumeRef) };
       setUnfinished(repo, inst.id, cut);
-      const homeRecord = has ? [] : [await this.createSealedHome(op, inst, pkg, loc.dir, inst.name, null)];
+      const homeRecord = has ? [] : [await createSealedHome(this, op, inst, pkg, loc.dir, inst.name, null)];
       this.phase(op, 'applying', 'copying', `copying ${plain.length} volume(s) into ${home}/volumes as root (verified per volume)`);
       await crypto.importVolumes({ instanceId: inst.id, home }, sources);
       this.event(op, 'copying', `copied and verified ${plain.map((r) => r.name).join(', ')}`);
@@ -1549,7 +1248,7 @@ export class OperationRunner implements AddressRun {
           if (!has) repo.deleteResource(inst.id, 'volume', '__home__');
           if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
         });
-        await this.clearLeftovers(op, inst, 'rollback', false);
+        await clearLeftovers(this, op, inst, 'rollback', false);
         const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
         const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
         await checkReadiness(this, op, pkg, inst, containers);
@@ -1614,10 +1313,10 @@ export class OperationRunner implements AddressRun {
       const dirs = this.dirs(inst);
       const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
       const identity = identityFor(this.ctx.installationId, inst.id);
-      await this.clearLeftovers(op, inst, 'preparing', true);
+      await clearLeftovers(this, op, inst, 'preparing', true);
       await verifyOwnedVolumes(this, op, pkg, identity, inst);
       const plain = await this.importsOf(plainPartsOf(volumes), true); // not in the home: copied on its own, below
-      await this.ensureKernelUnlocked(op, inst, homeRow);
+      await ensureKernelUnlocked(this, op, inst, homeRow);
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
       await teardownContainers(this, op, inst, 'stopping');
       try {
@@ -1668,7 +1367,7 @@ export class OperationRunner implements AddressRun {
             for (const r of [homeRow, ...volumes]) repo.upsertResource(r);
             if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
           });
-          await this.clearLeftovers(op, inst, 'rollback', false);
+          await clearLeftovers(this, op, inst, 'rollback', false);
           const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
           const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
           await checkReadiness(this, op, pkg, inst, containers);
@@ -1824,7 +1523,7 @@ export class OperationRunner implements AddressRun {
         await teardownContainers(this, op, inst, 'rollback');
         await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
         if (lost) throw new HarborError('DATA_MISSING', `${inst.name} had no data on this machine before the restore`);
-        await this.ensureKernelUnlocked(op, inst, homeRow);
+        await ensureKernelUnlocked(this, op, inst, homeRow);
         await this.startStored(op, inst, sink, false);
         forgetBefore(this.ctx, inst, cut, 'old');
         this.opResult = { rolledBack: true };
@@ -1838,14 +1537,6 @@ export class OperationRunner implements AddressRun {
     } finally {
       zeroKey(masterKey);
     }
-  }
-
-  // Decision 144: a home holds files written by the containers' users; only root can delete all of them.
-  // The root step re-checks that the home's manifest names this instance before deleting anything.
-  private async destroyHome(inst: InstanceRow, home: string): Promise<void> {
-    if (!existsSync(home)) return;
-    if (this.ctx.crypto) await this.ctx.crypto.destroyHome({ instanceId: inst.id, home });
-    else rmSync(home, { recursive: true, force: true });
   }
 
   // The app changes over to its new, checked copy: its records and what is left over, all or nothing.
@@ -1987,45 +1678,4 @@ function classifyRaw(e: unknown, secrets: string[]): { code: ErrorCode; message:
   if (full) return { code: full.code, message: full.message, nextAction: full.nextAction, state: 'failed' };
   const msg = (e as Error)?.message ?? String(e);
   return { code: 'INTERNAL', message: redact(msg), nextAction: 'Check the daemon log.', state: 'failed' };
-}
-
-// ---- restore helpers (decision 153): the state slice comes back as files in memory, never via disk
-
-function restoredFiles(files: { path: string; base64: string }[]): Map<string, Buffer> {
-  return new Map(files.map((f) => [f.path, Buffer.from(f.base64, 'base64')]));
-}
-function restoredKey(meta: Map<string, Buffer>): Buffer {
-  const hex = meta.get('app-key')?.toString('utf8').trim() ?? '';
-  if (!/^[0-9a-f]{64}$/i.test(hex)) throw new HarborError('DATA_MISSING', 'the restore point carries no app key');
-  return Buffer.from(hex, 'hex');
-}
-function restoredManifest(meta: Map<string, Buffer>): Buffer {
-  const bytes = meta.get('home-manifest.json');
-  if (!bytes) throw new HarborError('DATA_MISSING', 'the restore point carries no app home manifest');
-  return bytes;
-}
-function writeRestoredTree(dir: string, meta: Map<string, Buffer>, prefix: string): void {
-  for (const [p, bytes] of meta) {
-    if (!p.startsWith(prefix)) continue;
-    const rel = p.slice(prefix.length);
-    if (!rel || rel.split('/').some((s) => s === '..' || s === '.' || s === '')) continue;
-    const file = path.join(dir, rel);
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, bytes, { mode: 0o600 });
-  }
-}
-function restoreTree(dir: string, files: Map<string, Buffer>): void {
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const [rel, bytes] of files) {
-    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true, mode: 0o700 });
-    writeFileSync(path.join(dir, rel), bytes, { mode: 0o600 });
-  }
-}
-function replaceTree(dir: string, meta: Map<string, Buffer>, prefix: string, required: boolean): void {
-  const files = new Map<string, Buffer>();
-  for (const [p, bytes] of meta) if (p.startsWith(prefix)) files.set(p.slice(prefix.length), bytes);
-  if (!files.size && required) throw new HarborError('DATA_MISSING', `the restore point carries no ${prefix.replace(/\/$/, '')}`);
-  for (const rel of files.keys()) if (rel.split('/').some((s) => s === '..' || s === '.' || s === '')) throw new HarborError('INVALID_REQUEST', `unsafe path ${rel} in the restore point`);
-  restoreTree(dir, files);
 }
