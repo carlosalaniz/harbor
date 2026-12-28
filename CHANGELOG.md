@@ -17,8 +17,10 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 **When something goes wrong**
 
 - A failed install has a **Try again** button, and the reason is one plain sentence.
-- A power cut during an update of Harbor, or while an app is encrypted or moved, leaves nothing half done: Harbor says
-  what happened and offers one button to finish or to go back.
+- A power cut during an update of Harbor, or while an app is updated, restored, encrypted or moved, leaves nothing half
+  done: Harbor says what happened and offers one button to finish or to go back. An app that was stopped for its backup
+  starts again by itself.
+- Harbor does not restart, shut down or update itself in the middle of a change to an app, unless you insist.
 - Harbor copies its own database once a day. If the database breaks, the browser says so and names the command that
   goes back to a copy.
 - When the disk is full, Harbor says so, and you can still log in to make room.

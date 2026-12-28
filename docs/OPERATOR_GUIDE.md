@@ -337,6 +337,7 @@ harbor passphrase <name>          # change an encrypted app's passphrase (or --h
 harbor move <name> --location /mnt/photos/harbor-apps   # an encrypted app to another place, same key
 harbor repair <name>              # an app whose last change failed or was cut short: try its install again, or run its stored release again (alias: retry)
 harbor repair <name> --again      # after a cut encryption or move: delete the unfinished copy and start it over
+                                  # (after a cut restore or update, `harbor repair <name>` says which data and release the app runs on)
 harbor plan install n8n && harbor apply <plan-id> --idempotency-key <key>
 harbor queue                      # what runs now, what waits (in order) and what finished lately
 harbor queue cancel <operation>   # take a waiting item out of the queue (nothing is changed)
@@ -535,13 +536,24 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
   the app runs on its original data again while the unfinished copy is deleted; or it came after, and the app runs on
   the new copy and the old one is deleted once the app answers. When the cut came before, **Clean up and try again**
   deletes the unfinished copy and starts the encryption or move over (`harbor repair <app> --again`).
+- A power cut while an app is **restored**: press **Put it back** (`harbor repair <app>`). The review says which of the
+  two it does: the cut came before the restored data was complete, and the app gets its data, secrets and settings from
+  before the restore back; or it came after, and the app starts on the restored data (when that does not start, the data
+  from before is put back). Harbor never deletes the data from before the restore here.
+- A power cut while an app is **updated**: **Repair** finishes the update when the new release was ready, downloading
+  the images that are missing, and goes back to the old release when it was not, or when the new one does not start. The
+  finished item in the tray says which of the two happened.
+- A power cut while an app is **stopped for its backup**: nothing to do. Harbor starts the app again by itself; an
+  encrypted app that is still locked starts once you log in. An app you had stopped yourself stays stopped.
+- Every change a power cut stopped sends one notification that names the app and the button to press. It goes away when
+  the app is settled.
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
 - Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
   (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation
   that stops waiting on Docker this way ends in `needs_action` (Docker may have done it anyway). As a last
   resort an operation that runs far past what its kind needs (about 36 min for a start or stop, about 96 min
   for an install or update, 24 h for a backup, restore, move or encryption) also ends in `needs_action`
-  and the queue moves on to the next item; background checks that hang longer than 10 min start over on
+  (a backup just fails, and its app is started again) and the queue moves on to the next item; background checks that hang longer than 10 min start over on
   the next pass. Check `systemctl status docker`, then inspect the app.
 
 ## 4g. Backups of your apps (encrypted, incremental, to several places)
@@ -619,7 +631,8 @@ skipped, never forced open.
 
 **Restore in place** (the app's *Backups* → a restore point → *Restore…*): Harbor stops the app,
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
-release of that moment, and starts it. Anything that fails puts it back exactly as it was. The copy
+release of that moment, and starts it. Anything that fails puts it back exactly as it was; after a power
+cut in the middle, press **Put it back** (see *Failure states* above). The copy
 kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`), so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 
@@ -977,7 +990,7 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
   shows the picture).
 - CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
-- **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing.
+- **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing. While an app is being changed (an install, an update, a backup), both are refused with the app's name: wait until it is done, or choose **Restart anyway** / **Shut down anyway** (`--anyway`) when it looks stuck.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
 
@@ -1375,7 +1388,8 @@ Settings → Overview shows the installed version and, when GitHub has a newer r
 x.y.z** button (release notes underneath; *Check now* asks GitHub immediately, otherwise every 6 hours).
 Harbor downloads the release, checks that Harbor's release key signed it (`SHA256SUMS.sig`, 0.32.0 and later)
 and its checksum, installs it in place and restarts; your apps keep
-running, the console is away for about a minute and reconnects by itself. The same from the terminal:
+running, the console is away for about a minute and reconnects by itself. While an app is being changed the
+update is refused with the app's name: wait until it is done, or choose **Update anyway** (`--anyway`). The same from the terminal:
 `harbor self-update`, `harbor self-update check`, `harbor self-update start`. Manual path, still supported:
 download the archive, check it (section 2b), extract, `sudo ./harbor-<version>-linux-x64/bin/harbor bootstrap --yes`.
 

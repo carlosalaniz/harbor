@@ -8,8 +8,9 @@ import { closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, r
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { UUID_RE } from '../contracts/patterns.js';
 import { HarborError } from '../errors.js';
-import { systemctlStartBlocking, type UnitStarter } from '../storage/crypto-provider.js';
+import { systemctlControl, systemctlStartBlocking, UNIT_SETTLE_MS, UNIT_STOP_TIMEOUT_MS, unitIsSettled, type UnitControl, type UnitStarter } from '../storage/crypto-provider.js';
 import { sealedDir } from '../storage/fscrypt.js';
 import { confirmHostKey, isHostKeyFingerprint, tagValue, type Retention, type RepoKey, type SnapshotInfo, type TargetRuntime } from './restic.js';
 import { allLocksDead, LOCKED_NEXT, type ResticLock, type UnlockResult } from './locks.js';
@@ -48,6 +49,9 @@ export interface BackupEngine {
   snapshots(c: TargetCall, filterTags?: string): Promise<SnapshotInfo[]>;
   restoreMeta(c: TargetCall, snapshotId: string, sourceStage: string): Promise<StageFile[]>;
   restoreData(c: TargetCall, o: { instanceId: string; snapshotId: string; sourceHome: string; destHome: string }, onProgress?: (p: BackupProgress) => void): Promise<void>;
+  // A daemon that stopped leaves the root step it was waiting for running. Before an app's data is put back (#48) no
+  // restore of that app may still write there: stops them, and throws when one cannot be confirmed stopped.
+  stopRestores(instanceId: string): Promise<void>;
   forget(c: TargetCall, o: { instanceId?: string; snapshotIds?: string[]; retention?: Retention; prune: boolean }): Promise<number>;
   prune(c: TargetCall): Promise<void>;
   check(c: TargetCall, subsetPercent: number): Promise<void>;
@@ -77,7 +81,31 @@ export class RootBackupEngine implements BackupEngine {
   constructor(
     private readonly stateDir: string,
     private readonly startUnit: UnitStarter = systemctlStartBlocking,
+    private readonly units: Pick<UnitControl, 'stop' | 'activeState'> = systemctlControl,
+    private readonly settleMs = UNIT_SETTLE_MS,
   ) {}
+
+  async stopRestores(instanceId: string): Promise<void> {
+    const requests = path.dirname(backupRequestFiles(this.stateDir, randomUUID()).dir);
+    for (const id of existsSync(requests) ? readdirSync(requests).filter((d) => UUID_RE.test(d)) : []) {
+      const files = backupRequestFiles(this.stateDir, id);
+      let req: Partial<BackupRequest>;
+      try {
+        req = JSON.parse(readFileSync(files.request, 'utf8')) as Partial<BackupRequest>;
+      } catch {
+        continue; // written whole before its step is started
+      }
+      if (req.action !== 'restore-data' || req.instanceId !== instanceId) continue;
+      const unit = backupUnit(id);
+      await this.units.stop(unit, UNIT_STOP_TIMEOUT_MS).catch(() => undefined); // its state below decides
+      const deadline = Date.now() + this.settleMs;
+      while (!unitIsSettled((await this.units.activeState(unit).catch(() => 'unknown')).trim())) {
+        if (Date.now() >= deadline) throw new HarborError('BUSY', 'the restore that was cut short is still writing its files', { nextAction: 'Wait a few minutes, then try again. Nothing was changed.' });
+        await sleep(500);
+      }
+      rmSync(files.dir, { recursive: true, force: true });
+    }
+  }
 
   private async step(req: Omit<BackupRequest, 'requestedAt'>, secrets: BackupSecrets, opts: { out?: boolean; onProgress?: (p: BackupProgress) => void } = {}): Promise<{ result: BackupResult; out: StageFile[] | null }> {
     const id = randomUUID();
@@ -399,6 +427,9 @@ export class FakeBackupEngine implements BackupEngine {
       writeFileSync(p, bytes);
     }
     onProgress?.({ percent: 1, bytesDone: s.totalBytes ?? 0, totalBytes: s.totalBytes ?? 0, at: new Date().toISOString() });
+  }
+  async stopRestores(_instanceId: string) {
+    this.calls.push({ op: 'stop-restores', target: '' });
   }
   async forget(c: TargetCall, o: { instanceId?: string; snapshotIds?: string[]; retention?: Retention; prune: boolean }) {
     const r = this.repo(c, 'forget');
