@@ -13,6 +13,12 @@ describe('systemd unit text', () => {
     expect(unit).toContain('ReadWritePaths=/var/lib/harbor /srv/harbor /mnt /media'); // the data folder must be writable for the folder picker; /mnt + /media for drive-guard markers
     expect(unit).toContain('# managed-by: harbor-bootstrap');
   });
+  // issue #83: after an unexpected error Harbor exits; the console must come back however often that happens
+  it('starts Harbor again after an error, with no limit on how often', () => {
+    const unit = harborUnit();
+    expect(unit).toContain('Restart=on-failure');
+    expect(unit.slice(unit.indexOf('[Unit]'), unit.indexOf('[Service]'))).toContain('\nStartLimitIntervalSec=0\n');
+  });
   it('restricts the Cockpit socket to loopback', () => {
     expect(cockpitSocketDropIn(9090)).toContain('ListenStream=\nListenStream=127.0.0.1:9090');
   });

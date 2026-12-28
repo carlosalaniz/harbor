@@ -32,6 +32,8 @@ Description=${PRODUCT.displayName} local application manager (preview)
 Documentation=file://${PRODUCT.paths.opt}/docs/OPERATOR_GUIDE.md
 After=network-online.target docker.service
 Wants=network-online.target docker.service
+# Harbor is the only way to see what is wrong: systemd keeps starting it, however often it ended with an error
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

@@ -128,7 +128,8 @@ export interface Daemon {
   selfUpdate: SelfUpdateService;
   catalogUpdates: CatalogUpdateService;
   url: string;
-  close(): Promise<void>;
+  // cut: after an unexpected error. No more requests from the first moment, and a running operation gets 5 s, not 20
+  close(opts?: { cut?: boolean }): Promise<void>;
 }
 
 export function findDockerBinary(): string | null {
@@ -370,10 +371,10 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     const url = `http://localhost:${config.listen.port}`;
     log.info(`daemon listening`, { url, stateDir: config.stateDir, docker: docker.description, installationId: installation.id });
 
-    let closed = false;
-    const close = async () => {
-      if (closed) return;
-      closed = true;
+    let closing: Promise<void> | null = null; // one close; whoever asks again waits for the same one
+    const close = (opts: { cut?: boolean } = {}) => (closing ??= closeAll(opts.cut === true));
+    const closeAll = async (cut: boolean) => {
+      const http = cut ? app.close().catch((e: Error) => log.warn(`closing the console: ${e.message}`)) : null;
       machineKey.clear(); // AFU -> BFU: the unsealed key never outlives the process
       observer.stop();
       ctx.guard?.stop();
@@ -389,8 +390,8 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
       await ctx.tailnetRelays?.closeAll().catch(() => undefined);
       if (lanServer) await new Promise<void>((r) => lanServer!.close(() => r()));
       const graceful = runner.shutdown();
-      await Promise.race([graceful, new Promise((r) => setTimeout(r, 20_000))]);
-      await app.close();
+      await Promise.race([graceful, new Promise((r) => setTimeout(r, cut ? 5_000 : 20_000))]);
+      await (http ?? app.close());
       if (ownedFake) await ownedFake.shutdown();
       db.close();
       lock?.release();
@@ -486,8 +487,14 @@ async function main(): Promise<void> {
   }
   const config = loadConfig(file);
   let daemon: Daemon;
+  let up: Daemon | null = null; // an error while Harbor still starts is said the same way
+  onUnexpectedError({
+    log: { error: (m, d) => (up?.ctx.log ?? jsonLogger('info')).error(m, d) },
+    context: () => (up ? { version: up.ctx.version, running: up.service.queue(0).active.filter((o) => o.state !== 'queued').map((o) => `${o.kind} ${o.id}`) } : { version: productVersion(), starting: true }),
+    close: async () => up?.close({ cut: true }),
+  });
   try {
-    daemon = await startDaemon(config);
+    daemon = up = await startDaemon(config);
   } catch (e) {
     const page = HarborError.is(e) && explainsItself(e) ? await serveNotStarted(config, e) : null;
     if (!page) throw e;
@@ -500,11 +507,6 @@ async function main(): Promise<void> {
     daemon.ctx.log.info(`received ${signal}, shutting down`);
     void daemon.close().then(() => process.exit(0));
   };
-  onUnexpectedError({
-    log: daemon.ctx.log,
-    context: () => ({ version: daemon.ctx.version, running: daemon.service.queue(0).active.filter((o) => o.state !== 'queued').map((o) => `${o.kind} ${o.id}`) }),
-    close: () => daemon.close(),
-  });
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
 }
