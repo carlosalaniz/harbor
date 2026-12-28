@@ -1,0 +1,177 @@
+# Changelog
+
+What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Overview → *Update*
+([how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
+
+## Unreleased (0.58.0)
+
+**Installing and removing Harbor**
+
+- The installer checks the machine before it changes anything, and says what to do when something is in the way.
+- The setup code is printed as soon as Harbor runs. If Tailscale or Caddy cannot be installed, Harbor still works.
+- A Caddy you already use is left alone.
+- On a first install, LAN mode turns on only when the machine is clearly on a home network.
+- `harbor uninstall` names your apps, says what is deleted and asks you to type a word. `--keep-data` keeps the data of
+  your apps.
+
+**When something goes wrong**
+
+- A failed install has a **Try again** button, and the reason is one plain sentence.
+- A power cut during an update of Harbor, or while an app is encrypted or moved, leaves nothing half done: Harbor says
+  what happened and offers one button to finish or to go back.
+- Harbor copies its own database once a day. If the database breaks, the browser says so and names the command that
+  goes back to a copy.
+- When the disk is full, Harbor says so, and you can still log in to make room.
+- Before an app with its data on a drive starts, Harbor checks that the drive and the folder are the right ones.
+
+**Passwords and recovery**
+
+- After a password reset, the 12 recovery words connect your encrypted apps and backups again.
+- The 12 words can be shown again until you confirm that you have them. Home reminds you.
+- The recovery file now also holds each app's own settings, and you can import it on a new machine.
+- Harbor refuses the passwords that everybody tries first. It asks for your password again before actions that can
+  change the whole machine, such as the terminal or a restart.
+
+**Backups**
+
+- *Back up first* in the review of an app update makes a backup before the update.
+- Harbor says when a backup is not complete, and names your own folders that are not in it.
+- For a backup to another disk, you pick the disk and the folder from a list.
+
+**Apps and the App Store**
+
+- An app that does not always ask for its own login gets a password from Harbor by default. Some apps cannot be put on
+  the internet, because they are not safe there.
+- An app's page shows its notes. Search finds more words, and there is a *Recommended* row.
+- *Install tested* now says when, and that it does not cover the features of the app.
+
+**Privacy**
+
+- A new Harbor downloads no wallpaper until you choose one.
+- [PRIVACY.md](docs/PRIVACY.md) lists every service that Harbor calls. getharbor.app has a privacy page.
+- `harbor diagnostics` hides names, addresses and folders, so that you can paste it into a problem report.
+
+**Also**
+
+- The console works better with the keyboard, a screen reader and a tablet.
+- The API describes itself (`GET /v1/openapi.json`). An install through the API is encrypted unless the request says
+  otherwise, as in the console.
+- Harbor has a licence: the GNU AGPL, version 3 or later ([in plain words](README.md#licence)).
+- Harbor runs on Node 24.24, and `/opt/harbor/THIRD_PARTY_NOTICES` lists the licences of the software inside it.
+- Security improvements.
+
+## 0.57.0 (2026-12-24)
+
+- **Your own app from GitHub.** Sign in, pick a repository and a branch, and let Harbor install each new commit. The
+  sign-in goes through getharbor.app; a code that you type at GitHub works without it.
+
+## 0.56.1 (2026-12-24)
+
+- Fixed: publishing an address no longer switches off the secure addresses on your home network.
+
+## 0.56.0 (2026-12-24)
+
+- Check if your recovery words or an app's passphrase still work, without changing anything.
+- A time picker with AM and PM for the backup hour.
+
+## 0.55.1 (2026-12-23)
+
+- Backup times are in your own time zone.
+
+## 0.55.0 (2026-12-23)
+
+- Settings → Backups is simpler: one line that says how things are, and one switch per app.
+
+## 0.54.0 to 0.54.2 (2026-12-23)
+
+- An app can be a backup place. The first one is IDrive. The two small releases fixed it.
+
+## 0.53.0 (2026-12-22)
+
+- Run virtual machines: a new permission for apps that need the processor's virtualization.
+- Fixed: adding a WireGuard file failed on a machine that runs the Android app.
+
+## 0.52.0 (2026-12-08)
+
+- Change the branch of your own app's repository without typing its token again.
+
+## 0.51.0 (2026-11-29)
+
+- A failed update of Harbor puts back its database too, not only the program.
+- When Docker stops answering, Harbor gives up after a time and goes on with the next item.
+
+## 0.50.0 (2026-11-25)
+
+- Your own apps from private Git repositories, with an access token.
+
+## 0.49.0 (2026-11-22)
+
+- Drag apps between spaces on Home.
+
+## 0.48.0 (2026-11-20)
+
+- **Allowed addresses:** choose who can reach the apps you publish on the internet.
+- Apps that go online only through your VPN. IP Lookup is the first one.
+
+## 0.47.1 (2026-11-20)
+
+- Fixed: logging in failed in some apps on a public address.
+
+## 0.47.0 (2026-11-16)
+
+- Limits for processor and memory, per app.
+
+## 0.46.0 to 0.46.2 (2026-11-15 and 2026-11-16)
+
+- **Spaces:** group apps on Home. Apps of one space can share a network, if you want that.
+- An app's page shows which networks it is in.
+- Fixed: locking an app right after you stop it.
+- 0.45.0 was not released on its own. Its change is in here: a permission that lets browser apps keep their own sandbox.
+
+## 0.44.0 to 0.44.2 (2026-11-11)
+
+- Apps can announce themselves on your home network, so that other devices find them.
+- Fixed: apps from Git with Harbor's password in front can be installed again.
+
+## 0.43.0 (2026-11-08)
+
+- A password that Harbor made for an app can stay viewable on the app's page, behind your Harbor password.
+
+## 0.42.0 (2026-11-08)
+
+- Simpler app and install pages, and one password per app.
+- A new Harbor gives every app a Tailscale address after you log in to Tailscale.
+
+## Older releases
+
+| Release | Date | What was new |
+|---|---|---|
+| 0.41.0, 0.41.1 | 2026-11-01, 2026-11-02 | Harbor can put a login page in front of an app |
+| 0.40.0, 0.40.1 | 2026-11-01 | Full-control permission for official apps, developer mode, the Android app |
+| 0.39.0, 0.39.1 | 2026-11-01 | Harbor picks its own network ranges, so installs no longer fail when Docker runs out |
+| 0.38.0 | 2026-10-31 | A lock screen after a restart that asks only for your password |
+| 0.37.0 to 0.37.2 | 2026-10-20 to 2026-10-31 | Tailscale addresses for many apps at once; Ubuntu 26.04; a clearer Publishing page |
+| 0.36.0 | 2026-10-20 | Send apps through a VPN, or keep them offline |
+| 0.35.0, 0.35.1 | 2026-10-15, 2026-10-20 | A queue: ask for the next change while one is running |
+| 0.34.0, 0.34.1 | 2026-10-14 | Graphics cards for apps, and settings you can change per app |
+| 0.33.0 to 0.33.2 | 2026-10-13 | App versions in the Store; official apps follow their projects' releases; a backup before automatic updates |
+| 0.32.0, 0.32.1 | 2026-10-13 | Signed releases and a signed catalog; apps keep their logins apart; *HTTPS only* |
+| 0.31.0 | not released on its own | Security improvements, released with 0.32.0 |
+| 0.30.0 to 0.30.2 | 2026-10-12 | A tidier console; live connections (WebSockets) work over https |
+| 0.29.0 | 2026-10-12 | VPN server apps such as WireGuard |
+| 0.28.0 to 0.28.4 | 2026-10-12 | Apps live in their own repository and update without a Harbor release; `ufw` rules for LAN mode |
+| 0.27.0, 0.27.1 | 2026-10-11 | A new install page |
+| 0.26.0 | 2026-10-10 | Encrypted backups of your apps |
+| 0.25.0 to 0.25.2 | 2026-10-06 to 2026-10-09 | Move an app to another place; USB disks; a fix for a proxy that stopped answering |
+| 0.24.0 | 2026-10-06 | Encrypt an app that is already installed; change its passphrase |
+| 0.23.0 | 2026-10-06 | Installs from the terminal are encrypted too; fixes from use on a real machine |
+| 0.22.0, 0.22.1 | 2026-10-06 | Several domains for one app |
+| 0.21.0 | 2026-10-06 | Apps can ask you for a value, and use another app |
+| 0.20.0, 0.20.1 | 2026-10-05 | More kinds of apps can be packaged |
+| 0.19.0, 0.19.1 | 2026-10-04, 2026-10-05 | Home says when a drive needs you |
+| 0.18.0 to 0.18.4 | 2026-10-04 | Publish through your own reverse proxy; fixes for fresh installs |
+| 0.17.0 to 0.17.8 | 2026-09-24 to 2026-10-03 | The first beta with real encryption; https on the home network; all addresses of an app at once |
+| before 0.17.0 | September 2026 | Early previews. **Do not install them:** they said "installed encrypted" and were not ([details](docs/releases/v0.17.0.md)) |
+
+The [releases page](https://github.com/carlosalaniz/harbor/releases) has the files, and
+[docs/releases](docs/releases) has longer notes for some versions.

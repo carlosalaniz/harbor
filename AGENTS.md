@@ -12,15 +12,16 @@ one Ubuntu 24.04 x86-64 machine, one administrator, apps installed from a catalo
 packages** (manifest + Compose subset pinned by image digest), a React console (launcher home screen,
 App Store, Publishing, Platform, Settings), and a `harbor` CLI against the same local API.
 The official apps live in their own repo, **carlosalaniz/harbor-apps** (decision 158): its CI publishes
-a catalog bundle as a GitHub release; the daemon downloads it over HTTPS (no signature: the same trust as
-Harbor's self-update), checks its integrity and swaps it in at runtime, and every Harbor release tarball
+a catalog bundle as a GitHub release; the daemon downloads it over HTTPS, checks its signature (`catalog.json.sig`,
+Harbor's release key, decision 168) and its integrity, and swaps it in at runtime, and every Harbor release tarball
 ships the latest one as an offline seed.
 
 - Trust model: the `harbor` service user is in the `docker` group and is therefore
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
-  LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
+  LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
+  public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **295**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **298**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -76,7 +77,7 @@ tests/          unit/ integration/ (fake adapter) e2e/ (Playwright) vm/ (live su
 scripts/        catalog-pin/hash/verify/bundle (take --catalog <dir> or HARBOR_CATALOG_DIR, default
                 ../harbor-apps/apps), catalog-upstream.ts + upstream-tags.ts (the harbor-apps update bot: newer
                 upstream tags, apply them; decision 175), catalog-smoke.ts (one app on a real Docker engine:
-                install old → update → fresh install), catalog-fetch.mjs (downloads the latest catalog over HTTPS + checks
+                install old → update → fresh install), catalog-fetch.mjs (downloads the latest catalog over HTTPS, checks its signature +
                 the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed), vm/ controllers
 docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package authoring),
                 VERIFICATION.md (evidence log), FUTURE.md (deliberately not built), TODO.md (wanted, not built yet),
@@ -173,7 +174,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **295**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **298**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
