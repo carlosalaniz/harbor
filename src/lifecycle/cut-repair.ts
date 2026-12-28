@@ -4,7 +4,7 @@
 //   2. the caller writes the `Unfinished` record: from here Repair knows what to do;
 //   3. `switched` is written in the same transaction as the app's own records, once the new side is whole.
 // `putBack` may run again after any cut: the copies it reads from stay until `forgetBefore`.
-import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import type { InstanceRow } from '../state/repo.js';
@@ -87,6 +87,13 @@ export async function putBack(ctx: Ctx, inst: InstanceRow, u: Swap, say: (messag
   }
   writeSettingsBytes(config.stateDir, inst.id, b.settings === null ? null : Buffer.from(b.settings, 'base64'));
   await deleteVolumes(ctx, inst, unused, 'unused volume', say);
+  for (const v of unused) {
+    try {
+      if (v.folder) rmdirSync(v.folder);
+    } catch {
+      /* not made yet, not empty, or the home is locked: an empty folder in it does no harm, the next update uses it */
+    }
+  }
 }
 
 // `aside` = the data from before the restore, null when there was none. It is only ever renamed back.

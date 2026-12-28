@@ -63,6 +63,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
 import { isSwap, leftoverChange, leftoverLines, unfinishedOf, WORD, type Unfinished } from './unfinished.js';
+import { sealedDir } from '../storage/fscrypt.js';
 import { recoveryOf } from './recovery.js';
 import { releaseDirToRun, repairLines } from './cut-repair.js';
 import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
@@ -2963,11 +2964,14 @@ export class ApplicationService {
     const resources = repo.resources(inst.id);
     // storage: existing claims keep their volume/folder; new claims are resolved like an install
     const existingClaims = new Set((current.manifest.storage ?? []).map((c) => c.composeVolume));
-    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume));
-    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances);
+    // a claim an earlier release dropped still has its data: it comes back with it
+    const stillThere = (c: { id: string; composeVolume: string }) => !req.storage?.[c.id] && resources.some((r) => (r.kind === 'volume' || r.kind === 'bind') && r.role === c.composeVolume);
+    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume) && !stillThere(c));
+    const home = this.homeRow(inst.id)?.name;
+    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances).map((s) => (home && !s.hostPath ? { ...s, homePath: path.join(sealedDir(home), s.composeVolume) } : s));
     const keptStorage: PlanProposal['storage'] = resources
       .filter((r) => (r.kind === 'volume' || r.kind === 'bind') && (next.manifest.storage ?? []).some((c) => c.composeVolume === r.role))
-      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '' }));
+      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '', ...(typeof r.metadata?.['homePath'] === 'string' ? { homePath: r.metadata['homePath'] } : {}) }));
     // '__home__' is the encrypted folder that holds all the app's data, not a volume the release names (SDK-2)
     const droppedVolumes = resources.filter((r) => r.kind === 'volume' && r.role !== '__home__' && !(next.manifest.storage ?? []).some((c) => c.composeVolume === r.role)).map((r) => r.name);
     // endpoints: keep allocations for ids that still exist (container port may change), allocate the new ones
@@ -3023,7 +3027,7 @@ export class ApplicationService {
         'Keep the name, addresses, ports, data volumes, your folders and secrets',
         'Stop and delete the current containers (the previous release is kept for an automatic rollback)',
         ...images.map((i) => `Image ${i.service}: ${i.from} -> ${i.to}`),
-        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
+        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : s.homePath ? `Create a folder for ${s.purpose} in the app's encrypted home (${s.homePath})` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
         ...newSecrets.map((id) => ((next.manifest.secrets ?? []).find((s) => s.id === id)?.source === 'operator' ? `Store the value you provide for the new secret ${id}` : `Generate retained secret ${id}`)),
         ...this.linkChanges(links, pkgName),
         ...droppedLinks.map((l) => `Remove link ${l.linkId} (this release no longer uses it) and its network ${l.networkName}`),

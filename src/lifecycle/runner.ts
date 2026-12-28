@@ -48,7 +48,7 @@ import { forgetBefore, keepBefore, outcomeOf, putBack } from './cut-repair.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
 import { explain, notReady, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
-import type { VolumeImport } from '../storage/fscrypt.js';
+import { sealedDir, type VolumeImport } from '../storage/fscrypt.js';
 import { renderCaddyConfig, type CaddyLanConsole, type CaddyLanHttps, type CaddyRoute } from '../exposure/caddy.js';
 import { LAN_PEER_RANGES, lanAppHost, lanHostnames, lanNames, localSubnets, machineAddresses } from '../system/lan.js';
 import { HTTPS_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileTailnetRelays, runtimeLanAccess, tailnetServeTarget } from '../system/lan-https.js';
@@ -543,7 +543,8 @@ export class OperationRunner {
       const name = ownedVolumeName(identity, claim.composeVolume);
       const existing = await docker.inspectVolume(name);
       const token0 = existing?.labels[LABELS.token];
-      if ((retry || later) && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
+      // (an update cannot tell whether such a volume is inside the app's home, so there it is refused below)
+      if ((retry || (later && !homeDir)) && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
         // made by the cut try, which had no time to write it down
         const device = homeDir ? ensureClaimFolder(homeDir, claim.composeVolume) : null;
         record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token: token0, metadata: { createdAt: existing.createdAt, storageId: claim.id, ...(device ? { homePath: device } : {}) } });
@@ -557,10 +558,11 @@ export class OperationRunner {
       const token = ids.token(16).toString('hex');
       if (homeDir) {
         // Install-location: the volume lives inside the encrypted app home.
+        later?.about({ name, token, folder: path.join(sealedDir(homeDir), claim.composeVolume) });
         const device = ensureClaimFolder(homeDir, claim.composeVolume);
         const created = await docker.createVolume(name, volumeLabels(identity, claim.composeVolume, token), { driverOpts: { type: 'none', o: 'bind', device } });
         record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id, homePath: device } });
-        this.event(op, 'preparing', `created retained volume ${name} on the drive (${device})`);
+        this.event(op, 'preparing', `created retained volume ${name} in the app's encrypted home (${device})`);
         continue;
       }
       later?.about({ name, token });
@@ -2563,7 +2565,7 @@ export class OperationRunner {
       // storage: new claims get volumes/folders; existing ones were verified above
       const rows: Omit<ResourceRow, 'id' | 'createdAt'>[] = [];
       const newClaims = (next.manifest.storage ?? []).filter((c) => !(current.manifest.storage ?? []).some((o) => o.composeVolume === c.composeVolume));
-      await this.createOwnedVolumes(op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage, null, false, {
+      await this.createOwnedVolumes(op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage, home?.name ?? null, false, {
         rows,
         about: (v) => setUnfinished(repo, inst.id, (cut = { ...cut, newVolumes: [...cut.newVolumes, v] })),
       });
@@ -2971,10 +2973,14 @@ export class OperationRunner {
       // decision 180: the settings as they were at the restore point (none stored there = every default)
       writeSettingsBytes(this.ctx.config.stateDir, inst.id, meta.get(SETTINGS_FILE) ?? null);
       const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-      // a new machine has no Docker volumes yet: they point into the home that was just filled
-      for (const v of lost ? repo.resources(inst.id).filter((x) => x.kind === 'volume' && x.metadata?.['homePath']) : []) {
-        mkdirSync(String(v.metadata!['homePath']), { recursive: true, mode: 0o700 });
-        if (!(await this.ctx.docker.inspectVolume(v.name))) await remakeHomeVolume(this.ctx, identity, v);
+      // Volumes an update added after this restore point have no folder in it; a new machine has no Docker volumes yet:
+      // they point into the home that was just filled.
+      for (const v of repo.resources(inst.id).filter((x) => x.kind === 'volume' && x.metadata?.['homePath'])) {
+        if (!existsSync(String(v.metadata!['homePath']))) {
+          ensureClaimFolder(home, v.role);
+          this.event(op, 'restoring', `the restore point holds no data for ${v.role}: that part starts empty`);
+        }
+        if (lost && !(await this.ctx.docker.inspectVolume(v.name))) await remakeHomeVolume(this.ctx, identity, v);
       }
       // everything of the restore point is in place: from here the app runs on it
       repo.transaction(() => {

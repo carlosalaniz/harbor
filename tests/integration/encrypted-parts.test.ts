@@ -1,0 +1,165 @@
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AppBackupsDto, BackupTargetDto, InstanceSummary, PackageImportResultDto } from '../../src/contracts/api.js';
+import { FakeBackupEngine } from '../../src/backups/engine.js';
+import { unfinishedOf } from '../../src/lifecycle/unfinished.js';
+import { writeZip } from '../../src/packages/zip.js';
+import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
+import { runCut } from './cut.js';
+import { startHarness, type Harness } from './harness.js';
+
+// Whatever an app stores in Harbor's volumes is encrypted when the app is, for its whole life: a volume an update adds,
+// one an older Harbor left outside the home, and the copy a restore kept, which goes when the app goes.
+// Fake Docker, fake root steps: where Harbor puts the data, not the kernel's encryption.
+const crypto = new FakeCryptoProvider();
+const engine = new FakeBackupEngine();
+let h: Harness;
+let target: BackupTargetDto;
+beforeAll(async () => {
+  h = await startHarness({ overrides: { crypto, backupEngine: engine } });
+  target = (await h.api.expect<{ target: BackupTargetDto }>(200, 'POST', '/v1/backups/targets', { packageId: 'folder', name: 'USB', values: { path: '/mnt/backup/harbor' } })).target;
+});
+afterAll(async () => h.close());
+
+// revision N stores `data` and `extraN`; each update adds a claim and drops the one before it
+const pkg = (rev: number, parts: string[]) => ({
+  'manifest.yaml': `apiVersion: harbor/v1alpha1
+kind: Application
+metadata: { id: grower, name: Grower, description: A page that grows a volume per release }
+release: { revision: "${rev}" }
+deployment: { compose: compose.yaml, multiInstance: true, services: { web: application } }
+endpoints:
+  web: { service: web, containerPort: 80, scheme: http, exposure: direct, browserContext: ordinary }
+health: { endpoint: web, path: /, expectedStatus: [200], timeoutSeconds: 5, deadlineSeconds: 30 }
+ui: { primaryEndpoint: web }
+storage:
+${parts.map((p) => `  - { id: ${p}, composeVolume: ${p}, purpose: Its ${p}, retention: retain }\n`).join('')}`,
+  'compose.yaml': `services:
+  web:
+    image: nginx@sha256:${String(rev).padStart(64, '0')}
+    volumes:
+${parts.map((p) => `      - { type: volume, source: ${p}, target: /${p} }\n`).join('')}volumes:
+${parts.map((p) => `  ${p}: {}\n`).join('')}`,
+});
+const upload = (rev: number, parts: string[]) => h.api.expect<PackageImportResultDto>(201, 'POST', '/v1/packages', { fileName: 'grower.zip', dataUrl: `data:application/zip;base64,${writeZip(pkg(rev, parts), { folder: 'grower' }).toString('base64')}` });
+
+const byId = async (id: string) => (await h.api.instances()).find((i) => i.id === id)!;
+const rows = (id: string) => h.daemon.ctx.repo.resources(id).filter((r) => r.kind === 'volume' && r.role !== '__home__');
+const dockerVolumes = (id: string) => [...h.fake.volumes.values()].filter((v) => v.labels['io.harbor.preview/instance'] === id);
+const folders = (home: string) => readdirSync(path.join(home, 'volumes')).filter((d) => !d.startsWith('.')).sort();
+const backupsOf = (id: string) => h.api.expect<AppBackupsDto>(200, 'GET', `/v1/instances/${id}/backups`);
+const place = () => ({ dir: path.join(h.userDataDir, 'harbor-apps', 'grower') });
+async function ok(req: Parameters<Harness['api']['run']>[0]) {
+  const r = await h.api.run(req);
+  expect(r.op.state, JSON.stringify(r.op.error)).toBe('succeeded');
+  return r;
+}
+async function install(name: string): Promise<InstanceSummary> {
+  return byId((await ok({ kind: 'install', packageId: 'grower', name, location: place() })).op.instanceId);
+}
+async function backUp(id: string): Promise<string> {
+  await h.api.expect(200, 'PUT', `/v1/instances/${id}/backups`, { enabled: true, targets: [target.id] });
+  await h.api.expect(202, 'POST', `/v1/instances/${id}/backups/run`, {});
+  await h.daemon.ctx.backups!.drain();
+  return (await backupsOf(id)).points[0]!.runId;
+}
+// every volume Harbor made for this app, and every one it has on record, is a folder inside its home
+function expectAllInside(app: InstanceSummary, where = ''): void {
+  const home = app.home!.path;
+  for (const r of rows(app.id)) expect(r.metadata?.['homePath'], `${where} ${r.role}`).toBe(`${home}/volumes/${r.role}`);
+  expect(dockerVolumes(app.id).map((v) => v.mountpoint).sort(), where).toEqual(rows(app.id).map((r) => `${home}/volumes/${r.role}`).sort());
+}
+
+describe('an update that adds a volume to an encrypted app', () => {
+  let app: InstanceSummary;
+  let before: string;
+  beforeAll(async () => {
+    await upload(1, ['data']);
+    app = await install('sealed');
+    writeFileSync(path.join(app.home!.path, 'volumes', 'data', 'note.txt'), 'at revision 1');
+    before = await backUp(app.id);
+  });
+
+  it('puts it in the home, says so in the review, and the next backup has it', async () => {
+    await upload(2, ['data', 'extra2']);
+    const { plan } = await ok({ kind: 'update', instanceId: app.id });
+    expect(plan.storage.map((s) => s.mode)).toEqual(['home', 'home']);
+    expect(plan.changes.join('\n')).toMatch(/Its extra2 in the app's encrypted home/);
+    expectAllInside(await byId(app.id));
+    writeFileSync(path.join(app.home!.path, 'volumes', 'extra2', 'new.txt'), 'at revision 2');
+    const run = await backUp(app.id);
+    expect(run).not.toBe(before);
+    const snap = [...engine.repos.values()].flatMap((r) => r.snapshots).at(-1)!;
+    expect([...snap.data.keys()].sort()).toEqual(['data/note.txt', 'extra2/new.txt']);
+  });
+
+  it('a restore point from before the update still restores: the volume it did not have is empty', async () => {
+    const { op } = await ok({ kind: 'restore', instanceId: app.id, runId: before });
+    const now = await byId(app.id);
+    expect(now).toMatchObject({ revision: '1', runtime: 'running' });
+    expectAllInside(now);
+    expect(readdirSync(path.join(app.home!.path, 'volumes', 'extra2'))).toEqual([]);
+    expect(op.events.map((e) => e.message).join('\n')).toMatch(/no data for extra2/);
+    await h.api.expect(200, 'DELETE', `/v1/instances/${app.id}/backups/previous`);
+  });
+
+  it('a claim an update drops keeps its data in the home; one that comes back gets it back', async () => {
+    await ok({ kind: 'update', instanceId: app.id }); // revision 2 again, on the volume it already has
+    writeFileSync(path.join(app.home!.path, 'volumes', 'extra2', 'new.txt'), 'keep me');
+    await upload(3, ['data', 'extra3']);
+    const dropped = await ok({ kind: 'update', instanceId: app.id });
+    expect(dropped.plan.changes.join('\n')).toMatch(/extra2 is no longer used by this release; it is kept/);
+    expect(folders(app.home!.path)).toEqual(['data', 'extra2', 'extra3']);
+    await upload(4, ['data', 'extra2', 'extra3']);
+    const back = await ok({ kind: 'update', instanceId: app.id });
+    expect(back.plan.storage.filter((s) => s.id === 'extra2')).toMatchObject([{ mode: 'home', state: 'existing' }]);
+    expect(readFileSync(path.join(app.home!.path, 'volumes', 'extra2', 'new.txt'), 'utf8')).toBe('keep me');
+    expectAllInside(await byId(app.id));
+  });
+
+  it('an update that fails before it ran leaves no volume and no folder; one that ran keeps them, encrypted', async () => {
+    const was = folders(app.home!.path);
+    await upload(5, ['data', 'extra5']);
+    const real = h.fake.createVolume.bind(h.fake);
+    h.fake.createVolume = async (...a) => {
+      await real(...a);
+      throw new Error('the engine went away');
+    };
+    const early = await h.api.run({ kind: 'update', instanceId: app.id });
+    h.fake.createVolume = real;
+    expect(early.op).toMatchObject({ state: 'failed', result: { rolledBack: true } });
+    expect(folders(app.home!.path)).toEqual(was);
+    expectAllInside(await byId(app.id), 'early');
+
+    h.fake.behaviour.failPull = 'no such host';
+    const late = await h.api.run({ kind: 'update', instanceId: app.id });
+    h.fake.behaviour.failPull = null;
+    expect(late.op).toMatchObject({ state: 'failed', result: { rolledBack: true } });
+    expectAllInside(await byId(app.id), 'late');
+    await ok({ kind: 'update', instanceId: app.id });
+    expectAllInside(await byId(app.id), 'again');
+  });
+
+  it('cut after every change: whatever Repair does, nothing of the app is outside its home', { timeout: 300_000 }, async () => {
+    const ends = new Set<string>();
+    for (let n = 1, rev = 10; ; n++, rev++) {
+      const from = (await byId(app.id)).revision;
+      await upload(rev, ['data', `extra${rev}`]);
+      const cut = await runCut(h, crypto, (await h.api.plan({ kind: 'update', instanceId: app.id })).id, n);
+      const where = `cut ${n}, after ${cut.after}`;
+      if (cut.after) {
+        await h.restart();
+        await ok({ kind: 'restart', instanceId: app.id });
+      }
+      const now = await byId(app.id);
+      expect(now, where).toMatchObject({ installState: 'installed', runtime: 'running' });
+      expect(unfinishedOf(h.daemon.ctx.repo, app.id), where).toBeNull();
+      expectAllInside(now, where);
+      expect(folders(app.home!.path).includes(`extra${rev}`), where).toBe(rows(app.id).some((r) => r.role === `extra${rev}`));
+      if (!cut.after) break;
+      ends.add(now.revision === from ? 'old' : 'new');
+    }
+    expect([...ends].sort()).toEqual(['new', 'old']);
+  });
+});

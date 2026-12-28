@@ -25,6 +25,7 @@ import type { Ctx } from './context.js';
 export interface VolumeRef {
   name: string;
   token: string | null;
+  folder?: string; // where in the app's home it points to (a volume an update adds)
 }
 export interface Unfinished {
   kind: 'install' | 'seal' | 'move' | 'restore' | 'update' | 'backup';
