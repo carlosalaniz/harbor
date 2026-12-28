@@ -1,31 +1,27 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { HarborError } from '../errors.js';
-import { identityFor, type InstanceIdentity } from '../planner/identity.js';
-import { hardeningFromRendered, type ServiceHardening } from '../planner/hardening.js';
+import { identityFor } from '../planner/identity.js';
+import { hardeningFromRendered } from '../planner/hardening.js';
 import { gpuFromRendered, gpuServicesOf } from '../planner/gpu.js';
 import { linkAlias, linkValue } from '../planner/links.js';
 import { linkMembers } from './link-members.js';
-import type { PlannedLink, InstanceRow, OperationRow, PrimaryExposure } from '../state/repo.js';
-import type { HostGpu, LoadedPackage } from '../contracts/types.js';
+import type { PlannedLink, InstanceRow, OperationRow } from '../state/repo.js';
+import type { LoadedPackage } from '../contracts/types.js';
 import { loadReleaseSnapshot, readRuntimeModel } from './instance-dir.js';
 import { runtimeLanAccess } from '../system/lan-https.js';
 import { engineOrThrow, type OpRun } from './op-run.js';
 import { ensureLinkNetwork, ensureLinkNetworks, syncLinkMembers, dropLinkNetwork } from './link-networks.js';
+import { renderAndValidate } from './operations/render.js';
+import { readSecrets } from './operations/secrets.js';
 
 // App links (decision 126): what an operation does to them. Set, drop, bring back, and keep the Compose files of both
 // apps in step. The networks themselves: link-networks.ts.
 
-// The render steps are still methods of the runner.
-interface LinkRun extends OpRun {
-  renderAndValidate(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, runtimeDir: string, secretValues: Record<string, string>, primary?: PrimaryExposure, provisioned?: { username: string; password: string } | null, binding?: { bindHost: string; lanRelay: boolean }, keepGpu?: HostGpu, keepHardening?: Record<string, ServiceHardening>): Promise<string>;
-  readSecrets(pkg: LoadedPackage, secretsDir: string, sink: string[]): Record<string, string>;
-}
-
 // Decision 171: the one-time switch of links Compose attached before 0.32.0 (actor `link-guard`): both
 // sides of every active link of `inst` are attached again with only the names Harbor gives, live (no
 // container is recreated), and the Compose files of both apps are written without the link networks.
-export async function relink(run: LinkRun, op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
+export async function relink(run: OpRun, op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
   const { repo } = run.ctx;
   run.phase(op, 'applying', 'starting', 'attaching its links again with only the names Harbor gives');
   await engineOrThrow(run);
@@ -47,7 +43,7 @@ export async function relink(run: LinkRun, op: OperationRow, inst: InstanceRow, 
 // already applied it; the file keeps every later `up` consistent). Decision 167: the file keeps the port
 // binding its containers run with (read back from the file it replaces), so the relay and rebindToApply keep
 // describing the running app, not what its next restart will do.
-export async function rewriteCompose(run: LinkRun, op: OperationRow, other: InstanceRow, sink: string[], bestEffort: boolean, why = 'for its links'): Promise<void> {
+export async function rewriteCompose(run: OpRun, op: OperationRow, other: InstanceRow, sink: string[], bestEffort: boolean, why = 'for its links'): Promise<void> {
   try {
     const fresh = run.ctx.repo.instance(other.id);
     if (!fresh || fresh.purgedAt) return;
@@ -61,7 +57,7 @@ export async function rewriteCompose(run: LinkRun, op: OperationRow, other: Inst
     // issue #50: and the log, process and privilege limits they were made with (none before 0.58.0)
     const running = readRuntimeModel(dirs.runtime);
     const keepGpu = gpuServicesOf(pkg.manifest).length ? gpuFromRendered(running, gpuServicesOf(pkg.manifest)) : undefined;
-    await run.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, run.readSecrets(pkg, dirs.secrets, sink), undefined, undefined, binding, keepGpu, hardeningFromRendered(running));
+    await renderAndValidate(run, op, pkg, identity, fresh, dirs.runtime, readSecrets(pkg, dirs.secrets, sink), undefined, undefined, binding, keepGpu, hardeningFromRendered(running));
     run.event(op, 'preparing', `updated the private Compose file of ${fresh.name} ${why}`);
   } catch (e) {
     if (!bestEffort) throw e;
@@ -81,7 +77,7 @@ function needsProviderNotice(run: OpRun, consumer: InstanceRow, linkId: string, 
 }
 
 // Set up (or clear) the links a plan resolved. Provider side: attached live + its Compose file rewritten.
-export async function applyPlannedLinks(run: LinkRun, op: OperationRow, consumer: InstanceRow, planned: PlannedLink[], sink: string[]): Promise<void> {
+export async function applyPlannedLinks(run: OpRun, op: OperationRow, consumer: InstanceRow, planned: PlannedLink[], sink: string[]): Promise<void> {
   const { repo, docker } = run.ctx;
   for (const p of planned) {
     if (p.change === 'keep') continue;
@@ -116,7 +112,7 @@ export async function applyPlannedLinks(run: LinkRun, op: OperationRow, consumer
 
 // Remove/purge of either side drops the link networks (consumer side: dormant, Reinstall brings them back;
 // provider side: the consumer needs a provider). Other apps' Compose files are rewritten, never restarted.
-export async function unlinkOnRemove(run: LinkRun, op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
+export async function unlinkOnRemove(run: OpRun, op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
   const { repo } = run.ctx;
   for (const l of repo.linksOfConsumer(inst.id)) {
     if (l.state !== 'active') continue;
@@ -137,7 +133,7 @@ export async function unlinkOnRemove(run: LinkRun, op: OperationRow, inst: Insta
 }
 
 // Reinstall: dormant links come back when their provider is still installed; otherwise they need one.
-export async function revive(run: LinkRun, op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
+export async function revive(run: OpRun, op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
   const { repo } = run.ctx;
   for (const l of repo.linksOfConsumer(inst.id)) {
     if (l.state !== 'dormant') continue;
@@ -153,7 +149,7 @@ export async function revive(run: LinkRun, op: OperationRow, inst: InstanceRow, 
 }
 
 // Links whose id the release no longer declares are removed for good.
-export async function pruneLinks(run: LinkRun, op: OperationRow, inst: InstanceRow, pkg: LoadedPackage, sink: string[]): Promise<void> {
+export async function pruneLinks(run: OpRun, op: OperationRow, inst: InstanceRow, pkg: LoadedPackage, sink: string[]): Promise<void> {
   const { repo } = run.ctx;
   for (const l of repo.linksOfConsumer(inst.id)) {
     if ((pkg.manifest.links ?? []).some((c) => c.id === l.linkId)) continue;
@@ -167,7 +163,7 @@ export async function pruneLinks(run: LinkRun, op: OperationRow, inst: InstanceR
 }
 
 // A provider's update may drop or move the endpoint a consumer links to.
-export async function afterProviderEndpointsChanged(run: LinkRun, op: OperationRow, inst: InstanceRow, before: InstanceRow['endpoints'], sink: string[]): Promise<void> {
+export async function afterProviderEndpointsChanged(run: OpRun, op: OperationRow, inst: InstanceRow, before: InstanceRow['endpoints'], sink: string[]): Promise<void> {
   const { repo } = run.ctx;
   for (const l of repo.linksOfProvider(inst.id)) {
     const consumer = repo.instance(l.consumerInstanceId);

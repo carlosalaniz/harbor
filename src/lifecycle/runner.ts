@@ -8,18 +8,11 @@ import { InterruptedError, type OpRun, engineOrThrow } from './op-run.js';
 import { HarborError, needsReview, type ErrorCode } from '../errors.js';
 import { ComposeError, DockerError, type ContainerInfo } from '../docker/adapter.js';
 import { LABELS } from '../naming.js';
-import { renderedDns } from '../egress/rules.js';
-import { defaultNetworkName, identityFor, ownedVolumeName, volumeLabels, type InstanceIdentity } from '../planner/identity.js';
-import { renderCompose } from '../planner/render.js';
+import { identityFor, ownedVolumeName, volumeLabels } from '../planner/identity.js';
 import { effectiveResources, renderedResourceKeys } from '../planner/resources.js';
-import type { ServiceHardening } from '../planner/hardening.js';
 import { hostCapacity } from '../system/capacity.js';
-import { gpuChanges, gpuServicesOf } from '../planner/gpu.js';
-import { needsBinder } from '../planner/permissions.js';
-import { appLoginOf, gateCookieName, gatedEndpoints, gatePasswordHash, gateService, GATE_PORT, LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, type GateRender } from '../planner/gate.js';
+import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET } from '../planner/gate.js';
 import { asNoSpaceError } from '../state/no-space.js';
-import { checkHostDirectory } from '../storage/host-path.js';
-import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, writeHomeManifest, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { protectorFor } from '../storage/crypto-provider.js';
 import { readFileNoFollow } from '../bootstrap/safe-write.js';
@@ -27,42 +20,39 @@ import { ensureClaimFolder } from '../storage/home-layout.js';
 import { assertHomeReady, homeRowOf, plainPartsOf } from './home-guard.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { remakeHomeVolume } from './home-volumes.js';
-import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
+import type { LoadedPackage, Manifest } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { adoptLegacyLogin, ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeRuntimeCompose, writeSettingOverrides, writeSettingsBytes, readRuntimeModel, readInternetChoice, writeInternetChoice, readLoginChoices, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
-import { applySettingValues, formatSettingValue, settingsOf } from '../planner/settings.js';
+import { ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, readOperatorSecret, readSecret, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeSettingsBytes, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import type { SettingValue } from '../contracts/types.js';
-import { waitReady } from './readiness.js';
-import { appAuthorities, exposureCheck, exposureUrl, primaryUrlFor } from '../exposure/urls.js';
+import { exposureCheck, exposureUrl } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
 import { HOME_ROLE, homeAway } from './drive-guard.js';
-import { discardLeftovers, healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished, type VolumeRef } from './unfinished.js';
+import { discardLeftovers, healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
 import { deleteKeptCopy } from './kept-copy.js';
 import { forgetBefore, keepBefore, outcomeOf, putBack } from './cut-repair.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
-import { explain, notReady, reasonOf } from './plain-errors.js';
+import { explain, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
-import { sealedDir, type VolumeImport } from '../storage/fscrypt.js';
+import type { VolumeImport } from '../storage/fscrypt.js';
 import { renderCaddyConfig, type CaddyLanConsole, type CaddyLanHttps, type CaddyRoute } from '../exposure/caddy.js';
-import { LAN_PEER_RANGES, lanAppHost, lanHostnames, lanNames, localSubnets, machineAddresses } from '../system/lan.js';
+import { LAN_PEER_RANGES, lanHostnames, localSubnets, machineAddresses } from '../system/lan.js';
 import { HTTPS_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { splitOneTime } from '../state/one-time.js';
 import { packageVersionOf } from '../packages/version.js';
-import { isNeedsHarbor } from '../packages/min-harbor.js';
 import type { ExposureRow, PrimaryExposure } from '../state/repo.js';
 import bcrypt from 'bcryptjs';
-import { appSubnet } from './app-subnets.js';
 import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive, pruneLinks, afterProviderEndpointsChanged } from './link-changes.js';
-import { consumerLinkInputs, hasActiveLinks, ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
-import { inSharedSpace, spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
-
-// Local exhaustiveness check for the install-location secret switch (replaceable by a shared helper).
-// It never prints the value: it may be a secret.
-// Reserved secret id for the admin credential Harbor provisions at first install (decision 79).
-export const PROVISIONED_SECRET = 'provisioned-password';
+import { ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
+import { spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
+import { buildImages, fetchImages, recordProjectResources, ensureKernel, needsEgress, applyEgress, dropEgress, upAndRecord, stopContainers, teardownContainers } from './operations/containers.js';
+import { planPackage } from './operations/plan-package.js';
+import { runAfterStartHook, checkReadiness } from './operations/ready.js';
+import { endpointUrlsFor, renderAndValidate, renderedResourcesStale, renderedInternetStale } from './operations/render.js';
+import { PROVISIONED_SECRET, generateSecrets, storeSettings, readSecrets, readProvisioned, generateLogin, provisionedLabel, shownOnce } from './operations/secrets.js';
+import { createOwnedVolumes, verifyOwnedVolumes } from './operations/volumes.js';
 
 type OpScope = {
   opId: string | null;
@@ -374,8 +364,8 @@ export class OperationRunner implements OpRun {
         case 'start': await this.start(op, plan, inst); break;
         case 'stop': await this.stop(op, inst, plan.actor); break;
         case 'restart': await this.restart(op, inst, secretValues); break;
-        case 'remove': await this.remove(op, inst, secretValues); await this.dropEgress(op, inst); break;
-        case 'purge': await this.purge(op, inst, secretValues); await this.dropEgress(op, inst); break;
+        case 'remove': await this.remove(op, inst, secretValues); await dropEgress(this, op, inst); break;
+        case 'purge': await this.purge(op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'update': await this.update(op, plan, inst, secretValues); break;
         case 'expose': await this.expose(op, plan, inst, secretValues); break;
         case 'unexpose': await this.unexpose(op, plan, inst, secretValues); break;
@@ -482,409 +472,8 @@ export class OperationRunner implements OpRun {
     }
   }
 
-  // ---------- shared steps
-
-  // The package a plan was made from, re-read at apply time. The catalog can move on while a plan waits
-  // for review or in the queue (decision 158: a downloaded catalog swaps in at runtime; an upload replaces
-  // a revision). Caught here, before anything is written, that is a stale plan (PLAN_STALE), not a broken app.
-  private planPackage(packageId: string, revision: string, hashes: Record<string, string>): LoadedPackage {
-    const stale = (why: string) => new HarborError('PLAN_STALE', `the app catalog changed since this plan was made (${why})`);
-    let pkg: LoadedPackage;
-    try {
-      pkg = this.ctx.packages.load(packageId, revision);
-    } catch (e) {
-      // STATE_CHANGED: another revision; NOT_FOUND: the package is gone; INVALID_STATE: its newest revision needs a newer Harbor
-      if (HarborError.is(e, 'STATE_CHANGED') || HarborError.is(e, 'NOT_FOUND') || isNeedsHarbor(e)) throw stale(e.message);
-      throw e;
-    }
-    for (const [f, h] of Object.entries(hashes)) {
-      if (pkg.hashes[f as keyof typeof pkg.hashes] !== h) throw stale(`package ${f} changed since the plan was created`);
-    }
-    return pkg;
-  }
-
   dirs(inst: InstanceRow) {
     return ensureInstanceDirs(this.ctx.config.stateDir, inst.id);
-  }
-
-  // retry (#47): a first try already made some of them; those are kept and `verifyOwnedVolumes` checks them all after.
-  // later (#48): the caller records them together with the release they belong to; `about` hears of each before it exists.
-  private async createOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, planned: PlanRow['proposal']['storage'], homeDir: string | null = null, retry = false, later: { rows: Omit<ResourceRow, 'id' | 'createdAt'>[]; about: (v: VolumeRef) => void } | null = null): Promise<void> {
-    const { docker, repo, ids } = this.ctx;
-    const record = (row: Omit<ResourceRow, 'id' | 'createdAt'>) => void (later ? later.rows.push(row) : repo.upsertResource(row));
-    const recorded = new Set(retry || later ? repo.resources(inst.id).filter((r) => r.kind === 'volume').map((r) => r.role) : []);
-    for (const claim of pkg.manifest.storage ?? []) {
-      const choice = planned.find((s) => s.id === claim.id);
-      if (choice?.hostPath) {
-        // Operator-chosen folder: re-checked now (the plan may be minutes old); recorded as a 'bind' resource. Never created or chowned.
-        const { path: hostPath } = this.ctx.service.checkOwnFolder(choice.hostPath);
-        // App-generated drive identity: a fresh folder (or a replacement drive) gets a new
-        // random id stamped into its marker; a restored folder keeps the id it carries, so a
-        // dead drive recovered from backup keeps working. The id is stored on the resource
-        // so later checks can tell "right drive, temporarily gone" from "wrong drive".
-        const driveId = writeBindMarker(hostPath, inst.id, claim.id, { required: true });
-        record({ instanceId: inst.id, kind: 'bind', role: claim.composeVolume, dockerId: null, name: hostPath, token: null, metadata: { storageId: claim.id, readOnly: choice.readOnly ?? false, driveId } });
-        this.event(op, 'preparing', `using your folder ${hostPath} for ${claim.purpose}${choice.readOnly ? ' (read-only)' : ''}`);
-        continue;
-      }
-      if (recorded.has(claim.composeVolume)) continue;
-      const name = ownedVolumeName(identity, claim.composeVolume);
-      const existing = await docker.inspectVolume(name);
-      const token0 = existing?.labels[LABELS.token];
-      // (an update cannot tell whether such a volume is inside the app's home, so there it is refused below)
-      if ((retry || (later && !homeDir)) && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
-        // made by the cut try, which had no time to write it down
-        const device = homeDir ? ensureClaimFolder(homeDir, claim.composeVolume) : null;
-        record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token: token0, metadata: { createdAt: existing.createdAt, storageId: claim.id, ...(device ? { homePath: device } : {}) } });
-        continue;
-      }
-      if (existing) {
-        throw new HarborError('OWNERSHIP_CONFLICT', `volume ${name} already exists and was not created by this instance`, {
-          nextAction: 'Inspect the volume manually. Harbor never reuses or deletes a volume it did not create for this instance.',
-        });
-      }
-      const token = ids.token(16).toString('hex');
-      if (homeDir) {
-        // Install-location: the volume lives inside the encrypted app home.
-        later?.about({ name, token, folder: path.join(sealedDir(homeDir), claim.composeVolume) });
-        const device = ensureClaimFolder(homeDir, claim.composeVolume);
-        const created = await docker.createVolume(name, volumeLabels(identity, claim.composeVolume, token), { driverOpts: { type: 'none', o: 'bind', device } });
-        record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id, homePath: device } });
-        this.event(op, 'preparing', `created retained volume ${name} in the app's encrypted home (${device})`);
-        continue;
-      }
-      later?.about({ name, token });
-      const created = await docker.createVolume(name, volumeLabels(identity, claim.composeVolume, token));
-      record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id } });
-      this.event(op, 'preparing', `created retained volume ${name}`);
-    }
-  }
-
-  private async verifyOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow): Promise<void> {
-    const { docker, repo } = this.ctx;
-    const all = repo.resources(inst.id);
-    const resources = all.filter((r) => r.kind === 'volume');
-    for (const claim of pkg.manifest.storage ?? []) {
-      const bind = all.find((r) => r.kind === 'bind' && r.role === claim.composeVolume);
-      if (bind) {
-        try {
-          checkHostDirectory(bind.name);
-          // A legacy marker (no drive id) verifies by instance + claim alone;
-          // backfill the resource so future comparisons have an id.
-          let driveId = (bind.metadata?.['driveId'] as string | undefined) ?? null;
-          if (!driveId) {
-            driveId = writeBindMarker(bind.name, inst.id, claim.id);
-            repo.upsertResource({ instanceId: inst.id, kind: 'bind', role: bind.role, dockerId: bind.dockerId, name: bind.name, token: bind.token, metadata: { ...(bind.metadata ?? {}), storageId: claim.id, driveId } });
-          }
-          verifyBindMarker(bind.name, inst.id, claim.id, driveId);
-        } catch (e) {
-          throw new HarborError('DATA_MISSING', `your folder ${bind.name} (${claim.purpose}) is not available: ${e instanceof Error ? e.message : String(e)}`, { nextAction: 'Mount or restore the folder at the same path, then retry. Harbor will not start the app against a missing folder.' });
-        }
-        this.event(op, 'preparing', `verified your folder ${bind.name}`);
-        continue;
-      }
-      let rec = resources.find((r) => r.role === claim.composeVolume);
-      const name = ownedVolumeName(identity, claim.composeVolume);
-      if (!rec) throw new HarborError('DATA_MISSING', `no ownership record for volume ${name}`);
-      // Install-location volumes live on the drive: the home must exist and
-      // the backing dir must be there before Docker is touched.
-      const homePath = rec.metadata?.['homePath'] as string | undefined;
-      if (homePath) {
-        const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-        if (!home) throw new HarborError('DATA_MISSING', `app home for ${inst.name} is not recorded`, { nextAction: 'Re-insert the drive that holds this app, then retry.' });
-        try {
-          checkHostDirectory(home.name);
-        } catch (e) {
-          throw new HarborError('DATA_MISSING', `app home ${home.name} is not available: ${e instanceof Error ? e.message : String(e)}`, { nextAction: 'Re-insert the drive that holds this app at the same path, then retry. Harbor will not start the app against a missing drive.' });
-        }
-      }
-      let vol = await docker.inspectVolume(rec.name);
-      const remade = vol ? null : await remakeHomeVolume(this.ctx, identity, rec);
-      if (remade) {
-        ({ rec, vol } = remade);
-        this.event(op, 'preparing', `made volume ${rec.name} again for the data that is in the app's encrypted home`);
-      }
-      if (!vol) throw new HarborError('DATA_MISSING', `retained volume ${rec.name} no longer exists`, { nextAction: 'The data volume is gone. Restore it from your own backup or remove the instance; Harbor will not create an empty replacement.' });
-      const createdAt = (rec.metadata?.['createdAt'] as string | null) ?? null;
-      if (vol.labels[LABELS.token] !== rec.token || vol.labels[LABELS.instance] !== inst.id || (createdAt && vol.createdAt && vol.createdAt !== createdAt)) {
-        throw new HarborError('DATA_MISSING', `volume ${rec.name} exists but is not the one this instance created (ownership token or creation time differs)`, {
-          nextAction: 'A different volume now uses this name. Investigate manually before continuing; nothing was started.',
-        });
-      }
-      this.event(op, 'preparing', `verified retained volume ${rec.name}`);
-    }
-  }
-
-  // restored (decision 153): the secrets came back with a restore point; a value that exists is the one the
-  // app's data was created with, so it is kept instead of refused.
-  private generateSecrets(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow, secretsDir: string, opts: { restored?: boolean; retry?: boolean } = {}): void {
-    const refs = [...inst.secrets];
-    for (const s of pkg.manifest.secrets ?? []) {
-      if ((opts.restored || opts.retry) && secretExists(secretsDir, s.id)) {
-        if (!refs.some((r) => r.id === s.id)) refs.push({ id: s.id, file: path.join('secrets', s.id) });
-        this.event(op, 'preparing', `kept the ${opts.retry ? '' : 'restored '}secret ${s.id}`);
-        continue;
-      }
-      if (s.source === 'operator') {
-        // Decision 125: the value the operator typed, from the submission; stored exactly like a generated one.
-        const v = this.supplied.store[s.id];
-        if (v === undefined) {
-          if (s.optional) {
-            this.event(op, 'preparing', `optional secret ${s.id} was left empty; its variable stays unset`);
-            continue;
-          }
-          throw new HarborError('SECRET_MISSING', `the value you provided for ${s.id} is gone (Harbor restarted after you submitted)`, { nextAction: 'Try again and type the value in the review.' });
-        }
-        writeOperatorSecret(secretsDir, s.id, v, { replace: false });
-        if (!refs.some((r) => r.id === s.id)) refs.push({ id: s.id, file: path.join('secrets', s.id) });
-        this.event(op, 'preparing', `stored the value you provided for ${s.id} as a retained secret`);
-        continue;
-      }
-      const created = generateSecretOnce(secretsDir, s.id, this.ctx.ids);
-      if (!created) throw new HarborError('OWNERSHIP_CONFLICT', `secret ${s.id} already exists for a fresh instance`, { nextAction: 'Inspect the instance directory manually.' });
-      if (!refs.some((r) => r.id === s.id)) refs.push({ id: s.id, file: path.join('secrets', s.id) });
-      this.event(op, 'preparing', `generated retained secret ${s.id}`);
-    }
-    // decision 79: the admin credential Harbor provisions is a retained secret like any other
-    if (pkg.manifest.provisionedCredentials) {
-      const created = generateSecretOnce(secretsDir, PROVISIONED_SECRET, this.ctx.ids);
-      if (created) this.event(op, 'preparing', 'generated the admin credential for this app (shown once when the install finishes)');
-      if (!refs.some((r) => r.id === PROVISIONED_SECRET)) refs.push({ id: PROVISIONED_SECRET, file: path.join('secrets', PROVISIONED_SECRET) });
-    }
-    this.ctx.repo.updateInstance(inst.id, { secrets: refs });
-  }
-
-  // Decision 180: merge chosen values into the stored overrides for this release and say what changed.
-  private storeSettings(op: OperationRow, manifest: LoadedPackage['manifest'], values: Record<string, SettingValue>, opts: { quietWhenSame?: boolean } = {}): void {
-    const stateDir = this.ctx.config.stateDir;
-    const before = readSettingOverrides(stateDir, op.instanceId);
-    const after = applySettingValues(manifest, before, values);
-    writeSettingOverrides(stateDir, op.instanceId, after);
-    const lines: string[] = [];
-    for (const st of settingsOf(manifest)) {
-      if (before[st.id] === after[st.id]) continue;
-      lines.push(st.id in after ? `${st.label} = ${formatSettingValue(st, after[st.id]!)}` : `${st.label} back to the default (${formatSettingValue(st, st.default)})`);
-    }
-    const dropped = Object.keys(before).filter((id) => !settingsOf(manifest).some((st) => st.id === id));
-    if (dropped.length) lines.push(`dropped ${dropped.join(', ')} (not part of this release)`);
-    if (lines.length) this.event(op, 'preparing', `stored the settings: ${lines.join('; ')}`);
-    else if (!opts.quietWhenSame) this.event(op, 'preparing', 'the settings already had these values');
-  }
-
-  readSecrets(pkg: LoadedPackage, secretsDir: string, sink: string[]): Record<string, string> {
-    const values: Record<string, string> = {};
-    for (const s of pkg.manifest.secrets ?? []) {
-      if (s.source === 'operator') {
-        if (s.optional && !secretExists(secretsDir, s.id)) continue; // left empty: the variable stays unset
-        values[s.id] = readOperatorSecret(secretsDir, s.id);
-      } else values[s.id] = readSecret(secretsDir, s.id);
-      sink.push(values[s.id]!);
-      // a url-encoded template (decision 139) renders a different spelling: redact that one too
-      const encoded = encodeURIComponent(values[s.id]!);
-      if (encoded !== values[s.id]) sink.push(encoded);
-    }
-    return values;
-  }
-
-  // The credential provisioned at first install (decision 79); stable across reinstall/update/reconfigure.
-  private readProvisioned(pkg: LoadedPackage, secretsDir: string, sink: string[]): { username: string; password: string } | null {
-    const pc = pkg.manifest.provisionedCredentials;
-    if (!pc) return null;
-    const password = readSecret(secretsDir, PROVISIONED_SECRET);
-    sink.push(password);
-    return { username: pc.username ?? 'admin', password };
-  }
-
-  // Same, resolved from the instance directory (render paths that did not read it explicitly).
-  private provisionedFor(pkg: LoadedPackage, inst: InstanceRow): { username: string; password: string } | null {
-    const pc = pkg.manifest.provisionedCredentials;
-    if (!pc) return null;
-    return { username: pc.username ?? 'admin', password: readSecret(this.dirs(inst).secrets, PROVISIONED_SECRET) };
-  }
-
-  // Build git-sourced services locally (decision 80). Contexts are the snapshot's build/<service>/
-  // folders — the exact bytes the import validated. 15-minute cap per service.
-  private async buildImages(op: OperationRow, pkg: LoadedPackage, packageDir: string): Promise<void> {
-    const builds = Object.entries(pkg.release.builds ?? {});
-    if (!builds.length) return;
-    for (const [service, b] of builds) {
-      const contextDir = path.join(packageDir, 'build', service);
-      if (!existsSync(contextDir)) throw new HarborError('DATA_MISSING', `build context for service ${service} is missing from the package`, { nextAction: 'Check the package source and re-add it.' });
-      this.phase(op, 'applying', 'building', `building ${service} from commit ${b.commit.slice(0, 12)} (${b.tag})`);
-      await this.ctx.compose.build({ contextDir, dockerfile: b.dockerfile ?? 'Dockerfile', tag: b.tag, timeoutMs: 15 * 60_000, onLog: (line) => this.event(op, 'building', line.slice(0, 300)) });
-      this.event(op, 'building', `built ${b.tag} from commit ${b.commit.slice(0, 12)}`);
-    }
-  }
-
-  // URLs handed to `configuration` bindings follow the instance's primary exposure ("this network" =
-  // the secure LAN address when LAN HTTPS is on, else the LAN address in LAN mode; decisions 115/116).
-  private endpointUrlsFor(inst: InstanceRow, primary: PrimaryExposure = inst.primaryExposure): Record<string, string> {
-    const exposures = this.ctx.repo.exposures(inst.id);
-    const lanHost = this.ctx.config.lan.enabled ? lanAppHost() : null;
-    const secureHost = lanHost && this.lanHttpsOn() ? lanHost : null;
-    const primaryHost = this.ctx.repo.instance(inst.id)?.primaryHost ?? inst.primaryHost; // decision 127
-    return Object.fromEntries(inst.endpoints.map((e) => [e.id, primaryUrlFor(e, exposures, primary, lanHost, secureHost, primaryHost)]));
-  }
-
-  private lanHttpsOn(): boolean {
-    return this.ctx.config.lan.enabled && (this.ctx.repo.setting<boolean>(HTTPS_SETTING) ?? false);
-  }
-
-  // Package `afterStart` hook (decision 116): one command inside the named service with the app's
-  // current addresses, so the app's own admin tool (Nextcloud's occ) keeps its trusted hosts in step
-  // with LAN / LAN HTTPS / tailnet / public. A failing hook is reported, never fatal: the app runs.
-  private async runAfterStartHook(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow, containers?: ContainerInfo[]): Promise<void> {
-    const hook = pkg.manifest.hooks?.afterStart;
-    if (!hook) return;
-    const { repo, docker } = this.ctx;
-    const fresh = repo.instance(inst.id) ?? inst;
-    const id = containers?.find((c) => c.labels['com.docker.compose.service'] === hook.service)?.id ?? repo.resources(inst.id).find((r) => r.kind === 'container' && r.role === hook.service)?.dockerId ?? null;
-    if (!id) {
-      this.event(op, 'configuring', `after-start hook skipped: service ${hook.service} has no recorded container`);
-      return;
-    }
-    const exposures = repo.exposures(inst.id);
-    const lanHost = this.ctx.config.lan.enabled ? lanAppHost() : null;
-    const addresses = appAuthorities(fresh.endpoints, exposures, lanHost ? { names: lanNames(), secure: this.lanHttpsOn() } : null);
-    const net = await docker.inspectNetwork(defaultNetworkName(identityFor(this.ctx.installationId, inst.id)));
-    const main = fresh.endpoints.find((e) => e.id === pkg.manifest.ui.primaryEndpoint) ?? fresh.endpoints[0];
-    const url = main ? primaryUrlFor(main, exposures, fresh.primaryExposure, lanHost, lanHost && this.lanHttpsOn() ? lanHost : null, fresh.primaryHost) : '';
-    // Harbor's proxies connect from the app network's gateway; your own proxy (decision 118) from its LAN address.
-    const proxies = [...new Set([...(net?.gateways ?? []), ...exposures.filter((e) => e.via === 'proxy' && e.proxyFrom).map((e) => e.proxyFrom!)])];
-    const env = { HARBOR_ADDRESSES: addresses.join(' '), HARBOR_PROXIES: proxies.join(' '), HARBOR_URL: url };
-    this.event(op, 'configuring', `running ${pkg.manifest.metadata.name}'s after-start hook in ${hook.service} (${addresses.length} addresses, main ${url})`);
-    try {
-      const r = await docker.exec(id, { cmd: hook.command, ...(hook.user ? { user: hook.user } : {}), env, timeoutMs: (hook.timeoutSeconds ?? 120) * 1000 });
-      if (r.timedOut) this.event(op, 'configuring', `after-start hook timed out after ${hook.timeoutSeconds ?? 120}s; ${pkg.manifest.metadata.name} runs, but some addresses may not work until the next restart`);
-      else if (r.exitCode !== 0) this.event(op, 'configuring', `after-start hook failed (exit ${r.exitCode}): ${r.output.trim().split('\n').slice(-3).join(' | ').slice(0, 300)}; ${pkg.manifest.metadata.name} runs, but some addresses may not work until the next restart`);
-      else this.event(op, 'configuring', 'after-start hook finished');
-    } catch (e) {
-      this.event(op, 'configuring', `after-start hook could not run: ${(e as Error).message}; ${pkg.manifest.metadata.name} runs, but some addresses may not work until the next restart`);
-    }
-  }
-
-  // `binding`: how the ports are published. Default = what the settings want now (LAN mode, HTTPS only); a
-  // re-render with no restart (rewriteCompose) passes the binding the running containers already have.
-  async renderAndValidate(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, runtimeDir: string, secretValues: Record<string, string>, primary?: PrimaryExposure, provisioned?: { username: string; password: string } | null, binding?: { bindHost: string; lanRelay: boolean }, keepGpu?: HostGpu, keepHardening?: Record<string, ServiceHardening>): Promise<string> {
-    const externalStorage = Object.fromEntries(this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'bind').map((r) => [r.role, { hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) }]));
-    const builtImages = Object.fromEntries(Object.entries(pkg.release.builds ?? {}).map(([svc, b]) => [svc, b.tag]));
-    // Decision 126: every active link network exists before the containers start (Restart re-applies);
-    // decision 171: the runner attaches them, so they are not in the Compose file.
-    await ensureLinkNetworks(this, op, inst);
-    const consumerLinks = consumerLinkInputs(this, inst, pkg);
-    const volumeNames = Object.fromEntries(this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'volume' && r.role !== '__home__').map((r) => [r.role, r.name]));
-    const bind = binding ?? { bindHost: this.ctx.config.lan.enabled && !httpsOnlyOn(this.ctx) ? '0.0.0.0' : '127.0.0.1', lanRelay: httpsOnlyOn(this.ctx) };
-    // Decision 179: fresh host facts on every render, so a toolkit installed (or a card added) since the last one
-    // is used by the next operation that re-renders (Restart, update, configure, move, seal, restore)
-    const gpuServices = gpuServicesOf(pkg.manifest);
-    const gpu = gpuServices.length ? (keepGpu ?? (await this.ctx.gpu.detect())) : undefined;
-    // decision 180: the operator's setting overrides, read from the instance directory on every render
-    const settingOverrides = settingsOf(pkg.manifest).length ? readSettingOverrides(this.ctx.config.stateDir, inst.id) : {};
-    const subnet = await appSubnet(this, op, identity);
-    const gates = this.gatesFor(op, pkg, inst);
-    const rendered = renderCompose({ manifest: pkg.manifest, compose: pkg.compose, identity, endpoints: inst.endpoints, secretValues, volumeNames, endpointUrls: this.endpointUrlsFor(inst, primary), externalStorage, bindHost: bind.bindHost, lanRelay: bind.lanRelay, provisioned: provisioned ?? this.provisionedFor(pkg, inst), builtImages, consumerLinks, ...(gpu ? { gpu } : {}), settingOverrides, internet: this.ctx.egress?.modeOf(inst, pkg.manifest) ?? 'direct', ...(subnet ? { subnet } : {}), ...(gates.length ? { gates } : {}), resources: readResourceChoice(this.ctx.config.stateDir, inst.id), host: hostCapacity(), logDriver: (await this.ctx.docker.info()).logDriver, ...(keepHardening ? { keepHardening } : {}) });
-    if (gpu && !keepGpu) this.event(op, 'preparing', gpuChanges(pkg.manifest, gpu).join('; '));
-    const file = writeRuntimeCompose(runtimeDir, rendered.yaml);
-    try {
-      await this.ctx.compose.config({ projectDir: runtimeDir, projectName: identity.project, file }, 60_000);
-    } catch (e) {
-      if (e instanceof ComposeError) throw new HarborError('INVALID_PACKAGE', `Compose rejected the generated model: ${e.message}`);
-      throw e;
-    }
-    this.event(op, 'preparing', 'generated private Compose file and validated it with Compose');
-    // decision 194: the gate's image comes with the first gate (an install pulls anyway; configure and restart do not).
-    // Only the gate services: a git source's own image does not exist until its build, later in the operation.
-    if (gates.length) await this.ctx.compose.pull({ projectDir: runtimeDir, projectName: identity.project, file }, this.ctx.config.imagePullTimeoutMs, gates.map((g) => gateService(g.endpointId)));
-    return file;
-  }
-
-  // Decision 195: the app's one password, made by Harbor when the package requires it or the install / Add a domain
-  // asked for it (shown once in the operation's result; the app page shows it again).
-  private generateLogin(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow): void {
-    const dirs = this.dirs(inst);
-    if (loginSecretId(dirs.secrets, pkg.manifest) !== null) return;
-    const value = this.ctx.ids.token(18).toString('base64url');
-    writeOperatorSecret(dirs.secrets, LOGIN_PASSWORD_SECRET, value, { replace: false });
-    this.freshLogins.push({ id: LOGIN_PASSWORD_SECRET, label: `${pkg.manifest.metadata.name} password`, value });
-    this.event(op, 'preparing', `generated the password of ${inst.name} (shown once when this finishes; the app page shows it again)`);
-  }
-
-  // Decision 194/195: the gates of this render: one per endpoint behind the app's one login, same password and key.
-  private gatesFor(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow): GateRender[] {
-    const on = gatedEndpoints(pkg.manifest, readLoginChoices(this.ctx.config.stateDir, inst.id));
-    if (!on.length) return [];
-    const dirs = this.dirs(inst);
-    adoptLegacyLogin(dirs.secrets, pkg.manifest);
-    if (!secretExists(dirs.secrets, LOGIN_PASSWORD_SECRET)) {
-      if (appLoginOf(pkg.manifest, {})?.locked !== 'required') throw new HarborError('SECRET_MISSING', `${inst.name} has no password yet`, { nextAction: 'Set one: app page → Access → Change password, or `harbor app-login <app> --password-stdin` (API: a configure plan with login: {password: true}, then secrets["harbor.login"] in POST /v1/operations).' });
-      this.generateLogin(op, pkg, inst);
-    }
-    generateSecretOnce(dirs.secrets, LOGIN_KEY_SECRET, this.ctx.ids);
-    const password = readOperatorSecret(dirs.secrets, LOGIN_PASSWORD_SECRET);
-    const key = readOperatorSecret(dirs.secrets, LOGIN_KEY_SECRET);
-    const passwordHash = gatePasswordHash(password, key);
-    return on.map((ep) => {
-      const alloc = inst.endpoints.find((e) => e.id === ep);
-      if (!alloc) throw new HarborError('STATE_CHANGED', `endpoint ${ep} is not allocated`);
-      return { endpointId: ep, service: alloc.service, containerPort: alloc.containerPort, cookieName: gateCookieName(inst.id), passwordHash, cookieKey: key, healthPath: pkg.manifest.health.endpoint === ep ? pkg.manifest.health.path : null };
-    });
-  }
-
-  private async recordProjectResources(op: OperationRow, identity: InstanceIdentity, inst: InstanceRow): Promise<ContainerInfo[]> {
-    const { docker, repo } = this.ctx;
-    const containers = await docker.listContainers({ all: true, labels: { 'com.docker.compose.project': identity.project } });
-    for (const c of containers) {
-      if (c.labels[LABELS.instance] !== inst.id || c.labels[LABELS.installation] !== identity.installationId) {
-        throw new HarborError('OWNERSHIP_CONFLICT', `container ${c.name} in project ${identity.project} does not carry this instance's ownership labels`);
-      }
-      const service = c.labels['com.docker.compose.service'] ?? c.name;
-      repo.upsertResource({ instanceId: inst.id, kind: 'container', role: service, dockerId: c.id, name: c.name, token: null, metadata: { createdAt: c.createdAt, image: c.image } });
-    }
-    const net = await docker.inspectNetwork(defaultNetworkName(identity));
-    if (net) repo.upsertResource({ instanceId: inst.id, kind: 'network', role: 'default', dockerId: net.id, name: net.name, token: null, metadata: null });
-    this.event(op, 'starting', `recorded ${containers.length} owned container(s)${net ? ' and the project network' : ''}`);
-    return containers;
-  }
-
-  private async checkReadiness(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow, containers: ContainerInfo[]): Promise<void> {
-    const { repo, clock } = this.ctx;
-    const health = pkg.manifest.health;
-    const ep = pkg.manifest.endpoints[health.endpoint]!;
-    const alloc = inst.endpoints.find((e) => e.id === health.endpoint);
-    if (!alloc) throw new HarborError('STATE_CHANGED', `no allocation for health endpoint ${health.endpoint}`);
-    // decision 194: an endpoint behind Harbor's app login is published by its gate (which answers the health path
-    // with the app's own status), and the app's service must run behind it
-    const gate = containers.find((c) => c.labels['com.docker.compose.service'] === gateService(health.endpoint));
-    const app = containers.find((c) => c.labels['com.docker.compose.service'] === ep.service);
-    if (!app || app.state !== 'running') throw new HarborError('OPERATION_FAILED', `service ${ep.service} is not running after start`);
-    const container = gate ?? app;
-    const containerPort = gate ? GATE_PORT : alloc.containerPort;
-    if (container.state !== 'running') throw new HarborError('OPERATION_FAILED', `the login in front of ${inst.name} is not running after start`);
-    const okHost = (ip: string) => ip === '127.0.0.1' || ip === '0.0.0.0' || ip === '' || ip === '::';
-    const bound = container.ports.some((p) => okHost(p.hostIp) && p.hostPort === alloc.hostPort && p.containerPort === containerPort);
-    if (!bound) throw new HarborError('OPERATION_FAILED', `container ${container.name} does not publish ${alloc.hostPort}->${containerPort} on this machine; refusing to probe an unrelated listener`);
-    this.ctx.repo.setOperationPhase(op.id, 'verifying', 'checking');
-    repo.updateInstance(inst.id, { runtime: 'running', readiness: 'checking', observedAt: repo.now() });
-    this.event(op, 'checking', `probing http://127.0.0.1:${alloc.hostPort}${health.path} (deadline ${health.deadlineSeconds}s)`);
-    let lastLogged = 0;
-    const result = await waitReady(
-      { hostPort: alloc.hostPort, path: health.path, expectedStatus: health.expectedStatus, timeoutSeconds: health.timeoutSeconds, deadlineSeconds: health.deadlineSeconds },
-      clock,
-      (r, attempt) => {
-        if (!r.ok && attempt - lastLogged >= 10) {
-          lastLogged = attempt;
-          this.event(op, 'checking', `readiness attempt ${attempt}: ${r.status ?? r.error}`);
-        }
-      },
-      () => this.stopping,
-    );
-    if (this.stopping && !result.ok) throw new InterruptedError();
-    if (!result.ok) {
-      repo.updateInstance(inst.id, { readiness: 'unhealthy', observedAt: repo.now() });
-      throw new HarborError('READINESS_TIMEOUT', notReady(pkg.manifest.metadata.name, health, result.last));
-    }
-    this.event(op, 'checking', `readiness passed after ${result.attempts} attempt(s) with status ${result.last.status}`);
-    await this.runAfterStartHook(op, pkg, inst, containers);
   }
 
   // ---------- exposure
@@ -1050,7 +639,7 @@ export class OperationRunner implements OpRun {
     const fresh = this.ctx.repo.instance(inst.id);
     if (!fresh || fresh.runtime !== 'running') return;
     const pkg = loadReleaseSnapshot(this.dirs(fresh).release, fresh.packageId);
-    if (pkg.manifest.hooks?.afterStart) await this.runAfterStartHook(op, pkg, fresh);
+    if (pkg.manifest.hooks?.afterStart) await runAfterStartHook(this, op, pkg, fresh);
   }
 
   private async unexpose(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
@@ -1102,16 +691,16 @@ export class OperationRunner implements OpRun {
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login!.choices);
-    this.generateLogin(op, pkg, inst);
+    generateLogin(this, op, pkg, inst);
     if (inst.desired !== 'running') return; // its next start renders the login
     await engineOrThrow(this);
     const identity = identityFor(this.ctx.installationId, inst.id);
-    const values = this.readSecrets(pkg, dirs.secrets, sink);
-    const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values, inst.primaryExposure);
+    const values = readSecrets(pkg, dirs.secrets, sink);
+    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values, inst.primaryExposure);
     this.event(op, 'reconfiguring', `putting the password in front of ${inst.name}`);
     repo.updateInstance(inst.id, { runtime: 'starting' });
-    const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-    await this.checkReadiness(op, pkg, inst, containers);
+    const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
+    await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
   }
 
@@ -1127,13 +716,13 @@ export class OperationRunner implements OpRun {
     }
     await engineOrThrow(this);
     const identity = identityFor(this.ctx.installationId, inst.id);
-    const values = this.readSecrets(pkg, dirs.secrets, sink);
-    const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values, primary);
+    const values = readSecrets(pkg, dirs.secrets, sink);
+    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values, primary);
     const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
     this.event(op, 'reconfiguring', 'recreating containers whose configuration changed (same volumes, secrets and ports)');
     repo.updateInstance(inst.id, { runtime: 'starting' });
-    const containers = await this.upAndRecord(op, inv, identity, inst);
-    await this.checkReadiness(op, pkg, inst, containers);
+    const containers = await upAndRecord(this, op, inv, identity, inst);
+    await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
   }
 
@@ -1157,7 +746,7 @@ export class OperationRunner implements OpRun {
     }
     repo.updateInstance(inst.id, { secrets: refs.filter((r) => !this.supplied.clear.includes(r.id)) });
     // decision 180: the setting values the plan lists (a value equal to the default removes the override)
-    if (plan.proposal.settingValues && Object.keys(plan.proposal.settingValues).length) this.storeSettings(op, pkg.manifest, plan.proposal.settingValues);
+    if (plan.proposal.settingValues && Object.keys(plan.proposal.settingValues).length) storeSettings(this, op, pkg.manifest, plan.proposal.settingValues);
     // decision 194: app-login switches; a new password gets a new cookie key (every browser signs in again)
     if (plan.proposal.login) {
       if (plan.proposal.login.newPassword) removeSecret(dirs.secrets, LOGIN_KEY_SECRET);
@@ -1195,11 +784,11 @@ export class OperationRunner implements OpRun {
       await applyPlannedLinks(this, op, inst, plan.proposal.links ?? [], sink);
       const identity = identityFor(this.ctx.installationId, inst.id);
       const fresh = repo.instance(inst.id) ?? inst;
-      const file = await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+      const file = await renderAndValidate(this, op, pkg, identity, fresh, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
       this.phase(op, 'applying', 'starting', 'recreating the containers whose configuration changed (same volumes and ports)');
       repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
-      const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
-      await this.checkReadiness(op, pkg, fresh, containers);
+      const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
+      await checkReadiness(this, op, pkg, fresh, containers);
       repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     } catch (e) {
       for (const r of reverts) r();
@@ -1247,26 +836,8 @@ export class OperationRunner implements OpRun {
       await this.ctx.docker.updateResources(c.id, upd);
       this.event(op, 'applying', `${svc}: ${Object.entries(renderedResourceKeys(want)).filter(([k]) => k !== 'memswap_limit').map(([k, v]) => `${k} ${String(v)}`).join(', ')} (live, no restart)`);
     }
-    await this.checkReadiness(op, pkg, inst, containers);
+    await checkReadiness(this, op, pkg, inst, containers);
     this.ctx.repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: this.ctx.repo.now() });
-  }
-
-  // Decision 205: the containers were created with other limits than the app should have now (changed while it was
-  // stopped, or this machine's size changed): start re-creates them.
-  private renderedResourcesStale(runtimeDir: string, inst: InstanceRow, pkg: LoadedPackage): boolean {
-    const choice = readResourceChoice(this.ctx.config.stateDir, inst.id);
-    const host = hostCapacity();
-    const keys = ['cpu_shares', 'cpus', 'mem_limit', 'memswap_limit'];
-    try {
-      const model = readRuntimeModel(runtimeDir) as { services?: Record<string, Record<string, unknown>> } | null;
-      if (!model?.services) return false;
-      return Object.entries(pkg.compose.services).some(([svc, def]) => {
-        const have = Object.fromEntries(keys.filter((k) => model.services![svc]?.[k] !== undefined).map((k) => [k, model.services![svc]![k]]));
-        return JSON.stringify(have) !== JSON.stringify(renderedResourceKeys(effectiveResources(def, choice, host)));
-      });
-    } catch {
-      return false;
-    }
   }
 
   // ---------- operations
@@ -1283,7 +854,7 @@ export class OperationRunner implements OpRun {
       await this.clearLeftovers(op, inst, 'preparing', true);
       inst = this.takeRetryPorts(op, plan, inst);
     }
-    const release = retry ? retryRelease(this.ctx, inst) : { pkg: this.planPackage(inst.packageId, inst.revision, plan.proposal.releaseHashes), stored: false };
+    const release = retry ? retryRelease(this.ctx, inst) : { pkg: planPackage(this, inst.packageId, inst.revision, plan.proposal.releaseHashes), stored: false };
     const { pkg } = release;
     const identity = identityFor(this.ctx.installationId, inst.id);
     const dirs = this.dirs(inst);
@@ -1297,7 +868,7 @@ export class OperationRunner implements OpRun {
     }
     // decision 180: the values chosen in the review (a restore brought back the ones it had instead); stored first, so a
     // later try still has them
-    if (!plan.proposal.restore && Object.keys(this.chosenSettings).length) this.storeSettings(op, pkg.manifest, this.chosenSettings);
+    if (!plan.proposal.restore && Object.keys(this.chosenSettings).length) storeSettings(this, op, pkg.manifest, this.chosenSettings);
     // Install-location: create the encrypted app home first (manifest +
     // dual-key envelope), seal its volumes dir with fscrypt when the kernel
     // supports it, then root every managed volume inside it. The passphrase
@@ -1315,25 +886,25 @@ export class OperationRunner implements OpRun {
         homeDir = home.name;
       }
     }
-    await this.createOwnedVolumes(op, pkg, identity, inst, plan.proposal.storage, homeDir, retry);
-    if (retry) await this.verifyOwnedVolumes(op, pkg, identity, inst);
-    this.generateSecrets(op, pkg, inst, dirs.secrets, { restored: Boolean(plan.proposal.restore), retry });
+    await createOwnedVolumes(this, op, pkg, identity, inst, plan.proposal.storage, homeDir, retry);
+    if (retry) await verifyOwnedVolumes(this, op, pkg, identity, inst);
+    generateSecrets(this, op, pkg, inst, dirs.secrets, { restored: Boolean(plan.proposal.restore), retry });
     // decision 184: the internet access chosen in the review (a restore brought back the one it had instead)
     if (!plan.proposal.restore && plan.proposal.internet?.choice) writeInternetChoice(this.ctx.config.stateDir, inst.id, plan.proposal.internet.choice);
     // decision 195: the password chosen on the install page (a restore brought back the login it had instead)
     if (!plan.proposal.restore && plan.proposal.login?.generate) {
       writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login.choices);
-      this.generateLogin(op, pkg, inst);
+      generateLogin(this, op, pkg, inst);
     }
     // decision 186: Also on Tailscale; the policy publishes it once it runs (its own operation, after this one)
     if (plan.proposal.tailnet !== undefined) this.ctx.service.tailnetAll.installChoice(inst.id, plan.proposal.tailnet);
     await applyPlannedLinks(this, op, inst, plan.proposal.links ?? [], sink);
-    const values = this.readSecrets(pkg, dirs.secrets, sink);
-    const provisioned = this.readProvisioned(pkg, dirs.secrets, sink);
-    const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values, undefined, provisioned);
+    const values = readSecrets(pkg, dirs.secrets, sink);
+    const provisioned = readProvisioned(pkg, dirs.secrets, sink);
+    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values, undefined, provisioned);
     const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
 
-    await this.buildImages(op, pkg, dirs.release);
+    await buildImages(this, op, pkg, dirs.release);
     if (Object.keys(pkg.release.images).length) {
       this.phase(op, 'applying', 'pulling', `pulling ${Object.keys(pkg.release.images).length} image(s) by digest`);
       await this.ctx.compose.pull(inv, config.imagePullTimeoutMs);
@@ -1341,8 +912,8 @@ export class OperationRunner implements OpRun {
 
     this.phase(op, 'applying', 'starting', 'creating and starting the Compose project');
     repo.updateInstance(inst.id, { runtime: 'starting' });
-    const containers = await this.upAndRecord(op, inv, identity, inst);
-    await this.checkReadiness(op, pkg, inst, containers);
+    const containers = await upAndRecord(this, op, inv, identity, inst);
+    await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     // The provisioned admin credential appears once, in this operation's result (same UX as exposure basic-auth).
     if (provisioned) this.opResult = { ...(this.opResult ?? {}), credentials: provisioned, credentialsLabel: provisionedLabel(pkg), ...(pkg.manifest.provisionedCredentials?.note ? { credentialsNote: pkg.manifest.provisionedCredentials.note } : {}) };
@@ -1360,7 +931,7 @@ export class OperationRunner implements OpRun {
     }
     // issue #70: where to open it, so a script needs no second call (a main address published above says its own)
     const ran = repo.instance(inst.id) ?? inst;
-    this.opResult = { url: this.endpointUrlsFor(ran)[pkg.manifest.ui.primaryEndpoint], ...(this.opResult ?? {}) };
+    this.opResult = { url: endpointUrlsFor(this, ran)[pkg.manifest.ui.primaryEndpoint], ...(this.opResult ?? {}) };
   }
 
   // A retry plan may bring new ports: something else took one of the first ones. Claimed and recorded before anything uses it.
@@ -1695,8 +1266,6 @@ export class OperationRunner implements OpRun {
     this.event(op, 'preparing', st.encrypted ? `adopted home ${home.name} is kernel-sealed` : `adopted home ${home.name} is not sealed yet; it will be sealed in place before the app starts`);
   }
 
-  // `compose up`, then record what exists under our labels. On failure, still record (best effort)
-  // so that inspect/remove can see and clean up partially created resources.
   // Restart (decision 116): today's addresses into the Compose file, every container recreated (same
   // volumes, secrets, ports), readiness, then the package's after-start hook (inside checkReadiness).
   private async restart(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
@@ -1711,32 +1280,20 @@ export class OperationRunner implements OpRun {
     if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
     this.phase(op, 'applying', 'preparing', `re-rendering ${inst.name} with its current addresses`);
     const identity = identityFor(this.ctx.installationId, inst.id);
-    const values = this.readSecrets(pkg, dirs.secrets, sink);
-    const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values);
+    const values = readSecrets(pkg, dirs.secrets, sink);
+    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values);
     this.phase(op, 'applying', 'starting', 'recreating containers (same volumes, secrets and ports)');
     repo.updateInstance(inst.id, { runtime: 'starting' });
     const repair = inst.installState !== 'installed';
     const home = repair ? this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__') : undefined;
     if (home) await this.ensureKernelUnlocked(op, inst, home);
     // whatever was cut short may have been the download (REL-5)
-    if (repair) await this.fetchImages(op, pkg, { projectDir: dirs.runtime, projectName: identity.project, file }, dirs.release, false);
-    const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst, { forceRecreate: true });
-    await this.checkReadiness(op, pkg, inst, containers);
+    if (repair) await fetchImages(this, op, pkg, { projectDir: dirs.runtime, projectName: identity.project, file }, dirs.release, false);
+    const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst, { forceRecreate: true });
+    await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now(), ...(repair ? { installState: 'installed', desired: 'running' } : {}) });
     if (repair) this.event(op, 'checking', `${inst.name} is repaired and runs revision ${inst.revision}`);
     if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
-  }
-
-  // The images of a release: built here, or downloaded when they are not on this machine yet. `must` false: what is
-  // already here may do, so a failure is only written down (`compose up` says it if an image really is missing).
-  private async fetchImages(op: OperationRow, pkg: LoadedPackage, inv: { projectDir: string; projectName: string; file: string }, releaseDir: string, must: boolean): Promise<void> {
-    try {
-      await this.buildImages(op, pkg, releaseDir);
-      if (Object.keys(pkg.release.images).length) await this.ctx.compose.pull(inv, this.ctx.config.imagePullTimeoutMs);
-    } catch (e) {
-      if (must || e instanceof InterruptedError) throw e;
-      this.event(op, 'preparing', `could not fetch its images again (${e instanceof Error ? e.message : String(e)}); using the ones on this machine`);
-    }
   }
 
   // #48: start the app on what its records and its stored release say now, after a restore or an update. `must`: its
@@ -1748,13 +1305,13 @@ export class OperationRunner implements OpRun {
     const pkg = loadReleaseSnapshot(dirs.release, now.packageId);
     const identity = identityFor(this.ctx.installationId, now.id);
     await pruneLinks(this, op, now, pkg, sink);
-    const file = await this.renderAndValidate(op, pkg, identity, now, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+    const file = await renderAndValidate(this, op, pkg, identity, now, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
     const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
-    await this.fetchImages(op, pkg, inv, dirs.release, must);
+    await fetchImages(this, op, pkg, inv, dirs.release, must);
     this.phase(op, 'applying', 'starting', `starting ${now.name} on revision ${now.revision}`);
     repo.updateInstance(now.id, { runtime: 'starting' });
-    const containers = await this.upAndRecord(op, inv, identity, now);
-    await this.checkReadiness(op, pkg, now, containers);
+    const containers = await upAndRecord(this, op, inv, identity, now);
+    await checkReadiness(this, op, pkg, now, containers);
     return now;
   }
 
@@ -1794,138 +1351,11 @@ export class OperationRunner implements OpRun {
       }
     }
     this.phase(op, 'applying', 'rollback', `putting ${inst.name} back as it was before the ${cut.kind}`);
-    await this.teardownContainers(op, inst, 'rollback');
+    await teardownContainers(this, op, inst, 'rollback');
     await putBack(this.ctx, inst, cut, say);
     await unlock();
     await this.startStored(op, inst, sink, false);
     done('old', why);
-  }
-
-  // A failed `compose up` (e.g. "failed to bind host port") can leave containers that never started, or
-  // that run with no network at all and crash-loop. They hold no data (volumes are separate) and the next
-  // up recreates them, so remove this instance's own ones instead of showing them as part of the app.
-  private async removeHalfCreated(op: OperationRow, identity: InstanceIdentity, inst: InstanceRow): Promise<void> {
-    const { docker } = this.ctx;
-    const containers = await docker.listContainers({ all: true, labels: { 'com.docker.compose.project': identity.project } });
-    for (const c of containers) {
-      if (c.labels[LABELS.instance] !== inst.id || c.labels[LABELS.installation] !== identity.installationId) continue;
-      const broken = c.state === 'created' || c.state === 'dead' || c.state === 'exited' || (c.state !== 'removing' && c.networkIds.length === 0);
-      if (!broken) continue;
-      if (c.state === 'running' || c.state === 'restarting') await docker.stopContainer(c.id, 10);
-      await docker.removeContainer(c.id);
-      this.event(op, 'starting', `removed half-created container ${c.name} (${c.networkIds.length === 0 ? 'no network' : c.state}) left by the failed start`);
-    }
-  }
-
-  // Decision 194: a login turned off leaves its gate out of the Compose file, and `compose up` (no --remove-orphans)
-  // would leave that container running on the endpoint's port. Only Harbor's own gates of this app are removed here.
-  private async removeDroppedGates(op: OperationRow, identity: InstanceIdentity, inst: InstanceRow, projectDir: string): Promise<void> {
-    const { docker } = this.ctx;
-    let wanted: Set<string>;
-    try {
-      wanted = new Set(Object.keys((readRuntimeModel(projectDir) as { services?: Record<string, unknown> } | null)?.services ?? {}));
-    } catch {
-      return;
-    }
-    const containers = await docker.listContainers({ all: true, labels: { 'com.docker.compose.project': identity.project } });
-    for (const c of containers) {
-      if (c.labels[LABELS.instance] !== inst.id || c.labels[LABELS.installation] !== identity.installationId) continue;
-      const service = c.labels['com.docker.compose.service'] ?? '';
-      if (!service.startsWith('harbor_gate_') || wanted.has(service)) continue;
-      if (c.state === 'running' || c.state === 'restarting') await docker.stopContainer(c.id, 10);
-      await docker.removeContainer(c.id);
-      this.event(op, 'starting', `removed the login in front of ${inst.name} (${c.name})`);
-    }
-  }
-
-  // Decision 193: an app granted `binder` gets Android's binder driver before any of its containers runs (the root
-  // step also keeps it loaded at every boot, so Docker's own restarts after a reboot find it). Fail closed.
-  private async ensureKernel(op: OperationRow, inst: InstanceRow): Promise<void> {
-    const kernel = this.ctx.kernel;
-    if (!kernel) return;
-    let manifest: Manifest;
-    try {
-      manifest = loadReleaseSnapshot(this.dirs(inst).release, inst.packageId).manifest;
-    } catch {
-      return; // no snapshot: the caller fails on it with its own error
-    }
-    if (!needsBinder(manifest) || kernel.binder() === 'loaded') return;
-    this.event(op, 'starting', "loading Android's binder driver into this machine's kernel (it loads again at every boot)");
-    await kernel.loadBinder();
-  }
-
-  // Decision 184: the host rules for this app's internet mode are loaded before any of its containers runs
-  // (fail closed: a failed apply fails the operation and nothing starts).
-  private needsEgress(inst: InstanceRow): boolean {
-    return this.ctx.egress?.needsSync(inst) ?? false;
-  }
-  private async applyEgress(op: OperationRow, inst: InstanceRow): Promise<void> {
-    const egress = this.ctx.egress;
-    if (!egress) return;
-    const mode = egress.modeOf(inst);
-    await egress.sync();
-    if (mode === 'vpn') this.event(op, 'starting', `${inst.name} reaches the internet only through the VPN (while the VPN is down it has no internet)`);
-    else if (mode === 'offline') this.event(op, 'starting', `${inst.name} is offline: it can be reached, but it opens no connection to the internet, your network or other apps`);
-  }
-
-  // decision 184: does the runtime file's resolver still match the app's internet access?
-  private renderedInternetStale(runtimeDir: string, inst: InstanceRow, pkg: LoadedPackage): boolean {
-    if (!this.ctx.egress) return false;
-    const want = JSON.stringify(renderedDns(this.ctx.egress.modeOf(inst, pkg.manifest)) ?? null);
-    try {
-      const model = readRuntimeModel(runtimeDir) as { services?: Record<string, { dns?: unknown }> } | null;
-      return Object.values(model?.services ?? {}).some((svc) => JSON.stringify(svc.dns ?? null) !== want);
-    } catch {
-      return false;
-    }
-  }
-
-  // After remove/purge the app's network is gone: its rules go too. Best effort: a rule left behind only
-  // restricts a subnet nothing uses (the next apply, at the latest the next start, removes it).
-  private async dropEgress(op: OperationRow, inst: InstanceRow): Promise<void> {
-    if (!this.ctx.egress?.needsSync(inst)) return;
-    try {
-      await this.ctx.egress.sync();
-    } catch (e) {
-      this.event(op, 'removing', `could not drop ${inst.name}'s internet rules yet (${(e as Error).message}); they cover nothing now`);
-    }
-  }
-
-  private async upAndRecord(op: OperationRow, inv: { projectDir: string; projectName: string; file: string }, identity: InstanceIdentity, inst: InstanceRow, opts: { forceRecreate?: boolean } = {}): Promise<ContainerInfo[]> {
-    await assertHomeReady(this.ctx.crypto, inst.id, this.ctx.repo.resources(inst.id));
-    try {
-      await this.ensureKernel(op, inst);
-      await this.removeDroppedGates(op, identity, inst, inv.projectDir);
-      const links = hasActiveLinks(this, inst);
-      const egress = this.needsEgress(inst);
-      const space = inSharedSpace(this, inst);
-      if (links || egress || space) {
-        // Decision 171: create (or recreate), put this app's link members on their networks, then start,
-        // so a linked service can reach (and be reached) from its first second; `up --wait` would
-        // otherwise wait on a health check that needs the link. Decision 184: the network exists now, so
-        // its subnet is known and the app's rules go in before it starts.
-        await this.ctx.compose.up(inv, this.ctx.config.startTimeoutMs, { ...opts, noStart: true });
-        await this.recordProjectResources(op, identity, inst);
-        if (links) await syncLinkMembers(this, op, inst, 'own');
-        // decision 202: a recreated container lost its live attachment to the space network
-        if (space) await syncSpaceMembers(this, op, inst);
-        if (egress) await this.applyEgress(op, inst);
-        await this.ctx.compose.up(inv, this.ctx.config.startTimeoutMs);
-      } else {
-        await this.ctx.compose.up(inv, this.ctx.config.startTimeoutMs, opts);
-      }
-    } catch (e) {
-      try {
-        await this.removeHalfCreated(op, identity, inst);
-        await this.recordProjectResources(op, identity, inst);
-      } catch (re) {
-        this.ctx.log.warn(`could not record project resources after failed up: ${(re as Error).message}`, { operationId: op.id });
-      }
-      throw e;
-    }
-    const containers = await this.recordProjectResources(op, identity, inst);
-    await syncLinkMembers(this, op, inst, 'all');
-    return containers;
   }
 
   private async reinstall(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
@@ -1951,8 +1381,8 @@ export class OperationRunner implements OpRun {
     // hides its folders)
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
     if (home && existsSync(home.name)) await this.ensureKernelUnlocked(op, inst, home);
-    await this.verifyOwnedVolumes(op, pkg, identity, inst);
-    const values = this.readSecrets(pkg, dirs.secrets, sink);
+    await verifyOwnedVolumes(this, op, pkg, identity, inst);
+    const values = readSecrets(pkg, dirs.secrets, sink);
     this.event(op, 'preparing', `verified ${Object.keys(values).length} retained secret(s)`);
     await revive(this, op, inst, sink);
     // Decision 134: the addresses withdrawn by Remove come back first, so the rendered base URL is the main one
@@ -1961,19 +1391,19 @@ export class OperationRunner implements OpRun {
     for (const c of existing) {
       if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${c.name} occupies project ${identity.project} but is not owned by this instance`);
     }
-    const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values);
+    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values);
     const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
     repo.updateInstance(inst.id, { installState: 'installing', desired: 'running' });
 
-    await this.buildImages(op, pkg, dirs.release);
+    await buildImages(this, op, pkg, dirs.release);
     if (Object.keys(pkg.release.images).length) {
       this.phase(op, 'applying', 'pulling', 'pulling exact stored images');
       await this.ctx.compose.pull(inv, config.imagePullTimeoutMs);
     }
     this.phase(op, 'applying', 'starting', 'recreating containers and network');
     repo.updateInstance(inst.id, { runtime: 'starting' });
-    const containers = await this.upAndRecord(op, inv, identity, inst);
-    await this.checkReadiness(op, pkg, inst, containers);
+    const containers = await upAndRecord(this, op, inv, identity, inst);
+    await checkReadiness(this, op, pkg, inst, containers);
     repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
     if (isSwap(swap)) forgetBefore(this.ctx, inst, swap, swap.stage === 'switched' ? 'new' : 'old');
@@ -2018,9 +1448,9 @@ export class OperationRunner implements OpRun {
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
-    await this.verifyOwnedVolumes(op, pkg, identity, inst);
+    await verifyOwnedVolumes(this, op, pkg, identity, inst);
     await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
-    this.readSecrets(pkg, dirs.secrets, []);
+    readSecrets(pkg, dirs.secrets, []);
     const recorded = repo.resources(inst.id).filter((r) => r.kind === 'container');
     if (!recorded.length) throw new HarborError('DATA_MISSING', 'no recorded containers for this instance; start cannot recreate them', { nextAction: 'Use remove and then reinstall if the instance was previously installed.' });
     for (const r of recorded) {
@@ -2033,12 +1463,12 @@ export class OperationRunner implements OpRun {
     repo.updateInstance(inst.id, { runtime: 'starting' });
     // decision 184: the containers carry the resolver of the internet access they were created with; when that changed
     // while the app was stopped (every app through the VPN, an update of its default), start re-creates them
-    const resourcesStale = this.renderedResourcesStale(dirs.runtime, inst, pkg);
-    if (this.renderedInternetStale(dirs.runtime, inst, pkg) || resourcesStale) {
+    const resourcesStale = renderedResourcesStale(this, dirs.runtime, inst, pkg);
+    if (renderedInternetStale(this, dirs.runtime, inst, pkg) || resourcesStale) {
       this.event(op, 'starting', `${inst.name}'s ${resourcesStale ? 'CPU or memory limits' : 'internet access'} changed while it was stopped: re-creating its containers (same data and addresses)`);
-      const fresh = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, []));
-      const created = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file: fresh }, identity, inst);
-      await this.checkReadiness(op, pkg, inst, created);
+      const fresh = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, []));
+      const created = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file: fresh }, identity, inst);
+      await checkReadiness(this, op, pkg, inst, created);
       this.runsAgain(inst);
       return;
     }
@@ -2046,12 +1476,12 @@ export class OperationRunner implements OpRun {
     await ensureLinkNetworks(this, op, inst);
     await syncLinkMembers(this, op, inst, 'own');
     await syncSpaceMembers(this, op, inst);
-    if (this.needsEgress(inst)) await this.applyEgress(op, inst);
-    await this.ensureKernel(op, inst);
+    if (needsEgress(this, inst)) await applyEgress(this, op, inst);
+    await ensureKernel(this, op, inst);
     await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file }, config.startTimeoutMs);
-    const containers = await this.recordProjectResources(op, identity, inst);
+    const containers = await recordProjectResources(this, op, identity, inst);
     await syncLinkMembers(this, op, inst, 'all');
-    await this.checkReadiness(op, pkg, inst, containers);
+    await checkReadiness(this, op, pkg, inst, containers);
     this.runsAgain(inst);
   }
 
@@ -2180,11 +1610,11 @@ export class OperationRunner implements OpRun {
     if (!u) throw new HarborError('STATE_CHANGED', 'plan carries no update');
     this.phase(op, 'applying', 'preparing', `loading revision ${u.toRevision} and verifying the installed app`);
     await engineOrThrow(this);
-    const next = this.planPackage(inst.packageId, u.toRevision, plan.proposal.releaseHashes);
+    const next = planPackage(this, inst.packageId, u.toRevision, plan.proposal.releaseHashes);
     const dirs = this.dirs(inst);
     const current = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
-    await this.verifyOwnedVolumes(op, current, identity, inst);
+    await verifyOwnedVolumes(this, op, current, identity, inst);
     // Decision 190: open the data in the kernel BEFORE deleting anything. Live-found: an update
     // approved while the app was still locked after a reboot deleted the containers, then neither the new nor the
     // old revision could mount the encrypted volumes, so the rollback failed too. A locked app now stops here.
@@ -2197,7 +1627,7 @@ export class OperationRunner implements OpRun {
     this.event(op, 'preparing', `kept revision ${inst.revision} at release-previous for rollback`);
 
     this.phase(op, 'applying', 'stopping', 'stopping and deleting the current containers (data stays)');
-    await this.teardownContainers(op, inst, 'stopping');
+    await teardownContainers(this, op, inst, 'stopping');
     // from here on a failure must roll back
     try {
       this.phase(op, 'applying', 'preparing', `storing revision ${u.toRevision}`);
@@ -2208,7 +1638,7 @@ export class OperationRunner implements OpRun {
       // storage: new claims get volumes/folders; existing ones were verified above
       const rows: Omit<ResourceRow, 'id' | 'createdAt'>[] = [];
       const newClaims = (next.manifest.storage ?? []).filter((c) => !(current.manifest.storage ?? []).some((o) => o.composeVolume === c.composeVolume));
-      await this.createOwnedVolumes(op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage, home?.name ?? null, false, {
+      await createOwnedVolumes(this, op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage, home?.name ?? null, false, {
         rows,
         about: (v) => setUnfinished(repo, inst.id, (cut = { ...cut, newVolumes: [...cut.newVolumes, v] })),
       });
@@ -2240,7 +1670,7 @@ export class OperationRunner implements OpRun {
         this.event(op, 'preparing', 'generated the admin credential this release provisions (an app that is already set up keeps its own accounts)');
       }
       // Decision 180: kept overrides stay; ones this release drops or no longer allows go; new ones as chosen.
-      this.storeSettings(op, next.manifest, this.chosenSettings, { quietWhenSame: true });
+      storeSettings(this, op, next.manifest, this.chosenSettings, { quietWhenSame: true });
       // the password in front of it stays up when the new release leaves the choice to the operator (a rollback restores the file)
       if (plan.proposal.login) writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login.choices);
       // REL-28: the release, its volumes, ports and secrets are on record together or not at all
@@ -2254,18 +1684,18 @@ export class OperationRunner implements OpRun {
       // Decision 126: links this release adds get their provider; links it dropped are removed.
       await pruneLinks(this, op, inst, next, sink);
       await applyPlannedLinks(this, op, inst, (plan.proposal.links ?? []).filter((l) => l.change !== 'keep'), sink);
-      const values = this.readSecrets(next, dirs.secrets, sink);
-      const file = await this.renderAndValidate(op, next, identity, updated, dirs.runtime, values);
+      const values = readSecrets(next, dirs.secrets, sink);
+      const file = await renderAndValidate(this, op, next, identity, updated, dirs.runtime, values);
       const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
-      await this.buildImages(op, next, dirs.release);
+      await buildImages(this, op, next, dirs.release);
       if (Object.keys(next.release.images).length) {
         this.phase(op, 'applying', 'pulling', `pulling ${u.images.length || Object.keys(next.release.images).length} image(s) by digest`);
         await this.ctx.compose.pull(inv, config.imagePullTimeoutMs);
       }
       this.phase(op, 'applying', 'starting', `starting ${next.manifest.metadata.name} revision ${next.revision}`);
       repo.updateInstance(inst.id, { runtime: 'starting' });
-      const containers = await this.upAndRecord(op, inv, identity, updated);
-      await this.checkReadiness(op, next, updated, containers);
+      const containers = await upAndRecord(this, op, inv, identity, updated);
+      await checkReadiness(this, op, next, updated, containers);
       this.event(op, 'checking', `${inst.name} now runs revision ${next.revision}${packageVersionOf(next) ? ` (${packageVersionOf(next)})` : ''}`);
       await afterProviderEndpointsChanged(this, op, updated, before.endpoints, sink);
       this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: false };
@@ -2273,7 +1703,7 @@ export class OperationRunner implements OpRun {
       if (shown.length) this.opResult = { ...this.opResult, shownOnce: shown };
       // Shown once, like at install: it is the login if the app had not been set up yet.
       if (newlyProvisioned) {
-        const pc = this.readProvisioned(next, dirs.secrets, sink);
+        const pc = readProvisioned(next, dirs.secrets, sink);
         if (pc) this.opResult = { ...this.opResult, credentials: pc, credentialsLabel: provisionedLabel(next), credentialsNote: `${next.manifest.provisionedCredentials?.note ?? ''} If you had already set ${next.manifest.metadata.name} up, keep using your own login.`.trim() };
       }
       forgetBefore(this.ctx, inst, cut, 'new');
@@ -2283,7 +1713,7 @@ export class OperationRunner implements OpRun {
       this.event(op, 'rollback', `update to revision ${u.toRevision} failed: ${reason}; putting revision ${before.revision} back`);
       this.phase(op, 'applying', 'rollback', `restoring revision ${before.revision}`);
       try {
-        await this.teardownContainers(op, { ...inst, endpoints: plan.proposal.endpoints }, 'rollback');
+        await teardownContainers(this, op, { ...inst, endpoints: plan.proposal.endpoints }, 'rollback');
         await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
         await this.startStored(op, inst, sink, false);
         forgetBefore(this.ctx, inst, cut, 'old');
@@ -2319,13 +1749,13 @@ export class OperationRunner implements OpRun {
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
-    await this.verifyOwnedVolumes(op, pkg, identity, inst);
+    await verifyOwnedVolumes(this, op, pkg, identity, inst);
     const plain = plainPartsOf(repo.resources(inst.id));
     if (!plain.length) throw new HarborError('STATE_CHANGED', has ? `${inst.name} is already encrypted` : `${inst.name} keeps no data in Harbor volumes any more`);
     const sources = await this.importsOf(plain, Boolean(has));
     if (has) await this.ensureKernelUnlocked(op, inst, has);
     this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
-    await this.teardownContainers(op, inst, 'stopping');
+    await teardownContainers(this, op, inst, 'stopping');
     const home = has?.name ?? path.join(loc.dir, inst.name);
     let cut: Unfinished | null = null;
     try {
@@ -2352,28 +1782,28 @@ export class OperationRunner implements OpRun {
       // record of what is left over. Before this line it is an unencrypted app; after it, an encrypted one.
       cut = { ...cut, stage: 'switched' };
       this.switchData(inst, records, cut);
-      const values = this.readSecrets(pkg, dirs.secrets, sink);
-      const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values);
+      const values = readSecrets(pkg, dirs.secrets, sink);
+      const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values);
       this.phase(op, 'applying', 'starting', `starting ${inst.name} on its sealed data`);
       repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
-      const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-      await this.checkReadiness(op, pkg, inst, containers);
+      const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
+      await checkReadiness(this, op, pkg, inst, containers);
       repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     } catch (e) {
       if (e instanceof InterruptedError) throw e; // Harbor is stopping: Repair goes on from the unfinished record
       const reason = e instanceof Error ? e.message : String(e);
       this.event(op, 'rollback', `encrypting failed (${reason}); putting ${inst.name} back on its plain volumes`);
       try {
-        await this.teardownContainers(op, inst, 'rollback');
+        await teardownContainers(this, op, inst, 'rollback');
         repo.transaction(() => {
           for (const r of plain) repo.upsertResource(r);
           if (!has) repo.deleteResource(inst.id, 'volume', '__home__');
           if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
         });
         await this.clearLeftovers(op, inst, 'rollback', false);
-        const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
-        const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-        await this.checkReadiness(op, pkg, inst, containers);
+        const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
+        const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
+        await checkReadiness(this, op, pkg, inst, containers);
         repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
         this.event(op, 'rollback', `${inst.name} runs on its plain volumes again; nothing was deleted`);
         this.opResult = { rolledBack: true };
@@ -2436,11 +1866,11 @@ export class OperationRunner implements OpRun {
       const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
       const identity = identityFor(this.ctx.installationId, inst.id);
       await this.clearLeftovers(op, inst, 'preparing', true);
-      await this.verifyOwnedVolumes(op, pkg, identity, inst);
+      await verifyOwnedVolumes(this, op, pkg, identity, inst);
       const plain = await this.importsOf(plainPartsOf(volumes), true); // not in the home: copied on its own, below
       await this.ensureKernelUnlocked(op, inst, homeRow);
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
-      await this.teardownContainers(op, inst, 'stopping');
+      await teardownContainers(this, op, inst, 'stopping');
       try {
         if (existsSync(target)) throw new HarborError('NAME_CONFLICT', `${target} already exists`);
         cut = { kind: 'move', operationId: op.id, stage: 'copying', newHome: target, newVolumes: [], oldHome: source, oldVolumes: volumes.map(volumeRef) };
@@ -2473,26 +1903,26 @@ export class OperationRunner implements OpRun {
         }
         cut = { ...cut, stage: 'switched' };
         this.switchData(inst, records, cut);
-        const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+        const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
         this.phase(op, 'applying', 'starting', `starting ${inst.name} from ${target}`);
         repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
-        const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-        await this.checkReadiness(op, pkg, inst, containers);
+        const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
+        await checkReadiness(this, op, pkg, inst, containers);
         repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
       } catch (e) {
         if (e instanceof InterruptedError) throw e; // Harbor is stopping: Repair goes on from the unfinished record
         const reason = e instanceof Error ? e.message : String(e);
         this.event(op, 'rollback', `moving failed (${reason}); starting ${inst.name} where it was`);
         try {
-          await this.teardownContainers(op, inst, 'rollback');
+          await teardownContainers(this, op, inst, 'rollback');
           repo.transaction(() => {
             for (const r of [homeRow, ...volumes]) repo.upsertResource(r);
             if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
           });
           await this.clearLeftovers(op, inst, 'rollback', false);
-          const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
-          const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-          await this.checkReadiness(op, pkg, inst, containers);
+          const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
+          const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
+          await checkReadiness(this, op, pkg, inst, containers);
           repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
           this.event(op, 'rollback', `${inst.name} runs from ${source} again; nothing was deleted there`);
           this.opResult = { rolledBack: true };
@@ -2524,7 +1954,7 @@ export class OperationRunner implements OpRun {
     const started = Date.now();
     // REL-6: Harbor stops it, so Harbor starts it again, also when this operation is cut short
     setUnfinished(repo, inst.id, { kind: 'backup', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [] });
-    await this.stopContainers(op, inst, 'stopping');
+    await stopContainers(this, op, inst, 'stopping');
     repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown', observedAt: repo.now() });
     let cold: { succeeded: number; failed: string[] } | null = null;
     let coldError: unknown = null;
@@ -2544,13 +1974,13 @@ export class OperationRunner implements OpRun {
     await ensureLinkNetworks(this, op, inst);
     await syncLinkMembers(this, op, inst, 'own');
     await syncSpaceMembers(this, op, inst);
-    if (this.needsEgress(inst)) await this.applyEgress(op, inst);
+    if (needsEgress(this, inst)) await applyEgress(this, op, inst);
     await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
-    await this.ensureKernel(op, inst);
+    await ensureKernel(this, op, inst);
     await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file: path.join(dirs.runtime, 'compose.yaml') }, config.startTimeoutMs);
-    const containers = await this.recordProjectResources(op, identity, inst);
+    const containers = await recordProjectResources(this, op, identity, inst);
     await syncLinkMembers(this, op, inst, 'all');
-    await this.checkReadiness(op, pkg, inst, containers);
+    await checkReadiness(this, op, pkg, inst, containers);
     this.runsAgain(inst);
     const downtimeMs = Date.now() - started;
     this.opResult = { downtimeMs, places: cold?.succeeded ?? 0, failed: cold?.failed ?? [] };
@@ -2558,20 +1988,6 @@ export class OperationRunner implements OpRun {
       this.opResult = { ...this.opResult, rolledBack: true };
       if (coldError instanceof HarborError) throw coldError;
       throw new HarborError('OPERATION_FAILED', `no backup place took the last pass${cold?.failed.length ? `: ${cold.failed.join('; ')}` : ''}`, { nextAction: `${inst.name} runs again. Check the places in Settings → Backups.` });
-    }
-  }
-
-  // Stop an instance's recorded containers without touching `desired` (backup cold pass).
-  private async stopContainers(op: OperationRow, inst: InstanceRow, phase: string): Promise<void> {
-    const { repo, docker } = this.ctx;
-    for (const r of repo.resources(inst.id).filter((x) => x.kind === 'container')) {
-      const c = await docker.inspectContainer(r.dockerId ?? r.name);
-      if (!c) continue;
-      if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${r.name} is not owned by this instance; not stopping it`);
-      if (c.state === 'running' || c.state === 'restarting' || c.state === 'paused') {
-        await docker.stopContainer(c.id, 15);
-        this.event(op, phase, `stopped ${c.name}`);
-      }
     }
   }
 
@@ -2608,7 +2024,7 @@ export class OperationRunner implements OpRun {
     const identity = identityFor(this.ctx.installationId, inst.id);
     try {
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} and deleting its containers (data stays)`);
-      await this.teardownContainers(op, inst, 'stopping');
+      await teardownContainers(this, op, inst, 'stopping');
       repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown' });
       if (!lost) {
         renameSync(home, aside);
@@ -2644,11 +2060,11 @@ export class OperationRunner implements OpRun {
       });
       if (pkg.revision !== inst.revision) this.event(op, 'restoring', `back on package revision ${pkg.revision} (as at the restore point); Updates offers the newer one again`);
       const fresh = repo.instance(inst.id) ?? inst;
-      const file = await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+      const file = await renderAndValidate(this, op, pkg, identity, fresh, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
       this.phase(op, 'applying', 'starting', `starting ${inst.name} as it was at ${r.time}`);
       repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
-      const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
-      await this.checkReadiness(op, pkg, fresh, containers);
+      const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
+      await checkReadiness(this, op, pkg, fresh, containers);
       forgetBefore(this.ctx, inst, cut, 'new');
       this.opResult = { restoredFrom: r.time, ...(lost ? {} : { previous: aside }) };
     } catch (e) {
@@ -2656,7 +2072,7 @@ export class OperationRunner implements OpRun {
       const reason = e instanceof Error ? e.message : String(e);
       this.event(op, 'rollback', `restoring failed (${reason}); putting ${inst.name} back as it was`);
       try {
-        await this.teardownContainers(op, inst, 'rollback');
+        await teardownContainers(this, op, inst, 'rollback');
         await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
         if (lost) throw new HarborError('DATA_MISSING', `${inst.name} had no data on this machine before the restore`);
         await this.ensureKernelUnlocked(op, inst, homeRow);
@@ -2690,23 +2106,6 @@ export class OperationRunner implements OpRun {
       for (const r of records) repo.upsertResource(r);
       setUnfinished(repo, inst.id, cut);
     });
-  }
-
-  // Stop and delete the recorded containers of an instance; keep exposures, network, volumes, secrets, ports.
-  private async teardownContainers(op: OperationRow, inst: InstanceRow, phase: string): Promise<void> {
-    const { repo, docker } = this.ctx;
-    for (const r of repo.resources(inst.id).filter((x) => x.kind === 'container')) {
-      const c = await docker.inspectContainer(r.dockerId ?? r.name);
-      if (!c) {
-        repo.deleteResource(inst.id, 'container', r.role);
-        continue;
-      }
-      if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${r.name} is not owned by this instance; refusing to touch it`);
-      if (c.state !== 'exited' && c.state !== 'created' && c.state !== 'dead') await docker.stopContainer(c.id, 15);
-      await docker.removeContainer(c.id);
-      repo.deleteResource(inst.id, 'container', r.role);
-      this.event(op, phase, `removed container ${c.name}`);
-    }
   }
 
   private async remove(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
@@ -2820,19 +2219,6 @@ export function caddyLanHttps(ctx: Ctx): CaddyLanHttps | null {
 
 // ---------- exposure helpers (module scope; used by the class below via prototype extension)
 
-// install (and its Try again): failed; Try again goes on from there, Uninstall completely cleans up.
-// reinstall: back to retained when nothing was created, so the operator can fix data and retry;
-//            failed once containers exist. start/stop/remove: needs_action (inspect, then stop/remove).
-// exposure kinds: the app itself is untouched by a failed publish/withdraw, so its install state stays.
-// Decision 138: what the one-time display calls a provisioned login, and the generated values a package
-// marks as shown once.
-function provisionedLabel(pkg: LoadedPackage): string {
-  return pkg.manifest.provisionedCredentials?.label ?? `${pkg.manifest.metadata.name} admin login`;
-}
-function shownOnce(pkg: LoadedPackage, values: Record<string, string>): { id: string; label: string; value: string }[] {
-  return (pkg.manifest.secrets ?? []).filter((s) => s.showOnce && s.source !== 'operator' && values[s.id] !== undefined).map((s) => ({ id: s.id, label: s.showOnce!, value: values[s.id]! }));
-}
-
 // Issue #12: how long one operation may run before the watchdog stops waiting (proportionate to what its kind does).
 // Generous on purpose: every Docker call has its own bound; this only catches what nothing else bounds.
 export function operationDeadlineMs(kind: OperationRow['kind'], config: { imagePullTimeoutMs: number; startTimeoutMs: number }): number {
@@ -2851,6 +2237,10 @@ function keepsStateWhenCut(kind: OperationRow['kind']): boolean {
   return kind === 'expose' || kind === 'unexpose' || kind === 'reconfigure' || kind === 'backup';
 }
 
+// install (and its Try again): failed; Try again goes on from there, Uninstall completely cleans up.
+// reinstall: back to retained when nothing was created, so the operator can fix data and retry;
+//            failed once containers exist. start/stop/remove: needs_action (inspect, then stop/remove).
+// exposure kinds: the app itself is untouched by a failed publish/withdraw, so its install state stays.
 function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boolean, current: InstanceRow['installState'], code?: ErrorCode, everInstalled = true): InstanceRow['installState'] {
   if (kind === 'install' || (kind === 'reinstall' && !everInstalled)) return 'failed';
   // Docker was unreachable: a start/stop/restart changed nothing, so the app keeps its state (found live: a
