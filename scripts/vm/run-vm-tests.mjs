@@ -562,9 +562,9 @@ const A12 = step('A12', 'Remove/reinstall the exact n8n instance preserves workf
   await page.screenshot({ path: path.join(ev.dir, 'A12-n8n-after-reinstall.png') });
   await ctx.close();
   if (result.executionStatus !== 'success' || !result.fixtureSawCredentialedCall) throw new Error(`post-reinstall execution ${result.executionStatus}`);
-  // Missing volume must block reinstall of the SECOND instance without creating a replacement (test-owned data).
-  // Reruns (--only A12) may have purged n8n-2 already; reinstall it so the
-  // missing-volume case has a live target.
+  // The SECOND instance (test-owned data): losing only Docker's volume loses nothing, because the data is in the app's
+  // encrypted folder; missing data must block the reinstall without creating an empty replacement.
+  // Reruns (--only A12) may have purged n8n-2 already; reinstall it so this case has a live target.
   let n2 = listInstances().find((i) => i.name === 'n8n-2');
   if (!n2 || n2.installState !== 'installed') {
     if (n2) cliOk(target, ['purge', n2.id, '--yes'], { timeoutMs: 600_000 });
@@ -575,16 +575,24 @@ const A12 = step('A12', 'Remove/reinstall the exact n8n instance preserves workf
   const rm2 = cliOk(target, ['remove', n2.id, '--yes']);
   if (rm2.state !== 'succeeded') throw new Error('remove n8n-2 failed');
   const vol2 = `hb_${n2.id.replace(/-/g, '')}_database`;
+  const data2 = `${cliOk(target, ['inspect', n2.id]).home.path}/volumes/database`;
+  const cluster = () => ssh(`find ${data2} -name PG_VERSION | sort | head -1 | xargs stat -c '%i %n'`).trim(); // same file, not a new database
+  const clusterBefore = cluster();
+  if (!clusterBefore) throw new Error(`no database found in ${data2}`);
   ssh(`docker volume rm ${vol2}`);
+  const again = cliOk(target, ['reinstall', n2.id, '--yes'], { timeoutMs: 600_000 });
+  if (again.state !== 'succeeded' || cluster() !== clusterBefore) throw new Error(`reinstall after losing only the Docker volume: ${again.state}, database ${clusterBefore} -> ${cluster()}`);
+  cliOk(target, ['remove', n2.id, '--yes']);
+  ssh(`mv ${data2} ${data2}.away`);
   const blockedRun = cli(target, ['reinstall', n2.id, '--yes'], { timeoutMs: 600_000 });
-  const blocked = blockedRun.json; // expected: exit 3 (action required) with the operation document
-  if (!blocked || blockedRun.code !== 3) throw new Error(`expected exit 3 with an operation document, got exit ${blockedRun.code}: ${blockedRun.stdout.slice(-400)}`);
-  const volExistsAfter = ssh(`docker volume ls --format {{.Name}} | grep -c '^${vol2}$' || true`).trim();
-  if (blocked.state !== 'needs_action' || blocked.error?.code !== 'DATA_MISSING' || volExistsAfter !== '0') throw new Error(`expected DATA_MISSING with no replacement, got ${blocked.state} ${blocked.error?.code} volExists=${volExistsAfter}`);
+  const blocked = blockedRun.json; // expected: refused before it starts, or an operation that needs action; never an empty database
+  const replaced = ssh(`[ -e ${data2} ] && find ${data2} -mindepth 1 | wc -l || echo 0`).trim();
+  ssh(`rm -rf ${data2} && mv ${data2}.away ${data2}`);
+  if (blockedRun.code === 0 || blocked?.error?.code !== 'DATA_MISSING' || replaced !== '0') throw new Error(`expected DATA_MISSING with no replacement, got exit ${blockedRun.code} ${blocked?.error?.code} files=${replaced}`);
   const n2After = byName('n8n-2');
   return {
-    details: { instance: n.id, volumeIdentity: volsBefore, encryptionKeySha256Prefix: { before: keyHash, after: keyHashAfter }, postReinstall: result, missingVolumeCase: { instance: n2.id, state: blocked.state, error: blocked.error, replacementCreated: volExistsAfter !== '0', instanceStateAfter: n2After.installState } },
-    notes: ['remove retained the database volume (same creation time/token) and keys; reinstall reused the exact port and key', `same owner login, stored workflow and credential worked after reinstall (execution ${result.executionStatus}, fixture credentialed hit ${result.fixtureSawCredentialedCall})`, 'deleted volume of the second instance -> reinstall needs_action DATA_MISSING, no replacement volume, instance stays retained'],
+    details: { instance: n.id, volumeIdentity: volsBefore, encryptionKeySha256Prefix: { before: keyHash, after: keyHashAfter }, postReinstall: result, lostDockerVolume: { state: again.state, sameDatabase: true }, missingDataCase: { instance: n2.id, exit: blockedRun.code, error: blocked.error, replacementCreated: replaced !== '0', instanceStateAfter: n2After.installState } },
+    notes: ['remove retained the database volume (same creation time/token) and keys; reinstall reused the exact port and key', `same owner login, stored workflow and credential worked after reinstall (execution ${result.executionStatus}, fixture credentialed hit ${result.fixtureSawCredentialedCall})`, 'the Docker volume of the second instance deleted: reinstall made it again on the same database files', 'its data folder taken away: reinstall blocked with DATA_MISSING, nothing empty was created'],
   };
 });
 
@@ -677,7 +685,10 @@ const A13 = step('A13', 'UI login/logout, bearer auth, Host/Origin/content type 
   await ctx.close();
   await fetch(`${UI}/v1/sessions/current`, { method: 'DELETE', headers: h });
   checks.afterLogout = (await fetch(`${UI}/v1/instances`, { headers: h })).status;
-  if (storage !== '{"ls":{},"ss":{}}' || cookies.length !== 0 || checks.afterLogout !== 401) throw new Error(`browser persistence/logout wrong: ${storage} cookies=${cookies.length} afterLogout=${checks.afterLogout}`);
+  // the mark of this browser (decision 251) opens nothing: it only keeps other people's failed logins from locking it out
+  const { ls, ss } = JSON.parse(storage);
+  const kept = [...Object.keys(ls).filter((k) => k !== 'harbor.device'), ...Object.keys(ss)];
+  if (kept.length !== 0 || !/^[\w-]{16,}\.[\w-]{16,}$/.test(ls['harbor.device'] ?? '') || cookies.length !== 0 || checks.afterLogout !== 401) throw new Error(`browser persistence/logout wrong: ${storage} cookies=${cookies.length} afterLogout=${checks.afterLogout}`);
   return { details: { statusChecks: checks, browserStorage: storage, cookies: cookies.length }, notes: ['401/403/422/400 controls verified over the tunnel', 'no secret values or bearer tokens in DTOs or journal', 'browser: no localStorage/sessionStorage/cookies; logout revokes the token', 'login rate limiting (429) is covered by tests/integration/auth.test.ts to avoid locking this run out'] };
 });
 

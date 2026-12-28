@@ -1,7 +1,7 @@
 // Decision 200: the I/O half of LAN announcements. One `avahi-publish` child per announced endpoint, talking to
 // avahi over D-Bus as the harbor user (avahi's D-Bus policy lets any user publish; checked live on Ubuntu 24.04
 // under harbor.service's sandbox). Nothing is written to /etc: the children die with the daemon
-// (KillMode=control-group), and avahi withdraws a service the moment its client goes away, so a crash leaves
+// (KillMode=mixed), and avahi withdraws a service the moment its client goes away, so a crash leaves
 // nothing behind to clean up.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';

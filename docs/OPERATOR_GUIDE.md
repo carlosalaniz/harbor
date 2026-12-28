@@ -1536,7 +1536,7 @@ in place, press it once more: that finishes the setup steps that did not run.
 ## 5. Service operations
 
 ```sh
-systemctl status harbor          # daemon (user harbor, KillMode=control-group)
+systemctl status harbor          # daemon (user harbor, KillMode=mixed)
 journalctl -u harbor -f          # JSON lines; no secrets or tokens are logged
 systemctl restart harbor         # apps keep running; UI recovers after login
 ```

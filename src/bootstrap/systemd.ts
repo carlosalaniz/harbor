@@ -22,7 +22,9 @@ export function treeSwapRecovery(opt: string = PRODUCT.paths.opt): string {
 }
 
 // The unit restarts the daemon, runs it as the dedicated user with Docker group access, and kills
-// only Harbor's own child processes (KillMode=control-group). App containers belong to Docker's
+// only Harbor's own processes. Mixed: a stop asks the daemon first, which ends or leaves the running operation in order;
+// asked at the same moment, its `docker compose` died under the operation, which then said "failed" with Docker's text.
+// Whatever is left after the daemon ended is killed. App containers belong to Docker's
 // cgroups, so restarting Harbor never stops them. Docker is Wanted, not Required: if Docker stops,
 // Harbor stays up and reports it as unavailable instead of being stopped along with it.
 export function harborUnit(opts: { lan?: boolean } = {}): string {
@@ -44,7 +46,7 @@ ExecStartPre=+${treeSwapRecovery()}
 ExecStart=${PRODUCT.paths.opt}/bin/harbor-daemon --config ${PRODUCT.paths.etc}/harbor.json
 Restart=on-failure
 RestartSec=3
-KillMode=control-group
+KillMode=mixed
 TimeoutStopSec=30
 WorkingDirectory=${PRODUCT.paths.var}
 UMask=0077

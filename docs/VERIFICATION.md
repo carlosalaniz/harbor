@@ -1395,6 +1395,11 @@ Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12
 | Harbor is gone, only the recovery file, the disk and a backup are left | new install, `recovery import`, login with the old password: 7 apps back with *Remove* and *Reinstall*, one whose folder was deleted back with *Restore* from the backup; all 8 healthy, data there |
 | `systemctl restart docker` | all 8 apps healthy after 7 s |
 | Install of an app with a database, cut while the images download | the bell says so; `harbor repair` goes on from there, the app answers |
+| Update of Harbor, cut right after the new program was in place | Harbor starts on the new version and says its last setup steps did not finish; the same update again finishes them |
+| An app adopted with the 12 words | **Found:** after every restart Harbor asked for a passphrase the app never had. Fixed (`tests/integration/database-recovery.test.ts`); after a reboot the login opens it, data there |
+| A new app: `packages init`, `validate`, `add`, `install` | runs, without touching the files that `init` wrote |
+| API tokens | *read, plan*: the install waits for a person (exit code 3), `tokens approve` runs it; *operate* stops an app but cannot see the sessions; a revoked token gets nothing |
+| `systemctl restart harbor` during an install (Excalidraw, Nextcloud) | **Found:** *failed*, with Docker's raw text. Fixed (decision 349): *cut short*, and `harbor repair` finishes the install |
 | Password in front of an app | a browser is sent to the login page, a program gets 401 |
 | An app without internet | no way out, no `CAP_NET_RAW`, still answers on the network |
 

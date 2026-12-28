@@ -10,11 +10,11 @@ describe('systemd unit text', () => {
     expect(readFileSync('src/cli/commands/system.ts', 'utf8')).not.toContain('system.profile'); // the API keeps it: a fixed value
   });
 
-  it('runs as the harbor user with docker group, control-group kill, and does not stop when Docker stops', () => {
+  it('runs as the harbor user with docker group, is asked to stop before its helpers are killed, and does not stop when Docker stops', () => {
     const unit = harborUnit();
     expect(unit).toContain('User=harbor');
     expect(unit).toContain('SupplementaryGroups=docker');
-    expect(unit).toContain('KillMode=control-group');
+    expect(unit).toContain('KillMode=mixed');
     expect(unit).toContain('Wants=network-online.target docker.service');
     expect(unit).not.toMatch(/^Requires=.*docker/m); // live A10 found Harbor being stopped along with Docker
     expect(unit).toContain('ReadWritePaths=/var/lib/harbor /srv/harbor /mnt /media'); // the data folder must be writable for the folder picker; /mnt + /media for drive-guard markers
