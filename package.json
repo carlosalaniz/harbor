@@ -25,7 +25,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
-    "test:e2e": "playwright test -c tests/e2e/playwright.config.ts",
+    "test:e2e": "node scripts/test-tmp.mjs playwright test -c tests/e2e/playwright.config.ts",
     "gate": "node scripts/gate.mjs",
     "test:vm": "node scripts/vm/run-vm-tests.mjs",
     "package": "node scripts/package.mjs",

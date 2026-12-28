@@ -11,6 +11,7 @@ export default defineConfig({
           name: 'unit',
           include: ['tests/unit/**/*.test.ts'],
           environment: 'node',
+          globalSetup: './tests/test-tmp.setup.ts', // one temporary folder per run, removed at its end
           testTimeout: 20_000,
         },
       },
@@ -19,6 +20,7 @@ export default defineConfig({
           name: 'integration',
           include: ['tests/integration/**/*.test.ts'],
           environment: 'node',
+          globalSetup: './tests/test-tmp.setup.ts', // one temporary folder per run, removed at its end
           testTimeout: 120_000,
           hookTimeout: 120_000,
           fileParallelism: false,
