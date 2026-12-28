@@ -22,7 +22,8 @@ export function errorAnswers(app: FastifyInstance, deps: ApiDeps): void {
       return reply.status(e.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' ? 400 : 422).send(new HarborError(e.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' ? 'MALFORMED_JSON' : 'INVALID_REQUEST', e.message ?? 'unsupported content type').toBody());
     }
     if (e.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || e.statusCode === 413) {
-      return reply.status(413).send(new HarborError('INVALID_REQUEST', 'request body exceeds 256 KiB').toBody());
+      const kb = req.routeOptions.bodyLimit / 1024;
+      return reply.status(413).send(new HarborError('INVALID_REQUEST', `the request is larger than ${kb < 1024 ? `${kb} KB` : `${kb / 1024} MB`}, the most Harbor reads here`).toBody());
     }
     if (e.statusCode === 400 || err instanceof SyntaxError) {
       return reply.status(400).send(new HarborError('MALFORMED_JSON', 'request body is not valid JSON').toBody());
