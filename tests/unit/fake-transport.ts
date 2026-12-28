@@ -20,11 +20,13 @@ export interface SpawnCall {
   args: string[];
   opts: Record<string, unknown>;
   kills: string[];
+  input?: string; // what was written to stdin (undefined: stdin never used)
 }
 
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
+  stdin = { end: (data: string) => void (this.call.input = data) };
   closed = false;
   constructor(private readonly call: SpawnCall) {
     super();
