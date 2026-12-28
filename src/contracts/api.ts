@@ -764,6 +764,8 @@ export interface OperationResultDto {
   // restore: the time of the restore point, and where the data from before it is kept
   restoredFrom?: string;
   previous?: string;
+  /** Uninstalled completely, but the data in these folders was not deleted: its drive was not connected. */
+  notDeleted?: string[];
   /** repair of a restore or an update that was cut short: one sentence that says which side the app runs on now. */
   outcome?: string;
 }

@@ -139,4 +139,16 @@ describe('automatic updates and update-all (decision 78)', () => {
     expect((await byName('manualapp-2'))!.autoUpdate).toBe(true);
     expect(b.autoUpdate).toBe(false); // existing apps untouched
   });
+
+  it('an app the operator stopped stays stopped and unchanged; it updates once it is started again (#49)', async () => {
+    const id = (await byName('manualapp-2'))!.id;
+    expect((await h.api.run({ kind: 'stop', instanceId: id })).op.state).toBe('succeeded');
+    const before = (await byName('manualapp-2'))!;
+    await upload('manualapp', '9', 'nginx:1.28-alpine');
+    await waitFor(async () => (await byName('manualapp-2'))!.updateAvailable?.revision === '9');
+    await new Promise((r) => setTimeout(r, 2000)); // several observer ticks
+    expect(await byName('manualapp-2')).toMatchObject({ desired: 'stopped', runtime: 'stopped', revision: before.revision, operationId: before.operationId });
+    await h.api.run({ kind: 'start', instanceId: id });
+    await waitFor(async () => (await byName('manualapp-2'))!.revision === '9' && (await byName('manualapp-2'))!.runtime === 'running');
+  });
 });

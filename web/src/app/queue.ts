@@ -26,8 +26,14 @@ export function tileStatus(op: OperationDto): { label: string; tone: 'busy' } {
   return { label: isRunning(op) ? (TILE[op.kind] ?? 'Working…') : 'Waiting…', tone: 'busy' };
 }
 
+// Where a full uninstall left data it could not reach (REL-20: the drive was not connected).
+export function notDeleted(op: Partial<Pick<OperationDto, 'result'>>): string[] {
+  return op.result?.notDeleted ?? [];
+}
+
 // The tray's sentence for one operation.
-export function opTitle(op: Pick<OperationDto, 'kind' | 'state' | 'startedAt' | 'error'>, who: string): string {
+export function opTitle(op: Pick<OperationDto, 'kind' | 'state' | 'startedAt' | 'error'> & Partial<Pick<OperationDto, 'result'>>, who: string): string {
+  if (op.state === 'succeeded' && notDeleted(op).length) return `${who} was uninstalled, but not all of its data was deleted`;
   if (op.state === 'succeeded') return op.kind === 'unexpose' || op.kind === 'reconfigure' || op.kind === 'configure' || op.kind === 'relink' || op.kind === 'space' ? `${who}: ${DONE[op.kind]}` : `${who} ${DONE[op.kind] ?? 'done'}`;
   if (op.state === 'failed') return op.error?.code === 'REVIEW_NEEDED' ? `${capitalize(VERB[op.kind] ?? op.kind)} ${who} needs your review` : `${DOING[op.kind] ?? op.kind} ${who} failed`;
   if (op.state === 'needs_action') return `${who} needs your attention`;
@@ -146,7 +152,8 @@ export function appActionGates(inst: Pick<InstanceSummary, 'installState' | 'run
   }
   const updateAhead = ops.some((o) => o.kind === 'update');
   return {
-    start: stopped,
+    // stopped by a person, or down although it should run (its containers stopped, or its drive was away)
+    start: stopped || (!after && installed && inst.runtime === 'stopped'),
     stop: canStop || after,
     restart: running,
     remove: (!retained && inst.installState !== 'installing') || after,

@@ -233,13 +233,14 @@ describe('external storage', () => {
     const stopDeadline = Date.now() + 15_000;
     for (;;) {
       const s = (await h.api.instances()).find((i) => i.id === inst.id);
-      if (s?.needsDrive && s.desired === 'running') break;
+      if (s?.needsDrive && s.desired === 'running' && s.runtime === 'stopped') break;
       if (Date.now() > stopDeadline) break;
       await new Promise((r) => setTimeout(r, 500));
     }
     const stopped = (await h.api.instances()).find((i) => i.id === inst.id)!;
     expect(stopped.needsDrive?.path).toBe(path.join(root, 'photos'));
     expect(stopped.desired).toBe('running');
+    expect(stopped.runtime).toBe('stopped');
     // restore the folder (marker included): the observer auto-starts, no manual start needed
     renameSync(path.join(root, 'photos-gone'), path.join(root, 'photos'));
     // poll until the auto-start operation finishes and the lock clears
@@ -247,7 +248,7 @@ describe('external storage', () => {
     let back: InstanceSummary | undefined;
     for (;;) {
       const s = (await h.api.instances()).find((i) => i.id === inst.id)!;
-      if (!s.needsDrive && !s.operationId) {
+      if (!s.needsDrive && s.runtime === 'running') {
         back = s;
         break;
       }
@@ -258,6 +259,7 @@ describe('external storage', () => {
       await new Promise((r) => setTimeout(r, 500));
     }
     expect(back?.needsDrive).toBeNull();
+    expect(back?.runtime).toBe('running');
   });
 
   it('storage policy toggles persist (auto-mount and auto-start)', async () => {

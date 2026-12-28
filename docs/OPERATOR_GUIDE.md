@@ -444,9 +444,10 @@ queued items would read as Harbor's own and could not be cancelled.
 uninstall: in the console open the app's details, expand *Uninstall completely…*, type the app's name,
 confirm; or `harbor purge <instance>` (asks you to type the name unless `--yes`). It deletes the
 containers, the data volumes Harbor created for that app (after checking they really are Harbor's),
-its secrets and stored release, and frees the name and ports. The copy a restore kept aside goes too (when its
-drive is not connected, Harbor goes on and says where that copy still is). Folders of yours are never touched.
-There is no undo.
+  its secrets and stored release, and frees the name and ports. The copy a restore kept aside goes too.
+  Folders of yours are never touched. There is no undo. If the app or that copy lives on a drive that is not
+  connected, Harbor cannot delete it: the review and the result say **NOT deleted** and where the data is.
+  Connect the drive first if you want it gone too; afterwards you delete that folder yourself.
 
 ### Data retention
 
@@ -739,14 +740,17 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
 - Insert and removal also raise a bell notification (one row per drive, resolved when it leaves).
   A freshly inserted drive is mounted automatically (Settings → Storage has an
   *Automatically mount inserted drives* toggle, on by default).
-- If a drive holding an app folder is removed, Harbor stops the app to protect its data and the
+- If a drive holding an app folder or a whole app is removed, Harbor stops the app to protect its data and the
   bell says which app lost its drive. Home shows *Needs its drive*; starting is refused
   (`DATA_MISSING`) until the drive (or a restored folder with its marker) is back at the same
   path. A replacement drive can be accepted from the app drawer (*Use this folder instead* —
-  available once the app is stopped); nothing is ever started against the wrong folder.
+  available once the app is stopped; not for a whole app, which needs its own drive or a restore
+  from a backup); nothing is ever started against the wrong folder.
   When the right folder is back, Harbor starts the app again by itself
   (*Automatically start apps when their drive returns*, on by default) and the
-  bell row disappears.
+  bell row disappears. A whole app comes back locked: if nobody has logged in since the machine
+  started, it starts after the next login (an app with its own passphrase, after you type it). An app you
+  stopped yourself stays stopped.
 - An encrypted app starts only when its folders on the drive are the ones Harbor made (real folders, not
   links to another place) and its data is encrypted and unlocked. Otherwise the start is refused with
   `DATA_MISSING`. If Harbor finds this while the app runs, it stops the app and the bell says why. Put the
@@ -1017,6 +1021,12 @@ install) is gone for good, while a row for a problem that still exists (a missin
 on the next check, because the condition is still true. When more than 30 rows pile up, a
 **View all** button opens the full history in a dialog.
 
+Two warnings to know. *A part of … is not working*: an app can be several programs (its page, a
+database, a cache), and one of them has been down or restarting for five minutes; the message names it
+and says what to do. *… is 90% full*: one row for each disk that fills up, for the system disk and for every
+disk that holds an app, a folder you gave an app or a backup place, with the name it has in
+Settings → Storage and what is on it.
+
 Each notification brings its own button: *Harbor x.y.z is available* → **Install now** (opens Overview
 with the update's confirm), an app update → **Update now** (the usual review), a failed backup →
 **Back up now** and **Open Backups**, a drive or full disk → **Open Storage**, an app that stopped
@@ -1084,7 +1094,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
   - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed).
-- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
+- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
 ### Where the built-in apps come from (the official catalog)

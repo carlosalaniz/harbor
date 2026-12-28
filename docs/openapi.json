@@ -5404,6 +5404,13 @@
           "previous": {
             "type": "string"
           },
+          "notDeleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Uninstalled completely, but the data in these folders was not deleted: its drive was not connected."
+          },
           "outcome": {
             "type": "string",
             "description": "repair of a restore or an update that was cut short: one sentence that says which side the app runs on now."

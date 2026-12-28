@@ -14,18 +14,23 @@ import { caddyLanConsole, caddyLanHttps, caddyRoutesFromState, caddySignature } 
 import { httpsOnlyOn, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { HarborError } from '../errors.js';
 import { compareRevisions } from '../packages/store.js';
-import { sampleDisk } from '../system/metrics.js';
 import { listDevices, type DeviceInfo } from '../system/host-storage.js';
 import { driveAttentionText } from '../system/drive-attention.js';
 import { setUnfinished, unfinishedOf } from './unfinished.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { HOME_NEXT_ACTION } from '../storage/home-layout.js';
-import { homeRowOf, HomeWatch } from './home-guard.js';
+import { HomeWatch } from './home-guard.js';
 import { linkNameDrift } from './link-members.js';
 import { checkTailnetKey } from './tailnet-key.js';
 import type { LinkRow } from '../state/repo.js';
 import { appsLockedNotice, sealedHomeState, waitsForLogin } from './locked-apps.js';
+import { driveUnplugged, HOME_PURPOSE, HOME_ROLE, homeProblem, lostDriveNotice, realHost, setWaitingForDrive, waitingForDrive } from './drive-guard.js';
+import { partFailingNotice, PartWatch, type PartVerdict } from './part-watch.js';
+import { DISK_WARN_PERCENT, diskFullNotice, diskKey, DiskProbe, watchedDisks, type DiskUse } from '../system/disk-watch.js';
+import { limiter } from './bounded.js';
+import type { ContainerInfo } from '../docker/adapter.js';
+import type { InstanceRow, ResourceRow } from '../state/repo.js';
 
 // Thrown into a tick the watchdog replaced: it stops there and writes nothing more.
 class SupersededTick extends Error {
@@ -33,6 +38,17 @@ class SupersededTick extends Error {
     super('observer tick superseded by a newer one');
     this.name = 'SupersededTick';
   }
+}
+// REL-26: how many questions one tick asks Docker (and the apps themselves) at the same time
+const ASK_AT_ONCE = 8;
+
+// What one tick found of one app.
+interface Seen {
+  inst: InstanceRow;
+  present: { name: string; info: ContainerInfo }[];
+  running: ContainerInfo[];
+  runtime: Runtime;
+  parts: PartVerdict;
 }
 const UNFENCED_CTX: ReadonlySet<string> = new Set(['config', 'log', 'logBuffer', 'clock', 'ids', 'installationId', 'version']);
 
@@ -73,7 +89,7 @@ export class Observer {
   }
 
   forgetAttempts(instanceId: string): void {
-    for (const set of [this.driveStopAttempts, this.driveStartAttempts]) for (const k of [...set]) if (k.startsWith(`${instanceId}:`)) set.delete(k);
+    for (const k of [...this.driveStopAttempts]) if (k.startsWith(`${instanceId}:`)) this.driveStopAttempts.delete(k);
     this.unlockStartAttempts.delete(instanceId);
   }
 
@@ -109,93 +125,27 @@ export class Observer {
       const ping = await this.ctx.docker.ping();
       this.service.recordDockerObservation({ available: ping.available, version: ping.version, error: ping.error });
       const now = this.ctx.repo.now();
-      // Containers still running per instance (by inspection this tick): the
-      // drive guard below uses it to decide whether a stop is needed.
-      const runningByInstance = new Map<string, boolean>();
-      // Decision 190: every container of the app runs (not just one). After a reboot Docker's restart policy brings
-      // back the services with no sealed data (a Redis cache) while the rest wait for their key, and lock-guard must
-      // not take that one container for a running app.
-      const fullyRunning = new Map<string, boolean>();
+      const atOnce = limiter(ASK_AT_ONCE);
       this.notifyLockedApps(); // #60: before Docker is asked, so a slow Docker start never delays it
-      for (const inst of this.ctx.repo.listInstances()) {
-        if (inst.activeOperationId) continue;
-        if (!ping.available) {
-          // Stale healthy becomes unknown when observation is unavailable.
-          this.ctx.repo.updateInstance(inst.id, { runtime: 'unavailable', readiness: 'unknown', observedAt: now });
-          continue;
-        }
-        if (inst.installState === 'retained') {
-          this.ctx.repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown', observedAt: now });
-          continue;
-        }
-        const containers = this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'container');
-        let running = 0;
-        let present = 0;
-        let cpuPercent = 0;
-        let memoryBytes = 0;
-        let sampled = 0;
-        for (const r of containers) {
-          try {
-            const c = await this.ctx.docker.inspectContainer(r.dockerId ?? r.name);
-            if (c && c.labels[LABELS.instance] === inst.id) {
-              present += 1;
-              // a container with no network at all is not part of a working app (crash-loops on its upstreams)
-              if (c.state === 'running' && c.networkIds.length > 0) {
-                running += 1;
-                try {
-                  const s = await this.ctx.docker.containerStats(c.id);
-                  if (s) {
-                    cpuPercent += s.cpuPercent;
-                    memoryBytes += s.memoryBytes;
-                    sampled += 1;
-                  }
-                } catch {
-                  /* stats are best-effort */
-                }
-              }
-            }
-          } catch {
-            /* treat as absent */
-          }
-        }
-        this.service.recordUsage(inst.id, sampled > 0 ? { cpuPercent: Math.round(cpuPercent * 10) / 10, memoryBytes } : null);
-        let runtime: Runtime;
-        if (!containers.length || present === 0) runtime = 'unknown';
-        else if (running === present) runtime = 'running';
-        else if (running === 0) runtime = 'stopped';
-        else runtime = 'starting';
-        let readiness: Readiness = 'unknown';
-        if (runtime === 'running' && inst.installState === 'installed') {
-          readiness = (await this.quickProbe(inst.id, inst.packageId, inst.endpoints)) ? 'healthy' : 'unhealthy';
-        }
-        // An operation that ran while this tick was sampling (a stop finishing between the inspection and here)
-        // changed the row; this tick's view is stale, so it writes nothing for the app (the next tick will). A stale 'running' over a
-        // stop's 'stopped' made Lock refuse an app that had just stopped (CI flake in app-homes, 0.46.2).
-        const fresh = this.ctx.repo.instance(inst.id);
-        if (!fresh || fresh.activeOperationId || fresh.runtime !== inst.runtime || fresh.readiness !== inst.readiness || fresh.observedAt !== inst.observedAt) continue;
-        // An app that should be running but is not answering is a warning; recovery clears the unread row.
-        // A locked app is not broken (#60): "Log in to start your apps" covers those a login opens, and one whose
-        // key just came back is started by lock-guard further down this tick.
-        const lock = runtime === 'running' ? null : sealedHomeState(this.ctx, inst.id);
-        if (lock === 'needs-login' || (lock === 'open' && (this.autoStartOn() || this.cutBackup(inst.id)) && !this.unlockStartAttempts.has(inst.id))) this.lockQuiet.add(inst.id);
-        if (this.lockQuiet.has(inst.id)) this.ctx.notifier.resolve(`app-degraded:${inst.id}`);
-        else if (inst.desired === 'running' && inst.installState === 'installed' && (readiness === 'unhealthy' || runtime === 'stopped')) {
-          this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${inst.displayName ?? inst.name} is not answering`, body: lock === 'needs-passphrase' ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: `app-degraded:${inst.id}` });
-        } else this.ctx.notifier.resolve(`app-degraded:${inst.id}`);
-        this.ctx.repo.updateInstance(inst.id, { runtime, readiness, observedAt: now });
-        runningByInstance.set(inst.id, running > 0);
-        fullyRunning.set(inst.id, present > 0 && running === present);
-      }
-      this.notifyUpdatesAndDisk();
-      this.notifyDevices();
+      const apps = await this.inspectApps(ping.available, now, atOnce);
+      // REL-26: the guards come first. All they need is which containers run; statistics, health checks, disks and
+      // addresses can take many seconds and wait until the guards are done.
       // Found live (droplet acceptance, 2026-10-13): with Docker unreachable nothing was observed, so every app
       // looked "not running" and the guards started them all; each start failed on the dead socket. The guards
       // only act on a tick that could actually see the containers.
       if (ping.available) {
-        this.notifyMissingFolders(runningByInstance);
-        await this.guardHomes(runningByInstance);
-        this.autoStartRecovered(runningByInstance);
-        this.autoStartUnlocked(fullyRunning);
+        const missing = this.checkDrives(apps);
+        for (const a of apps.values()) if (a.runtime !== 'running') this.settle(a, 'unknown', now);
+        this.autoStartRecovered(apps, missing);
+        this.autoStartUnlocked(apps, missing);
+        await this.askSeals(apps); // a root step, so after the guards; what it finds counts from the next tick
+      }
+      await Promise.all([...apps.values()].flatMap((a) => [this.sampleUsage(a, atOnce), ...(a.runtime === 'running' ? [this.probe(a, now, atOnce)] : [])]));
+      this.dropStaleNotices();
+      this.notifyUpdates();
+      const devices = this.notifyDevices();
+      await this.notifyDisks(devices);
+      if (ping.available) {
         await this.checkLinkNames();
         await this.everyAppOnTailnet();
       }
@@ -220,24 +170,113 @@ export class Observer {
     }
   }
 
+  // What Docker says about the containers of every app that no operation is working on.
+  private async inspectApps(available: boolean, now: string, atOnce: ReturnType<typeof limiter>): Promise<Map<string, Seen>> {
+    const out = new Map<string, Seen>();
+    const nowMs = this.ctx.clock.now().getTime();
+    await Promise.all(
+      this.ctx.repo.listInstances().map(async (inst) => {
+        if (inst.activeOperationId) return this.parts.forget(inst.id);
+        // Stale healthy becomes unknown when observation is unavailable.
+        if (!available) return this.ctx.repo.observeInstance(inst.id, { runtime: 'unavailable', readiness: 'unknown' }, now);
+        if (inst.installState === 'retained') return this.ctx.repo.observeInstance(inst.id, { runtime: 'stopped', readiness: 'unknown' }, now);
+        const recorded = this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'container');
+        const found = await Promise.all(recorded.map((r) => atOnce(() => this.ctx.docker.inspectContainer(r.dockerId ?? r.name)).catch((e) => {
+          if (e instanceof SupersededTick) throw e;
+          return null; // treat as absent
+        })));
+        const present = found.flatMap((info) => (info && info.labels[LABELS.instance] === inst.id ? [{ name: info.labels[LABELS.service] ?? info.name, info }] : []));
+        // a container with no network at all is not part of a working app (crash-loops on its upstreams)
+        const running = present.map((c) => c.info).filter((c) => c.state === 'running' && c.networkIds.length > 0);
+        const runtime: Runtime = !present.length ? 'unknown' : running.length === present.length ? 'running' : running.length === 0 ? 'stopped' : 'starting';
+        const parts = this.parts.observe(inst.id, inst.lastOperationId, present, nowMs);
+        out.set(inst.id, { inst, present, running, runtime, parts });
+      }),
+    );
+    return out;
+  }
+
+  private async sampleUsage({ inst, running }: Seen, atOnce: ReturnType<typeof limiter>): Promise<void> {
+    const samples = await Promise.all(running.map((c) => atOnce(() => this.ctx.docker.containerStats(c.id)).catch((e) => {
+      if (e instanceof SupersededTick) throw e;
+      return null; // stats are best-effort
+    })));
+    const got = samples.filter((s) => s !== null);
+    this.service.recordUsage(inst.id, got.length ? { cpuPercent: Math.round(got.reduce((n, s) => n + s.cpuPercent, 0) * 10) / 10, memoryBytes: got.reduce((n, s) => n + s.memoryBytes, 0) } : null);
+  }
+
+  private async probe(a: Seen, now: string, atOnce: ReturnType<typeof limiter>): Promise<void> {
+    const { inst } = a;
+    const readiness: Readiness = inst.installState !== 'installed' ? 'unknown' : (await atOnce(() => this.quickProbe(inst.id, inst.packageId, inst.endpoints))) ? 'healthy' : 'unhealthy';
+    this.settle(a, readiness, now);
+  }
+
+  // Record what this tick found of one app, and say it when the app should run and does not.
+  private readonly parts = new PartWatch();
+  private readonly partsSaid = new Set<string>(); // apps with the "a part is not working" message
+  private settle({ inst, runtime, parts }: Seen, readiness: Readiness, now: string): void {
+    // An operation that ran while this tick was sampling (a stop finishing between the inspection and here)
+    // changed the row; this tick's view is stale, so it writes nothing for the app (the next tick will). A stale 'running' over a
+    // stop's 'stopped' made Lock refuse an app that had just stopped (CI flake in app-homes, 0.46.2).
+    const fresh = this.ctx.repo.instance(inst.id);
+    if (!fresh || fresh.activeOperationId || fresh.lastOperationId !== inst.lastOperationId || fresh.runtime !== inst.runtime || fresh.readiness !== inst.readiness || fresh.observedAt !== inst.observedAt) return;
+    this.ctx.repo.observeInstance(inst.id, { runtime, readiness }, now);
+    // An app that should be running but is not answering is a warning; recovery clears the unread row.
+    // A locked app is not broken (#60): "Log in to start your apps" covers those a login opens, and one whose
+    // key just came back is started by lock-guard further down this tick.
+    const lock = runtime === 'running' ? null : sealedHomeState(this.ctx, inst.id);
+    if (lock === 'needs-login' || (lock === 'open' && (this.autoStartOn() || this.cutBackup(inst.id)) && !this.unlockStartAttempts.has(inst.id))) this.quiet.add(inst.id);
+    const degraded = `app-degraded:${inst.id}`;
+    const partKey = `app-part-failing:${inst.id}`;
+    const partGone = () => {
+      this.partsSaid.delete(inst.id);
+      this.ctx.notifier.resolve(partKey);
+    };
+    if (this.quiet.has(inst.id) || inst.desired !== 'running' || inst.installState !== 'installed') {
+      this.parts.forget(inst.id);
+      this.ctx.notifier.resolve(degraded);
+      return partGone();
+    }
+    const label = inst.displayName ?? inst.name;
+    const needsPassphrase = lock === 'needs-passphrase';
+    if (parts.steady || needsPassphrase) partGone();
+    // REL-18: one message per app that names the part. It stays while the part is not steady, also in the moments when
+    // everything runs or nothing does, so an app that restarts over and over never sends message after message.
+    if (!needsPassphrase && parts.failing.length && (runtime !== 'stopped' || this.partsSaid.has(inst.id))) {
+      this.partsSaid.add(inst.id);
+      this.ctx.notifier.notify({ kind: 'app-part-failing', severity: 'warning', ...partFailingNotice(label, parts.failing), instanceId: inst.id, dedupeKey: partKey });
+      this.ctx.notifier.resolve(degraded);
+    } else if (runtime === 'stopped' || needsPassphrase || (readiness === 'unhealthy' && !parts.trouble)) {
+      this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${label} is not answering`, body: needsPassphrase ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: degraded });
+    } else if (!parts.trouble) this.ctx.notifier.resolve(degraded);
+  }
+
+  // Messages about an app that is gone (uninstalled with its drive away, or while it was failing).
+  private dropStaleNotices(): void {
+    const apps = new Set(this.ctx.repo.listInstances().filter((i) => i.installState !== 'retained').map((i) => i.id));
+    for (const n of this.ctx.repo.notifications({ limit: 500 })) {
+      if (['storage-missing', 'app-part-failing', 'app-degraded'].includes(n.kind) && n.instanceId && !apps.has(n.instanceId)) this.ctx.notifier.resolve(n.dedupeKey);
+    }
+  }
+
   private autoStartOn(): boolean {
     return (this.ctx.repo.setting<boolean>('storage.autoStart') ?? true) === true;
   }
 
   // #60: after a restart the apps that open with the Harbor login stay off until someone logs in. One message says
   // so (not one "not answering" per app), and the next tick after the login takes it away.
-  private readonly lockQuiet = new Set<string>(); // apps this tick finds down only because of their lock
+  private readonly quiet = new Set<string>(); // apps this tick finds down only because of their lock or their drive
   private notifyLockedApps(): void {
-    this.lockQuiet.clear();
+    this.quiet.clear();
     const waiting = this.ctx.repo.listInstances().filter((i) => waitsForLogin(this.ctx, i));
-    for (const i of waiting) this.lockQuiet.add(i.id);
+    for (const i of waiting) this.quiet.add(i.id);
     const names = waiting.map((i) => i.displayName ?? i.name);
     if (names.length) this.ctx.notifier.notify({ kind: 'apps-locked', severity: 'warning', ...appsLockedNotice(names, this.autoStartOn()), dedupeKey: 'apps-locked' });
     else this.ctx.notifier.resolve('apps-locked');
   }
 
-  // Update-available and disk-pressure notifications ride the same tick (cheap reads, dedupe upserts).
-  private notifyUpdatesAndDisk(): void {
+  // Update-available notifications ride the same tick (cheap reads, dedupe upserts).
+  private notifyUpdates(): void {
     try {
       const current = this.ctx.packages.currentRevisions();
       const tried = this.ctx.repo.setting<Record<string, string>>('updates.autoTried') ?? {};
@@ -257,16 +296,6 @@ export class Observer {
     } catch {
       /* package store trouble is reported elsewhere */
     }
-    try {
-      const disk = sampleDisk();
-      if (disk && disk.totalBytes > 0) {
-        const pct = Math.round((disk.usedBytes / disk.totalBytes) * 100);
-        if (pct >= 90) this.ctx.notifier.notify({ kind: 'disk-pressure', severity: pct >= 95 ? 'error' : 'warning', title: `Disk ${pct}% full`, body: 'Apps can fail when the disk fills up. Remove unused apps or data, or check Settings → Storage.', dedupeKey: 'disk-pressure' });
-        else this.ctx.notifier.resolve('disk-pressure');
-      }
-    } catch {
-      /* statfs unavailable on this platform */
-    }
     // decision 184: apps that go through the VPN have no internet while it is down (sysfs only, no root)
     try {
       this.ctx.egress?.observe();
@@ -280,15 +309,43 @@ export class Observer {
     }
   }
 
+  // REL-24: one warning per disk that fills up: the system disk, and every disk an app or a backup place is on.
+  disks = new DiskProbe(); // replaced in tests
+  private async notifyDisks(devices: DeviceInfo[]): Promise<void> {
+    try {
+      const wanted: DiskUse[] = [];
+      for (const i of this.ctx.repo.listInstances()) {
+        for (const r of this.ctx.repo.resources(i.id)) if (r.kind === 'bind' || r.role === HOME_ROLE) wanted.push({ path: r.name, what: i.displayName ?? i.name });
+      }
+      for (const f of this.ctx.backups?.localFolders() ?? []) wanted.push({ path: f.path, what: `backups (${f.name})` });
+      const uses = (await Promise.all(wanted.map(async (u) => ({ ...u, path: await this.disks.realPath(u.path) })))).filter((u): u is DiskUse => u.path !== null);
+      const watched = watchedDisks(uses, this.host.mounts(), devices);
+      const percents = await Promise.all(watched.map((d) => this.disks.usedPercent(d.mountpoint)));
+      const keep = new Set<string>();
+      watched.forEach((d, i) => {
+        const percent = percents[i] ?? null;
+        if (percent === null) keep.add(diskKey(d.mountpoint)); // no answer: what was said stays
+        else if (percent >= DISK_WARN_PERCENT) {
+          keep.add(diskKey(d.mountpoint));
+          this.ctx.notifier.notify({ kind: 'disk-pressure', ...diskFullNotice(d, percent), dedupeKey: diskKey(d.mountpoint) });
+        }
+      });
+      for (const n of this.ctx.repo.notifications({ limit: 500 })) if (n.kind === 'disk-pressure' && !keep.has(n.dedupeKey)) this.ctx.notifier.resolve(n.dedupeKey);
+    } catch (e) {
+      if (e instanceof SupersededTick) throw e;
+      this.ctx.log.warn(`disk check failed: ${(e as Error).message}`);
+    }
+  }
+
   // Removable media insert/remove: one info row per device, resolved when the
   // condition clears (reinserted / removed). Auto-mount runs here too (see
   // below): a fresh insert is mounted without asking when the policy allows.
-  private notifyDevices(): void {
-    let devices: { name: string; label: string | null; mounted: boolean; mountpoint: string | null }[];
+  private notifyDevices(): DeviceInfo[] {
+    let devices: DeviceInfo[];
     try {
       devices = listDevices();
     } catch {
-      return;
+      return [];
     }
     const seen = new Set(devices.map((d) => d.name));
     const snapshot = JSON.stringify(devices.map((d) => `${d.name}:${d.mounted ? d.mountpoint : ''}`).sort());
@@ -305,7 +362,8 @@ export class Observer {
       }
     }
     this.lastDevices = snapshot;
-    this.notifyDriveAttention(devices as DeviceInfo[]);
+    this.notifyDriveAttention(devices);
+    return devices;
   }
 
   // Decision 122: a drive a desktop mounted where Harbor cannot write, or one plugged in but not
@@ -367,72 +425,81 @@ export class Observer {
     }
   }
 
-  // An app folder that vanished or was swapped (drive removed, unmounted, or a
-  // stranger's drive at the same path): stop the app through the normal queue
-  // (plan → operation, actor drive-guard), error-notify per app, resolve when
-  // the folder is back. The runner already refuses restarts against a missing
-  // or foreign folder; this is the stop + bell half. One attempt per folder
-  // state: a failed stop must not loop, and a stopped app is not re-stopped.
-  private notifyMissingFolders(runningByInstance: Map<string, boolean>): void {
-    try {
-      for (const r of this.ctx.repo.resourcesByKind('bind')) {
-        const key = `storage-missing:${r.instanceId}:${r.role}`;
-        let reason: string | null = null;
-        try {
-          checkHostDirectory(r.name);
-          const inst = this.ctx.repo.instance(r.instanceId);
-          const storageId = (r.metadata?.['storageId'] as string | undefined) ?? r.role;
-          let driveId = (r.metadata?.['driveId'] as string | undefined) ?? null;
-          if (inst && !driveId) {
-            // Pre-guard install: backfill the identity from the folder's
-            // legacy marker (or stamp a fresh one) so the check below and
-            // future ticks compare against a recorded id.
-            try {
-              driveId = writeBindMarker(r.name, inst.id, storageId);
-              this.ctx.repo.upsertResource({ instanceId: inst.id, kind: 'bind', role: r.role, dockerId: r.dockerId, name: r.name, token: r.token, metadata: { ...(r.metadata ?? {}), storageId, driveId } });
-            } catch {
-              /* read-only folders stay unmarked; the verify below still applies */
-            }
+  // An app's data that vanished or was swapped (drive removed, unmounted, or a stranger's drive at the same path):
+  // the operator's own folders by their marker, the encrypted home of a whole app by its manifest (REL-12). Stop the
+  // app through the normal queue (plan → operation, actor drive-guard), error-notify, resolve when the data is back.
+  // The runner already refuses restarts against a missing or foreign folder; this is the stop + bell half. One
+  // attempt per folder state: a failed stop must not loop, and a stopped app is not re-stopped.
+  // Returns the apps whose data is away. An app an operation works on is left alone (it may be moving its data).
+  host = realHost; // replaced in tests
+  private checkDrives(apps: Map<string, Seen>): Set<string> {
+    const missing = new Set<string>();
+    const waiting = waitingForDrive(this.ctx.repo);
+    for (const { inst, present, running } of apps.values()) {
+      if (inst.installState !== 'installed') continue;
+      try {
+        const label = inst.displayName ?? inst.name;
+        for (const r of this.ctx.repo.resources(inst.id)) {
+          if (r.kind !== 'bind' && r.role !== HOME_ROLE) continue;
+          const key = `storage-missing:${inst.id}:${r.role}`;
+          const lost = r.role === HOME_ROLE ? homeProblem(r.name, inst.id, this.host) : this.folderProblem(inst, r);
+          const changed = !lost && r.role === HOME_ROLE ? this.homes.problem(r, running.length > 0) : null;
+          const reason = lost ?? changed;
+          if (!reason) {
+            this.ctx.notifier.resolve(key);
+            continue;
           }
-          if (inst) verifyBindMarker(r.name, inst.id, storageId, driveId);
-        } catch (e) {
-          reason = e instanceof Error ? e.message : String(e);
+          const purpose = r.role === HOME_ROLE ? HOME_PURPOSE : ((r.metadata?.['storageId'] as string | undefined) ?? r.role);
+          this.ctx.notifier.notify({ kind: 'storage-missing', severity: 'error', ...(changed ? { title: `${label} has a different data folder`, body: `${changed} Harbor keeps the app stopped to protect its data. ${HOME_NEXT_ACTION}` } : lostDriveNotice(label, r.name, purpose, reason, this.autoStartOn())), instanceId: inst.id, dedupeKey: key });
+          missing.add(inst.id);
+          // restarting counts too: Docker keeps trying to bring such a container up
+          this.stopForMissingDrive(inst.id, r.name, reason, present.some((c) => ['running', 'restarting', 'paused'].includes(c.info.state)));
         }
-        if (reason) {
-          const inst = this.ctx.repo.instance(r.instanceId);
-          const purpose = (r.metadata?.['storageId'] as string | undefined) ?? r.role;
-          this.ctx.notifier.notify({ kind: 'storage-missing', severity: 'error', title: `${inst?.displayName ?? inst?.name ?? 'An app'} lost its drive`, body: `${r.name} (${purpose}) is not the folder this app was using: ${reason} The app was stopped to protect its data. Re-insert the drive (or restore the folder with its marker) at the same path and start it again.`, instanceId: r.instanceId, dedupeKey: key });
-          this.stopForMissingDrive(r.instanceId, r.name, reason, runningByInstance.get(r.instanceId) ?? false);
-        } else {
-          this.ctx.notifier.resolve(key);
+      } catch (e) {
+        if (e instanceof SupersededTick) throw e;
+        this.ctx.log.warn(`drive check of ${inst.name} failed: ${(e as Error).message}`);
+      }
+      if (!missing.has(inst.id)) {
+        // it is back: pulling it again is a new event
+        for (const k of [...this.driveStopAttempts]) if (k.startsWith(`${inst.id}:`)) this.driveStopAttempts.delete(k);
+        continue;
+      }
+      this.quiet.add(inst.id); // "lost its drive" says it; no second message that it does not answer
+      if (inst.desired === 'running') waiting.add(inst.id);
+    }
+    setWaitingForDrive(this.ctx.repo, waiting);
+    return missing;
+  }
+
+  // Why the operator's folder is not the one this app was using, or null.
+  private folderProblem(inst: InstanceRow, r: ResourceRow): string | null {
+    try {
+      checkHostDirectory(r.name);
+      const storageId = (r.metadata?.['storageId'] as string | undefined) ?? r.role;
+      let driveId = (r.metadata?.['driveId'] as string | undefined) ?? null;
+      if (!driveId) {
+        // Pre-guard install: backfill the identity from the folder's
+        // legacy marker (or stamp a fresh one) so the check below and
+        // future ticks compare against a recorded id.
+        try {
+          driveId = writeBindMarker(r.name, inst.id, storageId);
+          this.ctx.repo.upsertResource({ instanceId: inst.id, kind: 'bind', role: r.role, dockerId: r.dockerId, name: r.name, token: r.token, metadata: { ...(r.metadata ?? {}), storageId, driveId } });
+        } catch {
+          /* read-only folders stay unmarked; the verify below still applies */
         }
       }
-    } catch {
-      /* repo trouble is reported elsewhere */
+      verifyBindMarker(r.name, inst.id, storageId, driveId);
+      return driveUnplugged(r.name, this.host) ? 'its drive was unplugged.' : null;
+    } catch (e) {
+      return e instanceof Error ? `${e.message.replace(/\.$/, '')}.` : String(e);
     }
   }
 
   // The same stop + bell for an encrypted app whose home is not the one Harbor sealed (home-guard.ts).
   private readonly homes = new HomeWatch();
-  private async guardHomes(runningByInstance: Map<string, boolean>): Promise<void> {
-    try {
-      const rows = this.ctx.repo.resourcesByKind('volume').filter((r) => r.role === '__home__');
-      const running = (id: string) => runningByInstance.get(id) ?? false;
-      await this.homes.askNext(this.ctx.crypto, rows, (id) => running(id) && !this.ctx.repo.instance(id)?.activeOperationId);
-      for (const r of rows) {
-        const key = `storage-missing:${r.instanceId}:${r.role}`;
-        const reason = this.homes.problem(r, running(r.instanceId));
-        if (!reason) {
-          this.ctx.notifier.resolve(key);
-          continue;
-        }
-        const inst = this.ctx.repo.instance(r.instanceId);
-        this.ctx.notifier.notify({ kind: 'storage-missing', severity: 'error', title: `${inst?.displayName ?? inst?.name ?? 'An app'} has a different data folder`, body: `${reason} Harbor keeps the app stopped to protect its data. ${HOME_NEXT_ACTION}`, instanceId: r.instanceId, dedupeKey: key });
-        this.stopForMissingDrive(r.instanceId, r.name, reason, running(r.instanceId));
-      }
-    } catch (e) {
-      this.ctx.log.warn(`app home check failed: ${(e as Error).message}`);
-    }
+  private async askSeals(apps: Map<string, Seen>): Promise<void> {
+    const rows = this.ctx.repo.resourcesByKind('volume').filter((r) => r.role === HOME_ROLE);
+    await this.homes.askNext(this.ctx.crypto, rows, (id) => (apps.get(id)?.running.length ?? 0) > 0 && !this.ctx.repo.instance(id)?.activeOperationId);
   }
 
   // Stop an app whose drive vanished: one queued stop plan per (instance,
@@ -462,59 +529,38 @@ export class Observer {
   }
 
   // Auto-start apps whose drive came back: a drive-guard stop leaves desired
-  // running (the stop only halts containers), so once the identity check
-  // passes again the app is eligible. One attempt per (instance, folder):
-  // the start plan itself refuses while the folder is still wrong, and a
-  // failed start must not loop. Skips while the policy is off, the app is
-  // busy, or anything is already queued for it.
-  private readonly driveStartAttempts = new Set<string>();
-  private autoStartRecovered(runningByInstance: Map<string, boolean>): void {
-    try {
-      if ((this.ctx.repo.setting<boolean>('storage.autoStart') ?? true) !== true) return;
-      for (const inst of this.ctx.repo.listInstances()) {
-        if (inst.installState !== 'installed' || inst.activeOperationId) continue;
-        if (inst.desired !== 'running') continue;
-        // Only apps the drive guard stopped: desired running but nothing running.
-        if (runningByInstance.get(inst.id) ?? false) continue;
-        const key = `storage-missing:${inst.id}`;
-        const waiting = this.ctx.repo.notifications({ limit: 500 }).some((n) => n.dedupeKey.startsWith(key) && n.kind === 'storage-missing');
-        if (!waiting) {
-          // No outstanding drive complaint: forget past attempts so a future
-          // pull/stop/start cycle can auto-start again.
-          for (const k of [...this.driveStartAttempts]) if (k.startsWith(`${inst.id}:`)) this.driveStartAttempts.delete(k);
-          continue;
+  // running (the stop only halts containers), so once the check above passes
+  // again the app is eligible. Which apps wait for a drive is remembered in the
+  // settings (drive-guard.ts); an app leaves that list when its start is asked
+  // for, so a failed start never loops. A drive that was away comes back with
+  // its encrypted homes locked: the start itself opens them, or it waits here
+  // until someone logs in (or types the app's passphrase).
+  private autoStartRecovered(apps: Map<string, Seen>, missing: Set<string>): void {
+    const waiting = waitingForDrive(this.ctx.repo);
+    if (!waiting.size) return;
+    const start: InstanceRow[] = [];
+    for (const id of [...waiting]) {
+      const inst = this.ctx.repo.instance(id);
+      const a = apps.get(id);
+      if (inst && !inst.purgedAt && inst.desired === 'running' && inst.installState === 'installed') {
+        if (inst.activeOperationId || !a || missing.has(id)) continue; // busy, or still away
+        if (a.runtime !== 'running' && this.autoStartOn()) {
+          if (this.service.homeUnreachable(inst)) continue;
+          start.push(inst);
         }
-        // The folder must verify clean right now (backfilled identities
-        // included) — otherwise the start plan would refuse anyway.
-        let ready = true;
-        let folder = '';
-        try {
-          for (const r of this.ctx.repo.resources(inst.id).filter((x) => x.kind === 'bind')) {
-            folder = r.name;
-            checkHostDirectory(r.name);
-            const storageId = (r.metadata?.['storageId'] as string | undefined) ?? r.role;
-            const driveId = (r.metadata?.['driveId'] as string | undefined) ?? null;
-            verifyBindMarker(r.name, inst.id, storageId, driveId);
-          }
-        } catch {
-          ready = false;
-        }
-        const home = homeRowOf(this.ctx.repo.resources(inst.id));
-        if (home && this.homes.problem(home, false)) ready = false;
-        if (!ready) continue;
-        const attempt = `${inst.id}:${folder}`;
-        if (this.driveStartAttempts.has(attempt)) continue;
-        this.driveStartAttempts.add(attempt);
-        void this.service
-          .createPlan({ kind: 'start', instanceId: inst.id }, 'drive-guard')
-          .then((plan) => {
-            this.service.submit(plan.id, this.ctx.ids.uuid(), 'drive-guard');
-            this.ctx.log.warn(`drive-guard started ${inst.name}: its drive is back`, { instanceId: inst.id });
-          })
-          .catch((e) => this.ctx.log.warn(`drive-guard could not start ${inst.name}: ${(e as Error).message}`, { instanceId: inst.id }));
       }
-    } catch (e) {
-      this.ctx.log.warn(`drive-guard auto-start check failed: ${(e as Error).message}`);
+      waiting.delete(id);
+    }
+    setWaitingForDrive(this.ctx.repo, waiting);
+    for (const inst of start) {
+      this.unlockStartAttempts.add(inst.id); // this start opens its home too
+      void this.service
+        .createPlan({ kind: 'start', instanceId: inst.id }, 'drive-guard')
+        .then((plan) => {
+          this.service.submit(plan.id, this.ctx.ids.uuid(), 'drive-guard');
+          this.ctx.log.warn(`drive-guard started ${inst.name}: its drive is back`, { instanceId: inst.id });
+        })
+        .catch((e) => this.ctx.log.warn(`drive-guard could not start ${inst.name}: ${(e as Error).message}`, { instanceId: inst.id }));
     }
   }
 
@@ -530,16 +576,20 @@ export class Observer {
   private cutBackup(instanceId: string): boolean {
     return unfinishedOf(this.ctx.repo, instanceId)?.kind === 'backup';
   }
-  private autoStartUnlocked(fullyRunning: Map<string, boolean>): void {
+  // Decision 190: only an app with every container up counts as running. After a reboot Docker's restart policy brings
+  // back the services with no sealed data (a Redis cache) while the rest wait for their key.
+  private autoStartUnlocked(apps: Map<string, Seen>, missing: Set<string>): void {
     try {
       const on = this.autoStartOn();
       const crypto = this.ctx.crypto;
       if (!crypto) return;
+      const waiting = waitingForDrive(this.ctx.repo); // drive-guard starts those
       for (const inst of this.ctx.repo.listInstances()) {
+        if (missing.has(inst.id) || waiting.has(inst.id)) continue;
         if (inst.installState !== 'installed' || inst.activeOperationId) continue;
         if (inst.desired !== 'running') continue;
         const cut = this.cutBackup(inst.id);
-        if (fullyRunning.get(inst.id) ?? false) {
+        if (apps.get(inst.id)?.runtime === 'running') {
           if (cut) setUnfinished(this.ctx.repo, inst.id, null);
           continue;
         }
@@ -641,11 +691,10 @@ export class Observer {
       const check = exposureCheck(e, health.get(inst.id) ?? null);
       const r = await this.ctx.verify(check.url, { expectStatus: check.expectStatus });
       const state = r.ok ? 'active' : 'degraded';
-      if (state === 'degraded' && this.lockQuiet.has(inst.id)) this.ctx.notifier.resolve(`exposure-degraded:${e.id}`); // down because it is locked
+      if (state === 'degraded' && this.quiet.has(inst.id)) this.ctx.notifier.resolve(`exposure-degraded:${e.id}`); // down because it is locked or its drive is away
       else if (state === 'degraded') this.ctx.notifier.notify({ kind: 'exposure-degraded', severity: 'warning', title: `${inst.name} is not reachable at ${e.hostname}`, body: `${check.url} does not answer: ${r.error ?? `HTTP ${r.status}`}. Harbor keeps checking and recovers the address automatically when DNS/certificates settle.`, instanceId: e.instanceId, dedupeKey: `exposure-degraded:${e.id}` });
       else this.ctx.notifier.resolve(`exposure-degraded:${e.id}`);
-      if (state !== e.state || r.ok) this.ctx.repo.updateExposure(e.id, { state, observedAt: now, note: r.ok ? `answered HTTP ${r.status}` : `not reachable: ${r.error ?? `HTTP ${r.status}`}` });
-      else this.ctx.repo.updateExposure(e.id, { observedAt: now });
+      this.ctx.repo.observeExposure(e.id, state !== e.state || r.ok ? { state, note: r.ok ? `answered HTTP ${r.status}` : `not reachable: ${r.error ?? `HTTP ${r.status}`}` } : { state }, now);
     }
   }
 

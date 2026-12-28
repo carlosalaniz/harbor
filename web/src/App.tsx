@@ -25,7 +25,7 @@ import { SetupWizard } from './app/Setup';
 import type { SetupStatusDto } from '../../src/contracts/api';
 import { useConsole, type Console } from './app/store';
 import { useNarrow, useTrayRoom } from './app/tray-room';
-import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf } from './app/queue';
+import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf, notDeleted } from './app/queue';
 
 // #62: Settings (with the QR code maker) loads when it is opened, not with Home
 const Settings = lazyPage(() => import('./app/pages/Settings').then((m) => m.Settings));
@@ -928,6 +928,11 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
             {String(op.result?.['url'])}
           </a>{' '}
           ({String(op.result?.['exposureState'])})
+        </p>
+      )}
+      {notDeleted(op).length > 0 && (
+        <p className="warn">
+          Not deleted, because its drive was not connected: {notDeleted(op).map((p) => <code key={p} className="path">{p}</code>)} To delete it, connect the drive and delete that folder.
         </p>
       )}
       {creds && (

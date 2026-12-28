@@ -26,6 +26,11 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - When the disk is full, Harbor says so, and you can still log in to make room.
 - If Harbor meets an unexpected error, it writes the reason in the journal, closes and starts again by itself.
 - Before an app with its data on a drive starts, Harbor checks that the drive and the folder are the right ones.
+- When a drive with a whole app on it is pulled out, Harbor stops that app and starts it again when the drive is back.
+- When one part of an app keeps failing, Harbor names the part and says what to do.
+- Harbor warns for every disk it uses, not only the system disk.
+- An uninstall says when it could not delete the data because the drive was not connected.
+- Automatic updates no longer start an app that you stopped.
 
 **Finding things and getting help**
 

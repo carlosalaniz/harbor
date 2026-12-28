@@ -117,6 +117,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
   }, [inst.id]);
   const need = detail?.needsDrive ?? inst.needsDrive;
   const home = detail?.home ?? inst.home;
+  const wholeAppAway = Boolean(need && need.path === home?.path); // its encrypted home, not a folder of the operator's
   const primary = inst.endpoints.find((e) => e.id === inst.primaryEndpoint) ?? inst.endpoints[0];
   const retained = inst.installState === 'retained';
   const locked = home?.state === 'locked';
@@ -253,11 +254,17 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <div className="update-banner needs-drive" role="alert">
           <div>
             <strong>Needs its drive</strong>
+            {wholeAppAway ? (
+              <p className="muted small">
+                Everything {name} saves is in <code className="path">{need.path}</code>, but {need.detail} Connect the drive again. If it is broken, restore {name} from a backup.
+              </p>
+            ) : (
             <p className="muted small">
               <code className="path">{need.path}</code> ({need.purpose}) is not the folder this app was using: {need.detail} Re-insert the drive or restore the folder with its marker at the same path, then start the app.
             </p>
+            )}
           </div>
-          <div className="row wrap">
+          {!wholeAppAway && <div className="row wrap">
             <button
               className="btn"
               disabled={adopting || inst.runtime === 'running' || inst.runtime === 'starting'}
@@ -275,7 +282,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             >
               {adopting ? 'Accepting…' : 'Use this folder instead'}
             </button>
-          </div>
+          </div>}
           {adoptMsg && (
             <p className="small" role="status">
               {adoptMsg}
