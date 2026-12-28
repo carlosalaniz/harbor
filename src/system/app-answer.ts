@@ -1,5 +1,7 @@
 // Reading a small answer from an app. The app decides what it sends, so Harbor stops reading at a limit (instead of
 // checking the size once everything is in memory) and never follows a redirect to another address.
+import { readWithin } from '../bounded.js';
+
 export const APP_ANSWER_MAX = 64 * 1024;
 
 type Answer = { body?: ReadableStream<Uint8Array> | null; text(): Promise<string> };
@@ -10,19 +12,8 @@ export async function readCapped(res: Answer, max = APP_ANSWER_MAX): Promise<str
     const text = await res.text();
     return text.length > max ? null : text;
   }
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks).toString('utf8');
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
+  const body = await readWithin(res.body, max);
+  return body && body.toString('utf8');
 }
 
 /** One widget read (decision 81): the text the app answered, or null when it refused, moved or sent too much. */

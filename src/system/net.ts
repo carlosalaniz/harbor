@@ -2,6 +2,7 @@ import { promises as dns } from 'node:dns';
 import { readFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { networkInterfaces } from 'node:os';
+import { readWithin } from '../bounded.js';
 import { routesFromProcNetRoute } from '../planner/subnets.js';
 
 // Network facts for the public-publishing wizard: this machine's public address and what a hostname
@@ -15,15 +16,19 @@ export interface NetProvider {
   hostRanges(): Promise<string[]>;
 }
 
-function getText(url: string, family: 4 | 6, timeoutMs = 6000): Promise<string> {
+const ADDRESS_ANSWER_MAX = 1024;
+/** A short text answer; `timeoutMs` covers all of it. `request` is for tests (plain http on loopback). */
+export function getText(url: string, family: 4 | 6, timeoutMs = 6000, request: typeof httpsRequest = httpsRequest): Promise<string> {
   return new Promise((resolve, reject) => {
-    const req = httpsRequest(url, { method: 'GET', family, timeout: timeoutMs, headers: { 'user-agent': 'harbor-public-ip/1', accept: 'text/plain' } }, (res) => {
-      let body = '';
-      res.on('data', (d: Buffer) => (body += d.toString()));
-      res.on('end', () => (res.statusCode === 200 ? resolve(body.trim()) : reject(new Error(`HTTP ${res.statusCode}`))));
+    const req = request(url, { method: 'GET', family, signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'harbor-public-ip/1', accept: 'text/plain' } }, (res) => {
+      readWithin(res, ADDRESS_ANSWER_MAX).then((body) => {
+        if (!body) reject(new Error('the answer is too long'));
+        else if (res.statusCode !== 200) reject(new Error(`HTTP ${res.statusCode}`));
+        else resolve(body.toString('utf8').trim());
+      }, failed);
     });
-    req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
+    const failed = (e: Error) => reject(e.name === 'AbortError' ? new Error('timeout') : e);
+    req.on('error', failed);
     req.end();
   });
 }

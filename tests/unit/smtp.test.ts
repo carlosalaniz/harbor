@@ -106,6 +106,39 @@ describe('SMTP client', () => {
   });
 });
 
+// Issue #83: a broken or hostile mail server costs a bounded amount of memory and time.
+describe('SMTP client with a server that misbehaves', () => {
+  const serve = async (onConnect: (s: Socket) => void) => {
+    const server = createServer((s) => {
+      s.on('error', () => {});
+      onConnect(s);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return { server, port: (server.address() as { port: number }).port };
+  };
+  it('stops at a reply that never ends', async () => {
+    const { server, port } = await serve((s) => {
+      const more = () => {
+        while (!s.destroyed) if (!s.write('220-'.padEnd(8190, 'x') + '\r\n')) return void s.once('drain', more);
+      };
+      more();
+    });
+    expect(await sendSmtp(channel(port), 'Hello', 'body')).toEqual({ ok: false, error: 'the mail server answered with more than Harbor reads' });
+    await new Promise((r) => server.close(r)); // only closes once Harbor let go of the connection
+  });
+  it('gives up on a server that keeps sending without ever answering, before and inside TLS', async () => {
+    const { server, port } = await serve((s) => {
+      const t = setInterval(() => s.write('220-wait\r\n'), 20);
+      s.on('close', () => clearInterval(t));
+    });
+    expect(await sendSmtp(channel(port), 'Hello', 'body', { sessionMs: 300 })).toEqual({ ok: false, error: 'SMTP timeout' });
+    await new Promise((r) => server.close(r));
+    const silent = await serve((s) => void s.resume());
+    expect(await sendSmtp(channel(silent.port, { secure: true }), 'Hello', 'body', { sessionMs: 300 })).toEqual({ ok: false, error: 'SMTP timeout' });
+    await new Promise((r) => silent.server.close(r));
+  });
+});
+
 // A throwaway self-signed certificate for localhost, made with openssl for this run only.
 function throwawayCert(): { key: string; cert: string } {
   const dir = tempDir('harbor-smtp-tls-');

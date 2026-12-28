@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 
 export interface ExecResult {
@@ -69,16 +70,20 @@ export function aptNextAction(output: string): string {
 }
 
 // A download during the install: a lost connection becomes words and a next step instead of "fetch failed".
+const DOWNLOAD_MAX = 1024 * 1024; // signing keys and package lists: a few KB each
 export async function download(url: string, what: string, get: typeof fetch = fetch): Promise<Buffer> {
   const nextAction = 'Check the internet connection of this machine, then run the same command again: Harbor goes on where it stopped.';
   let res: Response;
+  let bytes: Buffer | null = null;
   try {
     res = await get(url, { signal: AbortSignal.timeout(120_000) });
-    if (res.ok) return Buffer.from(await res.arrayBuffer());
+    if (res.ok) bytes = await readWithin(res.body, DOWNLOAD_MAX);
   } catch (e) {
     const cause = (e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message;
     throw new HarborError('OPERATION_FAILED', `could not download ${what} from ${new URL(url).host} (${cause})`, { nextAction });
   }
+  if (bytes) return bytes;
+  if (res.ok) throw new HarborError('OPERATION_FAILED', `could not download ${what} from ${new URL(url).host} (the answer is far larger than it should be)`, { nextAction: 'Something between this machine and that server may be answering for it (a proxy or a sign-in page). Check the internet connection, then run the same command again.' });
   throw new HarborError('OPERATION_FAILED', `could not download ${what} from ${new URL(url).host} (HTTP ${res.status})`, { nextAction: 'That server has a problem. Wait a few minutes, then run the same command again.' });
 }
 
