@@ -1,10 +1,9 @@
 import path from 'node:path';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
 import { fenced } from './fence.js';
-import { InterruptedError, type OpRun, engineOrThrow } from './op-run.js';
+import { InterruptedError, engineOrThrow } from './op-run.js';
 import { HarborError, needsReview, type ErrorCode } from '../errors.js';
 import { ComposeError, DockerError, type ContainerInfo } from '../docker/adapter.js';
 import { LABELS } from '../naming.js';
@@ -20,12 +19,12 @@ import { ensureClaimFolder } from '../storage/home-layout.js';
 import { assertHomeReady, homeRowOf, plainPartsOf } from './home-guard.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { remakeHomeVolume } from './home-volumes.js';
-import type { LoadedPackage, Manifest } from '../contracts/types.js';
+import type { LoadedPackage } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, readOperatorSecret, readSecret, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeSettingsBytes, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
+import { ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, readOperatorSecret, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeSettingsBytes, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import type { SettingValue } from '../contracts/types.js';
-import { exposureCheck, exposureUrl } from '../exposure/urls.js';
+import { exposureUrl } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
 import { HOME_ROLE, homeAway } from './drive-guard.js';
 import { discardLeftovers, healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished } from './unfinished.js';
@@ -37,22 +36,18 @@ import { neverInstalled, retryRelease } from './retry-install.js';
 import { explain, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import type { VolumeImport } from '../storage/fscrypt.js';
-import { renderCaddyConfig, type CaddyLanConsole, type CaddyLanHttps, type CaddyRoute } from '../exposure/caddy.js';
-import { LAN_PEER_RANGES, lanHostnames, localSubnets, machineAddresses } from '../system/lan.js';
-import { HTTPS_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { splitOneTime } from '../state/one-time.js';
 import { packageVersionOf } from '../packages/version.js';
-import type { ExposureRow, PrimaryExposure } from '../state/repo.js';
-import bcrypt from 'bcryptjs';
 import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive, pruneLinks, afterProviderEndpointsChanged } from './link-changes.js';
 import { ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
 import { spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
 import { buildImages, fetchImages, recordProjectResources, ensureKernel, needsEgress, applyEgress, dropEgress, upAndRecord, stopContainers, teardownContainers } from './operations/containers.js';
 import { planPackage } from './operations/plan-package.js';
-import { runAfterStartHook, checkReadiness } from './operations/ready.js';
+import { checkReadiness } from './operations/ready.js';
 import { endpointUrlsFor, renderAndValidate, renderedResourcesStale, renderedInternetStale } from './operations/render.js';
 import { PROVISIONED_SECRET, generateSecrets, storeSettings, readSecrets, readProvisioned, generateLogin, provisionedLabel, shownOnce } from './operations/secrets.js';
 import { createOwnedVolumes, verifyOwnedVolumes } from './operations/volumes.js';
+import { restoreExposures, withdrawExposure, expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
 
 type OpScope = {
   opId: string | null;
@@ -69,7 +64,7 @@ const UNFENCED_CTX: ReadonlySet<string> = new Set(['config', 'log', 'logBuffer',
 
 // One mutation at a time. Phase intent is persisted before side effects; created IDs after.
 // The steps of the operations are functions in their own files; they reach back only through OpRun (op-run.ts).
-export class OperationRunner implements OpRun {
+export class OperationRunner implements AddressRun {
   private running = false;
   stopping = false;
   private idle: Promise<void> = Promise.resolve();
@@ -367,9 +362,9 @@ export class OperationRunner implements OpRun {
         case 'remove': await this.remove(op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'purge': await this.purge(op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'update': await this.update(op, plan, inst, secretValues); break;
-        case 'expose': await this.expose(op, plan, inst, secretValues); break;
-        case 'unexpose': await this.unexpose(op, plan, inst, secretValues); break;
-        case 'reconfigure': await this.reconfigure(op, plan, inst, secretValues); break;
+        case 'expose': await expose(this, op, plan, inst, secretValues); break;
+        case 'unexpose': await unexpose(this, op, plan, inst, secretValues); break;
+        case 'reconfigure': await reconfigure(this, op, plan, inst, secretValues); break;
         case 'configure': await this.configure(op, plan, inst, secretValues); break;
         case 'seal': await this.seal(op, plan, inst, secretValues); break;
         case 'move': await this.move(op, plan, inst, secretValues); break;
@@ -476,254 +471,9 @@ export class OperationRunner implements OpRun {
     return ensureInstanceDirs(this.ctx.config.stateDir, inst.id);
   }
 
-  // ---------- exposure
-
-  private basicSecretId(endpointId: string): string {
-    return basicSecretIdFor(endpointId);
-  }
-
-  // Full Caddy reconcile from state: every public exposure becomes one route (+ the LAN console server in LAN mode).
-  private async reconcileCaddy(op: OperationRow, sink: string[]): Promise<void> {
-    const routes = caddyRoutesFromState(this.ctx, sink);
-    // decision 234: the same config the observer loads, LAN HTTPS included (without it every expose or unexpose
-    // dropped https://harbor.local until the observer's next change)
-    await this.ctx.caddy.load(renderCaddyConfig(routes, { lan: caddyLanConsole(this.ctx.config, httpsOnlyOn(this.ctx)), lanHttps: caddyLanHttps(this.ctx) }));
-    this.event(op, 'applying', `reconciled ${routes.length} public route(s) in Caddy`);
-  }
-
-  // Decision 134: publish again what Remove withdrew. One that cannot come back (the name is someone else's
-  // now, the provider is gone) is reported and skipped — never fatal: Reinstall is about the app's data.
-  private async restoreExposures(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<boolean> {
-    const { repo, ids } = this.ctx;
-    const kept = retainedExposures(repo, inst.id);
-    if (!kept) return false;
-    this.phase(op, 'applying', 'publishing', `publishing ${kept.items.length} address(es) kept by Remove again`);
-    const restored: ExposureRow[] = [];
-    let tailnetUp: boolean | null = null;
-    let caddyUp: boolean | null = null;
-    for (const x of kept.items) {
-      const alloc = inst.endpoints.find((a) => a.id === x.endpointId);
-      const label = exposureUrl(x);
-      try {
-        if (!alloc) throw new Error(`endpoint ${x.endpointId} no longer exists`);
-        let port = x.port;
-        if (x.via === 'tailnet') {
-          tailnetUp ??= await this.ctx.tailscale.status().then((st) => st?.ready === true, () => false);
-          if (!tailnetUp) throw new Error('Tailscale is not connected');
-          port = await this.ctx.service.tailnetPort([alloc.hostPort]);
-        }
-        if (x.via === 'public') {
-          caddyUp ??= await this.ctx.caddy.available();
-          if (!caddyUp) throw new Error('the public proxy (Caddy) is not available');
-        }
-        if (repo.exposureByAddress(x.via, x.hostname, port) || (x.via !== 'tailnet' && repo.exposures().some((e) => e.via !== 'tailnet' && e.hostname === x.hostname))) throw new Error('another app uses this address now');
-        const id = ids.uuid();
-        repo.insertExposure({ id, instanceId: inst.id, endpointId: x.endpointId, via: x.via, hostname: x.hostname, port, protection: x.protection, state: 'pending', note: 'published again by Reinstall', proxyFrom: x.proxyFrom });
-        if (x.via === 'tailnet') {
-          await reconcileTailnetRelays(this.ctx);
-          await this.ctx.tailscale.serve(port, tailnetServeTarget(alloc.hostPort));
-        }
-        restored.push(repo.exposure(id)!);
-        this.event(op, 'publishing', `${exposureUrl({ ...x, port })} published again`);
-      } catch (e) {
-        this.event(op, 'publishing', `${label} not published again: ${(e as Error).message}; publish it from the app's Publish… dialog`);
-      }
-    }
-    if (restored.some((e) => e.via === 'public')) {
-      try {
-        await this.reconcileCaddy(op, sink);
-      } catch (e) {
-        this.event(op, 'publishing', `Caddy did not take the routes yet (${(e as Error).message}); Harbor retries in the background`);
-      }
-    }
-    const main = kept.primary === 'loopback' ? null : restored.find((e) => e.via === kept.primary && (kept.primary !== 'public' || !kept.primaryHost || e.hostname === kept.primaryHost)) ?? restored.find((e) => e.via === kept.primary);
-    if (main) repo.updateInstance(inst.id, { primaryExposure: kept.primary, primaryHost: kept.primary === 'public' ? main.hostname : null });
-    setRetainedExposures(repo, inst.id, null);
-    return restored.length > 0;
-  }
-
-  private async withdrawExposure(op: OperationRow, e: ExposureRow): Promise<void> {
-    if (e.via === 'proxy') return; // your proxy's own config is yours to remove
-    if (e.via === 'tailnet') {
-      const inst = this.ctx.repo.instance(e.instanceId);
-      const alloc = inst?.endpoints.find((a) => a.id === e.endpointId);
-      const want = tailnetServeTarget(alloc?.hostPort ?? e.port);
-      const served = (await this.ctx.tailscale.serveEntries().catch(() => [])).find((x) => x.port === e.port)?.target ?? want;
-      await this.ctx.tailscale.unserve(e.port, served);
-    } else {
-      this.ctx.repo.updateExposure(e.id, { state: 'removing' });
-      await this.reconcileCaddy(op, []);
-    }
-  }
-
-  private async expose(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo, ids } = this.ctx;
-    const x = plan.proposal.exposure;
-    if (!x) throw new HarborError('STATE_CHANGED', 'plan carries no exposure');
-    this.phase(op, 'applying', 'publishing', `publishing ${exposureUrl(x)} via ${x.via}`);
-    const alloc = inst.endpoints.find((a) => a.id === x.endpointId);
-    if (!alloc) throw new HarborError('STATE_CHANGED', `endpoint ${x.endpointId} is not allocated`);
-    if (repo.exposureByAddress(x.via, x.hostname, x.port)) throw new HarborError('NAME_CONFLICT', `${exposureUrl(x)} is already used by another exposure`);
-    const dirs = this.dirs(inst);
-    // decision 195: Add a domain asked for the app's password: the login goes up before the address exists
-    if (plan.proposal.login?.generate) await this.turnOnGeneratedLogin(op, plan, inst, sink);
-    let credentials: { username: string; password: string } | null = null;
-    if (x.protection === 'basic') {
-      const created = generateSecretOnce(dirs.secrets, this.basicSecretId(x.endpointId), ids);
-      const value = readSecret(dirs.secrets, this.basicSecretId(x.endpointId));
-      sink.push(value);
-      credentials = { username: 'harbor', password: value };
-      this.event(op, 'publishing', created ? 'generated retained basic-auth credentials' : 'reusing retained basic-auth credentials');
-      if (!inst.secrets.some((s) => s.id === this.basicSecretId(x.endpointId))) repo.updateInstance(inst.id, { secrets: [...inst.secrets, { id: this.basicSecretId(x.endpointId), file: path.join('secrets', this.basicSecretId(x.endpointId)) }] });
-    }
-    const exposureId = ids.uuid();
-    repo.insertExposure({ id: exposureId, instanceId: inst.id, endpointId: x.endpointId, via: x.via, hostname: x.hostname, port: x.port, protection: x.protection, state: 'pending', note: null, proxyFrom: x.proxyFrom ?? null });
-    const row = repo.exposure(exposureId)!;
-    if (x.via === 'proxy') {
-      // Decision 118: the operator's proxy terminates TLS and forwards here; Harbor runs nothing for it.
-      this.event(op, 'publishing', `your proxy at ${x.proxyFrom} forwards https://${x.hostname}/ to this machine's port ${alloc.hostPort}`);
-    } else if (x.via === 'tailnet') {
-      const target = tailnetServeTarget(alloc.hostPort);
-      try {
-        await reconcileTailnetRelays(this.ctx); // decision 196: the relay answers before tailscale points at it
-        await this.ctx.tailscale.serve(x.port, target);
-      } catch (e) {
-        // nothing serves it: no record either, or the app would look published (decision 177 reads that record).
-        // A serve that failed after it wrote its config (a timeout, a late non-zero exit) would leave an entry
-        // Harbor no longer knows: take it down first (best effort; "not found" is the usual answer).
-        await this.ctx.tailscale.unserve(x.port, target).catch((u: Error) => this.ctx.log.warn(`tailscale serve off after a failed serve: ${u.message}`, { instanceId: inst.id }));
-        repo.deleteExposure(exposureId);
-        throw e;
-      }
-      this.event(op, 'publishing', `tailscale serve --https=${x.port} -> Harbor's cookie firewall -> 127.0.0.1:${alloc.hostPort}`);
-    } else {
-      await this.reconcileCaddy(op, sink);
-    }
-    if (x.makePrimary && x.via !== 'proxy') {
-      await this.applyPrimary(op, inst, x.via, sink, x.via === 'public' ? x.hostname : null);
-    }
-    this.ctx.repo.setOperationPhase(op.id, 'verifying', 'checking');
-    const url = exposureUrl(row);
-    const check = exposureCheck(row, this.healthOf(inst));
-    this.event(op, 'checking', `verifying ${check.url} answers over HTTPS (certificate issuance may take a minute)`);
-    const deadline = this.ctx.clock.now().getTime() + 120_000;
-    let last = await this.ctx.verify(check.url, { expectStatus: check.expectStatus });
-    while (!last.ok && this.ctx.clock.now().getTime() < deadline && !this.stopping) {
-      await new Promise((r) => setTimeout(r, 5000));
-      last = await this.ctx.verify(check.url, { expectStatus: check.expectStatus });
-    }
-    const now = repo.now();
-    if (last.ok) {
-      repo.updateExposure(exposureId, { state: 'active', observedAt: now, note: `answered HTTP ${last.status}` });
-      this.event(op, 'checking', `${check.url} answers (HTTP ${last.status})`);
-    } else {
-      repo.updateExposure(exposureId, { state: 'degraded', observedAt: now, note: `not reachable yet: ${last.error ?? `HTTP ${last.status}`}. ${x.via === 'proxy' ? 'Check your proxy forwards this hostname to this machine (from inside your network the domain may not loop back; try it from outside).' : x.via === 'public' ? 'Check the DNS record and that ports 80/443 reach this host; Harbor keeps re-checking.' : 'Check tailnet HTTPS certificates; Harbor keeps re-checking.'}` });
-      this.event(op, 'checking', `${check.url} not reachable yet (${last.error ?? `HTTP ${last.status}`}); exposure recorded as degraded and re-checked periodically`);
-    }
-    await this.hookAfterAddressChange(op, inst);
-    // Credentials appear once, in this operation's result; they are never in DTOs or logs afterwards.
-    this.opResult = { exposureId, url, exposureState: last.ok ? 'active' : 'degraded', ...(credentials ? { credentials, credentialsLabel: `Basic-auth login for ${url}` } : {}) };
-  }
-
-  // The manifest's health target, for the reachability check (decision 128). A missing snapshot only means `/` is probed.
-  private healthOf(inst: InstanceRow): Manifest['health'] | null {
-    try {
-      return loadReleaseSnapshot(this.dirs(inst).release, inst.packageId).manifest.health;
-    } catch {
-      return null;
-    }
-  }
-
-  // A new or withdrawn address reaches a running app's hook without a restart (decision 116).
-  private async hookAfterAddressChange(op: OperationRow, inst: InstanceRow): Promise<void> {
-    const fresh = this.ctx.repo.instance(inst.id);
-    if (!fresh || fresh.runtime !== 'running') return;
-    const pkg = loadReleaseSnapshot(this.dirs(fresh).release, fresh.packageId);
-    if (pkg.manifest.hooks?.afterStart) await runAfterStartHook(this, op, pkg, fresh);
-  }
-
-  private async unexpose(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    const x = plan.proposal.exposure;
-    if (!x) throw new HarborError('STATE_CHANGED', 'plan carries no exposure');
-    // decision 177/183: a hand-made withdrawal of the main tailnet address keeps the every-app policy off this app,
-    // noted once it runs (an item cancelled while it waited changed nothing, the policy included)
-    this.ctx.service.noteTailnetWithdrawal(plan);
-    if (x.forget) {
-      const kept = retainedExposures(repo, inst.id);
-      setRetainedExposures(repo, inst.id, kept ? { ...kept, items: kept.items.filter((k) => !(k.endpointId === x.endpointId && k.via === x.via && k.hostname === x.hostname)) } : null);
-      this.event(op, 'withdrawing', `forgot ${exposureUrl(x)}; Reinstall will not publish it again`);
-      return;
-    }
-    const e = repo.exposureFor(inst.id, x.endpointId, x.via, x.hostname);
-    if (!e) throw new HarborError('STATE_CHANGED', `${inst.name}/${x.endpointId} is no longer exposed via ${x.via} at ${x.hostname}`);
-    this.phase(op, 'applying', 'withdrawing', `withdrawing ${exposureUrl(e)}`);
-    if (inst.installState !== 'installed') {
-      // Decision 135, repair path: a broken app's containers are not recreated here; only the record of its
-      // main address changes, and the next start/retry renders the new one.
-      if (plan.proposal.primary) repo.updateInstance(inst.id, { primaryExposure: plan.proposal.primary, primaryHost: plan.proposal.primary === 'public' ? (plan.proposal.primaryHost ?? null) : null });
-      await this.withdrawExposure(op, e);
-      repo.deleteExposure(e.id);
-      this.event(op, 'withdrawing', `${exposureUrl(e)} withdrawn while ${inst.name} is ${inst.installState}; retry or start it to pick up the change`);
-      return;
-    }
-    if (plan.proposal.primary === 'loopback' && inst.primaryExposure === x.via) await this.applyPrimary(op, inst, 'loopback', sink);
-    // Decision 127: the main public name goes but another stays — that one becomes the main address.
-    else if (plan.proposal.primary === 'public' && plan.proposal.primaryHost) await this.applyPrimary(op, inst, 'public', sink, plan.proposal.primaryHost);
-    await this.withdrawExposure(op, e);
-    repo.deleteExposure(e.id);
-    this.event(op, 'withdrawing', `${exposureUrl(e)} withdrawn; credentials (if any) retained as an instance secret`);
-    await this.hookAfterAddressChange(op, inst);
-  }
-
-  private async reconfigure(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const primary = plan.proposal.primary;
-    if (!primary) throw new HarborError('STATE_CHANGED', 'plan carries no primary exposure');
-    const host = primary === 'public' ? plan.proposal.primaryHost ?? null : null;
-    this.phase(op, 'applying', 'reconfiguring', `switching the primary address of ${inst.name} to ${host ? `https://${host}/` : primary}`);
-    await this.applyPrimary(op, inst, primary, sink, host);
-  }
-
-  // Re-render with the new base URL and recreate only if the package has configuration bindings.
-  // primaryHost (decision 127): with primary public, the hostname that is the main one (null = the first published).
-  private async turnOnGeneratedLogin(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    const dirs = this.dirs(inst);
-    const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login!.choices);
-    generateLogin(this, op, pkg, inst);
-    if (inst.desired !== 'running') return; // its next start renders the login
-    await engineOrThrow(this);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    const values = readSecrets(pkg, dirs.secrets, sink);
-    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values, inst.primaryExposure);
-    this.event(op, 'reconfiguring', `putting the password in front of ${inst.name}`);
-    repo.updateInstance(inst.id, { runtime: 'starting' });
-    const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-    await checkReadiness(this, op, pkg, inst, containers);
-    repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-  }
-
-  private async applyPrimary(op: OperationRow, inst: InstanceRow, primary: PrimaryExposure, sink: string[], primaryHost: string | null = null): Promise<void> {
-    const { repo } = this.ctx;
-    const dirs = this.dirs(inst);
-    const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    repo.updateInstance(inst.id, { primaryExposure: primary, primaryHost: primary === 'public' ? primaryHost : null });
-    if (!(pkg.manifest.configuration ?? []).length) {
-      this.event(op, 'reconfiguring', `primary address is now ${primary === 'public' && primaryHost ? `https://${primaryHost}/` : primary}; ${pkg.manifest.metadata.name} does not embed its base URL, containers unchanged`);
-      await this.hookAfterAddressChange(op, inst);
-      return;
-    }
-    await engineOrThrow(this);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    const values = readSecrets(pkg, dirs.secrets, sink);
-    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values, primary);
-    const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
-    this.event(op, 'reconfiguring', 'recreating containers whose configuration changed (same volumes, secrets and ports)');
-    repo.updateInstance(inst.id, { runtime: 'starting' });
-    const containers = await upAndRecord(this, op, inv, identity, inst);
-    await checkReadiness(this, op, pkg, inst, containers);
-    repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+  // The step is in operations/addresses.ts; the operations call it through here, so a test can stand in for it.
+  hookAfterAddressChange(op: OperationRow, inst: InstanceRow): Promise<void> {
+    return hookAfterAddressChange(this, op, inst);
   }
 
   // Configure (decisions 125/126): new operator-secret values and/or link providers, then re-render + recreate.
@@ -926,7 +676,7 @@ export class OperationRunner implements OpRun {
     // in the same operation. The provisioned admin login (if any) wins the one `credentials` slot.
     if (plan.proposal.exposure) {
       const prior = this.opResult ?? {};
-      await this.expose(op, plan, repo.instance(inst.id) ?? inst, sink);
+      await expose(this, op, plan, repo.instance(inst.id) ?? inst, sink);
       this.opResult = { ...prior, ...(this.opResult ?? {}), ...(prior['credentials'] ? { credentials: prior['credentials'], credentialsLabel: prior['credentialsLabel'] } : {}) };
     }
     // issue #70: where to open it, so a script needs no second call (a main address published above says its own)
@@ -1386,7 +1136,7 @@ export class OperationRunner implements OpRun {
     this.event(op, 'preparing', `verified ${Object.keys(values).length} retained secret(s)`);
     await revive(this, op, inst, sink);
     // Decision 134: the addresses withdrawn by Remove come back first, so the rendered base URL is the main one
-    if (await this.restoreExposures(op, inst, sink)) inst = repo.instance(inst.id) ?? inst;
+    if (await restoreExposures(this, op, inst, sink)) inst = repo.instance(inst.id) ?? inst;
     const existing = await this.ctx.docker.listContainers({ all: true, labels: { 'com.docker.compose.project': identity.project } });
     for (const c of existing) {
       if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${c.name} occupies project ${identity.project} but is not owned by this instance`);
@@ -1524,7 +1274,7 @@ export class OperationRunner implements OpRun {
     else {
       // a retained app should have no live addresses; withdraw any left over before deleting (decision 134)
       for (const e of repo.exposures(inst.id)) {
-        await this.withdrawExposure(op, e);
+        await withdrawExposure(this, op, e);
         repo.deleteExposure(e.id);
         this.event(op, 'purging', `withdrew ${e.via} address ${exposureUrl(e)}`);
       }
@@ -1599,7 +1349,6 @@ export class OperationRunner implements OpRun {
     if (notDeleted.length) this.opResult = { ...this.opResult, notDeleted };
     this.event(op, 'purging', notDeleted.length ? `${inst.name} is uninstalled, but this data was NOT deleted: ${notDeleted.join(', ')}; name and ports are free again` : `${inst.name} fully uninstalled; name and ports are free again`);
   }
-
 
   // Update: new release, same instance. Containers are recreated from the new release; volumes, folders,
   // secrets, ports and addresses stay. The previous release is kept next to the new one and put back
@@ -2121,7 +1870,7 @@ export class OperationRunner implements OpRun {
       setRetainedExposures(repo, inst.id, { primary: inst.primaryExposure, primaryHost: inst.primaryHost, items });
     }
     for (const e of live) {
-      await this.withdrawExposure(op, e);
+      await withdrawExposure(this, op, e);
       repo.deleteExposure(e.id);
       this.event(op, 'removing', `withdrew ${e.via} address ${exposureUrl(e)} (Reinstall publishes it again)`);
     }
@@ -2164,60 +1913,6 @@ export class OperationRunner implements OpRun {
     repo.updateInstance(inst.id, { installState: 'retained', desired: 'retained', runtime: 'stopped', readiness: 'unknown', observedAt: repo.now() });
   }
 }
-
-export function basicSecretIdFor(endpointId: string): string {
-  return `exposure-basic-${endpointId}`;
-}
-// Desired Caddy routes from state (basic-auth hashes are computed here, so call only when something changed).
-export function caddyRoutesFromState(ctx: Ctx, sink: string[]): CaddyRoute[] {
-  const routes: CaddyRoute[] = [];
-  for (const e of ctx.repo.exposures().filter((x) => x.via === 'public' && x.state !== 'removing')) {
-    const inst = ctx.repo.instance(e.instanceId);
-    const alloc = inst?.endpoints.find((a) => a.id === e.endpointId);
-    if (!inst || !alloc) continue;
-    let basicAuth: CaddyRoute['basicAuth'] = null;
-    if (e.protection === 'basic') {
-      const secretsDir = path.join(ctx.config.stateDir, 'instances', inst.id, 'secrets');
-      const raw = readSecret(secretsDir, basicSecretIdFor(e.endpointId));
-      sink.push(raw);
-      basicAuth = { username: 'harbor', bcryptHash: bcrypt.hashSync(raw, 10) };
-    }
-    routes.push({ id: e.id, hostname: e.hostname, upstreamPort: alloc.hostPort, basicAuth });
-  }
-  return routes;
-}
-// A cheap fingerprint of the desired Caddy state (no hashing): the observer re-applies only when it changes.
-export function caddySignature(ctx: Ctx): string {
-  const parts = ctx.repo.exposures().filter((x) => x.via === 'public' && x.state !== 'removing').map((e) => `${e.id}:${e.hostname}:${e.port}:${e.protection}`);
-  const lan = caddyLanConsole(ctx.config, httpsOnlyOn(ctx));
-  const lanHttps = caddyLanHttps(ctx);
-  return JSON.stringify({ parts: parts.sort(), lan, lanHttps });
-}
-export function caddyLanConsole(config: Ctx['config'], httpsOnly = false): CaddyLanConsole | null {
-  if (!config.lan.enabled) return null;
-  return { hosts: [...lanHostnames(), '*.local', ...machineAddresses().filter((a) => !a.includes(':'))], consolePort: config.listen.port, peers: [...LAN_PEER_RANGES, ...localSubnets()], ...(httpsOnly ? { httpsOnly: true } : {}) };
-}
-// LAN HTTPS served through Caddy (decision 109 + Caddy-owns-443 fix): when LAN HTTPS is on and the Harbor
-// cert exists, Caddy terminates TLS for the LAN hostnames (harbor.local, <hostname>.local, the machine's
-// addresses) using the Harbor-minted cert and proxies to the management port. The daemon's own 443 listener
-// is skipped in this case (Caddy owns 443). Returns null when LAN HTTPS is off or no cert exists yet.
-export function caddyLanHttps(ctx: Ctx): CaddyLanHttps | null {
-  if (!ctx.config.lan.enabled) return null;
-  if (!(ctx.repo.setting<boolean>(HTTPS_SETTING) ?? false)) return null;
-  const tls = readTlsState(ctx.config.stateDir);
-  if (!tls) return null;
-  const hosts = lanHttpsHosts().filter((h) => !h.includes(':'));
-  const cert = path.join(ctx.config.stateDir, 'tls', 'server.crt');
-  let certVersion: string | undefined;
-  try {
-    certVersion = createHash('sha256').update(readFileSync(cert)).digest('hex').slice(0, 12);
-  } catch {
-    certVersion = undefined;
-  }
-  return { hosts, consolePort: ctx.config.listen.port, cert, key: path.join(ctx.config.stateDir, 'tls', 'server.key'), peers: [...LAN_PEER_RANGES, ...localSubnets()], ...(certVersion ? { certVersion } : {}) };
-}
-
-// ---------- exposure helpers (module scope; used by the class below via prototype extension)
 
 // Issue #12: how long one operation may run before the watchdog stops waiting (proportionate to what its kind does).
 // Generous on purpose: every Docker call has its own bound; this only catches what nothing else bounds.

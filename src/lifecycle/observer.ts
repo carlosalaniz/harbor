@@ -10,7 +10,7 @@ import type { Readiness, Runtime } from '../state/repo.js';
 import { exposureCheck, exposureUrl } from '../exposure/urls.js';
 import type { Manifest } from '../contracts/types.js';
 import { renderCaddyConfig } from '../exposure/caddy.js';
-import { caddyLanConsole, caddyLanHttps, caddyRoutesFromState, caddySignature } from './runner.js';
+import { caddyLanConsole, caddyLanHttps, caddyRoutesFromState, caddySignature } from './caddy-routes.js';
 import { httpsOnlyOn, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { HarborError } from '../errors.js';
 import { compareRevisions } from '../packages/store.js';

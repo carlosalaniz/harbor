@@ -819,7 +819,7 @@ export async function reconcileLanHttps(ctx: Ctx): Promise<void> {
     return;
   }
   // When Caddy (the public proxy) is installed it owns :443 and terminates TLS for the LAN hostnames
-  // itself (see caddyLanHttps in runner.ts) — the daemon must not try to bind 443 too. App proxies on
+  // itself (see caddyLanHttps in caddy-routes.ts) — the daemon must not try to bind 443 too. App proxies on
   // hostPort + OFFSET are still served by the daemon (Caddy only proxies the console, not app endpoints).
   let caddyOwns443 = false;
   try {
