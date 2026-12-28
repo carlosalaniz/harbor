@@ -22,7 +22,7 @@ import { Palette, usePaletteShortcut } from './app/Palette';
 import { SetupWizard } from './app/Setup';
 import type { SetupStatusDto } from '../../src/contracts/api';
 import { useConsole, type Console } from './app/store';
-import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf } from './app/queue';
+import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf, notDeleted } from './app/queue';
 
 // setup-words: the setup wizard's recovery step again, after a reload (the words are in memory only)
 type View = { kind: 'login' } | { kind: 'console' } | { kind: 'setup-words'; words: string; status: SetupStatusDto };
@@ -894,6 +894,11 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
             {String(op.result?.['url'])}
           </a>{' '}
           ({String(op.result?.['exposureState'])})
+        </p>
+      )}
+      {notDeleted(op).length > 0 && (
+        <p className="warn">
+          Not deleted, because its drive was not connected: {notDeleted(op).map((p) => <code key={p} className="path">{p}</code>)} To delete it, connect the drive and delete that folder.
         </p>
       )}
       {creds && (

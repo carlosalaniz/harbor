@@ -319,7 +319,9 @@ uninstall: in the console open the app's details, expand *Uninstall completely�
 confirm; or `harbor purge <instance>` (asks you to type the name unless `--yes`). It deletes the
 containers, the data volumes Harbor created for that app (after checking they really are Harbor's),
 its secrets and stored release, and frees the name and ports. Folders of yours are never touched.
-There is no undo.
+There is no undo. If the app lives on a drive that is not connected, Harbor cannot delete its data: the
+review and the result say **NOT deleted** and where the data is. Connect the drive first if you want it
+gone too; afterwards you delete that folder yourself.
 
 ### Data retention
 
@@ -561,14 +563,17 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
 - Insert and removal also raise a bell notification (one row per drive, resolved when it leaves).
   A freshly inserted drive is mounted automatically (Settings → Storage has an
   *Automatically mount inserted drives* toggle, on by default).
-- If a drive holding an app folder is removed, Harbor stops the app to protect its data and the
+- If a drive holding an app folder or a whole app is removed, Harbor stops the app to protect its data and the
   bell says which app lost its drive. Home shows *Needs its drive*; starting is refused
   (`DATA_MISSING`) until the drive (or a restored folder with its marker) is back at the same
   path. A replacement drive can be accepted from the app drawer (*Use this folder instead* —
-  available once the app is stopped); nothing is ever started against the wrong folder.
+  available once the app is stopped; not for a whole app, which needs its own drive or a restore
+  from a backup); nothing is ever started against the wrong folder.
   When the right folder is back, Harbor starts the app again by itself
   (*Automatically start apps when their drive returns*, on by default) and the
-  bell row disappears.
+  bell row disappears. A whole app comes back locked: if nobody has logged in since the machine
+  started, it starts after the next login (an app with its own passphrase, after you type it). An app you
+  stopped yourself stays stopped.
 - A drive on the wrong filesystem (exFAT, NTFS, vfat — shown as *cannot hold
   apps as-is*) can be converted in place: **Format…** next to the drive
   erases everything on it and formats it as ext4, then remounts it at the usual
@@ -816,6 +821,12 @@ install) is gone for good, while a row for a problem that still exists (a missin
 on the next check, because the condition is still true. When more than 30 rows pile up, a
 **View all** button opens the full history in a dialog.
 
+Two warnings to know. *A part of … is not working*: an app can be several programs (its page, a
+database, a cache), and one of them has been down or restarting for five minutes; the message names it
+and says what to do. *… is 90% full*: one row for each disk that fills up, for the system disk and for every
+disk that holds an app, a folder you gave an app or a backup place, with the name it has in
+Settings → Storage and what is on it.
+
 Each notification brings its own button: *Harbor x.y.z is available* → **Install now** (opens Overview
 with the update's confirm), an app update → **Update now** (the usual review), a failed backup →
 **Back up now** and **Open Backups**, a drive or full disk → **Open Storage**, an app that stopped
@@ -879,7 +890,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *private (token stored)* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your repositories* → *Token* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or remove it there (`--clear`). Forgetting the source deletes its token. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → *Branch* (`harbor sources branch <app> <branch>`, 0.52.0): the token and the redeploy switch stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
 - **Versions** (0.33.0): App Store cards and the app's page show the app's own version (*v0.12.0*), next to Harbor's package revision (*rev 3*, which only counts Harbor's releases of the package). `harbor list` has a VERSION column, `harbor catalog` too.
 - **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows an *updates available* card and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Data, ports and addresses stay. If the new version fails to start, Harbor rolls back to the previous one automatically and tells you. CLI: `harbor list` (UPDATE column), `harbor update <name>`.
-- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* skips the backup. A finished automatic update says so in Notifications (*… was updated automatically*); a failed one is rolled back and reported, and Harbor does not try that version again (even after a restart) until a newer one arrives.
+- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* skips the backup. A finished automatic update says so in Notifications (*… was updated automatically*); a failed one is rolled back and reported, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
 ### Where the built-in apps come from (the official catalog)

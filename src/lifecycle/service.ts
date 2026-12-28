@@ -59,6 +59,7 @@ import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto,
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
+import { driveUnplugged, HOME_PURPOSE, homeAway, homeProblem } from './drive-guard.js';
 import { leftoverChange, unfinishedOf, type Unfinished } from './unfinished.js';
 import { recoveryOf } from './recovery.js';
 import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
@@ -421,6 +422,7 @@ export class ApplicationService {
       if (!s.autoRedeploy) continue;
       for (const i of this.ctx.repo.listInstances()) {
         if (i.packageId !== s.packageId || i.installState !== 'installed' || i.activeOperationId) continue;
+        if (!this.runsUnattended(i)) continue;
         const upd = this.updateFor(i, current);
         if (!upd) continue;
         if (this.autoTried()[i.id] === upd.revision) continue;
@@ -698,6 +700,7 @@ export class ApplicationService {
     const current = this.currentRevisionsSafe();
     for (const i of this.ctx.repo.listInstances()) {
       if (!i.autoUpdate || i.installState !== 'installed' || i.activeOperationId) continue;
+      if (!this.runsUnattended(i)) continue;
       const upd = this.updateFor(i, current);
       if (!upd) continue;
       if (this.autoTried()[i.id] === upd.revision) continue;
@@ -713,6 +716,11 @@ export class ApplicationService {
         this.ctx.log.warn(`auto-update of ${i.name} could not start: ${(e as Error).message}`);
       }
     }
+  }
+  // REL-21: an update starts the app, so one that a person stopped is updated only once they start it again; one whose
+  // drive is away (REL-12) waits for its drive.
+  private runsUnattended(i: InstanceRow): boolean {
+    return i.desired === 'running' && !this.needsDrive(i.id);
   }
   private autoTried(): Record<string, string> {
     return this.ctx.repo.setting<Record<string, string>>('updates.autoTried') ?? {};
@@ -1445,6 +1453,11 @@ export class ApplicationService {
   private homeRow(instanceId: string): ResourceRow | undefined {
     return this.ctx.repo.resources(instanceId).find((r) => r.kind === 'volume' && r.role === '__home__');
   }
+  // REL-20: the app's encrypted home is on a drive that is not connected, so an uninstall cannot delete it.
+  private dataAway(instanceId: string): boolean {
+    const home = this.homeRow(instanceId);
+    return home !== undefined && homeAway(home.name);
+  }
   /** Record whether <home>/volumes is kernel-sealed (set by the runner after seal/migrate/adopt-status). */
   markHomeSealed(instanceId: string, sealed = true): void {
     const home = this.homeRow(instanceId);
@@ -1875,6 +1888,18 @@ export class ApplicationService {
     try {
       const inst = this.ctx.repo.instance(instanceId);
       if (!inst || inst.installState !== 'installed') return null;
+      const home = this.homeRow(instanceId);
+      const lost = home ? homeProblem(home.name, instanceId) : null;
+      if (home && lost) return { path: home.name, purpose: HOME_PURPOSE, detail: lost };
+      return this.lostFolder(inst);
+    } catch {
+      return null;
+    }
+  }
+  // The operator's own folders only: a restore may make a lost home again, but never a folder.
+  private lostFolder(inst: InstanceRow): InstanceSummary['needsDrive'] {
+    const instanceId = inst.id;
+    try {
       for (const r of this.ctx.repo.resources(instanceId).filter((x) => x.kind === 'bind')) {
         try {
           checkHostDirectory(r.name);
@@ -1891,6 +1916,7 @@ export class ApplicationService {
             }
           }
           verifyBindMarker(r.name, inst.id, storageId, driveId);
+          if (driveUnplugged(r.name)) throw new Error('its drive was unplugged.');
         } catch (e) {
           const purpose = (r.metadata?.['storageId'] as string | undefined) ?? r.role;
           return { path: r.name, purpose, detail: e instanceof Error ? e.message : String(e) };
@@ -2620,7 +2646,7 @@ export class ApplicationService {
         // Refuse at plan time (not only at apply): starting against a missing
         // or swapped drive must never reach Docker.
         const need = this.needsDrive(inst.id);
-        if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder from the app drawer.' });
+        if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: need.purpose === HOME_PURPOSE ? 'Connect the drive at the same place, then start it again. If the drive is broken, restore the app from a backup.' : 'Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder from the app drawer.' });
         // Custom-passphrase apps stay locked until the operator unlocks them
         // per-app (Start carries the passphrase, or unlock first). Refuse a
         // locked start here so the drawer can prompt instead of failing deep
@@ -2671,7 +2697,7 @@ export class ApplicationService {
           ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
           ...this.linkRemovalNotes(inst).changes,
           ...[unfinishedOf(repo, inst.id)].filter((u) => u !== null).map(leftoverChange),
-          `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
+          this.dataAway(inst.id) ? `Forget the data of "${inst.name}" without deleting it: its drive is not connected` : `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
           'Delete its secrets, settings and stored release',
           `Free the name "${inst.name}" and its ports`,
         );
@@ -2704,7 +2730,7 @@ export class ApplicationService {
         req.kind === 'remove'
           ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
           : req.kind === 'purge'
-            ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
+            ? [this.dataAway(inst.id) ? `The drive with ${inst.name}'s data is not connected, so that data is NOT deleted: it stays in ${this.homeRow(inst.id)!.name} on the drive. To delete it too, connect the drive before you uninstall.` : `This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
             : [],
       releaseHashes: inst.releaseHashes,
     };
@@ -2872,7 +2898,7 @@ export class ApplicationService {
   // A locked encrypted app (kernel-locked, or never unlocked this boot) can only be touched when the runner can
   // reach a key: this boot's held key, or the machine wrapping while AFU. Otherwise refuse at plan time, so the
   // console prompts and a queued action waits for a person (decision 183) instead of failing deep in the runner.
-  private homeUnreachable(inst: InstanceRow): boolean {
+  homeUnreachable(inst: InstanceRow): boolean {
     const hs = this.homeState(inst.id);
     if (hs?.state !== 'locked') return false;
     return !(this.unlockedApps.has(inst.id) || (hs.silentUnlock && this.ctx.machineKey.unlocked));
@@ -3269,7 +3295,7 @@ export class ApplicationService {
     this.refuseUnfinished(inst, 'restore');
     const home = this.homeRow(inst.id);
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
-    if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
+    if (inst.installState === 'installed' && this.lostFolder(inst)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
     if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
     // After `harbor recovery import` on a new machine the app is known but its home is not there: it is made again from
     // the backup, but only where Harbor may put one (never under the mount point of a drive that is not plugged in).
@@ -4034,6 +4060,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return [...app('Update now', 'update-app'), route('Open Backups', '#/settings/backups')];
     case 'app-updated':
     case 'app-degraded':
+    case 'app-part-failing':
     case 'tailnet-moved':
     case 'link-needs-provider':
     case 'operation-failed':

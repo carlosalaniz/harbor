@@ -174,6 +174,8 @@ function encryptedCell(home: InstanceSummary['home']): string {
 function operationSummary(o: OperationDto, credentialsFile?: string): string {
   const lines = [`Operation ${o.id}: ${o.kind} ${o.state} (${o.phase})`];
   if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])} (${String(o.result['exposureState'] ?? '')})`);
+  const kept = o.result?.['notDeleted'];
+  if (Array.isArray(kept) && kept.length) lines.push(`  NOT deleted, because its drive was not connected: ${kept.join(', ')}`, '  To delete it, connect the drive and delete that folder.');
   const once = oneTimeValues(o);
   if (once.length && credentialsFile) lines.push(`  One-time values written to ${credentialsFile} (0600); they are not shown again.`);
   else for (const v of once) lines.push(`  ${v}  [shown once]`);

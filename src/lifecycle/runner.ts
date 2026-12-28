@@ -37,7 +37,8 @@ import type { SettingValue } from '../contracts/types.js';
 import { waitReady } from './readiness.js';
 import { appAuthorities, exposureCheck, exposureUrl, primaryUrlFor } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
-import { cutAdvice, discardLeftovers, healFalseHomes, setUnfinished, unfinishedOf, volumeRef, type Unfinished } from './unfinished.js';
+import { HOME_ROLE, homeAway } from './drive-guard.js';
+import { cutAdvice, discardLeftovers, healFalseHomes, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Unfinished } from './unfinished.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
 import { explain, notReady, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
@@ -2385,14 +2386,28 @@ export class OperationRunner {
       this.event(op, 'purging', 'forgot the addresses kept for Reinstall');
     }
     this.phase(op, 'applying', 'purging', 'deleting retained data of this app (verified as Harbor-created first)');
-    if (!(await this.clearLeftovers(op, inst, 'purging', false))) setUnfinished(repo, inst.id, null); // said above; the rest still goes
+    const notDeleted: string[] = []; // REL-20: what is still there afterwards, and where
+    const cut = unfinishedOf(repo, inst.id);
+    if (!(await this.clearLeftovers(op, inst, 'purging', false))) {
+      setUnfinished(repo, inst.id, null); // said above; the rest still goes
+      const left = cut ? leftoversOf(cut).home : null;
+      if (left && (existsSync(left) || homeAway(left))) notDeleted.push(left);
+    }
     const resources = repo.resources(inst.id);
+    const homeRow = resources.find((x) => x.kind === 'volume' && x.role === HOME_ROLE);
+    const away = homeRow !== undefined && homeAway(homeRow.name);
     for (const r of resources.filter((x) => x.kind === 'volume')) {
       // The encrypted app home is a folder on disk, not a Docker volume:
       // delete it from the filesystem (ownership is proven by the manifest's
       // instanceId inside, which matches this instance). Docker volumes
       // rooted inside it are removed below via their own records.
-      if (r.role === '__home__') {
+      if (r.role === HOME_ROLE) {
+        if (away || !existsSync(r.name)) {
+          repo.deleteResource(inst.id, 'volume', r.role);
+          if (away) notDeleted.push(r.name);
+          this.event(op, 'purging', away ? `NOT deleted: ${r.name}. Its drive is not connected; the data is still on it` : `no app home at ${r.name}: nothing to delete there`);
+          continue;
+        }
         try {
           const { describeAppHome } = await import('../storage/app-home.js');
           const { manifest } = describeAppHome(r.name);
@@ -2421,7 +2436,7 @@ export class OperationRunner {
       }
       await docker.removeVolume(r.name);
       repo.deleteResource(inst.id, 'volume', r.role);
-      this.event(op, 'purging', `deleted volume ${r.name}`);
+      this.event(op, 'purging', away && r.metadata?.['homePath'] ? `Docker forgot volume ${r.name}; its data is in the app home on the drive` : `deleted volume ${r.name}`);
     }
     const folders = resources.filter((x) => x.kind === 'bind').map((x) => x.name);
     if (folders.length) this.event(op, 'purging', `your folder(s) left untouched: ${folders.join(', ')}`);
@@ -2431,7 +2446,8 @@ export class OperationRunner {
     this.event(op, 'purging', 'deleted secrets, runtime files and the stored release');
     // archived name keeps the row unique while freeing the name for a fresh install
     repo.purgeInstance(inst.id, `${inst.name}~purged~${inst.id.slice(0, 8)}`);
-    this.event(op, 'purging', `${inst.name} fully uninstalled; name and ports are free again`);
+    if (notDeleted.length) this.opResult = { ...this.opResult, notDeleted };
+    this.event(op, 'purging', notDeleted.length ? `${inst.name} is uninstalled, but this data was NOT deleted: ${notDeleted.join(', ')}; name and ports are free again` : `${inst.name} fully uninstalled; name and ports are free again`);
   }
 
 

@@ -531,9 +531,28 @@ export class Repo {
     this.db.prepare('DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL').run(this.now());
   }
 
+  // REL-30: the observer looks at every app and address all the time, and mostly finds what it found before. The
+  // database is written only when a value changes, so a quiet machine's disk can sleep; when Harbor last looked is kept
+  // here in memory, and every row read through this class carries it (`observedAt` never looks older than it is).
+  private readonly lastSeen = new Map<string, string>();
+  private seen<T extends { id: string; observedAt: string | null }>(row: T): T {
+    const at = this.lastSeen.get(row.id);
+    return at !== undefined && (row.observedAt === null || at > row.observedAt) ? { ...row, observedAt: at } : row;
+  }
+  observeInstance(id: string, seen: Pick<InstanceRow, 'runtime' | 'readiness'>, at: string): void {
+    this.lastSeen.set(id, at);
+    const r = this.db.prepare('SELECT runtime, readiness FROM instances WHERE id = ?').get(id) as Raw | undefined;
+    if (r && (r['runtime'] !== seen.runtime || r['readiness'] !== seen.readiness)) this.updateInstance(id, { ...seen, observedAt: at });
+  }
+  observeExposure(id: string, seen: { state: ExposureRow['state']; note?: string }, at: string): void {
+    this.lastSeen.set(id, at);
+    const r = this.db.prepare('SELECT state, note FROM exposures WHERE id = ?').get(id) as Raw | undefined;
+    if (r && (r['state'] !== seen.state || (seen.note !== undefined && r['note'] !== seen.note))) this.updateExposure(id, { ...seen, observedAt: at });
+  }
+
   // instances
   listInstances(): InstanceRow[] {
-    return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map(instanceFrom);
+    return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map((r) => this.seen(instanceFrom(r)));
   }
   // #65: every app name this Harbor remembers, removed apps too (their rows keep `<name>~purged~<id>`), so that
   // `harbor diagnostics` can mask it.
@@ -563,11 +582,11 @@ export class Repo {
   }
   instance(id: string): InstanceRow | null {
     const r = this.db.prepare('SELECT * FROM instances WHERE id = ?').get(id) as Raw | undefined;
-    return r ? instanceFrom(r) : null;
+    return r ? this.seen(instanceFrom(r)) : null;
   }
   instanceByName(name: string): InstanceRow | null {
     const r = this.db.prepare('SELECT * FROM instances WHERE name = ? AND purged_at IS NULL').get(name) as Raw | undefined;
-    return r ? instanceFrom(r) : null;
+    return r ? this.seen(instanceFrom(r)) : null;
   }
   insertInstance(i: Omit<InstanceRow, 'createdAt' | 'updatedAt' | 'observedAt' | 'lastOperationId' | 'primaryExposure' | 'primaryHost' | 'purgedAt' | 'displayName' | 'icon' | 'autoUpdate'> & { autoUpdate?: boolean }): void {
     const now = this.now();
@@ -644,6 +663,8 @@ export class Repo {
   upsertNotification(n: { id: string; kind: string; severity: NotificationRow['severity']; title: string; body: string; instanceId?: string | null; dedupeKey: string }): { created: boolean; row: NotificationRow } {
     const existing = this.db.prepare('SELECT * FROM notifications WHERE dedupe_key = ?').get(n.dedupeKey) as Raw | undefined;
     if (existing) {
+      // REL-30: a condition that lasts is notified every tick; only a new text is written
+      if (existing['title'] === n.title && existing['body'] === n.body && existing['severity'] === n.severity) return { created: false, row: notificationFrom(existing) };
       this.db.prepare('UPDATE notifications SET title = ?, body = ?, severity = ? WHERE dedupe_key = ?').run(n.title, n.body, n.severity, n.dedupeKey);
       return { created: false, row: notificationFrom(this.db.prepare('SELECT * FROM notifications WHERE dedupe_key = ?').get(n.dedupeKey) as Raw) };
     }
@@ -953,22 +974,22 @@ export class Repo {
     const rows = instanceId
       ? (this.db.prepare('SELECT * FROM exposures WHERE instance_id = ? ORDER BY via, endpoint_id, created_at, rowid').all(instanceId) as Raw[])
       : (this.db.prepare('SELECT * FROM exposures ORDER BY created_at, rowid').all() as Raw[]);
-    return rows.map(exposureFrom);
+    return rows.map((r) => this.seen(exposureFrom(r)));
   }
   exposure(id: string): ExposureRow | null {
     const r = this.db.prepare('SELECT * FROM exposures WHERE id = ?').get(id) as Raw | undefined;
-    return r ? exposureFrom(r) : null;
+    return r ? this.seen(exposureFrom(r)) : null;
   }
   // Several public hostnames may share an endpoint (decision 127): pass the hostname to pick one.
   exposureFor(instanceId: string, endpointId: string, via: ExposureVia, hostname?: string): ExposureRow | null {
     const r = (hostname === undefined
       ? this.db.prepare('SELECT * FROM exposures WHERE instance_id = ? AND endpoint_id = ? AND via = ? ORDER BY created_at, rowid').get(instanceId, endpointId, via)
       : this.db.prepare('SELECT * FROM exposures WHERE instance_id = ? AND endpoint_id = ? AND via = ? AND hostname = ?').get(instanceId, endpointId, via, hostname)) as Raw | undefined;
-    return r ? exposureFrom(r) : null;
+    return r ? this.seen(exposureFrom(r)) : null;
   }
   exposureByAddress(via: ExposureVia, hostname: string, port: number): ExposureRow | null {
     const r = this.db.prepare('SELECT * FROM exposures WHERE via = ? AND hostname = ? AND port = ?').get(via, hostname, port) as Raw | undefined;
-    return r ? exposureFrom(r) : null;
+    return r ? this.seen(exposureFrom(r)) : null;
   }
   insertExposure(e: Omit<ExposureRow, 'createdAt' | 'observedAt' | 'proxyFrom'> & { proxyFrom?: string | null }): void {
     this.db

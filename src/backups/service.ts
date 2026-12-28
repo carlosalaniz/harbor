@@ -261,6 +261,16 @@ export class BackupService {
   hasTargets(): boolean {
     return this.targetsStored().length > 0;
   }
+  /** Backup places that are a folder on this machine (transport local): the disk they are on can fill up (REL-24). */
+  localFolders(): { name: string; path: string }[] {
+    return this.targetsStored().flatMap((t) => {
+      try {
+        return this.pkg(t.packageId).manifest.transport === 'local' && t.config['path'] ? [{ name: t.name, path: t.config['path'] }] : [];
+      } catch {
+        return []; // an app that holds backups, or a place type this Harbor no longer has
+      }
+    });
+  }
   private targetsStored(): StoredTarget[] {
     return this.ctx.repo.setting<StoredTarget[]>(S.targets) ?? [];
   }
