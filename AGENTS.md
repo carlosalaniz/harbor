@@ -61,7 +61,8 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
               bootstrap/guard-apply.ts loads nft) + FAKE provider; geo.ts = DB-IP Lite; service.ts = list, counters, tags
   github/       GitHub accounts (decision 226): client.ts = GitHub's API + FAKE; accounts.ts = sign-in, repositories, check;
               seal.ts + relay-handler.ts are PURE (the getharbor.app Worker in relay/ runs relay-handler.ts)
-  cli/          commander CLI (mirrors every console action)
+  cli/          commander CLI (mirrors every console action): main.ts builds the program, commands/<group>.ts = one file
+                per command group, flow.ts = plan → approve → operation, args.ts + text.ts = shared options and wording
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
 web/src/        React 19 + Vite, plain CSS tokens, strict CSP; App.tsx, app/pages/*, app/icons.tsx,
                 mock/ fixtures for `pnpm dev:ui`

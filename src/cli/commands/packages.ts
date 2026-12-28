@@ -1,0 +1,47 @@
+// `harbor packages …`: your own app packages.
+import type { Command } from 'commander';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { CliDeps } from '../context.js';
+import { table } from '../text.js';
+import type { CatalogItemDto, PackageImportResultDto } from '../../contracts/api.js';
+import { validatePackageFolder } from '../../packages/validate-folder.js';
+
+export function registerPackages(program: Command, { client, out }: CliDeps): void {
+  const packagesCmd = program.command('packages').description('your own apps: list, add a package zip, remove one');
+  packagesCmd.action(async () => {
+    const { items } = await client().get<{ items: CatalogItemDto[] }>('/v1/catalog');
+    const mine = items.filter((i) => i.origin === 'local');
+    out(mine, () => (mine.length ? table([['ID', 'NAME', 'REV', 'VERSION', 'AVAILABILITY'], ...mine.map((i) => [i.id, i.name, i.revision, i.version ?? '-', i.availability + (i.reason ? ` (${i.reason})` : '')])]) : 'No uploaded packages. Add one with: harbor packages add <file.zip>'));
+  });
+  packagesCmd
+    .command('validate <dir>')
+    .description('check a package folder (or a repository with a harbor/ folder) with the same validators the daemon uses, before zipping or pushing it; offline, no login needed')
+    .action((dir: string) => {
+      const r = validatePackageFolder(dir);
+      out(r, () => [`${r.name} (${r.id}) revision ${r.revision}: the package is valid.`, ...r.notes.map((n) => `  note: ${n}`)].join('\n'));
+    });
+  packagesCmd
+    .command('add <zip>')
+    .description('upload a package zip (manifest.yaml, compose.yaml, README.md, icon…); tag images are pinned by digest for you')
+    .action(async (file: string) => {
+      const bytes = readFileSync(file);
+      const r = await client().post<PackageImportResultDto>('/v1/packages', { fileName: path.basename(file), dataUrl: `data:application/zip;base64,${bytes.toString('base64')}` });
+      out(r, () =>
+        [
+          `${r.item.name} (${r.item.id}) revision ${r.item.revision}${r.item.version ? ` version ${r.item.version}` : ''} is in your App Store${r.replacedRevision ? ` (replaces revision ${r.replacedRevision})` : ''}.`,
+          ...r.pinned.map((p) => `  pinned ${p.service}: ${p.from} -> ${p.to}`),
+          ...r.notes.map((n) => `  note: ${n}`),
+          ...(r.updatable.length ? [`  updates available for: ${r.updatable.map((u) => `${u.name} (rev ${u.fromRevision})`).join(', ')} — run: harbor update <name>`] : []),
+          `Install with: harbor install ${r.item.id}`,
+        ].join('\n'),
+      );
+    });
+  packagesCmd
+    .command('remove <id>')
+    .description('remove an uploaded package (refused while an app installed from it exists)')
+    .action(async (id: string) => {
+      await client().delete(`/v1/packages/${encodeURIComponent(id)}`);
+      out({ removed: id }, () => `Removed uploaded package ${id}.`);
+    });
+}
