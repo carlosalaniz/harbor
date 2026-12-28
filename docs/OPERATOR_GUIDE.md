@@ -831,8 +831,9 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   on disk is damaged later, Harbor sets it aside and uses the catalog it shipped with until a good one
   arrives.
 - **The official apps follow their projects' releases** (0.33.0): every day the catalog repository looks for newer
-  releases of each app, moves the app to the newest one and proves it on a real machine first (it installs the
-  current version, updates it, checks it stays healthy, then installs the new version from nothing). Small updates
+  releases of each app, moves the app to the newest one and tests the install first (it installs the
+  current version, updates it, checks it stays healthy and that its page opens without errors, then installs the new
+  version from nothing). A release is taken after two days, or after seven for an app with extra permissions. Small updates
   (patch and minor) are published on their own; bigger ones (a new major version, or 0.x minor ones such as
   Open WebUI 0.11 → 0.12) wait for a person to review the project's upgrade notes. Databases inside an app stay on
   their major version. The app's page says *tested on a real machine* for these too.

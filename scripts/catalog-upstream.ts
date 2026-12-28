@@ -1,14 +1,18 @@
 // The catalog's upstream-update bot (decision 175): find newer upstream releases of the official apps and
 // move a package to one. Runs in harbor-apps CI (.github/workflows/updates.yml) with the latest Harbor release.
 //
-//   pnpm catalog:upstream check [--catalog <dir>] [--policy <updates.json>] [--only id,id] [--json <file>]
+//   pnpm catalog:upstream check [--catalog <dir>] [--policy <updates.json>] [--only id,id] [--json <file>] [--report <file.md>]
 //   pnpm catalog:upstream apply [--catalog <dir>] <id> <service>=<tag> [<service>=<tag> ...]
 //
 // check reads each app's pinned images (release.json), lists the registry's tags and picks, per group of
 // services that move together, the newest tag of the same shape that has a linux/amd64 image at least
-// minAgeDays old (default 2: a release gets a couple of days for its hotfix). Infrastructure services
-// (databases, caches) stay on their major version; updates.json can hold a service, skip an app, or narrow
-// the tags. Prints (or writes) {updates: [...], errors: [...]}; level is the biggest move (major/minor/patch).
+// minAgeDays old (default 2: a release gets a couple of days for its hotfix; minAgeDaysWithPermissions, default 7,
+// for an app that holds extra permissions). Newer releases inside the current major go first, for the whole app: a
+// major is offered only once nothing smaller is left, so a waiting major never hides a security patch (CAT-7).
+// Infrastructure services (databases, caches) stay on their major version; updates.json can hold a service, skip an
+// app, or narrow the tags. Prints (or writes) {updates: [...], skipped: [...], errors: [...]}; level is the biggest
+// move (major/minor/patch); skipped names every newer major this run did not take, and why. --report writes that list
+// as Markdown, ready for one issue (an empty file when there is nothing to say).
 //
 // apply rewrites compose.yaml to the new tags, raises the revision (manifest and index.json), moves the
 // version in release.version and the release notes, pins the digests (scripts/catalog-pin.mjs, which also
@@ -21,7 +25,7 @@ import { loadPackage, readCatalogIndex } from '../src/packages/catalog.js';
 import { imageVersion } from '../src/packages/version.js';
 import { HARBOR_ROOT, catalogArg } from './catalog-dir.mjs';
 import { listTags, resolve } from './registry.mjs';
-import { checkPolicy, commonCandidates, isDataStore, lockstepGroups, maxLevel, newerTags, replaceVersions, tagVersion, type Candidate, type Level, type UpdatePolicy } from './upstream-tags.js';
+import { checkPolicy, commonCandidates, isDataStore, lockstepGroups, maxLevel, newerTags, newestMajor, replaceVersions, skippedReport, tagVersion, waitDays, type Candidate, type Level, type SkippedMove, type UpdatePolicy } from './upstream-tags.js';
 
 export interface UpstreamChange {
   service: string;
@@ -75,49 +79,87 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
   return out;
 }
 
-export async function checkApp(catalogDir: string, id: string, policy: UpdatePolicy, tagCache: Map<string, Promise<string[]>>, now = Date.now()): Promise<UpstreamUpdate | null> {
+export interface Registry {
+  listTags: (repository: string) => Promise<string[]>;
+  resolve: (ref: string) => Promise<{ config: { created?: string } | null }>;
+}
+
+export async function checkApp(catalogDir: string, id: string, policy: UpdatePolicy, tagCache: Map<string, Promise<string[]>>, now = Date.now(), registry: Registry = { listTags, resolve }): Promise<{ update: UpstreamUpdate | null; skipped: SkippedMove[] }> {
   const rule = policy.apps?.[id] ?? {};
-  if (rule.skip) return null;
+  if (rule.skip) return { update: null, skipped: [] };
   const pkg = loadPackage(catalogDir, id);
-  const minAgeMs = (policy.defaults?.minAgeDays ?? 2) * 86_400_000;
+  const hasPermissions = Object.values(pkg.manifest.permissions ?? {}).some((p) => p.length > 0);
+  const minAgeMs = waitDays(policy, hasPermissions) * 86_400_000;
   const images = Object.fromEntries(Object.entries(pkg.release.images).filter(([svc]) => !(rule.hold ?? []).includes(svc)).map(([svc, img]) => [svc, { repository: img.repository, tag: img.tag }]));
   const tagsOf = (repo: string) => {
-    if (!tagCache.has(repo)) tagCache.set(repo, listTags(repo));
+    if (!tagCache.has(repo)) tagCache.set(repo, registry.listTags(repo));
     return tagCache.get(repo)!;
   };
-  const changes: UpstreamChange[] = [];
-  for (const group of lockstepGroups(images)) {
-    const per: Candidate[][] = [];
-    for (const svc of group) {
-      const img = images[svc]!;
-      const infra = pkg.manifest.deployment.services[svc] === 'infrastructure' || isDataStore(img.repository);
-      const match = rule.match?.[svc] ? new RegExp(rule.match[svc]!) : undefined;
-      per.push(newerTags(img.tag, await tagsOf(img.repository), { withinMajor: infra, ...(match ? { match } : {}) }));
-    }
-    // the newest common tag that every member publishes for linux/amd64 and that is old enough; five tries
-    for (const c of commonCandidates(per).slice(0, 5)) {
+  const staysOnMajor = (svc: string) => pkg.manifest.deployment.services[svc] === 'infrastructure' || isDataStore(images[svc]!.repository);
+  let undated: string | null = null; // a release refused only because its image carries no build date
+  // the newest of these tags that every member publishes for linux/amd64 and that is old enough; five tries
+  const usable = async (group: string[], candidates: Candidate[]): Promise<Candidate | null> => {
+    for (const c of candidates.slice(0, 5)) {
       let ok = true;
       for (const svc of group) {
         try {
-          const r = await resolve(`${images[svc]!.repository}:${c.tag}`);
+          const r = await registry.resolve(`${images[svc]!.repository}:${c.tag}`);
           const created = Date.parse(r.config?.created ?? '');
           const was = Date.parse(pkg.release.images[svc]!.imageCreated ?? '');
-          if (Number.isFinite(created) && created > 0 && now - created < minAgeMs) ok = false; // too fresh
-          if (Number.isFinite(created) && Number.isFinite(was) && created > 0 && was > 0 && created <= was) ok = false; // not newer than what runs
+          const dated = Number.isFinite(created) && created > 0;
+          if (dated && now - created < minAgeMs) ok = false; // too fresh
+          if (dated && Number.isFinite(was) && was > 0 && created <= was) ok = false; // not newer than what runs
+          if (!dated && hasPermissions) {
+            ok = false; // its age is unknown, and this app can do real harm: a person decides
+            undated ??= c.tag;
+          }
         } catch {
           ok = false; // no linux/amd64 image, or the tag vanished
         }
         if (!ok) break;
       }
-      if (!ok) continue;
-      for (const svc of group) changes.push({ service: svc, repository: images[svc]!.repository, from: images[svc]!.tag, to: c.tag, level: c.level });
-      break;
+      if (ok) return c;
     }
+    return null;
+  };
+
+  const groups = [];
+  for (const services of lockstepGroups(images)) {
+    const per: Candidate[][] = [];
+    for (const svc of services) {
+      const match = rule.match?.[svc] ? new RegExp(rule.match[svc]!) : undefined;
+      per.push(newerTags(images[svc]!.tag, await tagsOf(images[svc]!.repository), { withinMajor: staysOnMajor(svc), ...(match ? { match } : {}) }));
+    }
+    const common = commonCandidates(per);
+    undated = null;
+    const small = await usable(services, common.filter((c) => c.level !== 'major'));
+    groups.push({ services, majors: common.filter((c) => c.level === 'major'), small, undated: small ? null : undated });
   }
-  if (!changes.length) return null;
+  // CAT-7: what stays inside the current major goes first, for the whole app
+  const smallOnly = groups.some((g) => g.small);
+  const changes: UpstreamChange[] = [];
+  const skipped: SkippedMove[] = [];
+  for (const g of groups) {
+    const from = images[g.services[0]!]!.tag;
+    const pick = smallOnly ? g.small : await usable(g.services, g.majors);
+    if (pick) for (const svc of g.services) changes.push({ service: svc, repository: images[svc]!.repository, from: images[svc]!.tag, to: pick.tag, level: pick.level });
+    const skip = (to: string, reason: string) => skipped.push({ id, name: pkg.manifest.metadata.name, services: g.services, from, to, reason });
+    if (g.undated) skip(g.undated, 'its image carries no build date, and an app with extra permissions waits for a known age');
+    if (pick?.level === 'major') continue;
+    const seen = [];
+    for (const svc of g.services) if (!staysOnMajor(svc)) seen.push({ svc, tag: newestMajor(images[svc]!.tag, await tagsOf(images[svc]!.repository)) });
+    const newest = seen.find((x) => x.tag !== null);
+    if (!newest?.tag) continue;
+    const without = [];
+    for (const svc of g.services) if (!(await tagsOf(images[svc]!.repository)).includes(newest.tag)) without.push(svc);
+    const offered = g.majors.some((c) => c.tag === newest.tag);
+    const why = without.length ? `these images move together, and ${without.join(', ')} has no ${newest.tag}` : offered && smallOnly ? 'a newer release of the current major goes first' : offered ? 'too new, without a linux/amd64 image, or not newer than what runs' : rule.match?.[newest.svc] ? 'updates.json keeps it on its current line' : 'the project writes its versions another way now, so a person has to move it';
+    skip(newest.tag, why);
+  }
+  if (!changes.length) return { update: null, skipped };
   const before = Object.fromEntries(Object.entries(pkg.release.images).map(([svc, img]) => [svc, img.tag]));
   const after = { ...before, ...Object.fromEntries(changes.map((c) => [c.service, c.to])) };
-  return {
+  const update: UpstreamUpdate = {
     id,
     name: pkg.manifest.metadata.name,
     revision: pkg.revision,
@@ -126,22 +168,26 @@ export async function checkApp(catalogDir: string, id: string, policy: UpdatePol
     toVersion: versionFor(pkg, after),
     changes: changes.sort((a, b) => a.service.localeCompare(b.service)),
   };
+  return { update, skipped };
 }
 
-export async function check(catalogDir: string, policy: UpdatePolicy, only: string[] | null): Promise<{ updates: UpstreamUpdate[]; errors: { id: string; message: string }[] }> {
+export async function check(catalogDir: string, policy: UpdatePolicy, only: string[] | null): Promise<{ updates: UpstreamUpdate[]; skipped: SkippedMove[]; errors: { id: string; message: string }[] }> {
   const ids = Object.keys(readCatalogIndex(catalogDir).packages).filter((id) => !only || only.includes(id)).sort();
   const cache = new Map<string, Promise<string[]>>();
   const updates: UpstreamUpdate[] = [];
+  const skipped: SkippedMove[] = [];
   const errors: { id: string; message: string }[] = [];
   await pool(ids, 4, async (id) => {
     try {
-      const u = await checkApp(catalogDir, id, policy, cache);
-      if (u) updates.push(u);
+      const r = await checkApp(catalogDir, id, policy, cache);
+      if (r.update) updates.push(r.update);
+      skipped.push(...r.skipped);
     } catch (e) {
       errors.push({ id, message: e instanceof Error ? e.message.slice(0, 300) : String(e) });
     }
   });
-  return { updates: updates.sort((a, b) => a.id.localeCompare(b.id)), errors: errors.sort((a, b) => a.id.localeCompare(b.id)) };
+  const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+  return { updates: updates.sort(byId), skipped: skipped.sort(byId), errors: errors.sort(byId) };
 }
 
 // Line-level edits keep each file as its author wrote it (comments, quoting, order).
@@ -231,13 +277,16 @@ async function main(): Promise<void> {
     const policy = readPolicy(opt(args, '--policy'));
     const only = opt(args, '--only')?.split(',').map((s) => s.trim()).filter(Boolean) ?? null;
     const jsonOut = opt(args, '--json');
+    const reportOut = opt(args, '--report');
     const result = await check(parsed.dir, policy, only);
     const text = JSON.stringify(result, null, 2) + '\n';
     if (jsonOut) writeFileSync(path.resolve(process.env['INIT_CWD'] ?? process.cwd(), jsonOut), text);
     else process.stdout.write(text);
+    if (reportOut) writeFileSync(path.resolve(process.env['INIT_CWD'] ?? process.cwd(), reportOut), skippedReport(result.skipped));
     for (const u of result.updates) console.error(`${u.id}: ${u.fromVersion ?? '?'} -> ${u.toVersion ?? '?'} (${u.level}; ${u.changes.map((c) => `${c.service} ${c.from} -> ${c.to}`).join(', ')})`);
+    for (const s of result.skipped) console.error(`${s.id}: ${s.services.join(', ')} ${s.from} -> ${s.to} not taken: ${s.reason}`);
     for (const e of result.errors) console.error(`${e.id}: could not check: ${e.message}`);
-    console.error(`${result.updates.length} update(s), ${result.errors.length} app(s) not checked`);
+    console.error(`${result.updates.length} update(s), ${result.skipped.length} newer version(s) not taken, ${result.errors.length} app(s) not checked`);
     return;
   }
   if (cmd === 'apply') {

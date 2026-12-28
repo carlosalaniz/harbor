@@ -743,8 +743,8 @@ tools from the Harbor checkout. They find `../harbor-apps/apps` on their own; ot
 **Upstream updates are automatic (decision 175).** harbor-apps' `updates.yml` runs every day with the latest
 Harbor release: `pnpm catalog:upstream check` finds newer tags of each app's images, `apply` moves the package to them
 (re-pinned, revision + 1, the old version replaced by the new one in `release.version` and the release notes), and
-`pnpm catalog:smoke` proves it on the runner's Docker with Harbor's own engine (install the current revision, update,
-fresh install). Patch and minor moves land on main; majors (0.x minor too) open a pull request; failures open an
+`pnpm catalog:smoke` tests it on the runner's Docker with Harbor's own engine (install the current revision, update,
+fresh install, open the page of the new revision). Patch and minor moves land on main; majors (0.x minor too) open a pull request; failures open an
 issue with Harbor's events and the containers' logs. How it chooses:
 
 - Only tags of the **same shape** as the pinned one compete: `v0.11.3` against `v0.12.0`, never `v0.12.0-cuda`,
@@ -768,7 +768,13 @@ pnpm catalog:smoke --docker-socket ~/.docker/run/docker.sock --catalog /tmp/next
 installs a required own folder into an empty temp folder and required typed-in secrets with throwaway values (optional
 ones stay empty, as most installs leave them; since 0.46.2); a Postgres major written into a tag (`0.8.7-pg15`) never
 moves (since 0.46.2); an app with a
-required link to another app is reported as "needs a manual check".
+required link to another app is reported as "needs a manual check". The app is installed without Harbor's password.
+
+A new revision fails the test when its page answers with an error, is an error page, misses a script or stylesheet,
+gets a server error (5xx) behind it, calls a service on the visitor's own computer (`localhost`), or warns that its data
+will be lost. The page opens in Chrome or Playwright's Chromium; without either, plain HTTP is used and calls made by
+scripts are not seen. The result keeps the Harbor version (`Install tested with Harbor 0.58.0`), which the App Store
+shows. It does not prove that the app's features work.
 
 **minHarbor (decision 161).** An app states the oldest Harbor release it runs on in its own manifest:
 
@@ -781,6 +787,12 @@ release:
 - Leave it out when the app works on Harbor 0.28.0 (the first Harbor that downloads catalogs): that is
   the default. When you set it, it must be **0.28.2 or newer**, the first release that ships the field
   (0.28.0 and 0.28.1 do not know it and would refuse the manifest), so `pnpm catalog:verify` and uploads
+  An app with extra `permissions` waits 7 days, and an image of it without a build date is left to a person
+  (`updates.json` at its root: `"defaults": {"minAgeDays": 2, "minAgeDaysWithPermissions": 7}`).
+- **The newest release of the current major goes first**, for the whole app. A major is offered only when nothing
+  smaller is left, so a waiting major never holds back a fix.
+- What it saw and did not take is in the output as `skipped`, with the reason; `--report <file.md>` writes the same list
+  as one issue text (empty when there is nothing to say).
   refuse `0.28.1` or lower. Write it the way the release is tagged: `0.28.2`, never `0.028.2` or
   `0.28.02` (leading zeros are refused).
 - Set it when the app uses something a Harbor release added: a new manifest or Compose field, a new

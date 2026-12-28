@@ -8,7 +8,8 @@
 //
 // "Healthy" is Harbor's own readiness (the package's health path answers with an expected status), then a
 // settle window in which every container keeps running without restarting again (scripts/smoke-settle.ts: the
-// revision boxes already run may have restarted on its way to healthy; the new revision may not).
+// revision boxes already run may have restarted on its way to healthy; the new revision may not). Then the new
+// revision's main page is opened (scripts/smoke-page.ts) and must not be, or hide, an error.
 //
 //   pnpm catalog:smoke --docker-socket /var/run/docker.sock --catalog <new apps dir> [--base <old apps dir>]
 //                      <id> [--out result.json] [--record] [--settle 60]
@@ -31,11 +32,13 @@ import { FakeEgressProvider } from '../src/egress/provider.js';
 import { FakeGuardProvider } from '../src/guard/provider.js';
 import { enrollAdministrator } from '../src/maintenance.js';
 import { LABELS } from '../src/naming.js';
+import { harborNote, isHarborNote } from '../src/packages/qualification.js';
 import { loadPackage, readCatalogIndex } from '../src/packages/catalog.js';
 import { packageVersionOf } from '../src/packages/version.js';
 import { initializeState } from '../src/state/db.js';
 import { systemClock, systemIds } from '../src/util.js';
 import { HARBOR_ROOT } from './catalog-dir.mjs';
+import { checkPage } from './smoke-page.js';
 import { smokeSecrets } from './smoke-secrets.js';
 import { restartBaseline, settleProblem, toleratedRestarts, type SettleContainer } from './smoke-settle.js';
 
@@ -258,6 +261,16 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
       await sleep(5000);
     }
   };
+  // Healthy only means one address answered: open the page of the new revision too (CAT-6). An API has no page.
+  const openMain = async (inst: InstanceSummary): Promise<{ problem: string | null; how: string }> => {
+    const main = next.manifest.ui.primaryEndpoint;
+    const endpoint = inst.endpoints.find((e) => e.id === main);
+    if (!endpoint || next.manifest.endpoints[main]?.kind === 'api') return { problem: null, how: 'no page to open (an API)' };
+    // the package may require Harbor's password: scripts pass its gate with basic auth
+    const pass = inst.login?.on ? (await api.call<{ password: string | null }>('POST', `/v1/instances/${inst.id}/login/reveal`, { password: ADMIN.password })).password : null;
+    const r = await checkPage(endpoint.browserUrl, inst.endpoints.map((e) => e.hostPort), pass ? { authorization: `Basic ${Buffer.from(`harbor:${pass}`).toString('base64')}` } : {});
+    return { problem: r.problem, how: r.how === 'browser' ? 'its page opens in a browser without errors' : 'its page answers without errors (no browser here)' };
+  };
   // allow: 'at-healthy' = the restarts a container had when Harbor said healthy (the published revision); a map =
   // restarts already counted before the phase (containers it does not re-create); see scripts/smoke-settle.ts
   const phase = async (p: Omit<SmokePhase, 'ok' | 'seconds' | 'message'>, run: () => Promise<{ op: OperationDto } | null>, allow: 'at-healthy' | Map<string, number> = new Map()): Promise<boolean> => {
@@ -282,9 +295,12 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
         const atHealthy = allow === 'at-healthy' ? await snapshot(inst.id) : null;
         const allowed = atHealthy ? restartBaseline(atHealthy) : (allow as Map<string, number>);
         const early = atHealthy ? toleratedRestarts(atHealthy, allowed) : null;
-        const why = await settle(inst.id, allowed);
+        let why = await settle(inst.id, allowed);
+        let page: string | null = null;
+        // the published revision is what boxes run already: only the new one is judged by its page
+        if (why === null && p.name !== 'upgrade-install') ({ problem: why, how: page } = await openMain((await api.instance(name))!));
         ok = why === null;
-        message = ok ? `healthy after ${healthy} s${early ? ` (${early} before that)` : ''}, still healthy ${o.settle} s later` : why!;
+        message = ok ? `healthy after ${healthy} s${early ? ` (${early} before that)` : ''}, still healthy ${o.settle} s later${page ? `, ${page}` : ''}` : why!;
       }
       if (!ok && inst) logsOut = await logs(inst.id);
     } catch (e) {
@@ -302,7 +318,7 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
       const baseDir = path.join(root, 'catalog-base');
       subset(o.base!, o.id, baseDir);
       await start(baseDir);
-      const installed = await phase({ name: 'upgrade-install', revision: prev.revision, version: packageVersionOf(prev) }, () => api.run({ kind: 'install', packageId: o.id, name, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs), 'at-healthy');
+      const installed = await phase({ name: 'upgrade-install', revision: prev.revision, version: packageVersionOf(prev) }, () => api.run({ kind: 'install', packageId: o.id, name, login: false, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs), 'at-healthy');
       await stop();
       if (!installed) return result;
       // Harbor restarts on the new catalog, like a box that downloaded it; the app keeps running meanwhile
@@ -317,7 +333,7 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
     } else {
       await start(nextDir);
     }
-    const fresh = await phase({ name: 'fresh', revision: next.revision, version: packageVersionOf(next) }, () => api.run({ kind: 'install', packageId: o.id, name, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs));
+    const fresh = await phase({ name: 'fresh', revision: next.revision, version: packageVersionOf(next) }, () => api.run({ kind: 'install', packageId: o.id, name, login: false, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs));
     result.ok = fresh && result.phases.every((p) => p.ok);
     const inst = await api.instance(name);
     if (inst) await api.run({ kind: 'purge', instanceId: inst.id }, {}, timeoutMs).catch(() => undefined);
@@ -339,6 +355,7 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
 export function recordQualification(catalogDir: string, r: SmokeResult): void {
   const releasePath = path.join(catalogDir, r.id, 'release.json');
   const release = JSON.parse(readFileSync(releasePath, 'utf8'));
+  const harbor = (JSON.parse(readFileSync(path.join(HARBOR_ROOT, 'package.json'), 'utf8')) as { version: string }).version;
   const proved = r.phases.map((p) => (p.name === 'upgrade-install' ? `installed revision ${p.revision}${p.version ? ` (${p.version})` : ''} ${p.message}` : p.name === 'upgrade' ? `updated to revision ${p.revision} without a rollback, ${p.message}` : `fresh install of revision ${p.revision} ${p.message}`));
   release.qualification = {
     status: 'passed',
@@ -351,6 +368,7 @@ export function recordQualification(catalogDir: string, r: SmokeResult): void {
     notes: [
       ...((release.qualification?.notes ?? []) as string[]).filter((n) => n.startsWith('Digest of ')),
       `Smoke run ${r.at} (pnpm catalog:smoke, Harbor's engine on a real Docker host): ${proved.join('; ')}.`,
+      ...(isHarborNote(harborNote(harbor)) ? [harborNote(harbor)] : []), // which Harbor tested it (CAT-17)
     ],
   };
   writeFileSync(releasePath, JSON.stringify(release, null, 2) + '\n');

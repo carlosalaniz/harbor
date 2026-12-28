@@ -77,6 +77,25 @@ export function newerTags(current: string, available: string[], opts: { withinMa
   return out.sort((a, b) => compareNums(b.nums, a.nums)).map(({ tag, level }) => ({ tag, level }));
 }
 
+// The newest major above `current`, also when the project now writes its versions another way (10.11.11 -> 12.4): only
+// for the report of what the bot leaves to a person, never a move by itself. Null when there is none.
+export function newestMajor(current: string, available: string[]): string | null {
+  const cur = tagShape(current);
+  if (!cur) return null;
+  const loose = (key: string) => key.replace(/#(?:\.#)+/g, '#');
+  let best: { tag: string; nums: number[] } | null = null;
+  for (const tag of available) {
+    const s = tagShape(tag);
+    if (!s || loose(s.key) !== loose(cur.key)) continue;
+    // a bare number next to versions is a floating tag or a build number; a year is a switch to dates
+    if (s.key !== cur.key && s.nums.length < 2) continue;
+    if (cur.nums[0]! < 1900 && s.nums[0]! >= 1900) continue;
+    if (compareNums(s.nums, cur.nums) <= 0 || bumpLevel(cur.nums, s.nums) !== 'major') continue;
+    if (!best || compareNums(s.nums, best.nums) > 0) best = { tag, nums: s.nums };
+  }
+  return best?.tag ?? null;
+}
+
 // Images that hold data in a format tied to their major version. They stay on their major whatever role the
 // package gives them (a database declared as an application service is still a database).
 const DATA_STORE = /(^|\/)(postgres|postgis|pgvector|pgvecto-rs|pgautoupgrade|timescaledb|mariadb|mysql|mongo|redis|valkey|keydb|elasticsearch|opensearch|influxdb|clickhouse-server|couchdb|cassandra|neo4j|etcd)$/;
@@ -101,10 +120,37 @@ export function commonCandidates(perService: Candidate[][]): Candidate[] {
   return first!.filter((c) => rest.every((r) => r.some((x) => x.tag === c.tag)));
 }
 
+// What the bot saw and did not take, for the report a person reads.
+export interface SkippedMove {
+  id: string;
+  name: string;
+  services: string[];
+  from: string;
+  to: string;
+  reason: string;
+}
+
+// The report as one issue body (Markdown). Empty when nothing was skipped. Names and tags come from packages and
+// registries, so they go inside code marks with anything that could close them removed.
+export function skippedReport(skipped: SkippedMove[]): string {
+  if (!skipped.length) return '';
+  const code = (s: string) => `\`${s.replace(/[^\w.:/+ -]/g, '')}\``;
+  return ['Newer versions the update bot did not take by itself. Read the release notes, then move them by hand or wait for the reason to go away.', '', '| App | Now | Newer | Why not |', '|---|---|---|---|', ...skipped.map((s) => `| ${code(s.id)} (${s.services.map(code).join(', ')}) | ${code(s.from)} | ${code(s.to)} | ${s.reason.replace(/[|\r\n]/g, ' ')} |`), ''].join('\n');
+}
+
+// How old a release must be before the bot takes it. An app that holds extra permissions can do more harm with a bad
+// release, so it waits longer.
+export const DEFAULT_MIN_AGE_DAYS = 2;
+export const DEFAULT_MIN_AGE_DAYS_WITH_PERMISSIONS = 7;
+export function waitDays(policy: UpdatePolicy, hasPermissions: boolean): number {
+  const base = policy.defaults?.minAgeDays ?? DEFAULT_MIN_AGE_DAYS;
+  return hasPermissions ? Math.max(base, policy.defaults?.minAgeDaysWithPermissions ?? DEFAULT_MIN_AGE_DAYS_WITH_PERMISSIONS) : base;
+}
+
 // updates.json at the catalog repository's root: the bot's per-app rules. Every field is optional.
 export interface UpdatePolicy {
   schemaVersion: 1;
-  defaults?: { minAgeDays?: number };
+  defaults?: { minAgeDays?: number; minAgeDaysWithPermissions?: number };
   apps?: Record<string, { skip?: string; hold?: string[]; match?: Record<string, string>; note?: string }>;
 }
 
@@ -117,8 +163,10 @@ export function checkPolicy(value: unknown): UpdatePolicy {
   if (p.schemaVersion !== 1) fail('schemaVersion must be 1');
   const known = new Set(['schemaVersion', 'defaults', 'apps', '$comment']);
   for (const k of Object.keys(p)) if (!known.has(k)) fail(`unknown key ${k}`);
-  const age = p.defaults?.minAgeDays;
-  if (age !== undefined && (!Number.isInteger(age) || age < 0 || age > 60)) fail('defaults.minAgeDays must be a whole number of days, 0 to 60');
+  for (const k of ['minAgeDays', 'minAgeDaysWithPermissions'] as const) {
+    const age = p.defaults?.[k];
+    if (age !== undefined && (!Number.isInteger(age) || age < 0 || age > 60)) fail(`defaults.${k} must be a whole number of days, 0 to 60`);
+  }
   for (const [id, a] of Object.entries(p.apps ?? {})) {
     if (!/^[a-z][a-z0-9-]{0,62}$/.test(id)) fail(`app id ${id} is not an app id`);
     for (const k of Object.keys(a)) if (!['skip', 'hold', 'match', 'note'].includes(k)) fail(`apps.${id}: unknown key ${k}`);
