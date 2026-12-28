@@ -47,6 +47,24 @@ const SECURITY_HEADERS: Record<string, string> = {
   'cache-control': 'no-store',
 };
 
+// What a form or a session request may weigh. The rest of a larger one is not read.
+const MAX_BODY_BYTES = 4096;
+async function bodyWithin(req: Request): Promise<string | null> {
+  const reader = (req.body as ReadableStream<Uint8Array> | null)?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (let r = await reader?.read(); r?.value; r = await reader?.read()) {
+    size += r.value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader?.cancel();
+      return null;
+    }
+    text += decoder.decode(r.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 const json = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status, headers: { ...SECURITY_HEADERS, 'content-type': 'application/json' } });
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function page(title: string, body: string, status = 200, refreshTo?: string): Response {
@@ -107,8 +125,8 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
   // 1. Harbor opens a session
   if (path === '/v1/sessions' && req.method === 'POST') {
     if (env.mayOpen && !(await env.mayOpen())) return json({ error: 'too many sign-ins; try again in a minute' }, 429);
-    const text = await req.text();
-    if (text.length > 1024) return json({ error: 'too large' }, 413);
+    const text = await bodyWithin(req);
+    if (text === null || text.length > 1024) return json({ error: 'too large' }, 413);
     let body: { id?: unknown; publicKey?: unknown; returnTo?: unknown; showsCode?: unknown };
     try {
       body = JSON.parse(text) as typeof body;
@@ -166,7 +184,9 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
       );
     }
     if (req.method === 'POST') {
-      const form = new URLSearchParams(await req.text());
+      const text = await bodyWithin(req);
+      if (text === null) return page('Too much data', `<h1>That was too much data</h1><p>Start the GitHub sign-in again from Harbor.</p>`, 413);
+      const form = new URLSearchParams(text);
       const code = form.get('code') ?? '';
       const state = form.get('state') ?? '';
       const s = ID_RE.test(state) ? await env.store.get(state) : null;

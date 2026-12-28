@@ -133,6 +133,25 @@ describe('relay', () => {
     expect(e.store.map.size).toBe(0);
   });
 
+  it('stops reading a body that is too large, and says so', async () => {
+    for (const path of ['/github/callback', '/v1/sessions']) {
+      const e = env();
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          sent += 1024;
+          if (sent > 1024 * 1024) c.close();
+          else c.enqueue(new Uint8Array(1024).fill(97));
+        },
+      });
+      const r = await handle(new Request(`${BASE}${path}`, { method: 'POST', body, duplex: 'half' } as RequestInit), e);
+      expect(r.status, path).toBe(413);
+      expect(await r.text()).toMatch(/too (much data|large)/);
+      expect(sent, path).toBeLessThan(10 * 1024);
+      expect(e.exchanged).toEqual([]);
+    }
+  });
+
   it('escapes what it echoes, and the install-only return says to go back', async () => {
     const e = env();
     const k = await newSealKeys();

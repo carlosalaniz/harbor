@@ -601,7 +601,8 @@ only by name: a symbolic link that leads out of the repository is refused). Link
 fine as long as they are relative and stay inside the context. `harbor/` itself and the files in it must not
 be links (decision 165).
 
-What Harbor does: shallow-clones the branch, records the **commit SHA** (the provenance pin for
+What Harbor does: shallow-clones the branch (a repository that takes more than 2 GB of disk with its last 50
+commits is refused), records the **commit SHA** (the provenance pin for
 built services — registry digests still pin `image:` services), appends the committer date to
 `release.revision` so every commit orders as a newer revision, snapshots the build contexts into
 the package, and runs the same validation as a zip. At install/update time Harbor runs
