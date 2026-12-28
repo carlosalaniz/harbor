@@ -364,7 +364,7 @@ async function migrateDir(h: CryptoHost, home: string, dir: string, protectorNam
 // <home>/volumes/<claim> as root (cp -a keeps the uids the containers wrote with), verify entry counts
 // and bytes per claim, and on any failure empty every target again. The sources are left untouched —
 // the daemon deletes them only after the sealed app has started.
-async function importVolumes(h: CryptoHost, instanceId: string, home: string, dir: string, imports: VolumeImport[], log: Log): Promise<void> {
+export async function importVolumes(h: CryptoHost, instanceId: string, home: string, dir: string, imports: VolumeImport[], log: Log): Promise<void> {
   const st = await dirStatus(dir, h);
   if (!st.encrypted || !st.unlocked || st.partiallyLocked) throw new HarborError('INVALID_STATE', `${dir} is not sealed and unlocked; refusing to copy data into it`, { nextAction: 'Seal the app home first (Harbor does this in the same operation), then retry.' });
   if (!imports.length) throw new HarborError('INVALID_REQUEST', 'import needs at least one volume');
@@ -380,7 +380,7 @@ async function importVolumes(h: CryptoHost, instanceId: string, home: string, di
     if (real !== imp.from || !lstatSync(real).isDirectory()) throw new HarborError('INVALID_REQUEST', `${imp.from} is not a plain directory (symlink or file); refusing`);
     const to = path.join(dir, imp.claim);
     assertHomeFolders(home, [imp.claim], { mayMiss: true });
-    if (existsSync(to) && readdirSync(to).length) throw new HarborError('INVALID_STATE', `${to} is not empty; refusing to mix data`);
+    if (existsSync(to) && readdirSync(to).length && imp.replace !== true) throw new HarborError('INVALID_STATE', `${to} is not empty; refusing to mix data`);
     plan.push({ from: real, to, before: treeSummary(real) });
   }
   const total = plan.reduce((n, p) => n + p.before.bytes, 0);
@@ -398,6 +398,7 @@ async function importVolumes(h: CryptoHost, instanceId: string, home: string, di
   };
   try {
     for (const p of plan) {
+      if (existsSync(p.to) && readdirSync(p.to).length) rmSync(p.to, { recursive: true, force: true }); // `replace`, checked above
       if (!existsSync(p.to)) {
         mkdirSync(p.to, { mode: 0o700 });
         lchownSync(p.to, owner.uid, owner.gid);

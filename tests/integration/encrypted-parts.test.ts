@@ -1,10 +1,12 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AppBackupsDto, BackupTargetDto, InstanceSummary, PackageImportResultDto } from '../../src/contracts/api.js';
 import { FakeBackupEngine } from '../../src/backups/engine.js';
 import { unfinishedOf } from '../../src/lifecycle/unfinished.js';
 import { writeZip } from '../../src/packages/zip.js';
+import { identityFor, ownedVolumeName, volumeLabels } from '../../src/planner/identity.js';
 import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import { runCut } from './cut.js';
 import { startHarness, type Harness } from './harness.js';
@@ -161,5 +163,104 @@ describe('an update that adds a volume to an encrypted app', () => {
       ends.add(now.revision === from ? 'old' : 'new');
     }
     expect([...ends].sort()).toEqual(['new', 'old']);
+  });
+});
+
+// What an update by an older Harbor left: the claim on record as a plain Docker volume beside the encrypted home.
+async function plainPart(app: InstanceSummary, role: string): Promise<string> {
+  const { repo, docker, installationId } = h.daemon.ctx;
+  const row = rows(app.id).find((r) => r.role === role)!;
+  await docker.removeVolume(row.name);
+  renameSync(`${app.home!.path}/volumes/${role}`, path.join(mkdtempSync(path.join(tmpdir(), 'harbor-plain-')), role));
+  const identity = identityFor(installationId, app.id);
+  const name = ownedVolumeName(identity, role);
+  const v = await docker.createVolume(name, volumeLabels(identity, role, 'ab'.repeat(16)));
+  repo.upsertResource({ instanceId: app.id, kind: 'volume', role, dockerId: null, name, token: 'ab'.repeat(16), metadata: { createdAt: v.createdAt, storageId: role } });
+  return name;
+}
+
+describe('a volume an older Harbor left outside the home', () => {
+  let app: InstanceSummary;
+  let plain: string;
+  beforeAll(async () => {
+    await upload(100, ['data', 'cache']);
+    app = await install('leaky');
+    plain = await plainPart(app, 'cache');
+  });
+
+  it('is named: on the app, in its backups and in the review of a restore', async () => {
+    expect((await byId(app.id)).home).toMatchObject({ encrypted: true, notEncrypted: ['cache'] });
+    const runId = await backUp(app.id);
+    expect(await backupsOf(app.id)).toMatchObject({ eligible: true, notEncrypted: ['cache'] });
+    const plan = await h.api.plan({ kind: 'restore', instanceId: app.id, runId });
+    expect(plan.warnings.join('\n')).toMatch(/cache.*not in this backup/);
+    expect((await h.api.instances()).find((i) => i.name === 'sealed')!.home!.notEncrypted).toBeUndefined();
+  });
+
+  it('a copy that fails leaves the app as it was, still encrypted; the next try starts clean', async () => {
+    const up = h.fake.up.bind(h.fake);
+    let first = true;
+    h.fake.up = async (...a) => {
+      if (first) {
+        first = false;
+        throw new Error('it does not start');
+      }
+      return up(...a);
+    };
+    const { op } = await h.api.run({ kind: 'seal', instanceId: app.id });
+    h.fake.up = up;
+    expect(op).toMatchObject({ state: 'failed', result: { rolledBack: true } });
+    expect(op.error?.nextAction).not.toMatch(/runs unencrypted/);
+    const now = await byId(app.id);
+    expect(now).toMatchObject({ installState: 'installed', runtime: 'running' });
+    expect(now.home).toMatchObject({ path: app.home!.path, notEncrypted: ['cache'] });
+    expect(existsSync(app.home!.path)).toBe(true);
+    expect(dockerVolumes(app.id).map((v) => v.name)).toContain(plain);
+  });
+
+  it('cut after every change: Repair or a new try, and the home is never lost', { timeout: 300_000 }, async () => {
+    for (let n = 1; ; n++) {
+      // both parts are outside: the home holds nothing yet, and is a real one all the same
+      for (const role of ['data', 'cache']) if (!(await byId(app.id)).home!.notEncrypted?.includes(role)) await plainPart(await byId(app.id), role);
+      const cut = await runCut(h, crypto, (await h.api.plan({ kind: 'seal', instanceId: app.id })).id, n, { events: true });
+      const where = `cut ${n}, after ${cut.after}`;
+      if (!cut.after) break;
+      await h.restart();
+      const stopped = await byId(app.id);
+      expect(stopped.home, where).toMatchObject({ path: app.home!.path, encrypted: true });
+      expect(stopped.recovery?.message, where).not.toMatch(/was not encrypted:/);
+      await ok({ kind: 'restart', instanceId: app.id });
+      const now = await byId(app.id);
+      expect(now, where).toMatchObject({ installState: 'installed', runtime: 'running' });
+      expect(unfinishedOf(h.daemon.ctx.repo, app.id), where).toBeNull();
+      expect(dockerVolumes(app.id).map((v) => v.name).sort(), where).toEqual(rows(app.id).map((r) => r.name).sort());
+    }
+  });
+
+  it('Encrypt moves it into the home the app has, and deletes the plain volume last', async () => {
+    if (!(await byId(app.id)).home!.notEncrypted) plain = await plainPart(await byId(app.id), 'cache');
+    const { plan } = await ok({ kind: 'seal', instanceId: app.id });
+    expect(plan.changes.join('\n')).toContain(app.home!.path);
+    expect(plan.changes.join('\n')).not.toMatch(/Create a sealed home/);
+    expect(crypto.imports.at(-1)).toEqual({ home: app.home!.path, imports: [{ from: `/var/lib/docker/volumes/${plain}/_data`, claim: 'cache', replace: true }] });
+    const now = await byId(app.id);
+    expect(now.home!.path).toBe(app.home!.path);
+    expect(now.home!.notEncrypted).toBeUndefined();
+    expect((await backupsOf(app.id)).notEncrypted).toBeUndefined();
+    expectAllInside(now);
+    expect(h.fake.volumes.has(plain)).toBe(false);
+    await h.api.expectError(409, 'INVALID_STATE', 'POST', '/v1/plans', { kind: 'seal', instanceId: app.id });
+  });
+
+  it('a move takes it along instead of leaving its data behind', async () => {
+    plain = await plainPart(await byId(app.id), 'cache');
+    const drive = mkdtempSync(path.join(tmpdir(), 'harbor-parts-drive-'));
+    mkdirSync(path.join(drive, 'harbor-apps'));
+    const { plan } = await ok({ kind: 'move', instanceId: app.id, location: { dir: path.join(drive, 'harbor-apps', 'grower') } });
+    expect(plan.changes.join('\n')).toContain(plain);
+    const now = await byId(app.id);
+    expect(crypto.imports.at(-1)).toMatchObject({ home: now.home!.path, imports: [{ from: `/var/lib/docker/volumes/${plain}/_data`, claim: 'cache' }] });
+    expect(now.home!.notEncrypted).toBeUndefined();
+    expectAllInside(now);
   });
 });

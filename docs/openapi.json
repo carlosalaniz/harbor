@@ -354,6 +354,12 @@
               "type": "string"
             }
           },
+          "notEncrypted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "timeZone": {
             "type": "string"
           },
@@ -438,6 +444,12 @@
           },
           "sealed": {
             "type": "boolean"
+          },
+          "notEncrypted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -771,6 +783,12 @@
             ]
           },
           "notIncluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notEncrypted": {
             "type": "array",
             "items": {
               "type": "string"

@@ -176,6 +176,8 @@ export function healFalseHomes(repo: Repo): string[] {
     if (!home || !data.length || data.some((r) => r.metadata?.['homePath'])) continue;
     const seal = repo.operationsOf(inst.id).find((o) => o.kind === 'seal');
     if (seal?.state !== 'needs_action') continue;
+    const plan = seal.planId ? repo.plan(seal.planId) : null;
+    if (plan && !plan.proposal.location?.defaultKey) continue; // it only moved a part into the home the app already had
     repo.transaction(() => {
       repo.deleteResource(inst.id, 'volume', '__home__');
       setUnfinished(repo, inst.id, { kind: 'seal', operationId: seal.id, stage: 'copying', newHome: home.name, newVolumes: [], oldHome: null, oldVolumes: data.map(volumeRef) });

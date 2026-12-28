@@ -9,8 +9,9 @@ import { PLAN_KINDS, type InstanceRow, type Repo } from '../../src/state/repo.js
 const inst = { id: 'i', name: 'photos', revision: '3', everInstalled: true, installState: 'needs_action', lastOperationId: 'op', activeOperationId: null, purgedAt: null, runtime: 'unknown' } as unknown as InstanceRow;
 const before = { revision: '3', releaseHashes: {}, endpoints: [], settings: null, to: '4' };
 const record = (kind: Unfinished['kind'], stage: Unfinished['stage'], oldHome: string | null = '/data/photos.old'): Unfinished => ({ kind, operationId: 'op', stage, newHome: '/data/photos', newVolumes: [], oldHome, oldVolumes: [], ...(kind === 'restore' || kind === 'update' ? { before } : {}) });
-const repoWith = (kind: string, u: Unfinished | null) =>
+const repoWith = (kind: string, u: Unfinished | null, resources: unknown[] = []) =>
   ({
+    resources: () => resources,
     setting: () => u,
     operation: () => ({ id: 'op', kind, planId: 'p', errorMessage: null }),
     plan: () => ({ proposal: { restore: { runId: 'run', targetId: 'place' } } }),
@@ -29,6 +30,14 @@ describe('what Harbor says about an operation that was cut short (#48)', () => {
     expect(said.message).toContain('photos');
     expect(said.nextAction).toMatch(/photos/);
     expect(`${said.message} ${said.nextAction}`).not.toMatch(/instance|ownership|daemon|operation|replay|container|needs_action|undefined/i);
+  });
+
+  it('an encrypted app whose last part was being encrypted is not called unencrypted', () => {
+    for (const u of [null, { ...record('seal', 'copying', null), newHome: null }]) {
+      const said = cutAdvice(repoWith('seal', u, [{ kind: 'volume', role: '__home__', metadata: {} }]), inst, 'seal');
+      expect(said.message).toMatch(/^Part of the data of photos is still not encrypted/);
+      expect(said.nextAction).toContain('Repair');
+    }
   });
 
   it.each(cases.filter(([k]) => !['backup', 'expose', 'unexpose', 'reconfigure'].includes(k)))('%s: it names a button that is on the app page', (kind, u) => {

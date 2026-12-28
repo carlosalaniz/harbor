@@ -357,6 +357,7 @@ program
         `${d.name}  (${d.packageName} ${d.packageId}@${d.revision})  id ${d.id}`,
         `  install ${d.installState}  desired ${d.desired}  runtime ${d.runtime}  readiness ${d.readiness}  observed ${d.observedAt ?? '-'}`,
         d.home ? `  encrypted: yes — sealed at ${d.home.path} (${d.home.state}${d.home.defaultKey ? ', Harbor\'s own key' : ', own passphrase'})` : '  encrypted: no — plain Docker volumes (readable on disk, starts on its own after a reboot); encrypt it with: harbor seal ' + d.name,
+        ...(d.home?.notEncrypted ? [`  NOT encrypted: ${d.home.notEncrypted.join(', ')} (in a plain Docker volume, in no backup); move it in with: harbor seal ${d.name}`] : []),
         ...d.endpoints.map((e) => `  endpoint ${e.id} (container port ${e.containerPort}, primary ${e.primary}): loopback ${e.urls.loopback}${e.urls.tailnet ? `, tailnet ${e.urls.tailnet}` : ''}${e.urls.public ? `, public ${e.urls.public}` : ''}`),
         ...(d.ports ?? []).map((x) => `  port ${x.id}: ${x.protocol.toUpperCase()} ${x.hostPort} on every network -> ${x.service}:${x.containerPort} (${x.purpose}); forward it on your router to reach it from outside`),
         ...(d.gpu ? [`  graphics card: ${gpuStatusLine(d.gpu)}`] : []),
@@ -1402,6 +1403,7 @@ backupCmd.action(async () => {
       o.targets.length ? table([['PLACE', 'TYPE', 'STATE', 'APPS'], ...o.targets.map((t) => [t.name, t.packageName, t.repo, String(t.usedBy.length)])]) : 'No places yet: harbor backup add <type> <name> --set key=value …',
       table([['APP', 'BACKUPS', 'NEXT', 'LAST'], ...o.apps.map((a) => [a.name, a.eligible ? (a.policy.enabled ? `on → ${a.policy.targets.length} place(s)` : 'off') : 'not encrypted', a.nextAt ?? '-', a.lastRun ? `${a.lastRun.state} ${a.lastRun.finishedAt ?? a.lastRun.startedAt}` : '-'])]),
       ...o.apps.filter((a) => a.notIncluded?.length).map((a) => `Not in the backup of ${a.name}: ${a.notIncluded!.join(', ')} (your own folder; back it up yourself)`),
+      ...o.apps.filter((a) => a.notEncrypted?.length).map((a) => `Not in the backup of ${a.name}: ${a.notEncrypted!.join(', ')} (not encrypted; move it in with: harbor seal ${a.name})`),
       ...o.activity.map((a) => `now: ${a.name} ${a.phase}${a.percent !== null ? ` ${a.percent}%` : ''}`),
     ]
       .filter(Boolean)

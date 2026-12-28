@@ -29,7 +29,7 @@ import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHom
 import { protectorFor } from '../storage/crypto-provider.js';
 import { readFileNoFollow } from '../bootstrap/safe-write.js';
 import { ensureClaimFolder } from '../storage/home-layout.js';
-import { assertHomeReady } from './home-guard.js';
+import { assertHomeReady, homeRowOf, plainPartsOf } from './home-guard.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { remakeHomeVolume } from './home-volumes.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
@@ -2660,14 +2660,16 @@ export class OperationRunner {
   // verified → new home-backed volumes (own names, so the plain ones survive) → start + readiness → only
   // then delete the plain volumes. Any failure before that removes the half-made home and the new volumes
   // and starts the app on its plain volumes again.
+  // An encrypted app can have a plain volume too (an update by a Harbor before 0.58 made it): then the same steps
+  // copy only that one, into the home the app already has. That home and its records are never undone.
   private async seal(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
     const { repo, docker } = this.ctx;
     const loc = plan.proposal.location;
     if (!loc) throw new HarborError('STATE_CHANGED', 'plan carries no location');
     const crypto = this.ctx.crypto;
     if (!crypto) throw new HarborError('UNSUPPORTED_CAPABILITY', 'this machine has no app sealing', { nextAction: 'Re-run bootstrap so Harbor installs its sealing step.' });
-    if (!this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-    if (repo.resources(inst.id).some((r) => r.kind === 'volume' && r.role === '__home__')) throw new HarborError('STATE_CHANGED', `${inst.name} is already encrypted`);
+    const has = homeRowOf(repo.resources(inst.id));
+    if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
     await this.clearLeftovers(op, inst, 'preparing', true);
     this.phase(op, 'applying', 'preparing', `verifying the data of ${inst.name} before encrypting it`);
     await this.engineOrThrow();
@@ -2675,28 +2677,24 @@ export class OperationRunner {
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
     await this.verifyOwnedVolumes(op, pkg, identity, inst);
-    const plain = repo.resources(inst.id).filter((r) => r.kind === 'volume' && r.role !== '__home__' && !r.metadata?.['homePath']);
-    if (!plain.length) throw new HarborError('STATE_CHANGED', `${inst.name} keeps no data in Harbor volumes any more`);
-    const sources: VolumeImport[] = [];
-    for (const r of plain) {
-      const vol = await docker.inspectVolume(r.name);
-      if (!vol?.mountpoint) throw new HarborError('DATA_MISSING', `Docker does not say where volume ${r.name} keeps its data`);
-      sources.push({ from: vol.mountpoint, claim: r.role });
-    }
+    const plain = plainPartsOf(repo.resources(inst.id));
+    if (!plain.length) throw new HarborError('STATE_CHANGED', has ? `${inst.name} is already encrypted` : `${inst.name} keeps no data in Harbor volumes any more`);
+    const sources = await this.importsOf(plain, Boolean(has));
+    if (has) await this.ensureKernelUnlocked(op, inst, has);
     this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
     await this.teardownContainers(op, inst, 'stopping');
-    const home = path.join(loc.dir, inst.name);
+    const home = has?.name ?? path.join(loc.dir, inst.name);
     let cut: Unfinished | null = null;
     try {
-      this.phase(op, 'applying', 'preparing', `creating the sealed home in ${loc.dir}`);
-      if (existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`);
-      cut = { kind: 'seal', operationId: op.id, stage: 'copying', newHome: home, newVolumes: [], oldHome: null, oldVolumes: plain.map(volumeRef) };
+      if (!has) this.phase(op, 'applying', 'preparing', `creating the sealed home in ${loc.dir}`);
+      if (!has && existsSync(home)) throw new HarborError('NAME_CONFLICT', `${home} already exists`);
+      cut = { kind: 'seal', operationId: op.id, stage: 'copying', newHome: has ? null : home, newVolumes: [], oldHome: null, oldVolumes: plain.map(volumeRef) };
       setUnfinished(repo, inst.id, cut);
-      const homeRecord = await this.createSealedHome(op, inst, pkg, loc.dir, inst.name, null);
+      const homeRecord = has ? [] : [await this.createSealedHome(op, inst, pkg, loc.dir, inst.name, null)];
       this.phase(op, 'applying', 'copying', `copying ${plain.length} volume(s) into ${home}/volumes as root (verified per volume)`);
       await crypto.importVolumes({ instanceId: inst.id, home }, sources);
       this.event(op, 'copying', `copied and verified ${plain.map((r) => r.name).join(', ')}`);
-      const records: Omit<ResourceRow, 'id' | 'createdAt'>[] = [homeRecord];
+      const records: Omit<ResourceRow, 'id' | 'createdAt'>[] = [...homeRecord];
       for (const r of plain) {
         const device = ensureClaimFolder(home, r.role);
         const name = `${r.name}-sealed`;
@@ -2726,7 +2724,7 @@ export class OperationRunner {
         await this.teardownContainers(op, inst, 'rollback');
         repo.transaction(() => {
           for (const r of plain) repo.upsertResource(r);
-          repo.deleteResource(inst.id, 'volume', '__home__');
+          if (!has) repo.deleteResource(inst.id, 'volume', '__home__');
           if (cut) setUnfinished(repo, inst.id, { ...cut, stage: 'copying' });
         });
         await this.clearLeftovers(op, inst, 'rollback', false);
@@ -2741,11 +2739,22 @@ export class OperationRunner {
         this.event(op, 'rollback', `putting it back failed too: ${re instanceof Error ? re.message : String(re)}`);
         throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed (${reasonOf(e)}) and it could not be started on its plain volumes again`, { nextAction: `Its plain volumes are untouched. Repair it (harbor repair ${inst.name}).` });
       }
-      throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed: ${reasonOf(e)}`, { nextAction: 'It runs unencrypted as before. Fix the cause (free space, sealing support on this disk), then try again.' });
+      throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `${has ? 'It runs as before: that part of its data is still not encrypted.' : 'It runs unencrypted as before.'} Fix the cause (free space, sealing support on this disk), then try again.` });
     }
     this.phase(op, 'applying', 'cleaning', 'deleting the plain volumes now that the sealed copy runs');
     await this.clearOldCopy(op, inst, `${inst.name} is encrypted and runs, but the old unencrypted copy of its data`);
     this.event(op, 'cleaning', `${inst.name} is encrypted; the old blocks of its plain volumes may stay recoverable on the disk until overwritten`);
+  }
+
+  // Plain volumes as the root step wants them. `replace`: what an earlier, failed copy left in the claim's folder goes first.
+  private async importsOf(plain: ResourceRow[], replace: boolean): Promise<VolumeImport[]> {
+    const out: VolumeImport[] = [];
+    for (const r of plain) {
+      const vol = await this.ctx.docker.inspectVolume(r.name);
+      if (!vol?.mountpoint) throw new HarborError('DATA_MISSING', `Docker does not say where volume ${r.name} keeps its data`);
+      out.push({ from: vol.mountpoint, claim: r.role, ...(replace ? { replace: true as const } : {}) });
+    }
+    return out;
   }
 
   // Decision 145: move an encrypted app's home. Same app key: the target gets a copy of the manifest and
@@ -2785,6 +2794,7 @@ export class OperationRunner {
       const identity = identityFor(this.ctx.installationId, inst.id);
       await this.clearLeftovers(op, inst, 'preparing', true);
       await this.verifyOwnedVolumes(op, pkg, identity, inst);
+      const plain = await this.importsOf(plainPartsOf(volumes), true); // not in the home: copied on its own, below
       await this.ensureKernelUnlocked(op, inst, homeRow);
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} (data stays)`);
       await this.teardownContainers(op, inst, 'stopping');
@@ -2806,6 +2816,7 @@ export class OperationRunner {
         this.event(op, 'preparing', `sealed ${target}/volumes with the app's own key`);
         this.phase(op, 'applying', 'copying', `copying the data from ${source} to ${target} as root (sealed on both sides)`);
         await crypto.transferHome({ instanceId: inst.id, home: source }, target);
+        if (plain.length) await crypto.importVolumes({ instanceId: inst.id, home: target }, plain);
         this.event(op, 'copying', 'copied and verified the data');
         const records: Omit<ResourceRow, 'id' | 'createdAt'>[] = [{ ...homeRow, name: target, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } }];
         for (const r of volumes) {

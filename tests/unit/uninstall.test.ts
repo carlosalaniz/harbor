@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { removeDockerObjects, uninstallPreview } from '../../src/bootstrap/uninstall.js';
-import { dataLines, leftOnMachine, wordMatches, type UninstallApp } from '../../src/bootstrap/uninstall-plan.js';
+import { dataLines, leftOnMachine, readApps, wordMatches, type UninstallApp } from '../../src/bootstrap/uninstall-plan.js';
 import { FakeDocker } from '../../src/docker/fake.js';
 import { LABELS } from '../../src/naming.js';
 import type { HostFacts } from '../../src/bootstrap/host.js';
@@ -68,6 +68,15 @@ describe('what uninstall says about the apps (issue #59)', () => {
     expect(text).toContain('KEPT: the folders of Photos (/srv/harbor/photos)');
     expect(lines.find((l) => l.startsWith('ENCRYPTED: Photos'))).toContain('recovery key');
     expect(text).toContain('KEPT: your own folders (/mnt/media)');
+  });
+
+  it('counts a part of an encrypted app that is still a plain volume as data that goes', () => {
+    const vol = (role: string, metadata: object = {}) => ({ kind: 'volume', role, name: role === '__home__' ? '/srv/harbor/photos' : role, metadata });
+    const repo = (rows: object[]) => ({ listInstances: () => [{ id: 'i', name: 'photos', displayName: null }], resources: () => rows }) as unknown as Parameters<typeof readApps>[0];
+    const inside = vol('data', { homePath: '/srv/harbor/photos/volumes/data' });
+    expect(readApps(repo([vol('__home__'), inside]))[0]!.volumes).toBe(0);
+    expect(readApps(repo([vol('__home__'), inside, vol('cache')]))[0]!.volumes).toBe(1);
+    expect(readApps(repo([vol('data'), vol('cache')]))[0]!.volumes).toBe(2);
   });
 
   it('--keep-data deletes no data, and the key of encrypted apps stays', () => {

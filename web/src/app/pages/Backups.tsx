@@ -210,7 +210,7 @@ export function BackupsSettings({ c }: { c: Console }) {
   const never = on.filter((a) => !a.lastSuccessAt);
   const lastAt = on.map((a) => a.lastSuccessAt).filter((x): x is string => Boolean(x)).sort().at(-1) ?? null;
   const nextAt = on.map((a) => a.nextAt).filter((x): x is string => Boolean(x)).sort()[0] ?? null;
-  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length && !on.some((a) => a.notIncluded?.length) ? 'ok' : 'warn';
+  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length && !on.some(notIncludedText) ? 'ok' : 'warn';
   const headline = running
     ? `Backing up ${current?.name ?? '…'}`
     : !o.targets.length
@@ -385,8 +385,8 @@ export function BackupsSettings({ c }: { c: Console }) {
                   ) : !enabled ? (
                     <span className="muted">Not backed up</span>
                   ) : last && last.state === 'succeeded' ? (
-                    <span className={a.notIncluded?.length ? 'warn-text' : 'ok-text'}>
-                      {!a.notIncluded?.length && <CheckIcon />} {upToDateText([a])} <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
+                    <span className={notIncludedText(a) ? 'warn-text' : 'ok-text'}>
+                      {!notIncludedText(a) && <CheckIcon />} {upToDateText([a])} <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
                     </span>
                   ) : last && last.state !== 'running' ? (
                     <span title={last.message ?? undefined}>
@@ -404,7 +404,7 @@ export function BackupsSettings({ c }: { c: Console }) {
                   )}
                 </span>
                 {enabled && !l && last && ['partial', 'failed'].includes(last.state) && last.message && <p className="small muted bk-note">{last.message}</p>}
-                {enabled && a.notIncluded && <p className="small warn-text bk-note">{notIncludedText(a)}</p>}
+                {enabled && notIncludedText(a) && <p className="small warn-text bk-note">{notIncludedText(a)}</p>}
               </li>
             );
           })}
@@ -727,7 +727,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
           {!b.eligible ? '· not encrypted' : b.policy.enabled ? `· ${b.lastSuccessAt ? `last ${fmtTime(b.lastSuccessAt)}` : 'none yet'} · next ${fmtTime(b.nextAt)}` : '· off'}
         </span>
       </h4>
-      {b.notIncluded && <p className="small warn-text">{notIncludedText(b)}</p>}
+      {notIncludedText(b) && <p className="small warn-text">{notIncludedText(b)}</p>}
       {!b.eligible ? (
         <p className="small muted">{b.reason}</p>
       ) : places.length === 0 ? (
