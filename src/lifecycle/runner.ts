@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
@@ -35,14 +35,17 @@ import { remakeHomeVolume } from './home-volumes.js';
 import type { HostGpu, LoadedPackage, Manifest } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { adoptLegacyLogin, ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, readSettingsBytes, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeRuntimeCompose, writeSettingOverrides, writeSettingsBytes, readRuntimeModel, readInternetChoice, writeInternetChoice, readLoginChoices, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
+import { adoptLegacyLogin, ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeRuntimeCompose, writeSettingOverrides, writeSettingsBytes, readRuntimeModel, readInternetChoice, writeInternetChoice, readLoginChoices, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import { applySettingValues, formatSettingValue, settingsOf } from '../planner/settings.js';
 import type { SettingValue } from '../contracts/types.js';
 import { waitReady } from './readiness.js';
 import { appAuthorities, exposureCheck, exposureUrl, primaryUrlFor } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
 import { HOME_ROLE, homeAway } from './drive-guard.js';
-import { cutAdvice, discardLeftovers, healFalseHomes, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Unfinished } from './unfinished.js';
+import { discardLeftovers, healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished, type VolumeRef } from './unfinished.js';
+import { cutAdvice } from './cut-advice.js';
+import { noteCut, settledNote } from './cut-notice.js';
+import { forgetBefore, keepBefore, outcomeOf, putBack } from './cut-repair.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
 import { explain, notReady, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
@@ -139,25 +142,22 @@ export class OperationRunner {
         this.ctx.service.cancelNeverRun(op, { message: 'Harbor restarted before this ran; nothing was changed.', nextAction: 'Queue it again.', event: 'daemon restarted before the operation ran; nothing was changed', picked: true, wake: false });
         continue;
       }
+      const inst = repo.instance(op.instanceId);
+      const cut = inst ? cutAdvice(repo, inst, op.kind) : null;
       repo.transaction(() => {
-        const cutInst = repo.instance(op.instanceId);
-        const cut = cutInst ? cutAdvice(repo, cutInst, op.kind) : null;
-        repo.finishOperation(op.id, 'needs_action', {
+        // a cut backup is over (Harbor starts the app again by itself, REL-6); anything else waits for a person
+        repo.finishOperation(op.id, op.kind === 'backup' ? 'failed' : 'needs_action', {
           errorCode: 'STATE_CHANGED',
           errorMessage: cut?.message ?? `operation was ${op.state} (${op.phase}) when the daemon stopped; its effects were not replayed`,
-          nextAction: cut?.nextAction ?? 'Inspect the instance. Use stop/remove after confirming ownership; do not assume the operation completed.',
+          nextAction: cut?.nextAction ?? 'The app is gone; there is nothing to do.',
         });
-        repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message: 'daemon restarted while the operation was in flight' });
-        const inst = repo.instance(op.instanceId);
+        repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message: `daemon restarted while the operation was in flight (${op.state}, ${op.phase}); its effects were not replayed` });
         if (inst) {
-          // An address change (expose, unexpose, reconfigure) keeps the app's state, as when it fails (decision 177:
-          // a background tailnet publish cut short by a restart must not leave the app to repair). The operation
-          // itself still says needs_action and is never replayed; the exposure checks settle its address row.
-          const keep = op.kind === 'expose' || op.kind === 'unexpose' || op.kind === 'reconfigure';
-          repo.updateInstance(inst.id, { lastOperationId: op.id, installState: keep ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
+          repo.updateInstance(inst.id, { lastOperationId: op.id, installState: keepsStateWhenCut(op.kind) ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
           repo.bumpGeneration(inst.id);
         }
       });
+      if (inst && cut && op.actor !== TAILNET_POLICY_ACTOR) noteCut(this.ctx, inst, op.kind, cut);
     }
     for (const id of touched) repo.syncActiveOperation(id);
     for (const name of healFalseHomes(repo)) this.ctx.log.warn(`${name} is not encrypted: its encryption was cut short by an earlier version of Harbor; it runs on its original data and Encrypt can be tried again`);
@@ -247,15 +247,14 @@ export class OperationRunner {
     }
     const inst = repo.instance(op.instanceId);
     const message = `${op.kind} did not finish within ${minutes} min (stuck in ${cur.phase}); Harbor stopped waiting for it and its effects are unknown`;
-    const next = (inst && cutAdvice(repo, inst, op.kind)?.nextAction) ?? 'Look at the app before you go on.';
+    const next = inst ? cutAdvice(repo, inst, op.kind).nextAction : 'Look at the app before you go on.';
     const nextAction = `Check Docker Engine (systemctl status docker) and restart Harbor if Docker stays stuck. ${next}`;
     this.ctx.log.warn(message, { operationId: op.id, instanceId: op.instanceId });
     repo.transaction(() => {
       repo.finishOperation(op.id, 'needs_action', { errorCode: 'OPERATION_FAILED', errorMessage: message, nextAction });
       repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message });
       if (inst) {
-        const keep = op.kind === 'expose' || op.kind === 'unexpose' || op.kind === 'reconfigure';
-        repo.updateInstance(inst.id, { lastOperationId: op.id, installState: keep ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
+        repo.updateInstance(inst.id, { lastOperationId: op.id, installState: keepsStateWhenCut(op.kind) ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
         repo.bumpGeneration(inst.id);
         repo.syncActiveOperation(inst.id);
       }
@@ -478,6 +477,7 @@ export class OperationRunner {
   // changes the operation (it succeeded; a second finish would call it failed and bump the generation again).
   private afterSucceeded(op: OperationRow, plan: PlanRow, inst: InstanceRow): void {
     try {
+      settledNote(this.ctx, inst.id);
       // Decision 176: an update nobody clicked says it happened (a failed one is reported by execute, rolled back).
       const u = plan.proposal.update;
       if (op.kind === 'update' && plan.actor === 'auto-update' && u) {
@@ -521,9 +521,11 @@ export class OperationRunner {
   }
 
   // retry (#47): a first try already made some of them; those are kept and `verifyOwnedVolumes` checks them all after.
-  private async createOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, planned: PlanRow['proposal']['storage'], homeDir: string | null = null, retry = false): Promise<void> {
+  // later (#48): the caller records them together with the release they belong to; `about` hears of each before it exists.
+  private async createOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, planned: PlanRow['proposal']['storage'], homeDir: string | null = null, retry = false, later: { rows: Omit<ResourceRow, 'id' | 'createdAt'>[]; about: (v: VolumeRef) => void } | null = null): Promise<void> {
     const { docker, repo, ids } = this.ctx;
-    const recorded = new Set(retry ? repo.resources(inst.id).filter((r) => r.kind === 'volume').map((r) => r.role) : []);
+    const record = (row: Omit<ResourceRow, 'id' | 'createdAt'>) => void (later ? later.rows.push(row) : repo.upsertResource(row));
+    const recorded = new Set(retry || later ? repo.resources(inst.id).filter((r) => r.kind === 'volume').map((r) => r.role) : []);
     for (const claim of pkg.manifest.storage ?? []) {
       const choice = planned.find((s) => s.id === claim.id);
       if (choice?.hostPath) {
@@ -534,7 +536,7 @@ export class OperationRunner {
         // dead drive recovered from backup keeps working. The id is stored on the resource
         // so later checks can tell "right drive, temporarily gone" from "wrong drive".
         const driveId = writeBindMarker(hostPath, inst.id, claim.id, { required: true });
-        repo.upsertResource({ instanceId: inst.id, kind: 'bind', role: claim.composeVolume, dockerId: null, name: hostPath, token: null, metadata: { storageId: claim.id, readOnly: choice.readOnly ?? false, driveId } });
+        record({ instanceId: inst.id, kind: 'bind', role: claim.composeVolume, dockerId: null, name: hostPath, token: null, metadata: { storageId: claim.id, readOnly: choice.readOnly ?? false, driveId } });
         this.event(op, 'preparing', `using your folder ${hostPath} for ${claim.purpose}${choice.readOnly ? ' (read-only)' : ''}`);
         continue;
       }
@@ -542,10 +544,10 @@ export class OperationRunner {
       const name = ownedVolumeName(identity, claim.composeVolume);
       const existing = await docker.inspectVolume(name);
       const token0 = existing?.labels[LABELS.token];
-      if (retry && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
+      if ((retry || later) && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
         // made by the cut try, which had no time to write it down
         const device = homeDir ? ensureClaimFolder(homeDir, claim.composeVolume) : null;
-        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token: token0, metadata: { createdAt: existing.createdAt, storageId: claim.id, ...(device ? { homePath: device } : {}) } });
+        record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token: token0, metadata: { createdAt: existing.createdAt, storageId: claim.id, ...(device ? { homePath: device } : {}) } });
         continue;
       }
       if (existing) {
@@ -558,12 +560,13 @@ export class OperationRunner {
         // Install-location: the volume lives inside the encrypted app home.
         const device = ensureClaimFolder(homeDir, claim.composeVolume);
         const created = await docker.createVolume(name, volumeLabels(identity, claim.composeVolume, token), { driverOpts: { type: 'none', o: 'bind', device } });
-        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id, homePath: device } });
+        record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id, homePath: device } });
         this.event(op, 'preparing', `created retained volume ${name} on the drive (${device})`);
         continue;
       }
+      later?.about({ name, token });
       const created = await docker.createVolume(name, volumeLabels(identity, claim.composeVolume, token));
-      repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id } });
+      record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token, metadata: { createdAt: created.createdAt, storageId: claim.id } });
       this.event(op, 'preparing', `created retained volume ${name}`);
     }
   }
@@ -1812,7 +1815,7 @@ export class OperationRunner {
   // The copy a cut operation left behind. `strict` = the caller cannot go on while it is there.
   private async clearLeftovers(op: OperationRow, inst: InstanceRow, phase: string, strict: boolean): Promise<boolean> {
     try {
-      await discardLeftovers(this.ctx, inst, (m) => this.event(op, phase, m));
+      await discardLeftovers(this.ctx, inst, (m) => this.event(op, phase, m), op.kind === 'purge');
       return true;
     } catch (e) {
       if (strict || !(e instanceof Error) || e instanceof InterruptedError) throw e;
@@ -2071,11 +2074,12 @@ export class OperationRunner {
   private async restart(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
     const { repo } = this.ctx;
     const dirs = this.dirs(inst);
+    const cut = unfinishedOf(repo, inst.id);
+    if (isSwap(cut)) return this.settleSwap(op, inst, cut, sink);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     await this.engineOrThrow();
     // A cut seal or move: before the switch its unfinished copy goes first and the app runs on its original data;
     // after it the app runs on the new copy, and the old one goes once that has answered.
-    const cut = unfinishedOf(repo, inst.id);
     if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
     this.phase(op, 'applying', 'preparing', `re-rendering ${inst.name} with its current addresses`);
     const identity = identityFor(this.ctx.installationId, inst.id);
@@ -2086,11 +2090,87 @@ export class OperationRunner {
     const repair = inst.installState !== 'installed';
     const home = repair ? this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__') : undefined;
     if (home) await this.ensureKernelUnlocked(op, inst, home);
+    // whatever was cut short may have been the download (REL-5)
+    if (repair) await this.fetchImages(op, pkg, { projectDir: dirs.runtime, projectName: identity.project, file }, dirs.release, false);
     const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst, { forceRecreate: true });
     await this.checkReadiness(op, pkg, inst, containers);
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now(), ...(repair ? { installState: 'installed', desired: 'running' } : {}) });
     if (repair) this.event(op, 'checking', `${inst.name} is repaired and runs revision ${inst.revision}`);
     if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
+  }
+
+  // The images of a release: built here, or downloaded when they are not on this machine yet. `must` false: what is
+  // already here may do, so a failure is only written down (`compose up` says it if an image really is missing).
+  private async fetchImages(op: OperationRow, pkg: LoadedPackage, inv: { projectDir: string; projectName: string; file: string }, releaseDir: string, must: boolean): Promise<void> {
+    try {
+      await this.buildImages(op, pkg, releaseDir);
+      if (Object.keys(pkg.release.images).length) await this.ctx.compose.pull(inv, this.ctx.config.imagePullTimeoutMs);
+    } catch (e) {
+      if (must || e instanceof InterruptedError) throw e;
+      this.event(op, 'preparing', `could not fetch its images again (${e instanceof Error ? e.message : String(e)}); using the ones on this machine`);
+    }
+  }
+
+  // #48: start the app on what its records and its stored release say now, after a restore or an update. `must`: its
+  // images have to come (going on); else the ones it ran on before are still here (going back).
+  private async startStored(op: OperationRow, inst: InstanceRow, sink: string[], must: boolean): Promise<InstanceRow> {
+    const { repo } = this.ctx;
+    const now = repo.instance(inst.id) ?? inst;
+    const dirs = this.dirs(now);
+    const pkg = loadReleaseSnapshot(dirs.release, now.packageId);
+    const identity = identityFor(this.ctx.installationId, now.id);
+    await this.pruneLinks(op, now, pkg, sink);
+    const file = await this.renderAndValidate(op, pkg, identity, now, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+    const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
+    await this.fetchImages(op, pkg, inv, dirs.release, must);
+    this.phase(op, 'applying', 'starting', `starting ${now.name} on revision ${now.revision}`);
+    repo.updateInstance(now.id, { runtime: 'starting' });
+    const containers = await this.upAndRecord(op, inv, identity, now);
+    await this.checkReadiness(op, pkg, now, containers);
+    return now;
+  }
+
+  // #48 (REL-4, REL-5): Repair of a restore or an update that was cut short. Past the switch the new side is whole: it
+  // is started, and only when that does not work the app goes back. Before it, the app always goes back.
+  private async settleSwap(op: OperationRow, inst: InstanceRow, cut: Swap, sink: string[]): Promise<void> {
+    await this.engineOrThrow();
+    const say = (m: string) => this.event(op, 'preparing', m);
+    const unlock = async () => {
+      const home = this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
+      if (home) await this.ensureKernelUnlocked(op, inst, home);
+    };
+    const done = (runsOn: 'new' | 'old', why: string | null = null) => {
+      forgetBefore(this.ctx, inst, cut, runsOn);
+      const outcome = outcomeOf(inst, cut, runsOn, why);
+      this.opResult = { outcome };
+      this.event(op, 'checking', outcome);
+    };
+    let why: string | null = null;
+    if (cut.stage === 'switched') {
+      await unlock();
+      try {
+        this.phase(op, 'applying', 'preparing', `finishing the ${cut.kind} of ${inst.name}`);
+        // links the update adds, which the cut may have kept from being made
+        const planId = this.ctx.repo.operation(cut.operationId)?.planId;
+        const links = (planId ? this.ctx.repo.plan(planId)?.proposal.links : null) ?? [];
+        if (cut.kind === 'update') await this.applyPlannedLinks(op, inst, links.filter((l) => l.change !== 'keep' && this.ctx.repo.link(inst.id, l.id)?.state !== 'active'), sink);
+        const now = await this.startStored(op, inst, sink, true);
+        if (cut.kind === 'update') await this.afterProviderEndpointsChanged(op, now, cut.before.endpoints, sink);
+        return done('new');
+      } catch (e) {
+        const engineAway = (e instanceof DockerError && (e.kind === 'unavailable' || e.kind === 'timeout')) || HarborError.is(e, 'DOCKER_UNAVAILABLE');
+        // nothing to go back to, or not the new side's fault: the next Repair tries again
+        if (e instanceof InterruptedError || engineAway || (cut.kind === 'restore' && !cut.oldHome)) throw e;
+        why = reasonOf(e);
+        this.event(op, 'rollback', `${cut.kind === 'update' ? `revision ${cut.before.to}` : 'the restored data'} did not start (${e instanceof Error ? e.message : String(e)}); going back`);
+      }
+    }
+    this.phase(op, 'applying', 'rollback', `putting ${inst.name} back as it was before the ${cut.kind}`);
+    await this.teardownContainers(op, inst, 'rollback');
+    await putBack(this.ctx, inst, cut, say);
+    await unlock();
+    await this.startStored(op, inst, sink, false);
+    done('old', why);
   }
 
   // A failed `compose up` (e.g. "failed to bind host port") can leave containers that never started, or
@@ -2225,13 +2305,19 @@ export class OperationRunner {
     if (neverInstalled(inst)) return this.install(op, plan, inst, sink, true);
     this.phase(op, 'applying', 'preparing', 'loading stored release and verifying retained data');
     await this.engineOrThrow();
+    // removed after a cut restore or update (#48): back to what it ran on before, or on with the new side
+    const swap = unfinishedOf(repo, inst.id);
+    if (isSwap(swap) && swap.stage === 'copying') {
+      await putBack(this.ctx, inst, swap, (m) => this.event(op, 'preparing', m));
+      inst = repo.instance(inst.id) ?? inst;
+    }
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     for (const [f, h] of Object.entries(inst.releaseHashes)) {
       if (pkg.hashes[f as keyof typeof pkg.hashes] !== h) throw new HarborError('DATA_MISSING', `stored release snapshot ${f} does not match the recorded hash`);
     }
     const identity = identityFor(this.ctx.installationId, inst.id);
-    const cut = unfinishedOf(repo, inst.id);
+    const cut = isSwap(swap) ? null : swap;
     if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
     // decision 190: a retained encrypted app comes back only once its data opens in the kernel (first: a locked home
     // hides its folders)
@@ -2262,6 +2348,16 @@ export class OperationRunner {
     await this.checkReadiness(op, pkg, inst, containers);
     repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     if (cut?.stage === 'switched') await this.clearLeftovers(op, inst, 'cleaning', false);
+    if (isSwap(swap)) forgetBefore(this.ctx, inst, swap, swap.stage === 'switched' ? 'new' : 'old');
+  }
+
+  // Started, or started again after a backup: what a cut backup left to do is done.
+  private runsAgain(inst: InstanceRow): void {
+    const { repo } = this.ctx;
+    repo.transaction(() => {
+      repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+      if (unfinishedOf(repo, inst.id)?.kind === 'backup') setUnfinished(repo, inst.id, null);
+    });
   }
 
   private async start(op: OperationRow, _plan: PlanRow, inst: InstanceRow): Promise<void> {
@@ -2315,7 +2411,7 @@ export class OperationRunner {
       const fresh = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, []));
       const created = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file: fresh }, identity, inst);
       await this.checkReadiness(op, pkg, inst, created);
-      repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+      this.runsAgain(inst);
       return;
     }
     const file = path.join(dirs.runtime, 'compose.yaml');
@@ -2328,7 +2424,7 @@ export class OperationRunner {
     const containers = await this.recordProjectResources(op, identity, inst);
     await this.syncLinkMembers(op, inst, 'all');
     await this.checkReadiness(op, pkg, inst, containers);
-    repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+    this.runsAgain(inst);
   }
 
   private async stop(op: OperationRow, inst: InstanceRow, actor: string): Promise<void> {
@@ -2383,11 +2479,10 @@ export class OperationRunner {
     this.phase(op, 'applying', 'purging', 'deleting retained data of this app (verified as Harbor-created first)');
     const notDeleted: string[] = []; // REL-20: what is still there afterwards, and where
     const cut = unfinishedOf(repo, inst.id);
-    if (!(await this.clearLeftovers(op, inst, 'purging', false))) {
-      setUnfinished(repo, inst.id, null); // said above; the rest still goes
-      const left = cut ? leftoversOf(cut).home : null;
-      if (left && (existsSync(left) || homeAway(left))) notDeleted.push(left);
-    }
+    const cleared = await this.clearLeftovers(op, inst, 'purging', false);
+    if (!cleared) setUnfinished(repo, inst.id, null); // said above; the rest still goes
+    const left = cut ? leftoversOf(cut).home : null;
+    if (left && (homeAway(left) || (!cleared && existsSync(left)))) notDeleted.push(left);
     const resources = repo.resources(inst.id);
     const homeRow = resources.find((x) => x.kind === 'volume' && x.role === HOME_ROLE);
     const away = homeRow !== undefined && homeAway(homeRow.name);
@@ -2457,7 +2552,6 @@ export class OperationRunner {
     await this.engineOrThrow();
     const next = this.planPackage(inst.packageId, u.toRevision, plan.proposal.releaseHashes);
     const dirs = this.dirs(inst);
-    const previousDir = path.join(dirs.root, 'release-previous');
     const current = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
     await this.verifyOwnedVolumes(op, current, identity, inst);
@@ -2467,10 +2561,10 @@ export class OperationRunner {
     const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
     if (home) await this.ensureKernelUnlocked(op, inst, home);
     // keep the old release for rollback (and a record of what ran before)
-    rmSync(previousDir, { recursive: true, force: true });
-    cpSync(dirs.release, previousDir, { recursive: true });
+    const before = keepBefore(this.ctx, inst, 'update', next.revision);
+    let cut: Swap = { kind: 'update', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [], before };
+    setUnfinished(repo, inst.id, cut); // from here Repair knows the way back
     this.event(op, 'preparing', `kept revision ${inst.revision} at release-previous for rollback`);
-    const before = { revision: inst.revision, releaseHashes: inst.releaseHashes, endpoints: inst.endpoints, desired: inst.desired, settings: readSettingsBytes(this.ctx.config.stateDir, inst.id) };
 
     this.phase(op, 'applying', 'stopping', 'stopping and deleting the current containers (data stays)');
     await this.teardownContainers(op, inst, 'stopping');
@@ -2479,13 +2573,15 @@ export class OperationRunner {
       this.phase(op, 'applying', 'preparing', `storing revision ${u.toRevision}`);
       for (const f of readdirSync(dirs.release)) rmSync(path.join(dirs.release, f), { force: true, recursive: true });
       writeReleaseSnapshot(dirs.release, next);
-      for (const ep of plan.proposal.endpoints) if (!inst.endpoints.some((e) => e.id === ep.id)) repo.claimPort(ep.hostPort, inst.id, ep.id);
       const updated: InstanceRow = { ...inst, revision: next.revision, releaseHashes: next.hashes, endpoints: plan.proposal.endpoints };
-      repo.updateInstanceRelease(inst.id, { revision: next.revision, releaseHashes: next.hashes, endpoints: plan.proposal.endpoints });
       repo.updateInstance(inst.id, { installState: 'installing', desired: 'running' });
       // storage: new claims get volumes/folders; existing ones were verified above
+      const rows: Omit<ResourceRow, 'id' | 'createdAt'>[] = [];
       const newClaims = (next.manifest.storage ?? []).filter((c) => !(current.manifest.storage ?? []).some((o) => o.composeVolume === c.composeVolume));
-      await this.createOwnedVolumes(op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage);
+      await this.createOwnedVolumes(op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage, null, false, {
+        rows,
+        about: (v) => setUnfinished(repo, inst.id, (cut = { ...cut, newVolumes: [...cut.newVolumes, v] })),
+      });
       // secrets: only the ones this release adds
       const refs = [...inst.secrets];
       for (const sec of next.manifest.secrets ?? []) {
@@ -2513,11 +2609,18 @@ export class OperationRunner {
         refs.push({ id: PROVISIONED_SECRET, file: path.join('secrets', PROVISIONED_SECRET) });
         this.event(op, 'preparing', 'generated the admin credential this release provisions (an app that is already set up keeps its own accounts)');
       }
-      repo.updateInstance(inst.id, { secrets: refs });
       // Decision 180: kept overrides stay; ones this release drops or no longer allows go; new ones as chosen.
       this.storeSettings(op, next.manifest, this.chosenSettings, { quietWhenSame: true });
       // the password in front of it stays up when the new release leaves the choice to the operator (a rollback restores the file)
       if (plan.proposal.login) writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login.choices);
+      // REL-28: the release, its volumes, ports and secrets are on record together or not at all
+      repo.transaction(() => {
+        for (const ep of plan.proposal.endpoints) if (!inst.endpoints.some((e) => e.id === ep.id)) repo.claimPort(ep.hostPort, inst.id, ep.id);
+        repo.updateInstanceRelease(inst.id, { revision: next.revision, releaseHashes: next.hashes, endpoints: plan.proposal.endpoints });
+        for (const row of rows) repo.upsertResource(row);
+        repo.updateInstance(inst.id, { secrets: refs });
+        setUnfinished(repo, inst.id, (cut = { ...cut, stage: 'switched' }));
+      });
       // Decision 126: links this release adds get their provider; links it dropped are removed.
       await this.pruneLinks(op, inst, next, sink);
       await this.applyPlannedLinks(op, inst, (plan.proposal.links ?? []).filter((l) => l.change !== 'keep'), sink);
@@ -2533,7 +2636,6 @@ export class OperationRunner {
       repo.updateInstance(inst.id, { runtime: 'starting' });
       const containers = await this.upAndRecord(op, inv, identity, updated);
       await this.checkReadiness(op, next, updated, containers);
-      repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
       this.event(op, 'checking', `${inst.name} now runs revision ${next.revision}${packageVersionOf(next) ? ` (${packageVersionOf(next)})` : ''}`);
       await this.afterProviderEndpointsChanged(op, updated, before.endpoints, sink);
       this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: false };
@@ -2544,43 +2646,25 @@ export class OperationRunner {
         const pc = this.readProvisioned(next, dirs.secrets, sink);
         if (pc) this.opResult = { ...this.opResult, credentials: pc, credentialsLabel: provisionedLabel(next), credentialsNote: `${next.manifest.provisionedCredentials?.note ?? ''} If you had already set ${next.manifest.metadata.name} up, keep using your own login.`.trim() };
       }
+      forgetBefore(this.ctx, inst, cut, 'new');
     } catch (e) {
+      if (e instanceof InterruptedError) throw e; // Harbor is stopping: Repair settles it from the record
       const reason = e instanceof Error ? e.message : String(e);
       this.event(op, 'rollback', `update to revision ${u.toRevision} failed: ${reason}; putting revision ${before.revision} back`);
       this.phase(op, 'applying', 'rollback', `restoring revision ${before.revision}`);
       try {
         await this.teardownContainers(op, { ...inst, endpoints: plan.proposal.endpoints }, 'rollback');
-        for (const f of readdirSync(dirs.release)) rmSync(path.join(dirs.release, f), { force: true, recursive: true });
-        cpSync(previousDir, dirs.release, { recursive: true });
-        writeSettingsBytes(this.ctx.config.stateDir, inst.id, before.settings);
-        repo.updateInstanceRelease(inst.id, { revision: before.revision, releaseHashes: before.releaseHashes, endpoints: before.endpoints });
-        const restored: InstanceRow = { ...inst, revision: before.revision, releaseHashes: before.releaseHashes, endpoints: before.endpoints };
-        await this.pruneLinks(op, restored, current, sink);
-        const values = this.readSecrets(current, dirs.secrets, sink);
-        const file = await this.renderAndValidate(op, current, identity, restored, dirs.runtime, values);
-        const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
-        // Best effort: the previously built tag still exists on the engine, so a rebuild failure
-        // (e.g. the builder is what broke) must not stop the rollback.
-        try {
-          await this.buildImages(op, current, dirs.release);
-        } catch (be) {
-          this.event(op, 'rollback', `rebuild of the previous images failed (${be instanceof Error ? be.message : String(be)}); using the images already on the engine`);
-        }
-        repo.updateInstance(inst.id, { runtime: 'starting' });
-        const containers = await this.upAndRecord(op, inv, identity, restored);
-        await this.checkReadiness(op, current, restored, containers);
-        repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+        await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
+        await this.startStored(op, inst, sink, false);
+        forgetBefore(this.ctx, inst, cut, 'old');
         this.event(op, 'rollback', `${inst.name} is back on revision ${before.revision}. Harbor did not touch its data; what the new version changed in it stays changed`);
         this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: true };
         throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reasonOf(e)}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again. If it misbehaves now, the new release may have changed its data: restore a backup made before the update.', reason: 'rolled-back' });
       } catch (re) {
-        if (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back') throw re;
+        if (re instanceof InterruptedError || (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back')) throw re;
         this.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs the last stored release again (drawer → Repair, or harbor repair ${inst.name}).` });
+        throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs revision ${before.revision} again (drawer → Repair, or harbor repair ${inst.name}).` });
       }
-    } finally {
-      // leave the previous release around for one more look when the update succeeded; delete when it rolled back
-      if (existsSync(previousDir) && this.opResult?.['rolledBack'] === true) rmSync(previousDir, { recursive: true, force: true });
     }
   }
 
@@ -2797,6 +2881,8 @@ export class OperationRunner {
     this.phase(op, 'applying', 'stopping', `stopping ${inst.name} for the last backup pass (containers and data stay)`);
     await this.engineOrThrow();
     const started = Date.now();
+    // REL-6: Harbor stops it, so Harbor starts it again, also when this operation is cut short
+    setUnfinished(repo, inst.id, { kind: 'backup', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [] });
     await this.stopContainers(op, inst, 'stopping');
     repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown', observedAt: repo.now() });
     let cold: { succeeded: number; failed: string[] } | null = null;
@@ -2824,7 +2910,7 @@ export class OperationRunner {
     const containers = await this.recordProjectResources(op, identity, inst);
     await this.syncLinkMembers(op, inst, 'all');
     await this.checkReadiness(op, pkg, inst, containers);
-    repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+    this.runsAgain(inst);
     const downtimeMs = Date.now() - started;
     this.opResult = { downtimeMs, places: cold?.succeeded ?? 0, failed: cold?.failed ?? [] };
     if (coldError || !cold || cold.succeeded === 0) {
@@ -2862,18 +2948,22 @@ export class OperationRunner {
     const homeRow = repo.resources(inst.id).find((x) => x.kind === 'volume' && x.role === '__home__');
     if (!homeRow) throw new HarborError('STATE_CHANGED', `${inst.name} is not encrypted`);
     const home = homeRow.name;
+    // "Restore again": what a cut restore wrote goes first (the plan allows it only when there was no data before it)
+    const cutBefore = unfinishedOf(repo, inst.id);
+    if (isSwap(cutBefore) && !cutBefore.oldHome) await putBack(this.ctx, inst, cutBefore, (m) => this.event(op, 'preparing', m));
     const call = backups.callFor(r.targetId);
     this.phase(op, 'applying', 'preparing', `reading the restore point of ${r.time}`);
     await this.engineOrThrow();
     const meta = restoredFiles(await backups.engine.restoreMeta(call, r.snapshotId, r.sourceStage));
     const masterKey = restoredKey(meta);
     const dirs = this.dirs(inst);
-    const before = { secrets: snapshotTree(dirs.secrets), release: snapshotTree(dirs.release), settings: readSettingsBytes(this.ctx.config.stateDir, inst.id), revision: inst.revision, releaseHashes: inst.releaseHashes };
     const stamp = this.ctx.clock.now().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const aside = `${home}.before-restore-${stamp}`;
     const lost = !existsSync(home); // a new machine after `harbor recovery import`: there is no current data to keep aside
-    let movedAside = false;
-    let made = false;
+    // the way back is written down before anything moves (REL-4)
+    const before = keepBefore(this.ctx, inst, 'restore', `${r.time.slice(0, 16).replace('T', ' ')} UTC`);
+    let cut: Swap = { kind: 'restore', operationId: op.id, stage: 'copying', newHome: home, newVolumes: [], oldHome: lost ? null : aside, oldVolumes: [], before };
+    setUnfinished(repo, inst.id, cut);
     const identity = identityFor(this.ctx.installationId, inst.id);
     try {
       this.phase(op, 'applying', 'stopping', `stopping ${inst.name} and deleting its containers (data stays)`);
@@ -2881,11 +2971,9 @@ export class OperationRunner {
       repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown' });
       if (!lost) {
         renameSync(home, aside);
-        movedAside = true;
         this.event(op, 'preparing', `kept the current data aside at ${aside}`);
       }
       mkdirSync(home, { mode: 0o700, recursive: lost });
-      made = true;
       if (lost) writeFileSync(path.join(home, 'manifest.json'), restoredManifest(meta), { mode: 0o644 });
       else cpSync(path.join(aside, 'manifest.json'), path.join(home, 'manifest.json'));
       mkdirSync(path.join(home, 'vault'), { mode: 0o700 });
@@ -2898,48 +2986,43 @@ export class OperationRunner {
       // decision 180: the settings as they were at the restore point (none stored there = every default)
       writeSettingsBytes(this.ctx.config.stateDir, inst.id, meta.get(SETTINGS_FILE) ?? null);
       const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-      if (pkg.revision !== inst.revision) {
-        repo.updateInstanceRelease(inst.id, { revision: pkg.revision, releaseHashes: pkg.hashes, endpoints: inst.endpoints });
-        this.event(op, 'restoring', `back on package revision ${pkg.revision} (as at the restore point); Updates offers the newer one again`);
-      }
-      repo.upsertResource({ ...homeRow, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } });
       // a new machine has no Docker volumes yet: they point into the home that was just filled
       for (const v of lost ? repo.resources(inst.id).filter((x) => x.kind === 'volume' && x.metadata?.['homePath']) : []) {
         mkdirSync(String(v.metadata!['homePath']), { recursive: true, mode: 0o700 });
         if (!(await this.ctx.docker.inspectVolume(v.name))) await remakeHomeVolume(this.ctx, identity, v);
       }
+      // everything of the restore point is in place: from here the app runs on it
+      repo.transaction(() => {
+        if (pkg.revision !== inst.revision) repo.updateInstanceRelease(inst.id, { revision: pkg.revision, releaseHashes: pkg.hashes, endpoints: inst.endpoints });
+        repo.upsertResource({ ...homeRow, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } });
+        setUnfinished(repo, inst.id, (cut = { ...cut, stage: 'switched' }));
+      });
+      if (pkg.revision !== inst.revision) this.event(op, 'restoring', `back on package revision ${pkg.revision} (as at the restore point); Updates offers the newer one again`);
       const fresh = repo.instance(inst.id) ?? inst;
       const file = await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
       this.phase(op, 'applying', 'starting', `starting ${inst.name} as it was at ${r.time}`);
       repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
       const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
       await this.checkReadiness(op, pkg, fresh, containers);
-      repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-      if (movedAside) backups.setPrevious(inst.id, { path: aside, createdAt: repo.now() });
-      this.opResult = { restoredFrom: r.time, ...(movedAside ? { previous: aside } : {}) };
+      forgetBefore(this.ctx, inst, cut, 'new');
+      this.opResult = { restoredFrom: r.time, ...(lost ? {} : { previous: aside }) };
     } catch (e) {
+      if (e instanceof InterruptedError) throw e; // Harbor is stopping: "Put it back" settles it from the record
       const reason = e instanceof Error ? e.message : String(e);
       this.event(op, 'rollback', `restoring failed (${reason}); putting ${inst.name} back as it was`);
       try {
         await this.teardownContainers(op, inst, 'rollback');
-        if (movedAside) {
-          if (made) await this.destroyHome(inst, home);
-          renameSync(aside, home);
-        } else if (lost && made) await this.destroyHome(inst, home);
-        restoreTree(dirs.secrets, before.secrets);
-        restoreTree(dirs.release, before.release);
-        writeSettingsBytes(this.ctx.config.stateDir, inst.id, before.settings);
-        repo.updateInstanceRelease(inst.id, { revision: before.revision, releaseHashes: before.releaseHashes, endpoints: inst.endpoints });
-        const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-        const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
+        await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
+        if (lost) throw new HarborError('DATA_MISSING', `${inst.name} had no data on this machine before the restore`);
         await this.ensureKernelUnlocked(op, inst, homeRow);
-        const containers = await this.upAndRecord(op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst);
-        await this.checkReadiness(op, pkg, inst, containers);
-        repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
+        await this.startStored(op, inst, sink, false);
+        forgetBefore(this.ctx, inst, cut, 'old');
         this.opResult = { rolledBack: true };
       } catch (re) {
+        if (re instanceof InterruptedError) throw re;
+        if (lost) throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `Check the place in Settings → Backups. Then open ${inst.name} and choose Restore again.` });
         this.event(op, 'rollback', `starting it as it was failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed (${reasonOf(e)}) and it could not be started as it was`, { nextAction: movedAside ? `Its previous data is at ${existsSync(aside) ? aside : home}. Repair it (harbor repair ${inst.name}).` : `Repair it (harbor repair ${inst.name}).` });
+        throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed (${reasonOf(e)}) and it could not be started as it was`, { nextAction: `Its data from before the restore is at ${existsSync(aside) ? aside : home}. Open ${inst.name} and choose Put it back (or run: harbor repair ${inst.name}).` });
       }
       throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `It runs as it was before. Check the place in Settings → Backups, then try again.` });
     } finally {
@@ -3116,6 +3199,13 @@ export function operationDeadlineMs(kind: OperationRow['kind'], config: { imageP
   return 2 * config.startTimeoutMs + 30 * min;
 }
 
+// Cut short, these leave the app as it was: an address change never touches it (decision 177: a background tailnet
+// publish cut by a restart must not leave the app to repair; the exposure checks settle its address row), and an app
+// stopped for a backup is started again by Harbor (REL-6). The operation still says so and is never replayed.
+function keepsStateWhenCut(kind: OperationRow['kind']): boolean {
+  return kind === 'expose' || kind === 'unexpose' || kind === 'reconfigure' || kind === 'backup';
+}
+
 function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boolean, current: InstanceRow['installState'], code?: ErrorCode, everInstalled = true): InstanceRow['installState'] {
   if (kind === 'install' || (kind === 'reinstall' && !everInstalled)) return 'failed';
   // Docker was unreachable: a start/stop/restart changed nothing, so the app keeps its state (found live: a
@@ -3193,17 +3283,6 @@ function writeRestoredTree(dir: string, meta: Map<string, Buffer>, prefix: strin
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, bytes, { mode: 0o600 });
   }
-}
-function snapshotTree(dir: string, base = ''): Map<string, Buffer> {
-  const out = new Map<string, Buffer>();
-  if (!existsSync(path.join(dir, base))) return out;
-  for (const e of readdirSync(path.join(dir, base))) {
-    const rel = base ? `${base}/${e}` : e;
-    const st = statSync(path.join(dir, rel));
-    if (st.isDirectory()) for (const [k, v] of snapshotTree(dir, rel)) out.set(k, v);
-    else if (st.isFile()) out.set(rel, readFileSync(path.join(dir, rel)));
-  }
-  return out;
 }
 function restoreTree(dir: string, files: Map<string, Buffer>): void {
   rmSync(dir, { recursive: true, force: true });

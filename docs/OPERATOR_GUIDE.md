@@ -1,20 +1,81 @@
-# Harbor operator guide (local preview)
+# Harbor operator guide
 
-Harbor installs a few self-hosted applications on one Ubuntu machine as ordinary Docker Compose
-projects, allocates non-conflicting loopback ports, checks readiness, and remembers what it owns.
-This release is a **trusted local preview**: one administrator, loopback only, one daemon with
-Docker (root-equivalent) authority. It is not a hardened multi-user management service.
+Harbor installs and runs self-hosted apps on one Linux machine at home. This guide is for the person who runs that
+machine. You do not need to know Docker. Short answers are in the [FAQ](FAQ.md); what is new is in the
+[changelog](../CHANGELOG.md).
+
+Harbor is a beta for **one administrator**. It controls Docker, and that is as much power as root has on the machine
+([section 8](#8-trust-boundary-and-limits-read-this)).
+
+## Contents
+
+**Start**
+[What you need](#1-requirements) ·
+[Install](#2a-the-one-line-installer-recommended) ·
+[What the installer changes](#what-the-installer-changes-on-this-machine) ·
+[Install by hand](#2b-manual-install-bootstrap) ·
+[Open Harbor](#3-access-browser-and-ssh-forwarding) ·
+[Forgot your password](#if-you-forgot-your-password)
+
+**Apps**
+[Install, stop, remove](#4-application-lifecycle) ·
+[The queue](#the-queue-since-0350) ·
+[Failed installs and other failures](#failure-states) ·
+[Updates and your own apps](#4d-your-own-apps-and-updates) ·
+[The official catalog](#where-the-built-in-apps-come-from-the-official-catalog) ·
+[Permissions](#apps-that-ask-for-permissions-vpn-servers) ·
+[Password in front of an app](#one-password-in-front-of-an-app-since-0410-one-per-app-since-0420) ·
+[Full control and developer mode](#apps-with-full-control-of-this-machine-and-developer-mode-since-0400) ·
+[Graphics card](#gpu-graphics-cards) ·
+[Values and links between apps](#values-an-app-asks-you-for-and-apps-that-talk-to-each-other) ·
+[App settings](#app-settings-since-0340) ·
+[CPU and memory](#cpu-and-memory-since-0470) ·
+[VPN and offline apps](#vpn-and-offline-apps-since-0360)
+
+**Your data**
+[Backups](#4g-backups-of-your-apps-encrypted-incremental-to-several-places) ·
+[If the machine dies](#4f-if-this-machine-dies-recovery-file) ·
+[If only the database breaks](#if-only-harbors-database-breaks-daily-copies) ·
+[Encrypted apps and drives](#4a2-install-a-whole-app-on-a-drive-encrypted-portable) ·
+[Your own folders](#4a-your-own-folders-for-app-data-bring-your-own-folder) ·
+[Removable drives](#4a1-removable-drives-usb-sticks-external-disks) ·
+[What remove keeps](#data-retention) ·
+[Delete an app and its data](#full-uninstall)
+
+**Who can reach your apps**
+[All ways, compared](#6a-publishing-apps-beyond-localhost-exposure) ·
+[Tailscale for every app](#every-app-on-tailscale-since-0330-on-by-default-for-a-new-harbor-since-0420) ·
+[Tailscale for some apps](#choosing-apps-for-tailscale-in-bulk-and-at-install-since-0370) ·
+[On the internet, step by step](#publishing-on-the-internet-step-by-step) ·
+[Allowed addresses](#allowed-addresses-who-can-reach-your-public-apps-since-0480)
+
+**Harbor itself**
+[Settings](#4b-settings-in-the-console-for-people-who-do-not-use-a-terminal) ·
+[Notifications](#the-notification-bell) ·
+[Home and wallpaper](#4c-make-it-yours-arrange-and-customise-the-launcher) ·
+[Spaces](#spaces-group-apps-optionally-on-one-shared-network-since-0460) ·
+[Update Harbor](#4e-updating-harbor-itself) ·
+[The service](#5-service-operations) ·
+[Cockpit and Portainer](#6-platform-tools) ·
+[The API](#scripts-and-agents-the-api-since-0580) ·
+[Uninstall Harbor](#9-uninstall)
+
+**Help**
+[Troubleshooting](#7-troubleshooting) ·
+[Limits and security](#8-trust-boundary-and-limits-read-this) ·
+[Who Harbor talks to](PRIVACY.md) ·
+[Ask a question or report a problem](https://github.com/carlosalaniz/harbor/issues/new/choose)
 
 ## 1. Requirements
 
 | Item | Requirement |
 |---|---|
-| Host | Ubuntu 24.04 or 26.04 LTS, or Debian 12/13, x86-64, systemd. Debian/Ubuntu derivatives (Linux Mint, Pop!_OS, Raspberry Pi OS, …) usually work but are not tested: bootstrap refuses them unless you pass `--force` (one-line installer: `HARBOR_FORCE=1`). |
-| Memory | 4 GiB RAM minimum (8 GiB recommended — see the heavy apps below) |
-| Disk | 20 GiB free minimum (apps + images + one recovery bundle); 50+ GiB if you run Immich or Nextcloud |
-| Docker | Docker Engine + Compose plugin. Absent: bootstrap can install them from Docker's apt repository when you pass `--install-docker`. Present: validated, never modified. |
-| Access | Local browser on the machine, or SSH local port forwarding. Harbor never listens on anything but 127.0.0.1. |
-| Build tooling on the host | None. The archive bundles Node.js and all dependencies. |
+| Machine | A 64-bit Intel or AMD computer (x86-64), or a virtual machine on one. ARM machines such as a Raspberry Pi do not work. A container (LXC, WSL) is refused. |
+| System | Ubuntu 24.04 or 26.04 LTS, or Debian 12 or 13, with systemd. Systems made from them (Linux Mint, Pop!_OS, …) are not tested: the installer refuses them unless you set `HARBOR_FORCE=1` (`bootstrap --force`). |
+| Memory | Our advice: 4 GiB or more, and 8 GiB for the heavy apps below. The installer only warns when there is less than 2 GB. |
+| Disk | Our advice: 20 GiB free, and 50 GiB or more for Immich or Nextcloud. The installer stops when less than 8 GB is free. |
+| Docker | Nothing to do: the one-line installer installs Docker Engine and Compose when they are missing, and does not change a Docker that is there. |
+| You | Root rights on the machine (`sudo`), and a browser on a computer or phone in the same network. |
 
 Heavy apps (give the machine headroom before installing these): **Immich** (photo library —
 needs several GiB for its database + machine-learning models, and a drive of its own for the
@@ -27,7 +88,8 @@ Engine and Compose versions installed by `--install-docker` on the date of quali
 24.24.0 bundled since 0.58.0 (the December 2026 Node.js security release; the last fresh-host qualification ran
 with 24.12.0).
 
-The licences of the software inside Harbor are in `/opt/harbor/THIRD_PARTY_NOTICES`.
+Harbor is free software under the AGPL-3.0-or-later (`/opt/harbor/LICENSE`). The licences of the software inside it are in
+`/opt/harbor/THIRD_PARTY_NOTICES`; each app in the App Store has its own licence.
 
 ## 2. Install
 
@@ -42,7 +104,7 @@ curl -fsSL https://raw.githubusercontent.com/carlosalaniz/harbor/main/install.sh
 It checks the machine, installs Docker if needed, downloads the newest release from GitHub and verifies its
 signature (0.32.0 and later: `SHA256SUMS.sig`, Harbor's release key is built into the installer; it stops if
 the signature is missing or wrong) and its checksum, names the machine `harbor` (so it answers as **http://harbor.local** on your network through mDNS),
-installs Tailscale and the HTTPS proxy, and prints a **setup code** as soon as Harbor runs, before those two optional
+installs Tailscale and Caddy (the HTTPS proxy), and prints a **setup code** as soon as Harbor runs, before those two optional
 parts. If one of them fails, Harbor still works: the end of the output says what failed and the command that tries it
 again. Then open the printed address in a browser (the name, or the IP address next to it) and follow the wizard: name your Harbor, create your account (type the code, pick a login name,
 tell Home what to call you), pick a look. Nothing
@@ -84,7 +146,7 @@ is typed on the terminal. A new password needs at least 8 characters, and Harbor
   https). The version, machine name, LAN address and remote-access state are shown only after you log in.
 
 **LAN mode** means the console (port 80) and every app port answer to any device on your local network,
-like Umbrel. Protect the console with a strong password and two-factor login (Settings → Account); apps
+like Umbrel. [Section 3](#3-access-browser-and-ssh-forwarding) lists every way to open Harbor. Protect the console with a strong password and two-factor login (Settings → Account); apps
 without their own login are open to the LAN when you turn off the password Harbor puts in front of them. It is chosen at install time (`bootstrap --lan`); apps
 installed before it was turned on keep answering on the machine only until they are updated.
 If the machine runs **ufw** (Ubuntu's firewall), bootstrap allows what LAN mode needs — the console port,
@@ -113,7 +175,7 @@ Publishing or withdrawing a Tailscale or domain address needs no restart. Nextcl
 addresses itself after every start (decision 116).
 
 **Secure addresses** (Settings → Network, needs LAN mode) turn those same addresses into HTTPS:
-Harbor mints its own certificate on the machine (nothing leaves your network, nothing phones home)
+Harbor makes its own certificate on the machine (no outside service is asked)
 and serves the console on port 443 plus one secure address per app. Each device trusts the one
 Harbor certificate once — the card shows whether *this* browser already does, and the trust sheet
 walks through every platform (iOS needs two stages: install the profile, then enable full trust;
@@ -128,7 +190,7 @@ Harbor never receives them and cannot fake them, and it refuses a form or WebSoc
 page to another's. Cookies an app's own scripts read are left as they are. Limits: plain-http app
 addresses do not go through the relay (turn on *HTTPS only* below); a login made before 0.32.0 is
 cleared from the browser the next time that app sets its cookie (logging out and in once does it right
-away, and also ends the old session on the app's side); Tailscale addresses are not covered yet. The signing key is `<state dir>/cookie-firewall.key`: stop Harbor, delete it and start
+away, and also ends the old session on the app's side). Tailscale addresses are covered since 0.42.0. The signing key is `<state dir>/cookie-firewall.key`: stop Harbor, delete it and start
 Harbor again to log every browser out of every app once.
 
 **HTTPS only** (Settings → Network, under Secure addresses; `harbor network https-only on|off`). Once
@@ -139,6 +201,26 @@ switch when they restart: the card and the CLI name the ones that still need it,
 on from a page opened over https (or on the machine itself), so you cannot lock yourself out from a
 browser that never reached the https console; turning it off always works, and turning secure
 addresses off turns it off too (apps it moved then need a restart to get their plain address back).
+
+### What the installer changes on this machine
+
+The installer prints each step. Use a machine that you can give to Harbor; a machine that already runs other services
+can work, but read this list first.
+
+| What | Change |
+|---|---|
+| Name | The machine is renamed to `harbor` (`HARBOR_HOSTNAME=` keeps its name). `/etc/hosts` gets the new name too. |
+| Programs | Docker Engine and Compose if missing; Tailscale and Caddy; `git`, `fscrypt`, `nftables` and `wireguard-tools`; Avahi with LAN mode (for the `.local` name); restic and rclone for backups, in `/usr/local/lib/harbor/bin`. |
+| Package sources | Docker, Tailscale and Caddy come from their own package servers, added in `/etc/apt/sources.list.d`. `apt` keeps asking them for updates. |
+| Folders | `/opt/harbor` (the program), `/etc/harbor` (configuration), `/var/lib/harbor` (Harbor's data), `/srv/harbor` (your folders), `/root/harbor-install` (the download), and the command `/usr/local/bin/harbor`. |
+| User | A system user `harbor` in the `docker` group. That is as powerful as root. |
+| Services | `harbor.service` and small helper services that do the few steps that need root, with a polkit rule that lets Harbor start them. |
+| Open ports | With LAN mode: 80 for Harbor and 18080 to 18999 for apps, and after you turn on *Secure addresses* also 443 and 38080 to 38999, on every network interface. Without LAN mode, Harbor and its apps answer only on the machine itself. Caddy listens on 443 in both cases, for the apps you publish. |
+| Firewall | If `ufw` is there and LAN mode is on: rules that allow those ports from private networks. The app ports are opened by Docker, and `ufw` does not block ports that Docker opens. |
+| Main disk | On ext4: the `encrypt` feature is turned on and `/etc/fscrypt.conf` is written, so that apps can be encrypted. Existing files are not touched. |
+
+[Section 9](#9-uninstall) says how to remove Harbor and what stays afterwards. [PRIVACY.md](PRIVACY.md) lists the
+servers the installer downloads from.
 
 ### 2b. Manual install (bootstrap)
 
@@ -161,7 +243,7 @@ Bootstrap previews every step and asks for approval (or `--yes`). It:
 1. verifies the distro (Ubuntu 24.04/26.04 / Debian 12/13, or a derivative with `--force`) / x86-64 / systemd / root, checks that every system tool it will call is present, and detects existing Harbor, Docker, Cockpit, Portainer;
 2. validates Docker, or installs it only with `--install-docker` (separately approved; never touches an existing setup);
 3. copies the release to `/opt/harbor`, creates the `harbor` system user (in the `docker` group), `/etc/harbor` and `/var/lib/harbor`;
-4. initializes state explicitly and prompts for the administrator password without echo (`--password-stdin` for automation);
+4. prepares Harbor's data; the administrator is created later in the browser with the setup code, or now with `--password-stdin` (automation);
 5. installs and starts `harbor.service`, waits for `/healthz`;
 6. with `--with-tools`, offers Cockpit and Portainer (section 6) after separate approval.
 
@@ -169,7 +251,9 @@ Re-running bootstrap is safe: it updates the release files and unit, and keeps s
 administrator and applications. A conflicting unrelated `/opt/harbor` or `harbor.service` is an
 error, never overwritten.
 
-**Reset the administrator** (you forgot the password). Harbor must be stopped, and every session ends.
+#### If you forgot your password
+
+Reset the administrator on the machine. Harbor must be stopped, and every session ends.
 Your old password also protected the key that opens your encrypted apps and your backups. A reset
 cannot keep that key, so have your **12 recovery words** ready. Export a recovery file first
 (section 4f), then:
@@ -197,8 +281,13 @@ locked apps: if you find the paper later, type the old words on the app's page t
 
 ## 3. Access: browser and SSH forwarding
 
-- On the host: http://localhost:18000/ (or the port you chose).
-- From your workstation, forward the **same** local and remote port numbers:
+- **On your home network** (LAN mode): `http://harbor.local/`, or the machine's IP address when a device does not find
+  the name ([section 7](#7-troubleshooting)). Section 2a has the secure address, `https://harbor.local/`.
+- **From anywhere, over Tailscale:** log in under Settings → Remote access and turn on *Harbor on your tailnet*
+  ([section 6a](#6a-publishing-apps-beyond-localhost-exposure)).
+- **On the machine itself:** `http://localhost:18000/` (or the port you chose).
+- **Over SSH**, when LAN mode is off: forward the **same** port numbers from your computer, then open
+  `http://localhost:18000/`:
 
 ```sh
 ssh -L 18000:127.0.0.1:18000 \
@@ -207,9 +296,9 @@ ssh -L 18000:127.0.0.1:18000 \
     user@host
 ```
 
-Add one `-L` per installed app port (see `harbor list`) and per tool. If a local port is busy on
-your workstation, free it or pick another local port (`-L 28080:127.0.0.1:18080`) and open
-http://localhost:28080/ — the remote binding never changes and Harbor never republishes on other interfaces.
+Add one `-L` per installed app port (see `harbor list`) and per tool. If a port is busy on your computer, free it, or
+pick another local port for an app (`-L 28080:127.0.0.1:18080`) and open http://localhost:28080/. The console itself
+needs the same number on both sides.
 
 Apps like BentoPDF and n8n rely on a secure browser context or secure cookies; `http://localhost`
 qualifies, a LAN IP over plain HTTP does not. Do not disable app security settings to work around this.
@@ -225,8 +314,7 @@ a compact list under the tailnet hostname with the Harbor console toggle; *Not p
 with no address yet), **Platform** (Docker, Cockpit,
 Portainer, Tailscale, proxy with real state and links; Cockpit and Portainer show a **Set up**
 button when absent — one click starts the install as root and the card reports progress),
-**Settings** (session, SSH forwarding line,
-about). Every change goes through the same plan review; the queue at the bottom right shows what runs, what
+**Settings** (section 4b). Every change goes through the same plan review; the queue at the bottom right shows what runs, what
 waits its turn and what just finished, with, once, any generated credentials (see *The queue* below).
 
 CLI (`harbor`; bootstrap links `/usr/local/bin/harbor` to `/opt/harbor/bin/harbor` since 0.28.2, and never replaces a file of yours there):
@@ -249,10 +337,11 @@ harbor passphrase <name>          # change an encrypted app's passphrase (or --h
 harbor move <name> --location /mnt/photos/harbor-apps   # an encrypted app to another place, same key
 harbor repair <name>              # an app whose last change failed or was cut short: try its install again, or run its stored release again (alias: retry)
 harbor repair <name> --again      # after a cut encryption or move: delete the unfinished copy and start it over
+                                  # (after a cut restore or update, `harbor repair <name>` says which data and release the app runs on)
 harbor plan install n8n && harbor apply <plan-id> --idempotency-key <key>
 harbor queue                      # what runs now, what waits (in order) and what finished lately
 harbor queue cancel <operation>   # take a waiting item out of the queue (nothing is changed)
-harbor tools / tools bind cockpit --url https://localhost:9090/
+harbor tools                      # Cockpit, Portainer, Tailscale and the public proxy: their state
 harbor doctor
 ```
 
@@ -343,7 +432,7 @@ gone too; afterwards you delete that folder yourself.
   initializing replacements. `purge` (full uninstall) deletes Harbor-created volumes after an
   ownership check; deleting anything else is a manual `docker volume rm` decision by you.
 - Secrets live in `/var/lib/harbor/instances/<uuid>/secrets/` (0600) and appear in plaintext in the
-  private generated Compose file. That is deliberate for the trusted local preview; there is no
+  private generated Compose file, also for encrypted apps. Root and the `harbor` user can read them; there is no
   encrypted vault.
 - Harbor's own state (`/var/lib/harbor`) goes into the recovery file (4f); the data of encrypted apps goes
   into app backups (4g). Data on plain Docker volumes and in your own folders is yours to back up.
@@ -449,13 +538,24 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
   the app runs on its original data again while the unfinished copy is deleted; or it came after, and the app runs on
   the new copy and the old one is deleted once the app answers. When the cut came before, **Clean up and try again**
   deletes the unfinished copy and starts the encryption or move over (`harbor repair <app> --again`).
+- A power cut while an app is **restored**: press **Put it back** (`harbor repair <app>`). The review says which of the
+  two it does: the cut came before the restored data was complete, and the app gets its data, secrets and settings from
+  before the restore back; or it came after, and the app starts on the restored data (when that does not start, the data
+  from before is put back). Harbor never deletes the data from before the restore here.
+- A power cut while an app is **updated**: **Repair** finishes the update when the new release was ready, downloading
+  the images that are missing, and goes back to the old release when it was not, or when the new one does not start. The
+  finished item in the tray says which of the two happened.
+- A power cut while an app is **stopped for its backup**: nothing to do. Harbor starts the app again by itself; an
+  encrypted app that is still locked starts once you log in. An app you had stopped yourself stays stopped.
+- Every change a power cut stopped sends one notification that names the app and the button to press. It goes away when
+  the app is settled.
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
 - Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
   (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation
   that stops waiting on Docker this way ends in `needs_action` (Docker may have done it anyway). As a last
   resort an operation that runs far past what its kind needs (about 36 min for a start or stop, about 96 min
   for an install or update, 24 h for a backup, restore, move or encryption) also ends in `needs_action`
-  and the queue moves on to the next item; background checks that hang longer than 10 min start over on
+  (a backup just fails, and its app is started again) and the queue moves on to the next item; background checks that hang longer than 10 min start over on
   the next pass. Check `systemctl status docker`, then inspect the app.
 
 ## 4g. Backups of your apps (encrypted, incremental, to several places)
@@ -472,7 +572,8 @@ date*: Settings → Backups, its own window, `harbor backup` and the install rev
 not in the backup.
 
 **Privacy.** Everything is encrypted on this machine before it leaves (restic: AES-256). The place only
-stores pieces it cannot read; it learns sizes and times, nothing else. Two keys open a place: Harbor's
+stores pieces it cannot read. It does see sizes and times, the IP address of your connection, and the names of this
+machine and its system account (in the key file). Two keys open a place: Harbor's
 own backup key (so the nightly runs need no one; it works after the first login after a reboot), and
 **your Harbor recovery key** (the 12 words from setup). The 12 words alone open every backup this
 Harbor made, on any machine, even with plain `restic` (the words, lowercase, single spaces, are the
@@ -532,7 +633,8 @@ skipped, never forced open.
 
 **Restore in place** (the app's *Backups* → a restore point → *Restore…*): Harbor stops the app,
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
-release of that moment, and starts it. Anything that fails puts it back exactly as it was. The copy
+release of that moment, and starts it. Anything that fails puts it back exactly as it was; after a power
+cut in the middle, press **Put it back** (see *Failure states* above). The copy
 kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`), so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 
@@ -769,7 +871,7 @@ that means Immich is down until someone logs in (any login unlocks every data-fo
 once and Harbor starts them again; drive apps with a custom passphrase each need theirs typed
 once). This is deliberate: the unlock key lives behind your login, not on the disk, and while
 locked the data is ciphertext — Docker cannot even find the app's folder. Automatic unlock
-without a login (keyfile/TPM) is a 1.0 item, not a beta one — for now, log in once after a reboot.
+without a login does not exist: log in once after a reboot.
 Harbor sends one notification, *Log in to start your apps*, naming the apps that wait; with a phone
 channel set up (Settings → Notifications) it reaches you when the machine restarted while you were away.
 It goes away by itself after the login.
@@ -899,7 +1001,7 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
   shows the picture).
 - CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
-- **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing.
+- **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing. While an app is being changed (an install, an update, a backup), both are refused with the app's name: wait until it is done, or choose **Restart anyway** / **Shut down anyway** (`--anyway`) when it looks stuck.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
 
@@ -1297,7 +1399,8 @@ Settings → Overview shows the installed version and, when GitHub has a newer r
 x.y.z** button (release notes underneath; *Check now* asks GitHub immediately, otherwise every 6 hours).
 Harbor downloads the release, checks that Harbor's release key signed it (`SHA256SUMS.sig`, 0.32.0 and later)
 and its checksum, installs it in place and restarts; your apps keep
-running, the console is away for about a minute and reconnects by itself. The same from the terminal:
+running, the console is away for about a minute and reconnects by itself. While an app is being changed the
+update is refused with the app's name: wait until it is done, or choose **Update anyway** (`--anyway`). The same from the terminal:
 `harbor self-update`, `harbor self-update check`, `harbor self-update start`. Manual path, still supported:
 download the archive, check it (section 2b), extract, `sudo ./harbor-<version>-linux-x64/bin/harbor bootstrap --yes`.
 
@@ -1360,7 +1463,8 @@ reboot, and come back on their own once it happened — see §4a2 above.
   re-opens it and prints a new token. The tools card shows `setup_required` until the admin exists.
 - Both cards report installed/not_installed/setup_required/unknown and reachable/unreachable/unknown
   with observation times. "Reachable" means the login page answers, nothing more.
-- Bind existing tools: `harbor tools bind portainer --url https://localhost:9443/` (loopback URLs only).
+- A Cockpit or Portainer you already have: run bootstrap again with `--bind-cockpit https://localhost:9090/` or
+  `--bind-portainer https://localhost:9443/` (addresses on this machine only).
 - One-click install: when Cockpit or Portainer is absent, the Platform page shows **Set up** — one
   click starts `harbor-tools-install@<tool>.service` as root (polkit-allowed, same recipe as
   `--with-tools`) and the card reports requested → installing → installed/failed. Root equivalent
@@ -1369,7 +1473,7 @@ reboot, and come back on their own once it happened — see §4a2 above.
 
 ## 6a. Publishing apps beyond localhost (exposure)
 
-Without LAN mode everything stays bound to 127.0.0.1. Publishing adds an HTTPS address in front of the same port (the app keeps answering on its other addresses; see "Every address at once" above):
+Without LAN mode, apps answer only on the machine itself (127.0.0.1); with it, also on your home network. Publishing adds an HTTPS address in front of the same port (the app keeps answering on its other addresses; see "Every address at once" above):
 
 | Path | Address | Provider | Set up with |
 |---|---|---|---|
@@ -1589,11 +1693,15 @@ read the block before you paste it. A security problem does not go there: see `S
   The history of operations is kept for 12 months.
 - The `harbor` service user is in the `docker` group and is therefore root-equivalent. The API is
   not a sandbox against anyone with Docker or root access.
-- Loopback by default; LAN mode, tailnet and public HTTPS are opt-in providers (section 6a).
-  The console itself is loopback + tailnet only, never public.
+- Who can reach Harbor: this machine always; your home network when LAN mode is on (the first install turns it on by
+  itself on a clear home network, section 2a); your tailnet when you turn that on. The console is never on the internet.
+- Who can reach an app: the same networks, and the internet only for apps you publish (section 6a).
+- Over plain `http://` on your home network, another device there could read or imitate what you see. Turn on *Secure
+  addresses* and then *HTTPS only* (section 2a).
+- The secrets Harbor makes for apps are readable by root and the `harbor` user, also while an encrypted app is locked.
 - Apps share one host name in LAN mode (`harbor.local:<port>`). The secure relay keeps their login
-  cookies apart (decision 167); plain-http addresses, Tailscale addresses and cookies an app's scripts
-  read are not isolated. *HTTPS only* closes the plain-http addresses.
+  cookies apart (decision 167), and so do Tailscale addresses since 0.42.0; plain-http addresses and cookies an app's
+  scripts read are not isolated. *HTTPS only* closes the plain-http addresses.
 - Apps from the official catalog may get full control of this machine (`privileged`, decision 193); apps you
   upload or add from git only while developer mode is on (§4d).
 - Not included: multi-user roles/SSO, community catalogs (there is one official catalog, §4d; your own apps come as uploads or git sources).
@@ -1619,30 +1727,10 @@ and changes nothing. `--yes` does not ask (for scripts); without `--keep-data` i
 
 ## 10. The catalog
 
-The built-in apps come from [harbor-apps](https://github.com/carlosalaniz/harbor-apps) and can change
-between Harbor releases (§4d). The seventeen below were in the catalog when 0.28.0 was written (see
-docs/design/CATALOG.md for the selection rules, and each app's `apps/<id>/README.md` in harbor-apps for
-first-run notes):
+The App Store shows the apps of [harbor-apps](https://github.com/carlosalaniz/harbor-apps), more than 150 of them.
+The list changes between Harbor releases (section 4d). Each app's page has its notes: the first login, folders it can
+use, and what it needs.
 
-| App | What it is | Notes |
-|---|---|---|
-| Excalidraw, BentoPDF | whiteboard, PDF tools | no accounts; basic auth when published |
-| n8n | workflow automation with PostgreSQL | owner setup in the app |
-| Open WebUI | private AI assistant with bundled Ollama (CPU) | first account is admin; pull a model |
-| AnythingLLM | chat with documents, agents | onboarding wizard |
-| Jellyfin | media server | `media` folder claim |
-| Immich | photo backup | `library` folder claim; mobile app needs a published address |
-| Nextcloud | files, calendar, contacts, office | `data` folder claim; keep "Install recommended apps" checked for Nextcloud Office (it follows the main address after you publish or change it; your own Collabora server is left alone) |
-| Vaultwarden | password manager server | Bitwarden apps need HTTPS: publish it |
-| Uptime Kuma | monitoring | – |
-| Forgejo | Git forge | HTTPS clone only; registration closed |
-| FreshRSS | feed reader | – |
-| Actual Budget | budgeting | set a server password first |
-| Audiobookshelf | audiobooks and podcasts | `audiobooks`, `podcasts` folder claims |
-| Navidrome | music streaming | `music` folder claim (read-only) |
-| Memos | notes | – |
-| Mealie | recipes | default login `changeme@example.com` / `MyPassword`: change it |
-
-`qualification` in `harbor catalog` tells you whether a package passed the live check on the
-reference host (Ubuntu 24.04 x86-64) for the pinned image digests; `pending`/`blocked` packages can
-still be installed, the status is shown honestly in the CLI and the console.
+*Install tested* on an app's page means: Harbor installed this version on a test machine and it started. Nobody checked
+all its features. *Not install tested yet* means nobody ran that test; you can still install the app. In
+`harbor catalog` the QUALIFICATION column says `passed`, `pending` or `blocked` (the test failed).

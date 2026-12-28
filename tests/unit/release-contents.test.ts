@@ -1,5 +1,5 @@
 // What a release carries (#56): no design-mode console, and a notice for every third-party package it ships.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { build } from 'vite';
@@ -61,5 +61,13 @@ describe('THIRD_PARTY_NOTICES', () => {
   it('stops the build for a package without terms', () => {
     root = mkdtempSync(path.join(tmpdir(), 'harbor-notices-'));
     expect(() => packageNotice(pack('x', { name: 'x', version: '1.0.0' }))).toThrow(/x@1\.0\.0 has no licence file and declares no licence/);
+  });
+});
+
+describe('the licence of Harbor itself (#80)', () => {
+  it('is the AGPL-3.0-or-later, and a release carries its text', () => {
+    expect(readFileSync(path.join(ROOT, 'LICENSE'), 'utf8')).toMatch(/^\s+GNU AFFERO GENERAL PUBLIC LICENSE\n\s+Version 3/);
+    expect((JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { license: string }).license).toBe('AGPL-3.0-or-later');
+    expect(readFileSync(path.join(ROOT, 'scripts/package.mjs'), 'utf8')).toContain("cpSync(path.join(ROOT, 'LICENSE'), path.join(stage, 'LICENSE'))");
   });
 });

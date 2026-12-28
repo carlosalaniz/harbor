@@ -91,7 +91,9 @@ Two keys are added at `init`:
    every backup of this Harbor, on any machine, even with plain `restic`.
 
 Rotating the card (`POST /v1/account/recovery-key`) re-keys every target on its next run: add the new
-card, remove the old one. What the host learns: sizes and timing of uploads. Nothing else.
+card, remove the old one. What the host learns: the sizes and times of
+uploads, the IP address they come from, and what restic writes in a key file in clear: the machine's name and the
+name of the system account.
 
 **The app key travels inside the snapshot** (`app-key` in the state slice). Whoever opens the
 repository already reads the app's data in clear, so this adds no exposure, and a restore never depends
@@ -135,7 +137,9 @@ backup operation (serial queue, actor `scheduler`):
   containers → rename the home to `<home>.before-restore-<ts>` → create a fresh home with the same
   manifest, seal it with the same key → root restores the data into the sealed dir → state slice
   (secrets, release) back → render + start + readiness. Any failure renames the old home back and
-  starts it. The previous copy is kept until the operator deletes it from the drawer.
+  starts it. The previous copy is kept until the operator deletes it from the drawer. A record of both sides is
+  written before the rename (`src/lifecycle/unfinished.ts`), so after a power cut one button (*Put it back*) settles
+  the app (`src/lifecycle/cut-repair.ts`); it stops a root restore step that is still writing first.
 - **On a new machine**: install the same target → card → Settings → Backups → *Restore apps from here*
   lists the apps found there → pick one and a location → `POST /v1/backups/restore` returns an
   **install plan** (same instance id, fresh ports). The runner creates the home from the restore point

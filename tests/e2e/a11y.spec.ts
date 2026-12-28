@@ -350,6 +350,29 @@ test('restarting the machine says that apps wait for the login', async ({ page }
   await dlg.getByRole('button', { name: 'Cancel' }).click();
 });
 
+test('a restart while an app is being changed is refused by name, and the person can still go ahead', async ({ page }) => {
+  await page.route('**/v1/system/host', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { power: Record<string, unknown> };
+    await route.fulfill({ response: res, json: { ...body, power: { ...body.power, available: true } } });
+  });
+  const sent: unknown[] = [];
+  await page.route('**/v1/system/power', async (route) => {
+    const body = route.request().postDataJSON() as { action: string; anyway?: boolean };
+    sent.push(body);
+    if (body.anyway) await route.fulfill({ status: 202, json: { action: body.action, accepted: true } });
+    else await route.fulfill({ status: 409, json: { error: { code: 'BUSY', message: 'board is being updated. Restarting now would cut it short', nextAction: 'Wait until it is done, then try again.', operationId: 'op-1' } } });
+  });
+  await login(page);
+  await page.goto('/#/settings/overview');
+  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Restart/ }).click();
+  await expect(page.getByText('board is being updated.')).toBeVisible();
+  await page.getByRole('button', { name: 'Restart anyway' }).click();
+  await expect(page.getByRole('button', { name: 'Restart anyway' })).toHaveCount(0);
+  expect(sent).toEqual([{ action: 'reboot' }, { action: 'reboot', anyway: true }]);
+});
+
 test('drives: a drive that can hold apps keeps Format behind More; the label is what you type', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/storage');

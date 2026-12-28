@@ -887,6 +887,7 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
           )}
         </div>
       )}
+      {op.state === 'succeeded' && typeof op.result?.['outcome'] === 'string' && <p className="small">{op.result['outcome']}</p>}
       {op.state === 'succeeded' && Boolean(op.result?.['url']) && (
         <p>
           Published at{' '}

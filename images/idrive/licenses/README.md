@@ -1,5 +1,6 @@
 # Licences of the software in this image
 
+- **Harbor's own code** (the app itself): AGPL-3.0-or-later. Text and source: https://github.com/carlosalaniz/harbor
 - **Ubuntu packages**: the licence of each one is in `/usr/share/doc/<package>/copyright`, and the full texts of the GPL
   and the other common licences are in `/usr/share/common-licenses`. `packages.txt` lists the packages, their versions
   and their source packages.
