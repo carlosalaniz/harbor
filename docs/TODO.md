@@ -249,3 +249,14 @@ The audit of 2026-10-12 fixed every high and medium finding in 0.31.0. Still ope
       O_NOFOLLOW root writes on Linux, an old link switching over on its first restart, install.sh on Ubuntu 24.04.
 - [ ] Small: `harbor catalog` does not list `multiInstance`; the restore path keeps "Remove the existing one first." for
       one-copy apps; root opens harbor.db through SQLite, which follows a link at that name (follow-up to decision 169).
+
+## 0.58.0 leftovers
+
+- [ ] A failed operation says over the API which error it was (`error.code`), but not the finer `reason` that a refused
+      request has.
+- [ ] `harbor backup now` and an action without a wait leave you to look again by hand: a command that follows a waiting
+      or running change until it ends.
+- [ ] Tests that are missing: the button *Encrypt the rest…* in a browser; root's half of the backup steps `snapshots`,
+      `add-key` and `unlock`; *Redeploy on commit* leaves a stopped app alone.
+- [ ] The operator guide tells about disaster recovery (4f, 4g) before the everyday sections of 4: a better order.
+- [ ] Move the old evidence folders out of the repository, so that a clone is small.

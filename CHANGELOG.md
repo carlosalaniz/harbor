@@ -30,6 +30,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - A power cut during an update of Harbor, or while an app is updated, restored, encrypted or moved, leaves nothing half
   done: Harbor says what happened and offers one button to finish or to go back. An app that was stopped for its backup
   starts again by itself.
+- After a power cut Harbor always starts again. Before, it could refuse to (*state directory is locked*) for as long as
+  an app ran that happened to get the old process number.
 - Harbor does not restart, shut down or update itself in the middle of a change to an app, unless you insist.
 - Harbor copies its own database once a day. If the database breaks, the browser says so and names the command that
   goes back to a copy.
