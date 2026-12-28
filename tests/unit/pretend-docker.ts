@@ -30,6 +30,8 @@ export class PretendDocker {
   images = new Map<string, string>(); // on this computer: name → kind of processor
   registry = new Map<string, string>([['nginx:1.28-alpine', 'linux/amd64']]);
   info: Record<string, unknown> | null = { OSType: 'linux', Architecture: 'x86_64', NCPU: 8, MemTotal: 16 * 1024 ** 3 };
+  multi = false; // the images on this computer came under a tag for several kinds of processor
+  oldDocker = false; // `docker image inspect` without --platform (before Docker 28)
   host = 'unix:///var/run/docker.sock';
   status = 200;
   model: TryModel | null = null; // the last Compose file it got
@@ -66,8 +68,12 @@ export class PretendDocker {
     if (args[0] === 'info') return this.info ? { stdout: JSON.stringify(this.info) } : { code: 1, stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n' };
     if (line === 'compose version --short') return { stdout: '2.40.0\n' };
     if (line.startsWith('image inspect')) {
+      // as Docker 29 answers: a tag for several kinds of processor has no kind of its own, until one is asked for
       const kind = this.images.get(args.at(-1)!);
-      return kind ? { stdout: `${kind}\n` } : { code: 1, stderr: 'No such image\n' };
+      if (!kind) return { code: 1, stderr: 'No such image\n' };
+      if (args.includes('--platform') && this.oldDocker) return { code: 125, stderr: 'unknown flag: --platform\n' };
+      if (args.includes('--platform')) return { stdout: `${kind === args[args.indexOf('--platform') + 1] ? kind : '/'}\n` };
+      return { stdout: `${this.multi ? '/' : kind}\n` };
     }
     if (args[0] === 'pull') {
       if (this.registry.get(args.at(-1)!) !== 'linux/amd64') return { code: 1 };

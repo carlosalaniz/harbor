@@ -217,7 +217,11 @@ class Try {
 
   // The copy on this computer is used when it is of the right kind: a try also works before the image is pushed.
   private async image(service: string, image: string): Promise<void> {
-    const here = (await this.ask(['image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', image])).out.trim();
+    const kind = async (...more: string[]) => (await this.ask(['image', 'inspect', ...more, '--format', '{{.Os}}/{{.Architecture}}', image])).out.trim();
+    // Asked twice: for a tag that covers several kinds of processor, Docker says which it has only when asked for that one;
+    // a Docker before 28 does not know --platform here.
+    const ours = await kind('--platform', PLATFORM);
+    const here = ours === PLATFORM ? ours : (await kind()).replace(/^\/$/, '');
     if (here === PLATFORM) return this.d.say(`${service}: ${image} is on this computer already.`);
     this.d.say(`${service}: downloading ${image} …`);
     if ((await this.show(['pull', '--platform', PLATFORM, image])).code === 0) return;

@@ -148,6 +148,7 @@ describe('a try', () => {
       'info',
       'compose version --short',
       ...lists('owner=ME'),
+      'image inspect --platform linux/amd64 --format {{.Os}}/{{.Architecture}} nginx:1.28-alpine',
       'image inspect --format {{.Os}}/{{.Architecture}} nginx:1.28-alpine',
       'pull --platform linux/amd64 nginx:1.28-alpine',
       'volume create --label io.harbor.try/run=RUN --label io.harbor.try/owner=ME --label io.harbor.try/app=notes harbor-try-RUN-notes_data',
@@ -226,6 +227,16 @@ hooks:
   it('an image of your own that is not pushed works when it is here for the right processor', async () => {
     write({ 'compose.yaml': 'services:\n  web:\n    image: me/notes:1\n' });
     docker.images.set('me/notes:1', 'linux/amd64');
+    expect(await start({ once: true }).code).toBe(0);
+    expect(docker.said().some((l) => l.startsWith('pull'))).toBe(false);
+  });
+
+  it('a second try needs no registry, whatever this Docker says about a tag for several processors', async () => {
+    docker.images.set('nginx:1.28-alpine', 'linux/amd64');
+    docker.multi = true; // seen on Docker 29 with the containerd store: plain inspect answers "/"
+    expect(await start({ once: true }).code).toBe(0);
+    docker.multi = false;
+    docker.oldDocker = true;
     expect(await start({ once: true }).code).toBe(0);
     expect(docker.said().some((l) => l.startsWith('pull'))).toBe(false);
   });
