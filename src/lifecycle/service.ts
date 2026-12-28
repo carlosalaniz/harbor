@@ -53,7 +53,7 @@ import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
-import type { ExposureDto, ExposureVia, PackageAccessDto, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
+import type { ExposureDto, ExposureVia, PackageAccessDto, PackageReadmeDto, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
@@ -1215,6 +1215,11 @@ export class ApplicationService {
         return { access: null, version: null, name: i.packageId, primaryEndpoint: i.endpoints[0]?.id ?? 'web', description: '', setup: null, icon: null, category: 'other', defaultCredentials: null, widget: null, operatorSecrets: [], revealableSecrets: [], links: [], settings: [], hideFromHome: false, apiOnly: false, ports: [], mainService: null };
       }
     }
+  }
+
+  // The notes the package's author wrote (README.md), for the Store's app page and `harbor catalog readme`
+  readme(packageId: string): PackageReadmeDto {
+    return this.ctx.packages.loadReadme(packageId);
   }
 
   // Package asset bytes for the console (icon/gallery), from the bundled or uploaded package, without its
@@ -2547,7 +2552,7 @@ export class ApplicationService {
           ...(openPage && mainExposure?.via !== 'public' ? [openPage] : []),
           ...internetPlan.warnings,
           ...(Object.keys(pkg.release.builds ?? {}).length ? ['Parts of this app are built from source on this machine; their provenance is the git commit, not a registry digest.'] : []),
-          ...(pkg.release.qualification.status !== 'passed' ? [pkg.origin === 'local' ? 'This is your own uploaded app; Harbor has not checked it on a real machine the way it checks the built-in catalog.' : `Package qualification is ${pkg.release.qualification.status}`] : []),
+          ...(pkg.release.qualification.status !== 'passed' ? [pkg.origin === 'local' ? 'This is your own uploaded app; it has not had the install test that catalog apps get.' : pkg.release.qualification.status === 'blocked' ? 'The install test of this app failed in the catalog.' : 'This app has not had its install test yet.'] : []),
           ...(pkg.manifest.defaultCredentials ? [`This app ships with a default login (${pkg.manifest.defaultCredentials.username}); change it right after the first sign-in.`] : []),
           // a passphrase of its own is the one way the data can be lost for good: that stays a warning
           ...(location && !location.defaultKey ? ['Lose both its passphrase and your Harbor recovery key and the data is gone.'] : []),
@@ -2798,7 +2803,7 @@ export class ApplicationService {
         'If the new release does not become healthy, put the previous release back and start it again',
       ],
       warnings: [
-        ...(next.origin === 'local' ? ['This is your own uploaded package; Harbor has not checked it on a real machine.'] : []),
+        ...(next.origin === 'local' ? ['This is your own uploaded package; it has not had the install test that catalog apps get.'] : []),
         ...(internetPlan?.warnings ?? []),
         ...(onInternet.length ? [`This release says to keep ${pkgName} off the internet, and it is published at ${onInternet.join(', ')}. The update leaves that address as it is; withdraw it on the app page.`] : []),
         'Apps usually migrate their own data forward on first start. Going back to the old release afterwards is only as safe as the app makes it; Harbor keeps your data as it is.',

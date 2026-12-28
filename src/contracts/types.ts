@@ -51,6 +51,8 @@ export interface PackagePresentation {
   website?: string;
   source?: string;
   releaseNotes?: string;
+  keywords?: string[]; // Harbor 0.58.0: more words the App Store's search finds it by
+  recommended?: boolean; // Harbor 0.58.0: in the Recommended row (official catalog only)
   sizeHint?: string; // decision 148: plain-words disk need for the install page
   // Home widget (decision 81): JSON the app serves on its own port, proxied by the daemon.
   widget?: { endpoint: string; path: string; kind: 'metrics' | 'list'; refreshSeconds?: number };

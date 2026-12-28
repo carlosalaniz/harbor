@@ -29,3 +29,12 @@ export function nextStepText(item: CatalogItemDto, hasPassword: boolean): string
   if (item.defaultCredentials) return 'After install, sign in with the default login above.';
   return item.setup ? `After install, finish the first-run steps inside ${item.name}.` : `After install, ${item.name} is ready to open.`;
 }
+
+// CAT-17: what the catalog's test proves, and nothing more.
+export function testedText(item: Pick<CatalogItemDto, 'origin' | 'qualification' | 'installTest'>): string {
+  if (item.origin === 'local') return 'your own upload';
+  if (item.qualification === 'blocked') return 'install test failed';
+  if (item.qualification !== 'passed') return 'not install tested yet';
+  const t = item.installTest;
+  return `install tested${t ? ` on ${t.date}` : ''}${t?.harbor ? ` with Harbor ${t.harbor}` : ''} (it installs and starts; its features are not checked)`;
+}

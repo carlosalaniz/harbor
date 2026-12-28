@@ -139,7 +139,7 @@ export function StoreCard({ item, copies = [], removed = [], onOpen, onInstall, 
               )
             )}
             {item.qualification !== 'passed' && item.availability === 'available' && (
-              <Pill tone={item.qualification === 'blocked' ? 'warn' : 'muted'}>{item.qualification === 'blocked' ? 'Live check failed' : 'Not yet live-checked'}</Pill>
+              <Pill tone={item.qualification === 'blocked' ? 'warn' : 'muted'}>{item.qualification === 'blocked' ? 'Install test failed' : 'Not install tested yet'}</Pill>
             )}
           </p>
         </div>

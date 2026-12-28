@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto, PlanDto, WidgetDto } from '../../src/contracts/api.js';
+import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto, PackageReadmeDto, PlanDto, WidgetDto } from '../../src/contracts/api.js';
 import { gatePassHeader, instanceDir, loadReleaseSnapshot } from '../../src/lifecycle/instance-dir.js';
 import { writeZip } from '../../src/packages/zip.js';
 // @ts-expect-error -- plain ESM module without types (it runs inside the gate container as is)
@@ -214,5 +214,23 @@ describe("Harbor's own calls pass the password", () => {
     } finally {
       delete h.fake.behaviour.respond;
     }
+  });
+});
+
+describe('the package notes (CAT-5)', () => {
+  it('come as text, need a session, and carry no control characters', async () => {
+    await upload('noted', '', {}, '# Noted\n\nLogin: **admin**\u001b[31m <script>alert(1)</script>\u202E\n');
+    const r = await h.api.expect<PackageReadmeDto>(200, 'GET', '/v1/catalog/noted/readme');
+    expect(r).toEqual({ id: 'noted', revision: '1', text: '# Noted\n\nLogin: **admin**[31m <script>alert(1)</script>\n' });
+    expect((await h.api.raw('GET', '/v1/catalog/noted/readme')).headers.get('content-type')).toMatch(/application\/json/);
+    expect((await h.api.raw('GET', '/v1/catalog/noted/readme', undefined, { authorization: '' })).status).toBe(401);
+    await h.api.expectError(404, 'NOT_FOUND', 'GET', '/v1/catalog/missing/readme');
+    expect((await h.api.raw('GET', '/v1/catalog/..%2Fmemos/readme')).status).toBe(422);
+  });
+  it('an uploaded package cannot put itself in the Recommended row, and its search words are kept', async () => {
+    await upload('pushy', 'presentation:\n  recommended: true\n  keywords: [invoice]\n');
+    const { items } = await h.api.expect<{ items: CatalogItemDto[] }>(200, 'GET', '/v1/catalog');
+    expect(items.find((i) => i.id === 'pushy')?.presentation).toMatchObject({ keywords: ['invoice'] });
+    expect(items.find((i) => i.id === 'pushy')?.presentation.recommended).toBeUndefined();
   });
 });

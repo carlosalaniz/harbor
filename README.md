@@ -35,7 +35,7 @@ The installer takes the newest release. Do not use releases older than 0.17.0: t
 **17 apps, ready to install** — Excalidraw, BentoPDF, n8n, Open WebUI (with local Ollama models),
 AnythingLLM, Jellyfin, Immich, Nextcloud (files + office), Vaultwarden, Uptime Kuma, Forgejo,
 FreshRSS, Actual Budget, Audiobookshelf, Navidrome, Memos, Mealie. Every image pinned by digest
-and qualified on a real machine. The apps live in their own repository,
+and install tested. The apps live in their own repository,
 [harbor-apps](https://github.com/carlosalaniz/harbor-apps): new apps and app updates reach your
 box as a new catalog every few hours (over HTTPS from GitHub, like Harbor's own updates), without
 waiting for a Harbor release. Each Harbor release

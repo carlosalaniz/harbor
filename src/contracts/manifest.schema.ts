@@ -433,6 +433,10 @@ export const MANIFEST_SCHEMA = {
         releaseNotes: plainText(1000),
         // decision 148: plain-words disk need shown on the install page, e.g. "About 2 GB, plus your photos"
         sizeHint: plainText(120),
+        // Harbor 0.58.0: more words people search for ("ad block", "invoice"); only used by the App Store's search
+        keywords: { type: 'array', minItems: 1, maxItems: 20, uniqueItems: true, items: plainText(40) },
+        // Harbor 0.58.0: in the App Store's Recommended row (read from the official catalog only)
+        recommended: { type: 'boolean' },
         // decision 131: helpers without a page of their own (an MCP gateway, a document server)
         hideFromHome: { type: 'boolean' },
         // Home widget (decision 81): the app exposes JSON on its own port; the daemon proxies it.

@@ -8,7 +8,8 @@ import { categoryLabel, fmtTime, fmtVersion, updateLine } from './format';
 import { gpuReviewText } from './gpu-text';
 import { DriveIcon, GlobeIcon, LockIcon, PeopleIcon } from './icons';
 import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from './internet-text';
-import { nextStepText, openAppText, ownLoginText } from './access-text';
+import { nextStepText, openAppText, ownLoginText, testedText } from './access-text';
+import { PackageNotes } from './ReadmeView';
 import type { Action, Console } from './store';
 import { DOING, VERB, capitalize as cap, isRunning, notCancellableReason, whoOf } from './queue';
 import { SettingFields } from './settings-fields';
@@ -976,6 +977,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
           )}
         </div>
       )}
+      {item.availability === 'available' && <PackageNotes id={item.id} name={item.name} />}
       {appPage ? (
         <>
           <section className="install-section" aria-labelledby={`${sectionId}-have`}>
@@ -1339,7 +1341,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                   {[
                     item.version ? `Version ${item.version.replace(/^v(?=\d)/, '')}` : null,
                     `Harbor package revision ${item.revision}`,
-                    item.origin === 'local' ? 'your own upload' : item.qualification === 'passed' ? 'tested on a real machine' : 'not yet tested on a real machine',
+                    testedText(item),
                   ]
                     .filter(Boolean)
                     .join(' · ')}

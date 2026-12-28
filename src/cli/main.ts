@@ -6,7 +6,7 @@ import { validatePackageFolder } from '../packages/validate-folder.js';
 import type { PassphraseCheckDto, RecoveryKeyCheckDto, SpaceDto, SpacesDto } from '../contracts/api.js';
 import { recoveryCheckLines } from '../recovery-check-text.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
-import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
+import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto, PackageReadmeDto } from '../contracts/api.js';
 import { loadConfig } from '../config.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
@@ -320,6 +320,13 @@ catalogCmd
     if (s.source && s.error) process.exitCode = 1;
   });
 
+catalogCmd
+  .command('readme <app-id>')
+  .description("show the notes an app's package carries (its README): logins, limits, how to start")
+  .action(async (id: string) => {
+    const r = await client().get<PackageReadmeDto>(`/v1/catalog/${encodeURIComponent(id)}/readme`);
+    out(r, () => r.text.trimEnd());
+  });
 
 program
   .command('list')

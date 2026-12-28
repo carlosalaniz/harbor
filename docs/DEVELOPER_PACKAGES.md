@@ -17,7 +17,7 @@ if you turn on *redeploy on commit*. See §7.
 my-app/
   manifest.yaml     required
   compose.yaml      required
-  README.md         optional (Harbor writes a short one if missing)
+  README.md         optional (Harbor writes a short one if missing); shown in the App Store since 0.58.0, see below
   icon.svg          optional, named in manifest presentation.icon (svg/png, ≤ 256 KiB)
   shot-1.png        optional screenshots, named in presentation.gallery (≤ 1 MiB each)
 ```
@@ -251,12 +251,19 @@ presentation:
   source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the install page
   releaseNotes: What changed in this revision (shown before an update)
   sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Needs …" on the install page
+  keywords: [ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to 20 of 40 chars
+  recommended: true              # Harbor >= 0.58.0: in the Store's Recommended row. Official catalog only; ignored elsewhere
   hideFromHome: false            # true suggests hiding it from Home (helpers without a page); the operator decides
 ```
 
 Text the operator reads (names, descriptions, prompts, setup instructions, notes) is plain text: it is
 shown as text everywhere, never as HTML, so `Bearer <token>` and `https://<domain>/` are fine
 (decision 137). Control characters are refused.
+
+**The README is shown too** (since 0.58.0), on the install page under *Notes about <app>* and with
+`harbor catalog readme <id>`. Harbor reads a small part of Markdown: headings, lists, tables, code, bold, and `https://`
+links. HTML stays visible as text, a picture shows only its description, and any other link is plain text. Put what a new
+user needs there: the login, the limits, what to do first.
 
 ## 3. compose.yaml (the supported subset)
 
@@ -774,6 +781,12 @@ issue with Harbor's events and the containers' logs. How it chooses:
 
 - Only tags of the **same shape** as the pinned one compete: `v0.11.3` against `v0.12.0`, never `v0.12.0-cuda`,
   `latest` or a date tag. A tag must be at least 2 days old, publish linux/amd64 and be newer than the pinned image.
+  An app with extra `permissions` waits 7 days, and an image of it without a build date is left to a person
+  (`updates.json` at its root: `"defaults": {"minAgeDays": 2, "minAgeDaysWithPermissions": 7}`).
+- **The newest release of the current major goes first**, for the whole app. A major is offered only when nothing
+  smaller is left, so a waiting major never holds back a fix.
+- What it saw and did not take is in the output as `skipped`, with the reason; `--report <file.md>` writes the same list
+  as one issue text (empty when there is nothing to say).
 - Images from one publisher on one tag **move together** (Immich's server and machine-learning), to a tag all have.
 - `infrastructure` services, and databases whatever their role (postgres, mariadb, mysql, redis, valkey, mongo…),
   **stay on their major** version: a database major needs a data migration Harbor does not do.
@@ -812,12 +825,6 @@ release:
 - Leave it out when the app works on Harbor 0.28.0 (the first Harbor that downloads catalogs): that is
   the default. When you set it, it must be **0.28.2 or newer**, the first release that ships the field
   (0.28.0 and 0.28.1 do not know it and would refuse the manifest), so `pnpm catalog:verify` and uploads
-  An app with extra `permissions` waits 7 days, and an image of it without a build date is left to a person
-  (`updates.json` at its root: `"defaults": {"minAgeDays": 2, "minAgeDaysWithPermissions": 7}`).
-- **The newest release of the current major goes first**, for the whole app. A major is offered only when nothing
-  smaller is left, so a waiting major never holds back a fix.
-- What it saw and did not take is in the output as `skipped`, with the reason; `--report <file.md>` writes the same list
-  as one issue text (empty when there is nothing to say).
   refuse `0.28.1` or lower. Write it the way the release is tagged: `0.28.2`, never `0.028.2` or
   `0.28.02` (leading zeros are refused).
 - Set it when the app uses something a Harbor release added: a new manifest or Compose field, a new

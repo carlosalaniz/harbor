@@ -1,4 +1,4 @@
-import type { InstanceSummary } from '../../../src/contracts/api';
+import type { InstanceSummary } from '../../../src/contracts/api.js';
 
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0 B';

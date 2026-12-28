@@ -379,6 +379,7 @@ export const mockApi = {
     const next = (id: string) => (taken.has(id) ? `${id}-${[...Array(998).keys()].map((n) => n + 2).find((n) => !taken.has(`${id}-${n}`))}` : id);
     return mockCatalog().map((item) => ({ ...item, proposedName: next(item.id) }));
   },
+  packageReadme: async (id: string) => ({ id, revision: '1', text: `# ${id}\n\n**There is no sign-in**: anyone who can open the address can use it.\n\n- Website: https://${id}.example.org\n\n## First start\n\n1. Open it.\n2. Pick a folder in \`Settings\`.\n` }),
   catalogStatus: async () => mockCatalogStatus(),
   catalogRefresh: async () => {
     await beat(600);

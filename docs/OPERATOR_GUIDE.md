@@ -836,7 +836,8 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   version from nothing). A release is taken after two days, or after seven for an app with extra permissions. Small updates
   (patch and minor) are published on their own; bigger ones (a new major version, or 0.x minor ones such as
   Open WebUI 0.11 → 0.12) wait for a person to review the project's upgrade notes. Databases inside an app stay on
-  their major version. The app's page says *tested on a real machine* for these too.
+  their major version. The app's page says *install tested*, with the date and the Harbor version when known. That means it installs and
+  starts. Its features are not checked.
 - **New apps and app updates arrive on their own.** Harbor looks a minute after it starts and then every
   hour (0.30.0; it was 6 hours), and an open App Store picks a new catalog up within minutes. To look now:
   the refresh icon next to *App catalog from …* under the App Store title, or `harbor catalog refresh`.
@@ -1261,11 +1262,11 @@ Notes:
 - Apps without their own login (Excalidraw, BentoPDF), and apps whose package does not say, get **basic-auth** protection
   on public addresses unless you opt out or Harbor's password is already in front; the credentials are shown once and retained as an instance secret
   (`/var/lib/harbor/instances/<uuid>/secrets/exposure-basic-<endpoint>`).
-- **One app, several domains** (decision 127): publish the same app again with another `--host`
 - **Some apps stay off the internet** (since 0.58.0): when a package says it is not safe there, Harbor refuses a domain
   and an address on your own proxy. Your network and Tailscale still work.
 - **Create your account first** in an app where the first visitor becomes the owner, then add the domain. The review
   reminds you.
+- **One app, several domains** (decision 127): publish the same app again with another `--host`
   (console: **Add a domain…** again). Each domain gets its own Caddy route, its own
   Let's Encrypt certificate and its own protection; a domain is used by one app only. The app's hook
   (Nextcloud's trusted domains, `HARBOR_ADDRESSES`) gets all of them; the base URL apps embed is the

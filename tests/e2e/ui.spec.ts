@@ -213,19 +213,24 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await expect(about).toContainText("Linux's built-in encryption");
   // the technical details wait behind Advanced
   await about.getByText('More options: name, passphrase, folders, technical details').click();
-  await expect(about.locator('code.path')).toContainText('excalidraw/excalidraw');
+  await expect(about.locator('code.path').first()).toContainText('excalidraw/excalidraw');
+  // CAT-17: what the test proves; CAT-5: the package's own notes, as text
+  await expect(about).toContainText(/install tested on \d{4}-\d\d-\d\d .*its features are not checked/);
+  await expect(about).not.toContainText('real machine');
+  await about.getByText('Notes about Excalidraw: logins, limits and first start').click();
+  await expect(about).toContainText('No persistent storage claims: drawings live in the browser');
   await expect(about.getByRole('link', { name: 'Website ↗' })).toHaveAttribute('href', 'https://excalidraw.com');
   // Main address (decision 116) behind Change: only what is set up — this machine, plus the (fake) tailnet; full URLs, no ellipsis.
   await about.getByRole('button', { name: 'Change who can reach Excalidraw' }).click();
   await expect(about.getByRole('group', { name: 'Opens first at' })).toBeVisible();
+  // CAT-3: the package does not say it has a login, so Harbor's password is on and the reason is there
+  await expect(about.getByRole('checkbox', { name: 'Ask for a password first', exact: true })).toBeChecked();
+  await expect(about).toContainText('does not say whether Excalidraw has a login of its own');
   await expect(about.getByRole('radio', { name: 'This machine only' })).toBeChecked();
   await expect(about.getByRole('radio', { name: /^Tailscale — https:\/\/[^…]+$/ })).toBeEnabled();
   await about.getByRole('button', { name: 'Install Excalidraw now' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Review install');
-  // CAT-3: the package does not say it has a login, so Harbor's password is on and the reason is there
-  await expect(about.getByRole('checkbox', { name: 'Ask for a password first', exact: true })).toBeChecked();
-  await expect(about).toContainText('does not say whether Excalidraw has a login of its own');
   // decision 157: the review says what the install page said — no localhost-only claim, no path up front
   await expect(dialog).toContainText('Harbor will install Excalidraw on this machine, encrypted');
   await expect(dialog).toContainText('Only you, on this machine');
@@ -249,6 +254,34 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   const href = await open.getAttribute('href');
   const res = await page.request.get(href!); // fake app listener on the allocated loopback port
   expect(res.status()).toBe(200);
+});
+
+test('the App Store finds apps by the search words of their package, and shows what the catalog recommends', async ({ page }) => {
+  await page.route('**/v1/catalog', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { id: string; presentation: Record<string, unknown> }[] };
+    for (const i of body.items) {
+      if (i.id === 'memos') i.presentation['keywords'] = ['zettel'];
+      if (i.id === 'bentopdf') i.presentation['recommended'] = true;
+    }
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route('**/v1/catalog/memos/readme', (route) => route.fulfill({ json: { id: 'memos', revision: '1', text: '# Memos\n\nHello <img src=x onerror="document.title=1"> ![a cat](https://example.com/cat.png)\n\n[bad](javascript:alert(1)) [good](https://example.com/)\n' } }));
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  const row = page.getByRole('list', { name: 'Recommended' });
+  await expect(row.locator('.tile.store')).toHaveCount(1);
+  await expect(row).toContainText('BentoPDF');
+  await page.getByRole('searchbox').fill('zettel');
+  await expect(page.locator('.tile.store')).toHaveCount(1);
+  await expect(row).toHaveCount(0);
+  // CAT-5: text from a package never becomes a tag, a picture or a script link
+  await page.getByRole('button', { name: 'About Memos' }).click();
+  const notes = page.getByRole('dialog').locator('details', { hasText: 'Notes about Memos' });
+  await expect(notes).toContainText('Hello <img src=x onerror="document.title=1"> a cat');
+  await expect(notes.locator('img')).toHaveCount(0);
+  await expect(notes.getByRole('link')).toHaveCount(1);
+  await expect(notes.getByRole('link', { name: 'good' })).toHaveAttribute('href', 'https://example.com/');
 });
 
 test('reload requires login and then resumes existing state; no token in browser storage or cookies', async ({ page, context }) => {

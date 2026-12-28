@@ -737,6 +737,51 @@
         }
       }
     },
+    "/v1/catalog/{id}/readme": {
+      "get": {
+        "description": "The notes an app package carries (its README.md) as plain Markdown text, from the official or uploaded package. Untrusted text: show it as text, never as HTML.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "revision",
+                    "text"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/catalog/{id}/asset/{name}": {
       "get": {
         "description": "Package presentation asset (icon/gallery) from the official or uploaded package. Open (no session): static catalog content only.",
