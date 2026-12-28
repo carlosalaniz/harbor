@@ -13,6 +13,8 @@ import { systemClock } from './util.js';
 import { devGpu } from './system/gpu.js';
 import { ComposeError } from './docker/adapter.js';
 import { FakeDocker, holdPull } from './docker/fake.js';
+import { FakeStateFile } from './docker/fake-state.js';
+import { FakeCryptoProvider } from './storage/crypto-provider.js';
 import { homedir } from 'node:os';
 
 const root = path.resolve(process.env['HARBOR_DEV_ROOT'] ?? '.harbor-dev');
@@ -73,15 +75,23 @@ if (!existsSync(path.join(stateDir, 'harbor.db'))) {
   }
 }
 
+// The fake apps outlive a restart (`pnpm dev` restarts on every edit): saved while they change, not only at the end,
+// because the watcher kills a daemon that is slow to stop.
+const fake = socket ? null : new FakeDocker(systemClock);
+const crypto = new FakeCryptoProvider();
+const fakeState = fake ? new FakeStateFile(path.join(root, 'fake-docker.json'), fake, crypto) : null;
+await fakeState?.load();
+if (fakeState) setInterval(() => fakeState.save(), 300).unref();
+
 // decisions 179, 181: HARBOR_DEV_GPU picks the fake machine's graphics card (fake mode only; values: devGpu in src/system/gpu.ts)
-const daemon = await startDaemon(config, socket ? {} : { gpu: devGpu(process.env['HARBOR_DEV_GPU']) });
+const daemon = await startDaemon(config, !fake ? {} : { docker: fake, compose: fake, crypto, gpu: devGpu(process.env['HARBOR_DEV_GPU']) });
 // decision 183 (e2e, fake mode only): HARBOR_DEV_FAKE_CONTROL=<file> holds fake pulls. The file is read when a pull
 // starts and again every 150 ms while it waits, so a test releases a pull that already started:
 // {"hold": true, "match": "<image substring>"} holds until the file no longer matches (write {} to release);
 // {"fail": "no such host", "match": "…"} makes a matching pull fail with that text (#47).
 // {"pullDelayMs": 8000, "match": "…"} holds at most that long. No file, bad JSON or no match = instant.
 const control = process.env['HARBOR_DEV_FAKE_CONTROL'];
-if (control && daemon.ctx.docker instanceof FakeDocker) {
+if (control && fake) {
   const read = (): unknown => {
     try {
       return JSON.parse(readFileSync(control, 'utf8'));
@@ -89,13 +99,18 @@ if (control && daemon.ctx.docker instanceof FakeDocker) {
       return null;
     }
   };
-  daemon.ctx.docker.behaviour.pullWait = async (images) => {
+  fake.behaviour.pullWait = async (images) => {
     const c = read() as { fail?: string; match?: string } | null;
     if (typeof c?.fail === 'string' && images.some((i) => i.includes(c.match ?? ''))) throw new ComposeError(`docker compose pull failed (exit 1): ${c.fail}`, { command: ['pull'], exitCode: 1, stderrTail: c.fail, timedOut: false });
     await holdPull(images, read);
   };
 }
 console.error(`[dev] ${daemon.url}  docker=${daemon.ctx.docker.description}  ui=${config.uiDir ?? '(not built; run pnpm build:web)'}`);
-const stop = () => void daemon.close().then(() => process.exit(0));
+const stop = () =>
+  void daemon.close().then(async () => {
+    fakeState?.save();
+    await fake?.shutdown();
+    process.exit(0);
+  });
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

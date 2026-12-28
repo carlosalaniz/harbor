@@ -1,8 +1,8 @@
-import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue } from '../../src/contracts/api';
+import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue, UpdateAfterBackupDto } from '../../src/contracts/api';
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
 import type { AddressOptionsDto, ApiErrorBody, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
   RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto,
-  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
+  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, PackageReadmeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
 export interface SpaceChange {
   name?: string;
@@ -148,6 +148,7 @@ const realApi = {
   system: () => call<SystemDto>('GET', '/v1/system'),
   metrics: () => call<SystemMetricsDto>('GET', '/v1/system/metrics'),
   catalog: () => call<{ items: CatalogItemDto[] }>('GET', '/v1/catalog').then((r) => r.items),
+  packageReadme: (id: string) => call<PackageReadmeDto>('GET', `/v1/catalog/${id}/readme`),
   // decision 158: the official catalog in use, and "check for new apps" now
   catalogStatus: () => call<CatalogStatusDto>('GET', '/v1/catalog/status'),
   catalogRefresh: () => call<CatalogStatusDto>('POST', '/v1/catalog/refresh', {}),
@@ -248,7 +249,12 @@ const realApi = {
   setUpdatesPolicy: (autoDefault: boolean) => call<{ autoDefault: boolean }>('PUT', '/v1/updates/policy', { autoDefault }),
   setAutoUpdate: (instanceId: string, enabled: boolean) => call<InstanceSummary>('PUT', `/v1/instances/${instanceId}/auto-update`, { enabled }),
   adoptDrive: (instanceId: string, storageId: string) => call<InstanceSummary>('POST', `/v1/instances/${instanceId}/adopt-drive`, { storageId }),
-  applyAllUpdates: () => call<{ started: { instanceId: string; name: string; operationId: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', {}),
+  // #53: approve an update that waits for a fresh backup of the app; cancel it (or dismiss one the backup held)
+  updateAfterBackup: (id: string, planId: string, secrets?: Record<string, string>, acceptPermissions = false, settings?: Record<string, SettingValue>) =>
+    call<UpdateAfterBackupDto>('POST', `/v1/instances/${id}/update-after-backup`, { planId, ...(secrets && Object.keys(secrets).length ? { secrets } : {}), ...(settings && Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) }),
+  waitingUpdate: (id: string) => call<UpdateAfterBackupDto>('GET', `/v1/instances/${id}/update-after-backup`),
+  cancelUpdateAfterBackup: (id: string) => call<undefined>('DELETE', `/v1/instances/${id}/update-after-backup`),
+  applyAllUpdates: () => call<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', {}),
   packageSources: () => call<{ items: PackageSourceDto[] }>('GET', '/v1/package-sources').then((r) => r.items),
   addPackageSource: (req: { url: string; ref?: string; subpath?: string; autoRedeploy?: boolean; token?: string; accountId?: string }) => call<AddSourceResult>('POST', '/v1/package-sources', req),
   setSourceAccount: (id: string, accountId: string | null) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/account`, { accountId }),

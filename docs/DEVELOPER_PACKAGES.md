@@ -17,7 +17,7 @@ if you turn on *redeploy on commit*. See §7.
 my-app/
   manifest.yaml     required
   compose.yaml      required
-  README.md         optional (Harbor writes a short one if missing)
+  README.md         optional (Harbor writes a short one if missing); shown in the App Store since 0.58.0, see below
   icon.svg          optional, named in manifest presentation.icon (svg/png, ≤ 256 KiB)
   shot-1.png        optional screenshots, named in presentation.gallery (≤ 1 MiB each)
 ```
@@ -59,7 +59,8 @@ endpoints:
                                  # generated, shown once, changeable in the drawer; the operator cannot turn it off):
                                  # for an app with no login of its own that must never be open. never = the operator
                                  # cannot turn it on: the app's own clients send their own Authorization header (sync
-                                 # clients, WebDAV, mobile apps). Absent = the operator's switch, off by default. Not
+                                 # clients, WebDAV, mobile apps). Absent = the operator's switch; since Harbor 0.58.0 it
+                                 # is on for a new install unless access.ownLogin says the app always asks. Not
                                  # allowed with kind: api (API endpoints are never gated). See "Harbor's app login".
     # cookies: shared            # optional (Harbor 0.32.0, decision 167): writing the key at all needs
                                  # release.minHarbor: "0.32.0" (older Harbors refuse unknown keys).
@@ -220,7 +221,11 @@ hooks:                           # optional: apps that check the Host they are r
                                  # domains), HARBOR_PROXIES (where Harbor's proxies connect from — trust
                                  # forwarded headers only from these), HARBOR_URL (the main address).
                                  # Must be idempotent: it runs again on every address change.
-setup:                           # optional: tell people what to do on first open
+access:                          # optional, Harbor >= 0.58.0 (declare release.minHarbor: "0.58.0"): who can get in
+  ownLogin: first-visitor        # account | first-visitor | optional | none. Leave it out only if you do not know:
+                                 # Harbor then treats the app as having no login (see "Say whether your app has a login")
+  keepPrivate: true              # optional: Harbor never gives the app a public address
+setup:                           # optional: tell people what to do on first open (says nothing about a login)
   endpoint: web
   instructions: Create the first account; it becomes the administrator.
 defaultCredentials:              # optional: ONLY if the image ships a fixed login; shown with a "change it" warning
@@ -246,12 +251,19 @@ presentation:
   source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the install page
   releaseNotes: What changed in this revision (shown before an update)
   sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Needs …" on the install page
+  keywords: [ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to 20 of 40 chars
+  recommended: true              # Harbor >= 0.58.0: in the Store's Recommended row. Official catalog only; ignored elsewhere
   hideFromHome: false            # true suggests hiding it from Home (helpers without a page); the operator decides
 ```
 
 Text the operator reads (names, descriptions, prompts, setup instructions, notes) is plain text: it is
 shown as text everywhere, never as HTML, so `Bearer <token>` and `https://<domain>/` are fine
 (decision 137). Control characters are refused.
+
+**The README is shown too** (since 0.58.0), on the install page under *Notes about <app>* and with
+`harbor catalog readme <id>`. Harbor reads a small part of Markdown: headings, lists, tables, code, bold, and `https://`
+links. HTML stays visible as text, a picture shows only its description, and any other link is plain text. Put what a new
+user needs there: the login, the limits, what to do first.
 
 ## 3. compose.yaml (the supported subset)
 
@@ -312,7 +324,27 @@ script signed in with basic auth), plus `X-Forwarded-For/-Proto/-Host`. Harbor's
   Do not ship your own auth proxy for it.
 - An app whose **own clients** cannot show a web page (Nextcloud's sync clients, WebDAV, an app's mobile API on the same
   endpoint): `login: never`.
-- Everything else: leave it out; the operator decides.
+- Everything else: leave it out and say in `access.ownLogin` what the app does itself; the operator decides.
+
+**Say whether your app has a login** (Harbor 0.58.0; set `release.minHarbor: "0.58.0"`). `access.ownLogin` answers one
+question: what happens when a stranger opens the app's address?
+
+| Value | The stranger sees | A new install |
+|---|---|---|
+| `account` | a login page, always; the account already exists (Harbor or the image made it) | no second password |
+| `first-visitor` | a page to create the first account; whoever is first owns the app | no second password; Harbor warns to create the account before publishing |
+| `optional` | the app itself: its login is off until someone turns it on inside | Harbor's password is on |
+| `none` | the app itself: it has no login | Harbor's password is on |
+| not written | Harbor does not know | Harbor's password is on, and the install page says why |
+
+- The person installing can untick the password, and then reads that anyone who can reach the address can use the app.
+- `setup`, `defaultCredentials` and `provisionedCredentials` do not count as a login: many open only a part of the app.
+  If they are the app's real login, also write `ownLogin: account`.
+- An update never changes this for an installed app: a password that is up stays up, and an open app stays open. Only
+  `login: required` or `login: never` in a new release can, and such an update waits for a person's review.
+- `keepPrivate: true` is for an app that is not safe on the internet. Harbor refuses a domain and an address on the
+  operator's own proxy, also with a password in front. Your network and Tailscale still work. An address the app
+  already has stays after the update; the review says so.
 
 **Trusted-only permissions** (Harbor 0.40.0, decision 193; set `release.minHarbor: "0.40.0"`). Two permissions are
 granted only to apps from the official catalog (carlosalaniz/harbor-apps, signed); an uploaded zip or a git source
@@ -398,8 +430,9 @@ ports, published addresses, data volumes, your folders and secrets. It stops and
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
 release dropped are kept, never deleted), pulls the new images by digest, starts, and checks health.
 If the new release does not start or answer, Harbor puts the previous release back and starts it again;
-the operation fails with a clear message and the app keeps running as before. Data migrations are the
-app's own business: Harbor never touches the contents of a volume.
+the operation fails with a clear message and the app runs the previous release. Data migrations are the
+app's own business: Harbor never touches the contents of a volume, so what the new release already changed
+stays changed. That is why the review offers a backup first; say in `releaseNotes` when a release migrates data.
 
 **The version people see** (decision 174): the Store, the app page and update prompts show `release.version`
 when the manifest has it, word for word. Without it, Harbor shows the version `release.json` records for the image of
@@ -420,7 +453,7 @@ harbor packages validate ./my-app     # the daemon's validators on a folder (or 
 harbor packages add my-app.zip        # upload (pins images, reports what changed)
 harbor install my-app                 # install like any other package
 harbor list                           # UPDATE column shows "-> 2 (1.1.0)" when one is available
-harbor update my-app --yes            # update; rolls back automatically on failure
+harbor update my-app --yes            # update; the old release starts again on failure
 harbor packages remove my-app         # only after every app from it is uninstalled completely
 ```
 
@@ -599,6 +632,10 @@ It is a default, not a permission: the operator's choice wins and is kept across
 changes it moves only apps that follow the default (the update review says so). Images are pulled by Docker on the
 host, so offline and VPN apps update as usual.
 
+In both modes the services run without Docker's `NET_RAW` capability (no raw sockets), except a service with the
+`net-admin` or `privileged` permission. A program that needs raw sockets, such as an image's `ping` with file
+capabilities, fails there; check your app in the mode it asks for.
+
 **Only through the VPN** (`network.requireVpn: true`, Harbor 0.48.0, decision 208): for an app whose outgoing traffic
 must never come from the operator's own address (an app that queries third-party services about other people's
 addresses). Its default becomes `vpn` (`internet:` may still say `offline`; `direct` is refused at upload). The
@@ -745,12 +782,18 @@ tools from the Harbor checkout. They find `../harbor-apps/apps` on their own; ot
 **Upstream updates are automatic (decision 175).** harbor-apps' `updates.yml` runs every day with the latest
 Harbor release: `pnpm catalog:upstream check` finds newer tags of each app's images, `apply` moves the package to them
 (re-pinned, revision + 1, the old version replaced by the new one in `release.version` and the release notes), and
-`pnpm catalog:smoke` proves it on the runner's Docker with Harbor's own engine (install the current revision, update,
-fresh install). Patch and minor moves land on main; majors (0.x minor too) open a pull request; failures open an
+`pnpm catalog:smoke` tests it on the runner's Docker with Harbor's own engine (install the current revision, update,
+fresh install, open the page of the new revision). Patch and minor moves land on main; majors (0.x minor too) open a pull request; failures open an
 issue with Harbor's events and the containers' logs. How it chooses:
 
 - Only tags of the **same shape** as the pinned one compete: `v0.11.3` against `v0.12.0`, never `v0.12.0-cuda`,
   `latest` or a date tag. A tag must be at least 2 days old, publish linux/amd64 and be newer than the pinned image.
+  An app with extra `permissions` waits 7 days, and an image of it without a build date is left to a person
+  (`updates.json` at its root: `"defaults": {"minAgeDays": 2, "minAgeDaysWithPermissions": 7}`).
+- **The newest release of the current major goes first**, for the whole app. A major is offered only when nothing
+  smaller is left, so a waiting major never holds back a fix.
+- What it saw and did not take is in the output as `skipped`, with the reason; `--report <file.md>` writes the same list
+  as one issue text (empty when there is nothing to say).
 - Images from one publisher on one tag **move together** (Immich's server and machine-learning), to a tag all have.
 - `infrastructure` services, and databases whatever their role (postgres, mariadb, mysql, redis, valkey, mongo…),
   **stay on their major** version: a database major needs a data migration Harbor does not do.
@@ -770,7 +813,13 @@ pnpm catalog:smoke --docker-socket ~/.docker/run/docker.sock --catalog /tmp/next
 installs a required own folder into an empty temp folder and required typed-in secrets with throwaway values (optional
 ones stay empty, as most installs leave them; since 0.46.2); a Postgres major written into a tag (`0.8.7-pg15`) never
 moves (since 0.46.2); an app with a
-required link to another app is reported as "needs a manual check".
+required link to another app is reported as "needs a manual check". The app is installed without Harbor's password.
+
+A new revision fails the test when its page answers with an error, is an error page, misses a script or stylesheet,
+gets a server error (5xx) behind it, calls a service on the visitor's own computer (`localhost`), or warns that its data
+will be lost. The page opens in Chrome or Playwright's Chromium; without either, plain HTTP is used and calls made by
+scripts are not seen. The result keeps the Harbor version (`Install tested with Harbor 0.58.0`), which the App Store
+shows. It does not prove that the app's features work.
 
 **minHarbor (decision 161).** An app states the oldest Harbor release it runs on in its own manifest:
 

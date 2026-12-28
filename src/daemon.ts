@@ -19,6 +19,10 @@ import { OperationRunner } from './lifecycle/runner.js';
 import { ApplicationService } from './lifecycle/service.js';
 import { acquireLock, type ProcessLock } from './state/lock.js';
 import { openState } from './state/db.js';
+import { asNoSpaceError } from './state/no-space.js';
+import { DiskReserve } from './state/reserve.js';
+import { startStateUpkeep } from './state/upkeep.js';
+import { explainsItself, serveNotStarted } from './not-started.js';
 import { Repo } from './state/repo.js';
 import { PlatformToolsService } from './tools/service.js';
 import { systemClock, systemIds, type Clock, type Ids } from './util.js';
@@ -105,6 +109,9 @@ export interface DaemonOverrides {
   kernel?: KernelProvider;
   backupEngine?: BackupEngine;
   backupTickMs?: number;
+  // REL-15/REL-16: the file that keeps room for a login on a full disk, and how often the daily copy is looked at
+  diskReserve?: DiskReserve;
+  upkeepMs?: number;
   // decision 168: the keys a downloaded catalog.json.sig must verify with (tests: throwaway keys)
   releaseKeys?: readonly ReleaseKey[];
 }
@@ -140,11 +147,14 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
   for (const n of config.notices) log.warn(n);
   const clock = overrides.clock ?? systemClock;
   const ids = overrides.ids ?? systemIds;
+  const reserve = overrides.diskReserve ?? new DiskReserve(config.stateDir);
+  if (reserve.releaseIfFull()) log.warn('the disk is full: Harbor freed its reserve so that it can start');
   let lock: ProcessLock | null = null;
   lock = acquireLock(config.stateDir, 'daemon');
   try {
     const db = openState(config.stateDir);
     const repo = new Repo(db, clock);
+    repo.makeRoom = () => reserve.release();
     const installation = repo.installation();
 
     let docker: DockerAdapter;
@@ -288,6 +298,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     if (recovered) log.warn(`recovered ${recovered} operation(s) left by the previous run: never-run ones cancelled, interrupted ones needs_action`);
     repo.purgeExpiredSessions();
     const stopHistoryCleaning = startHistoryCleaning(repo, clock, log);
+    const upkeep = startStateUpkeep({ db, stateDir: config.stateDir, clock, reserve, log, notifier, ...(overrides.upkeepMs ? { everyMs: overrides.upkeepMs } : {}) });
 
     const setup = new SetupService(repo, sessions, config.stateDir);
     const tailscaleFacts = async () => {
@@ -299,7 +310,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
         return { installed: false, loggedIn: false };
       }
     };
-    const app = await buildApi({ config, service, sessions, tools, devices, appearance, power, terminals, setup, tailscaleFacts, log, version: ctx.version, backups: ctx.backups, egress: ctx.egress, guard: ctx.guard, spaces: new SpacesService(ctx) });
+    const app = await buildApi({ config, service, sessions, tools, devices, appearance, power, terminals, setup, tailscaleFacts, log, version: ctx.version, backups: ctx.backups, egress: ctx.egress, guard: ctx.guard, spaces: new SpacesService(ctx), makeRoom: repo.makeRoom });
     await app.listen({ host: config.listen.host, port: config.listen.port });
     // The HTTPS console listener serves these same routes (same Host/Origin
     // guards, same bearer auth) — stashed before the LAN listeners start.
@@ -369,6 +380,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
       await ctx.backups?.stop();
       appearance.stop();
       stopHistoryCleaning();
+      await upkeep.stop();
       selfUpdate.stop();
       catalogUpdates.stop();
       terminals.closeAll();
@@ -387,7 +399,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     return { app, ctx, service, runner, observer, sessions, tools, appearance, selfUpdate, catalogUpdates, url, close };
   } catch (e) {
     lock?.release();
-    throw e;
+    throw asNoSpaceError(e) ?? e;
   }
 }
 
@@ -473,7 +485,17 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const config = loadConfig(file);
-  const daemon = await startDaemon(config);
+  let daemon: Daemon;
+  try {
+    daemon = await startDaemon(config);
+  } catch (e) {
+    const page = HarborError.is(e) && explainsItself(e) ? await serveNotStarted(config, e) : null;
+    if (!page) throw e;
+    console.error(`${(e as HarborError).code}: ${(e as HarborError).message}\n${(e as HarborError).nextAction}`);
+    await page.over;
+    console.error('That looks repaired: Harbor starts again.');
+    process.exit(1); // systemd starts it again
+  }
   const stop = (signal: string) => {
     daemon.ctx.log.info(`received ${signal}, shutting down`);
     void daemon.close().then(() => process.exit(0));

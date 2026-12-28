@@ -554,27 +554,46 @@ export class LanHttpsServers implements Relay {
   ports(): number[] {
     return [...this.servers.keys()].sort((a, b) => a - b);
   }
+  // The observer and an operation may reconcile at the same moment: both then wait for the one listener being opened.
+  private opening = new Map<number, Promise<void>>();
+  private openOnce(port: number, open: () => Promise<HttpsServer | HttpServer>): Promise<void> {
+    if (this.servers.has(port)) return Promise.resolve();
+    let p = this.opening.get(port);
+    if (!p) {
+      p = open()
+        .then((s) => void this.servers.set(port, s))
+        .finally(() => this.opening.delete(port));
+      this.opening.set(port, p);
+    }
+    return p;
+  }
   async ensureConsole(appRouting: (req: never, res: never) => void, key: Buffer, cert: Buffer): Promise<void> {
     const port = consoleHttpsPort();
-    if (this.servers.has(port)) return;
+    await this.openOnce(port, () => this.openConsole(port, appRouting, key, cert));
+  }
+  private async openConsole(port: number, appRouting: (req: never, res: never) => void, key: Buffer, cert: Buffer): Promise<HttpsServer> {
     const server = track(createHttpsServer({ key, cert }, (req, res) => appRouting(req as never, res as never)));
     server.on('upgrade', (req, socket, head) => {
       const fastify = (appRouting as unknown as { server?: { emit: (e: string, ...a: unknown[]) => void } }).server;
       fastify?.emit('upgrade', req, socket, head);
     });
     await listen(server, port);
-    this.servers.set(port, server);
+    return server;
   }
   async ensureAppProxy(securePort: number, targetPort: number, key: Buffer, cert: Buffer): Promise<void> {
-    if (this.servers.has(securePort)) return;
+    await this.openOnce(securePort, () => this.openAppProxy(securePort, targetPort, key, cert));
+  }
+  private async openAppProxy(securePort: number, targetPort: number, key: Buffer, cert: Buffer): Promise<HttpsServer> {
     const server = track(createHttpsServer({ key, cert }, proxyHandler(targetPort, securePort, this)));
     proxyUpgrade(server, targetPort, securePort, this);
     await listen(server, securePort);
-    this.servers.set(securePort, server);
+    return server;
   }
   // Decision 196: plain http on loopback only; `tailscale serve` is its one client.
   async ensureTailnetProxy(relayPort: number, targetPort: number): Promise<void> {
-    if (this.servers.has(relayPort)) return;
+    await this.openOnce(relayPort, () => this.openTailnetProxy(relayPort, targetPort));
+  }
+  private async openTailnetProxy(relayPort: number, targetPort: number): Promise<HttpServer> {
     const server = track(createHttpServer(proxyHandler(targetPort, relayPort, this)), 'connection');
     proxyUpgrade(server, targetPort, relayPort, this);
     await new Promise<void>((resolve, reject) => {
@@ -584,7 +603,7 @@ export class LanHttpsServers implements Relay {
         resolve();
       });
     });
-    this.servers.set(relayPort, server);
+    return server;
   }
   dropExcept(wanted: Set<number>): void {
     for (const [port, s] of this.servers) {

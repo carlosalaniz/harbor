@@ -231,11 +231,11 @@ const A02 = step('A02', 'CLI and UI show the real pinned catalog (incl. the thre
 // ---------------------------------------------------------------- A03 coexistence + browser actions
 let excaBefore;
 const A03 = step('A03', 'Excalidraw + BentoPDF coexist; representative browser actions; installing B does not recreate A', async () => {
-  const opA = cliOk(target, ['install', 'excalidraw', '--yes']);
+  const opA = cliOk(target, ['install', 'excalidraw', '--no-app-password', '--yes']);
   if (opA.state !== 'succeeded') throw new Error(`excalidraw install ${opA.state}: ${JSON.stringify(opA.error)}`);
   const a = byName('excalidraw');
   excaBefore = containersOf(a.id);
-  const opB = cliOk(target, ['install', 'bentopdf', '--yes']);
+  const opB = cliOk(target, ['install', 'bentopdf', '--no-app-password', '--yes']);
   if (opB.state !== 'succeeded') throw new Error(`bentopdf install ${opB.state}: ${JSON.stringify(opB.error)}`);
   const b = byName('bentopdf');
   const excaAfter = containersOf(a.id);
@@ -287,7 +287,7 @@ const A03 = step('A03', 'Excalidraw + BentoPDF coexist; representative browser a
 
 // ---------------------------------------------------------------- A04 second instance + fourth package
 const A04 = step('A04', 'Second Excalidraw has distinct project/network/ports; a fourth supported-profile package needs no engine branch', async () => {
-  const op = cliOk(target, ['install', 'excalidraw', '--yes']);
+  const op = cliOk(target, ['install', 'excalidraw', '--no-app-password', '--yes']);
   if (op.state !== 'succeeded') throw new Error(`second excalidraw ${op.state}`);
   const a = byName('excalidraw');
   const a2 = byName('excalidraw-2');
@@ -302,7 +302,7 @@ const A04 = step('A04', 'Second Excalidraw has distinct project/network/ports; a
     const cat = cliOk(target, ['catalog']);
     fourth = cat.find((c) => c.id === 'demo-whiteboard');
     if (fourth?.availability !== 'available') throw new Error(`fourth package not available: ${JSON.stringify(fourth)}`);
-    const op4 = cliOk(target, ['install', 'demo-whiteboard', '--yes']);
+    const op4 = cliOk(target, ['install', 'demo-whiteboard', '--no-app-password', '--yes']);
     if (op4.state !== 'succeeded') throw new Error(`fourth package install ${op4.state}: ${JSON.stringify(op4.error)}`);
     const inst = byName('demo-whiteboard');
     const r = await fetch(inst.endpoints[0].browserUrl);
@@ -394,7 +394,7 @@ const A08 = step('A08', 'Stop/start/remove acts on one instance only; retains pe
   let pdfB = listInstances().find((i) => i.name === 'pdf-b');
   if (!pdfB || pdfB.installState !== 'installed') {
     if (pdfB) cliOk(target, ['purge', pdfB.id, '--yes'], { timeoutMs: 600_000 });
-    const op = cliOk(target, ['install', 'bentopdf', '--name', 'pdf-b', '--yes'], { timeoutMs: 1800_000 });
+    const op = cliOk(target, ['install', 'bentopdf', '--no-app-password', '--name', 'pdf-b', '--yes'], { timeoutMs: 1800_000 });
     if (op.state !== 'succeeded') throw new Error(`pdf-b reinstall ${op.state}`);
     pdfB = byName('pdf-b');
   }
@@ -432,7 +432,7 @@ const A11 = step('A11', 'n8n/PostgreSQL installs; owner setup and credentialed w
     const ex = listInstances().find((i) => i.name === nm);
     if (ex) cliOk(target, ['purge', ex.id, '--yes'], { timeoutMs: 600_000 });
   }
-  const op = cliOk(target, ['install', 'n8n', '--yes'], { timeoutMs: 1800_000 });
+  const op = cliOk(target, ['install', 'n8n', '--no-app-password', '--yes'], { timeoutMs: 1800_000 });
   if (op.state !== 'succeeded') throw new Error(`n8n install ${op.state}: ${JSON.stringify(op.error)}`);
   const n = byName('n8n');
   const containers = containersOf(n.id);
@@ -456,7 +456,7 @@ const A11 = step('A11', 'n8n/PostgreSQL installs; owner setup and credentialed w
   const result = await n8nWorkflowDemo(page, n8nGateway, true);
   await ctx.close();
   // second instance: different keys/volumes, private database
-  const op2 = cliOk(target, ['install', 'n8n', '--yes'], { timeoutMs: 1800_000 });
+  const op2 = cliOk(target, ['install', 'n8n', '--no-app-password', '--yes'], { timeoutMs: 1800_000 });
   if (op2.state !== 'succeeded') throw new Error(`n8n-2 install ${op2.state}`);
   const n2 = byName('n8n-2');
   const vols = ssh('docker volume ls --format {{.Name}}').trim().split('\n');
@@ -568,7 +568,7 @@ const A12 = step('A12', 'Remove/reinstall the exact n8n instance preserves workf
   let n2 = listInstances().find((i) => i.name === 'n8n-2');
   if (!n2 || n2.installState !== 'installed') {
     if (n2) cliOk(target, ['purge', n2.id, '--yes'], { timeoutMs: 600_000 });
-    const opN2 = cliOk(target, ['install', 'n8n', '--name', 'n8n-2', '--yes'], { timeoutMs: 1800_000 });
+    const opN2 = cliOk(target, ['install', 'n8n', '--no-app-password', '--name', 'n8n-2', '--yes'], { timeoutMs: 1800_000 });
     if (opN2.state !== 'succeeded') throw new Error(`n8n-2 reinstall ${opN2.state}`);
     n2 = byName('n8n-2');
   }
@@ -767,7 +767,7 @@ const C01 = step('C01', 'Per-app kernel sealing: Local install is fscrypt-sealed
   const relogin = cli(target, ['login', '--username', ADMIN.username, '--password-stdin'], { input: ADMIN.password + '\n' });
   if (relogin.code !== 0) throw new Error(`CLI login before sealing failed: ${relogin.stderr}`);
   const fsBefore = ssh('fscrypt status / 2>&1; tune2fs -l $(findmnt -n -o SOURCE /) | grep -i features').trim();
-  const op = cliOk(target, ['install', 'memos', '--name', 'sealed-demo', '--location', '/srv/harbor/harbor-apps/memos', '--yes'], { timeoutMs: 1800_000 });
+  const op = cliOk(target, ['install', 'memos', '--no-app-password', '--name', 'sealed-demo', '--location', '/srv/harbor/harbor-apps/memos', '--yes'], { timeoutMs: 1800_000 });
   if (op.state !== 'succeeded') throw new Error(`sealed-demo install ${op.state}: ${JSON.stringify(op.error)}`);
   const sealEvents = (op.events ?? []).map((e) => e.message).filter((m) => /seal/i.test(m));
   const inst = byName('sealed-demo');

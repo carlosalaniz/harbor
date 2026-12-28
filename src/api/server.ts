@@ -7,8 +7,9 @@ import path from 'node:path';
 import type { DaemonConfig } from '../config.js';
 import { managementOrigin } from '../config.js';
 import { HarborError } from '../errors.js';
+import { isNoSpace, noSpaceError } from '../state/no-space.js';
 import { sessionLimit, type SessionService } from '../auth/sessions.js';
-import type { ApplicationService } from '../lifecycle/service.js';
+import type { ApplicationService, SubmitOptions } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
 import type { PlatformToolsService } from '../tools/service.js';
 import type { DeviceMountService } from '../system/device-mount.js';
@@ -23,13 +24,17 @@ import type { EgressService } from '../egress/service.js';
 import type { GuardService } from '../guard/service.js';
 import type { SpacesService, SpaceChange } from '../lifecycle/spaces.js';
 import type { BackupAppPolicyDto, BackupPolicyDto } from '../contracts/api.js';
-import { CATALOG_STATUS_SCHEMA, DEVELOPER_MODE_SCHEMA, QUEUEABLE_KINDS, type QueueableKind } from '../contracts/api.js';
+import { QUEUEABLE_KINDS, type QueueableKind } from '../contracts/api.js';
 import { isLanPeer, lanHostAllowed } from '../system/lan.js';
+import { cameOverTailnet, tailnetView } from '../system/tailnet-peer.js';
 import { hostname as osHostname } from 'node:os';
 import { hostFacts } from '../system/metrics.js';
 import { ID_PATTERN, UUID_PATTERN } from '../contracts/patterns.js';
 import { HOSTNAME_RE } from '../exposure/urls.js';
 import { PRODUCT } from '../naming.js';
+import { API_DESCRIPTION, describeApi } from './describe.js';
+import { requestProblems } from './validation.js';
+import type { ErrorObject } from 'ajv';
 import { createFolder, listBlockDeviceNodes, listDevices, listFolders, listMounts } from '../system/host-storage.js';
 import { existsSync as fsExists, accessSync, constants as fsConstants, mkdirSync } from 'node:fs';
 
@@ -38,6 +43,7 @@ import { existsSync as fsExists, accessSync, constants as fsConstants, mkdirSync
 const LINK_ID_PATTERN = '^[a-z][a-z0-9-]{0,29}$';
 // decision 180: setting values by setting id (the daemon checks each against the app's own rules)
 const SETTING_VALUES = { type: 'object', maxProperties: 32, propertyNames: { pattern: '^[a-z][a-z0-9-]{0,39}$' }, additionalProperties: { anyOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'string', maxLength: 1024 }] } } as const;
+const SUBMITTED_SECRETS = { type: 'object', maxProperties: 16, propertyNames: { anyOf: [{ pattern: ID_PATTERN }, { pattern: '^harbor\\.(login|passphrase)$' }] }, additionalProperties: { type: 'string', maxLength: 4096 } } as const;
 const LINK_CHOICE = { type: 'object', additionalProperties: false, required: ['instanceId'], properties: { instanceId: { type: 'string', minLength: 1, maxLength: 64 }, endpointId: { type: 'string', pattern: ID_PATTERN } } } as const;
 const LINK_CHOICES = { type: 'object', maxProperties: 8, propertyNames: { pattern: LINK_ID_PATTERN }, additionalProperties: LINK_CHOICE } as const;
 
@@ -60,6 +66,7 @@ export interface ApiDeps {
   guard?: GuardService | null;
   // decision 202: spaces (named groups of apps, optional shared network)
   spaces?: SpacesService | null;
+  makeRoom?: () => boolean;
 }
 
 declare module 'fastify' {
@@ -78,25 +85,6 @@ export function uiCsp(httpsHosts: string[]): string {
   return extra ? UI_CSP.replace("img-src 'self' data:", `img-src 'self' data:${extra}`) : UI_CSP;
 }
 const PROBE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
-
-const errorBodySchema = {
-  type: 'object',
-  properties: {
-    error: {
-      type: 'object',
-      properties: {
-        code: { type: 'string' },
-        message: { type: 'string' },
-        nextAction: { type: 'string' },
-        operationId: { type: 'string' },
-        details: { type: 'array', items: { type: 'string' } },
-        reason: { type: 'string' },
-      },
-      required: ['code', 'message', 'nextAction'],
-    },
-  },
-  required: ['error'],
-} as const;
 
 // Decision 165: who is asking, for the login limits. Fastify never trusts X-Forwarded-For (trustProxy off), so
 // every request through Caddy or `tailscale serve` arrives from 127.0.0.1. Both set X-Forwarded-For to the real
@@ -136,18 +124,22 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     logger: false,
     bodyLimit: 256 * 1024,
     trustProxy: false,
-    ajv: { customOptions: { coerceTypes: false, removeAdditional: false, useDefaults: false, allErrors: true, strict: true } },
+    ajv: { customOptions: { coerceTypes: false, removeAdditional: false, useDefaults: false, allErrors: true, strict: true, discriminator: true } },
   });
 
   await app.register(fastifySwagger, {
     openapi: {
       openapi: '3.1.0',
-      info: { title: `${PRODUCT.displayName} local API`, version: deps.version, description: 'Loopback-only administration API for the Harbor local preview. Bearer sessions; JSON only.' },
+      info: { title: `${PRODUCT.displayName} API`, version: deps.version, description: API_DESCRIPTION },
       servers: [{ url: origin }],
       components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
       security: [{ bearer: [] }],
     },
+    transformObject: (d) => describeApi(('openapiObject' in d ? d.openapiObject : d.swaggerObject) as Record<string, unknown>),
   });
+  // Issue #70: a route's `response` schema only ever describes. Fastify's own serializer would drop the fields a
+  // schema does not name; answers are described in contracts/api-routes.ts and checked in tests instead.
+  app.setSerializerCompiler(() => (data) => JSON.stringify(data));
 
   await app.register(fastifyWebsocket, { options: { maxPayload: 1024 * 1024 } });
 
@@ -160,6 +152,14 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     const extra = tools.extraOrigins(); // tailnet UI exposure, when configured
     // Decision 165: a LAN name only counts from a peer on a local network (Caddy, in front, checks the same).
     const lanOk = (h: string) => config.lan.enabled && lanHostAllowed(h, config.lan.port, config.listen.port) && isLanPeer(req.socket.remoteAddress);
+    // LAN mode answers on every interface; over Tailscale the console follows its own switch.
+    if (config.lan.enabled && !tools.uiExposure()) {
+      const client = clientOf(req).id;
+      const proxiedFor = client.startsWith('via-proxy:') ? client.slice('via-proxy:'.length) : null;
+      if (cameOverTailnet(tailnetView(), { socket: req.socket, host, lanName: !allowedHosts.has(host), proxiedFor })) {
+        throw new HarborError('FORBIDDEN_ORIGIN', 'Harbor is not open to your Tailscale devices', { nextAction: 'From your home network, or on the machine itself, turn on Settings → Remote access → Harbor on your tailnet. Then open the address shown there.' });
+      }
+    }
     if (!allowedHosts.has(host) && !extra.hosts.includes(host) && !lanOk(host)) {
       throw new HarborError('FORBIDDEN_ORIGIN', `Host ${host || '(missing)'} is not the configured management address`, { nextAction: `Use ${origin}.` });
     }
@@ -217,7 +217,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     }
     const e = err as { code?: string; statusCode?: number; validation?: unknown[]; message?: string };
     if (e.validation) {
-      const details = (e.validation as { instancePath?: string; message?: string }[]).map((v) => `${v.instancePath || '/'}: ${v.message}`);
+      const details = requestProblems(e.validation as ErrorObject[], req.routeOptions.schema?.body);
       return reply.status(422).send(new HarborError('INVALID_REQUEST', `invalid request: ${details[0] ?? ''}`, { details }).toBody());
     }
     if (e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || e.code === 'FST_ERR_CTP_EMPTY_JSON_BODY') {
@@ -229,12 +229,21 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     if (e.statusCode === 400 || err instanceof SyntaxError) {
       return reply.status(400).send(new HarborError('MALFORMED_JSON', 'request body is not valid JSON').toBody());
     }
+    // The disk is full: say so, and free Harbor's reserve so that the next try (cleaning up) has room.
+    if (isNoSpace(err)) {
+      const full = noSpaceError({ freed: deps.makeRoom?.() ?? false });
+      log.error(`${req.method} ${req.url} failed: ${full.message}`);
+      return reply.status(full.httpStatus).send(full.toBody());
+    }
     log.error(`unhandled error on ${req.method} ${req.url}: ${e.message ?? String(err)}`);
     return reply.status(500).send(new HarborError('INTERNAL', 'internal error').toBody());
   });
 
+  // --- this API's own description (docs/openapi.json, for the running version)
+  app.get('/v1/openapi.json', { preHandler: requireAuth, schema: { description: 'The OpenAPI 3.1 document of this Harbor: every route, its request and its answers.' } }, async () => ({ ...app.swagger(), servers: [{ url: '/' }] }));
+
   // --- liveness
-  app.get('/healthz', { schema: { description: 'Daemon liveness only.', security: [], response: { 200: { type: 'object', properties: { status: { const: 'ok' } } } } } }, async () => ({ status: 'ok' }));
+  app.get('/healthz', { schema: { description: 'Daemon liveness only.', security: [] } }, async () => ({ status: 'ok' }));
 
   // --- first-run setup (open while no administrator exists; guarded by the installer's setup code)
   app.get('/v1/setup', { schema: { description: 'Whether this Harbor still needs its first administrator, plus what the setup wizard shows. Once an administrator exists: only `needed: false` and the https hosts the console on plain http probes (decision 169).', security: [] } }, async (): Promise<SetupStatusDto> => {
@@ -275,7 +284,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
         description: 'Log in the local administrator. Rate limited. `remember` issues a 30-day session for this browser instead of the configured TTL. `device` is the mark an earlier login returned: a browser that sends it has login limits of its own, so failed logins of others do not lock it out.',
         security: [],
         body: { type: 'object', additionalProperties: false, required: ['username', 'password'], properties: { username: { type: 'string', minLength: 1, maxLength: 64 }, password: { type: 'string', minLength: 1, maxLength: 256 }, code: { type: 'string', minLength: 6, maxLength: 12 }, remember: { type: 'boolean' }, device: { type: 'string', maxLength: 128 } } },
-        response: { 201: { type: 'object', properties: { token: { type: 'string' }, expiresAt: { type: 'string' }, device: { type: 'string' } }, required: ['token', 'expiresAt', 'device'] }, 401: errorBodySchema, 429: errorBodySchema },
       },
     },
     async (req, reply) => {
@@ -286,11 +294,11 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     },
   );
   app.get('/v1/sessions', { preHandler: requireAuth, schema: { description: 'Active sessions for this administrator (no token material; the current one is marked).' } }, async (req) => ({ items: sessions.sessions(req.bearer!) }));
-  app.delete('/v1/sessions/current', { preHandler: requireAuth, schema: { description: 'Revoke the current session.', response: { 204: { type: 'null' } } } }, async (req, reply) => {
+  app.delete('/v1/sessions/current', { preHandler: requireAuth, schema: { description: 'Revoke the current session.' } }, async (req, reply) => {
     sessions.logout(req.bearer!);
     return reply.status(204).send();
   });
-  app.delete('/v1/sessions/others', { preHandler: requireAuth, schema: { description: 'Revoke every session except the current one.', response: { 204: { type: 'null' } } } }, async (req, reply) => {
+  app.delete('/v1/sessions/others', { preHandler: requireAuth, schema: { description: 'Revoke every session except the current one.' } }, async (req, reply) => {
     sessions.revokeOthers(req.bearer!);
     return reply.status(204).send();
   });
@@ -304,7 +312,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
         description: "The app's one password (decisions 194-195), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422). Turning the login on or off and setting a new password go through a configure plan.",
         params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID_PATTERN } } },
         body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } },
-        response: { 200: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: ['string', 'null'] } } } },
       },
     },
     async (req, reply) => {
@@ -323,7 +330,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
         description: "The generated values this app's package marks revealable (decision 199), for the app page's Show. Needs the administrator password (wrong ones are limited to five in ten minutes and answer 422).",
         params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID_PATTERN } } },
         body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 } } },
-        response: { 200: { type: 'object', additionalProperties: false, required: ['secrets'], properties: { secrets: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label', 'value'], properties: { id: { type: 'string' }, label: { type: 'string' }, value: { type: 'string' } } } } } } },
       },
     },
     async (req, reply) => {
@@ -334,7 +340,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   );
 
   // --- developer mode (decision 193)
-  app.get('/v1/system/developer-mode', { preHandler: requireAuth, schema: { description: 'Whether developer mode is on (packages that are not from the official catalog may then ask for the privileged and binder permissions), since when, and which installed apps hold such a permission without coming from the official catalog.', response: { 200: DEVELOPER_MODE_SCHEMA } } }, async () => service.developerModeDto());
+  app.get('/v1/system/developer-mode', { preHandler: requireAuth, schema: { description: 'Whether developer mode is on (packages that are not from the official catalog may then ask for the privileged and binder permissions), since when, and which installed apps hold such a permission without coming from the official catalog.' } }, async () => service.developerModeDto());
   app.put(
     '/v1/system/developer-mode',
     {
@@ -342,7 +348,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       schema: {
         description: 'Turn developer mode on (the administrator password is required, wrong ones are limited to five in ten minutes) or off (no password). Apps already installed keep running either way; with it off, installs and updates of packages that ask for privileged or binder and are not from the official catalog are refused (UNTRUSTED_SOURCE).',
         body: { type: 'object', additionalProperties: false, required: ['enabled'], properties: { enabled: { type: 'boolean' }, password: { type: 'string', minLength: 1, maxLength: 1024 } } },
-        response: { 200: DEVELOPER_MODE_SCHEMA },
       },
     },
     async (req) => {
@@ -358,8 +363,13 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   // --- reads
   app.get('/v1/system', { preHandler: requireAuth, schema: { description: 'Daemon/Docker availability.' } }, async () => service.system());
   app.get('/v1/catalog', { preHandler: requireAuth, schema: { description: 'The app catalog: the official catalog (bundled with this release or downloaded since) plus your own uploaded or git-source packages.' } }, async () => ({ items: service.catalog() }));
-  app.get('/v1/catalog/status', { preHandler: requireAuth, schema: { description: 'The official app catalog in use (bundled with this release or downloaded since) and the last check for a newer one.', response: { 200: CATALOG_STATUS_SCHEMA } } }, async () => service.catalogStatus());
-  app.post('/v1/catalog/refresh', { preHandler: requireAuth, schema: { description: 'Check the catalog repository now for a newer catalog and switch to it when it downloads intact and validates. Never touches running apps; a failure leaves the catalog unchanged and is reported in `error`.', response: { 200: CATALOG_STATUS_SCHEMA } } }, async () => service.catalogRefresh());
+  app.get('/v1/catalog/status', { preHandler: requireAuth, schema: { description: 'The official app catalog in use (bundled with this release or downloaded since) and the last check for a newer one.' } }, async () => service.catalogStatus());
+  app.post('/v1/catalog/refresh', { preHandler: requireAuth, schema: { description: 'Check the catalog repository now for a newer catalog and switch to it when it downloads intact and validates. Never touches running apps; a failure leaves the catalog unchanged and is reported in `error`.' } }, async () => service.catalogRefresh());
+  app.get(
+    '/v1/catalog/:id/readme',
+    { preHandler: requireAuth, schema: { description: 'The notes an app package carries (its README.md) as plain Markdown text, from the official or uploaded package. Untrusted text: show it as text, never as HTML.', params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: ID_PATTERN } } }, response: { 200: { type: 'object', additionalProperties: false, required: ['id', 'revision', 'text'], properties: { id: { type: 'string' }, revision: { type: 'string' }, text: { type: 'string' } } } } } },
+    async (req) => service.readme((req.params as { id: string }).id),
+  );
   app.get(
     '/v1/catalog/:id/asset/:name',
     // Unauthenticated on purpose: <img src> cannot carry the bearer token, and the assets are static
@@ -439,7 +449,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     { preHandler: requireAuth, schema: { description: 'Turn automatic updates for one app on or off.', params: { type: 'object', properties: { id: { type: 'string', maxLength: 64 } }, required: ['id'] }, body: { type: 'object', additionalProperties: false, required: ['enabled'], properties: { enabled: { type: 'boolean' } } } } },
     async (req) => service.setInstanceAutoUpdate((req.params as { id: string }).id, (req.body as { enabled: boolean }).enabled),
   );
-  app.post('/v1/updates/apply-all', { preHandler: requireAuth, schema: { description: 'Submit one update per app with a newer package revision (serial queue; per-app rollback).' } }, async (req) => service.applyAllUpdates(req.actor!));
+  app.post('/v1/updates/apply-all', { preHandler: requireAuth, schema: { description: 'Submit one update per app with a newer package revision (serial queue; per-app rollback). An app with a backup place is backed up first (`backingUp`) and updates after it, as with update-after-backup.' } }, async (req) => service.applyAllUpdates(req.actor!));
   app.post(
     '/v1/instances/:id/adopt-drive',
     { preHandler: requireAuth, schema: { description: 'Accept the folder at the recorded path as the new home for one storage claim (replacement drive or restored backup): stamps a fresh app-generated identity. The app must be stopped first.', params: { type: 'object', properties: { id: { type: 'string', maxLength: 64 } }, required: ['id'] }, body: { type: 'object', additionalProperties: false, required: ['storageId'], properties: { storageId: { type: 'string', minLength: 1, maxLength: 64 } } } } },
@@ -674,7 +684,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       schema: {
         description: 'Type the administrator password again (and the two-factor code when it is on). For ten minutes this session, from this address, may then do what otherwise answers 403 CONFIRM_PASSWORD: open the terminal, restart or shut down the machine, add your own package or repository, remove an app with its data, turn on two-factor login. Programs on the machine itself are only asked for two-factor login. Five wrong passwords in ten minutes, then RATE_LIMITED.',
         body: { type: 'object', additionalProperties: false, required: ['password'], properties: { password: { type: 'string', minLength: 1, maxLength: 1024 }, code: { type: 'string', minLength: 6, maxLength: 12 } } },
-        response: { 200: { type: 'object', additionalProperties: false, required: ['confirmedUntil'], properties: { confirmedUntil: { type: 'string' } } } },
       },
     },
     async (req): Promise<ConfirmPasswordDto> => {
@@ -1172,8 +1181,10 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     {
       preHandler: requireAuth,
       schema: {
-        description: 'Create an immutable plan. Install: {kind, packageId, name?, storage?, location?, main?, links?, internet?}. Configure: {kind, instanceId, secrets?, links?, settings?, internet?}. Others: {kind, instanceId}. Operator-provided secret values never go into a plan: they travel with POST /v1/operations.',
+        description: 'Create an immutable plan. Install: {kind, packageId, name?, storage?, location?, main?, links?, internet?}; without location the app is encrypted in the Harbor data folder, and location: null installs it on plain Docker volumes, not encrypted. Configure: {kind, instanceId, secrets?, links?, settings?, internet?}. Others: {kind, instanceId}. Operator-provided secret values never go into a plan: they travel with POST /v1/operations.',
         body: {
+          type: 'object',
+          discriminator: { propertyName: 'kind' }, // errors are about the kind that was sent, not every kind
           oneOf: [
             {
               type: 'object',
@@ -1188,9 +1199,9 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
                 // whole encrypted app on a drive: {dir, passphrase?}. The
                 // passphrase is validated at plan time but never stored in the
                 // plan — it travels with the submission (POST /v1/operations).
-                // Omitted for the Harbor data folder (default-encrypt: Harbor's
-                // own key, silent unlock); required for removable drives.
-                location: { type: 'object', additionalProperties: false, required: ['dir'], properties: { dir: { type: 'string', minLength: 1, maxLength: 4096 }, passphrase: { type: 'string', minLength: 1, maxLength: 256 } } },
+                // No passphrase = Harbor's own key (silent unlock). No dir, or no
+                // location at all = the Harbor data folder; null = not encrypted.
+                location: { type: ['object', 'null'], additionalProperties: false, properties: { dir: { type: 'string', minLength: 1, maxLength: 4096 }, passphrase: { type: 'string', minLength: 1, maxLength: 256 } } },
                 // decision 126: a provider per link id ({instanceId, endpointId?}); a required link with exactly one candidate is picked automatically
                 links: LINK_CHOICES,
                 // main address chosen at install (decision 116); omitted = this network
@@ -1280,7 +1291,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
             { type: 'object', additionalProperties: false, required: ['kind', 'instanceId', 'location'], properties: { kind: { const: 'move' }, instanceId: { type: 'string', pattern: UUID_PATTERN }, location: { type: 'object', additionalProperties: false, required: ['dir'], properties: { dir: { type: 'string', minLength: 1, maxLength: 4096 } } } } },
           ],
         },
-        response: { 201: { type: 'object', additionalProperties: true } },
       },
     },
     async (req, reply) => {
@@ -1297,7 +1307,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
         headers: { type: 'object', properties: { 'idempotency-key': { type: 'string', pattern: IDEMPOTENCY_KEY_RE.source } }, required: ['idempotency-key'] },
         body: {
           oneOf: [
-            { type: 'object', additionalProperties: false, required: ['planId'], properties: { planId: { type: 'string', pattern: UUID_PATTERN }, passphrase: { type: 'string', minLength: 1, maxLength: 256 }, secrets: { type: 'object', maxProperties: 16, propertyNames: { anyOf: [{ pattern: ID_PATTERN }, { pattern: '^harbor\\.(login|passphrase)$' }] }, additionalProperties: { type: 'string', maxLength: 4096 } }, settings: SETTING_VALUES, acceptPermissions: { type: 'boolean', description: 'Decision 163: true accepts the permissions the plan lists (required when it lists any).' } } },
+            { type: 'object', additionalProperties: false, required: ['planId'], properties: { planId: { type: 'string', pattern: UUID_PATTERN }, passphrase: { type: 'string', minLength: 1, maxLength: 256 }, secrets: SUBMITTED_SECRETS, settings: SETTING_VALUES, acceptPermissions: { type: 'boolean', description: 'Decision 163: true accepts the permissions the plan lists (required when it lists any).' } } },
             { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'object', additionalProperties: false, required: ['kind', 'instanceId'], properties: { kind: { enum: [...QUEUEABLE_KINDS] }, instanceId: { type: 'string', pattern: UUID_PATTERN } } } } },
           ],
         },
@@ -1480,6 +1490,32 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     async (req) => backups().setAppPolicy((req.params as { id: string }).id, req.body as Partial<BackupAppPolicyDto>),
   );
   app.post('/v1/instances/:id/backups/run', { preHandler: requireAuth, schema: { description: 'Back this app up now (queued behind any app being backed up; same warm/cold passes and cap as the schedule).', params: ID_PARAM } }, async (req, reply) => reply.status(202).send(backups().runNow((req.params as { id: string }).id)));
+  // #53: an approved update that waits for a fresh backup of the app
+  app.post(
+    '/v1/instances/:id/update-after-backup',
+    {
+      preHandler: requireAuth,
+      schema: {
+        description: 'Approve an update plan, but back the app up first (#53). The backup starts now; the update starts by itself when that backup succeeded. A backup that fails, is skipped or is not complete holds the update: nothing changes, `updateAfterBackup` of the app says why, and a notification asks the person. Takes the same values as POST /v1/operations; typed secrets stay in memory, so a Harbor restart during the backup holds the update too.',
+        params: ID_PARAM,
+        body: { type: 'object', additionalProperties: false, required: ['planId'], properties: { planId: { type: 'string', pattern: UUID_PATTERN }, secrets: SUBMITTED_SECRETS, settings: SETTING_VALUES, acceptPermissions: { type: 'boolean' } } },
+      },
+    },
+    async (req, reply) => {
+      const { planId, ...opts } = req.body as { planId: string } & SubmitOptions;
+      if (service.plan(planId).instanceId !== (req.params as { id: string }).id) throw new HarborError('INVALID_REQUEST', 'that plan is for another app');
+      return reply.status(202).send(service.updatesAfterBackup.start(planId, req.actor!, opts));
+    },
+  );
+  app.get('/v1/instances/:id/update-after-backup', { preHandler: requireAuth, schema: { description: 'The update that waits for a backup, was held by it, or started after it (`operationId`). 404 when there is none.', params: ID_PARAM } }, async (req) => {
+    const u = service.updatesAfterBackup.get((req.params as { id: string }).id);
+    if (!u) throw new HarborError('NOT_FOUND', 'no update of this app waits for a backup');
+    return u;
+  });
+  app.delete('/v1/instances/:id/update-after-backup', { preHandler: requireAuth, schema: { description: 'Do not update after the backup, or dismiss an update the backup held. A backup that runs goes on.', params: ID_PARAM } }, async (req, reply) => {
+    service.updatesAfterBackup.forget((req.params as { id: string }).id);
+    return reply.status(204).send();
+  });
   app.delete(
     '/v1/instances/:id/backups/previous',
     { preHandler: requireAuth, schema: { description: 'Delete the copy of the app kept aside by its last restore (root deletes it; the app is not touched).', params: ID_PARAM } },

@@ -96,7 +96,17 @@ async function dismissRecovery(page: Page) {
   for (let n = await plain.count(); n > 0; n--) await plain.first().click();
 }
 
-async function installFromStore(page: Page, pkgName: string) {
+// on the install page: untick Harbor's password, which a new install has by default (0.58.0)
+async function withoutPassword(wiz: Locator, pkgName: string) {
+  await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
+  const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
+  await expect(ask).toBeChecked();
+  await ask.uncheck();
+  await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
+}
+
+// open: without Harbor's password in front
+async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
   // decision 170: once a copy is installed the card offers "Add another copy…" instead of Install
@@ -105,6 +115,7 @@ async function installFromStore(page: Page, pkgName: string) {
   // summary, defaults accepted) and continues to plan review.
   const wiz = page.getByRole('dialog');
   await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  if (opts.open) await withoutPassword(wiz, pkgName);
   await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
 }
 
@@ -220,11 +231,19 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await expect(about).toContainText('a stolen drive cannot be read without the key');
   // the technical details wait behind Advanced
   await about.getByText(/^More options/).click();
-  await expect(about.locator('code.path')).toContainText('excalidraw/excalidraw');
+  await expect(about.locator('code.path').first()).toContainText('excalidraw/excalidraw');
+  // CAT-17: what the test proves; CAT-5: the package's own notes, as text
+  await expect(about).toContainText(/install tested on \d{4}-\d\d-\d\d .*its features are not checked/);
+  await expect(about).not.toContainText('real machine');
+  await about.getByText('Notes about Excalidraw: logins, limits and first start').click();
+  await expect(about).toContainText('No persistent storage claims: drawings live in the browser');
   await expect(about.getByRole('link', { name: 'Website ↗' })).toHaveAttribute('href', 'https://excalidraw.com');
   // Main address (decision 116) behind Change: only what is set up — this machine, plus the (fake) tailnet; full URLs, no ellipsis.
   await about.getByRole('button', { name: 'Change who can reach Excalidraw' }).click();
   await expect(about.getByRole('group', { name: 'Opens first at' })).toBeVisible();
+  // CAT-3: the package does not say it has a login, so Harbor's password is on and the reason is there
+  await expect(about.getByRole('checkbox', { name: 'Ask for a password first', exact: true })).toBeChecked();
+  await expect(about).toContainText('does not say whether Excalidraw has a login of its own');
   await expect(about.getByRole('radio', { name: 'This machine only' })).toBeChecked();
   await expect(about.getByRole('radio', { name: /^Tailscale — https:\/\/[^…]+$/ })).toBeEnabled();
   await about.getByRole('button', { name: 'Install Excalidraw now' }).click();
@@ -253,6 +272,34 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   const href = await open.getAttribute('href');
   const res = await page.request.get(href!); // fake app listener on the allocated loopback port
   expect(res.status()).toBe(200);
+});
+
+test('the App Store finds apps by the search words of their package, and shows what the catalog recommends', async ({ page }) => {
+  await page.route('**/v1/catalog', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { id: string; presentation: Record<string, unknown> }[] };
+    for (const i of body.items) {
+      if (i.id === 'memos') i.presentation['keywords'] = ['zettel'];
+      if (i.id === 'bentopdf') i.presentation['recommended'] = true;
+    }
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route('**/v1/catalog/memos/readme', (route) => route.fulfill({ json: { id: 'memos', revision: '1', text: '# Memos\n\nHello <img src=x onerror="document.title=1"> ![a cat](https://example.com/cat.png)\n\n[bad](javascript:alert(1)) [good](https://example.com/)\n' } }));
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  const row = page.getByRole('list', { name: 'Recommended' });
+  await expect(row.locator('.tile.store')).toHaveCount(1);
+  await expect(row).toContainText('BentoPDF');
+  await page.getByRole('searchbox').fill('zettel');
+  await expect(page.locator('.tile.store')).toHaveCount(1);
+  await expect(row).toHaveCount(0);
+  // CAT-5: text from a package never becomes a tag, a picture or a script link
+  await page.getByRole('button', { name: 'About Memos' }).click();
+  const notes = page.getByRole('dialog').locator('details', { hasText: 'Notes about Memos' });
+  await expect(notes).toContainText('Hello <img src=x onerror="document.title=1"> a cat');
+  await expect(notes.locator('img')).toHaveCount(0);
+  await expect(notes.getByRole('link')).toHaveCount(1);
+  await expect(notes.getByRole('link', { name: 'good' })).toHaveAttribute('href', 'https://example.com/');
 });
 
 test('reload requires login and then resumes existing state; no token in browser storage or cookies', async ({ page, context }) => {
@@ -400,7 +447,7 @@ test('logout returns to login and the API rejects the old token', async ({ page 
 
 test('publishing: the Tailscale switch of an app; Add a domain asks for its one password; several domains; withdraw', async ({ page }) => {
   await login(page);
-  await installFromStore(page, 'Excalidraw'); // fresh instance for this test → excalidraw-2
+  await installFromStore(page, 'Excalidraw', { open: true }); // fresh instance for this test → excalidraw-2
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
@@ -1088,6 +1135,9 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(review).toContainText('Review update');
   await expect(review).toContainText('1 image change');
   await expect(review).toContainText('from v1.1 to v1.2');
+  await expect(review).toContainText('Last backup: never'); // #53: no backup place, so there is nothing to tick
+  await expect(review).toContainText('has no backup place');
+  await expect(review.getByRole('checkbox', { name: 'Back up first' })).toHaveCount(0);
   await review.getByRole('button', { name: 'Update now' }).click();
   await expect(page.getByRole('heading', { name: /Hello E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('heading', { name: '1 update available' })).toHaveCount(0);
@@ -1414,7 +1464,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await tab(drawer, 'Data');
   await drawer.getByLabel('Back up memos to Another disk').check();
   await drawer.getByLabel('Back up memos every night').check();
-  await drawer.getByRole('button', { name: 'Back up memos now' }).click();
+  await drawer.getByRole('button', { name: 'Back up now: memos' }).click();
   await expect(drawer.getByRole('status')).toContainText('Queued');
   // the run stops the app only for its last pass; a restore point appears
   const restore = drawer.getByRole('button', { name: /^Restore memos to / });
@@ -1441,7 +1491,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back up now: memos' })).toBeVisible();
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
   await page.waitForTimeout(1000); // the card asks the server first
@@ -1456,7 +1506,7 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   await drawer.getByLabel('Back up jellyfin to Another disk').check();
   await drawer.getByLabel('Back up jellyfin every night').check();
   await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
-  await drawer.getByRole('button', { name: 'Back up jellyfin now' }).click();
+  await drawer.getByRole('button', { name: 'Back up now: jellyfin' }).click();
   await expect(async () => {
     await drawer.getByRole('button', { name: 'Refresh' }).click();
     await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
@@ -1468,6 +1518,89 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   await expect(row).toContainText('Up to date, except your own folder');
   await expect(row).toContainText(/Not in the backup: .*Media e2e/);
   await expect(page.getByText('Every app is backed up')).toHaveCount(0);
+});
+
+test('#53: the review of an app update shows the last backup and backs the app up first; the update follows by itself', async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const zip = (rev: string) =>
+    writeZip({
+      'manifest.yaml': `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: diary-e2e
+  name: Diary E2E
+  description: A tiny page
+release:
+  revision: "${rev}"
+  version: "1.${rev}"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+storage:
+  - id: data
+    composeVolume: data
+    purpose: Pages
+    retention: retain
+presentation:
+  tagline: Keeps a diary
+  category: developer
+`,
+      'compose.yaml': 'services:\n  web:\n    image: nginx:alpine\n    volumes:\n      - {type: volume, source: data, target: /data}\nvolumes:\n  data: {}\n',
+    });
+  await login(page);
+  // the setup goes through the API: this test is about the review
+  const session = (await (await page.request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+  const headers = { authorization: `Bearer ${session.token}` };
+  const send = async <T>(method: string, url: string, data?: unknown, more: Record<string, string> = {}): Promise<T> => {
+    const res = await page.request.fetch(url, { method, headers: { ...headers, ...more }, ...(data !== undefined ? { data } : {}) });
+    expect(res.ok(), `${method} ${url}: ${await res.text()}`).toBe(true);
+    return (await res.json()) as T;
+  };
+  const upload = (rev: string) => send('POST', '/v1/packages', { fileName: `diary-${rev}.zip`, dataUrl: `data:application/zip;base64,${zip(rev).toString('base64')}` });
+  await upload('1');
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Diary E2E' }).getByRole('button', { name: 'Install Diary E2E', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Install Diary E2E now' }).click();
+  await approve(page, 'Install');
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  const inst = (await send<{ items: { id: string; name: string }[] }>('GET', '/v1/instances')).items.find((i) => i.name === 'diary-e2e')!;
+  const { target } = await send<{ target: { id: string } }>('POST', '/v1/backups/targets', { packageId: 'folder', name: 'Diary disk', values: { path: '/mnt/backup/diary-e2e' } });
+  await send('PUT', `/v1/instances/${inst.id}/backups`, { enabled: false, targets: [target.id] }); // on would back it up tonight, or now if that hour is here
+  await upload('2');
+
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Update diary-e2e', exact: true }).click({ timeout: 20_000 });
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText('Last backup: never');
+  const first = review.getByRole('checkbox', { name: 'Back up first' });
+  await expect(first).toBeChecked();
+  await first.uncheck();
+  await expect(review.getByRole('button', { name: 'Update now' })).toBeEnabled();
+  await first.check();
+  await review.getByRole('button', { name: 'Back up, then update' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /Diary E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
+  const runs = (await send<{ runs: { kind: string; state: string }[] }>('GET', `/v1/instances/${inst.id}/backups`)).runs;
+  expect(runs[0]).toMatchObject({ kind: 'backup', state: 'succeeded' });
 });
 
 test('#54: a backup place on a drive is chosen from a list, without typing a path', async ({ page }) => {
@@ -1985,8 +2118,9 @@ test.describe('queue', () => {
     await dismissRecovery(page);
 
     // Uptime Kuma's download is held: it keeps the queue's single runner busy while the rest happens
+    // (installed open: a card that shows a new password would stay after Clear finished)
     holdPulls('louislam/uptime-kuma');
-    await installFromStore(page, 'Uptime Kuma');
+    await installFromStore(page, 'Uptime Kuma', { open: true });
     await approve(page, 'Install');
     const tray = page.locator('aside.tray');
     await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
@@ -2397,6 +2531,7 @@ ui:
   await up.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('tab', { name: 'Your apps' }).click();
   await page.locator('.tile.store').filter({ hasText: 'Gate E2E' }).getByRole('button', { name: 'Install Gate E2E', exact: true }).click();
+  await withoutPassword(page.getByRole('dialog'), 'Gate E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Gate E2E now' }).click();
   await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
   await trayDone(page, 'Install');

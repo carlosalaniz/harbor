@@ -79,6 +79,8 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   INTERNAL: 500,
 };
 
+export const ERROR_CODES = Object.keys(HTTP_STATUS) as ErrorCode[];
+
 // CLI exit categories: 0 success, 1 operation failure, 2 invalid request,
 // 3 conflict/action required, 4 dependency unavailable, 5 authentication.
 const EXIT_CODE: Record<ErrorCode, number> = {
@@ -128,6 +130,8 @@ export const ERROR_REASONS = [
   'folder-missing', // a host folder given for an app does not exist
   'checksum-mismatch', // a downloaded catalog archive does not match its catalog.json
   'home-locked', // the app's encrypted home is locked (its passphrase, or a login, opens it)
+  'database-damaged', // harbor.db is broken or gone; `harbor recovery restore-copy` puts a daily copy back
+  'disk-full', // a write failed because the disk is full
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 export function isErrorReason(v: unknown): v is ErrorReason {
@@ -191,12 +195,12 @@ function defaultNextAction(code: ErrorCode): string {
     case 'SECRET_MISSING': return 'A retained secret file is missing; restore it from your own backup. Nothing was regenerated.';
     case 'PERMISSION_REQUIRED': return 'Review the permissions the plan lists and approve with them accepted.';
     case 'UNTRUSTED_SOURCE': return 'Install it from the official app catalog, or turn on developer mode (Settings → Advanced access) if you trust where this package comes from.';
-    case 'SOURCE_REFUSED': return 'Give Harbor an access token that can read this repository (harbor sources token <app> --token-stdin), then check again.';
+    case 'SOURCE_REFUSED': return 'Give Harbor an access token that can read this repository (harbor sources token <app> --token-stdin; API: token), then check again.';
     case 'KERNEL_MODULE_MISSING': return 'Install the kernel module package for the running kernel (sudo apt install linux-modules-extra-$(uname -r)), then try again.';
     case 'SETTING_INVALID': return 'Choose a value the setting allows (the app page and `harbor settings <app>` list each one).';
     case 'READINESS_TIMEOUT': return 'The first start can be slow: wait a few minutes. If it keeps failing, its log says why (app page → Logs).';
     case 'DOCKER_UNAVAILABLE': return 'Start Docker Engine and retry.';
-    case 'STATE_UNAVAILABLE': return 'Repair the state directory; Harbor never replaces a corrupt database.';
+    case 'STATE_UNAVAILABLE': return 'See why: sudo journalctl -u harbor -n 50. Harbor never replaces its database on its own.';
     case 'MALFORMED_JSON': return 'Send a valid JSON body.';
     case 'INVALID_REQUEST': return 'Correct the request and retry.';
     case 'TOTP_REQUIRED': return 'Enter the 6-digit code from your authenticator app.';

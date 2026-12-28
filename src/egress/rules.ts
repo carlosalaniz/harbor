@@ -39,6 +39,9 @@ export interface EgressApp {
   mode: EgressMode;
   // the IPv4 subnets of the app's own network(s)
   subnets: string[];
+  // the bridge interface(s) of those networks. Absent in a state stored before they were recorded, or when Docker
+  // does not say: the rules then go by address alone until the next apply
+  interfaces?: string[];
 }
 
 export interface EgressState {
@@ -63,6 +66,10 @@ function ipv4ToInt(a: string): number {
 }
 function prefixMask(p: number): number {
   return p === 0 ? 0 : (0xffffffff << (32 - p)) >>> 0;
+}
+// The interface of an app network, as Docker names it: br- and the first 12 characters of the network's id.
+export function isAppBridge(v: unknown): v is string {
+  return typeof v === 'string' && /^br-[0-9a-f]{12}$/.test(v);
 }
 // is CIDR `inner` entirely inside CIDR `outer` (IPv4)?
 export function within(inner: string, outer: string): boolean {
@@ -91,7 +98,13 @@ export function validateEgressState(doc: unknown): EgressState {
       if (seen.some((o) => within(s, o) || within(o, s))) throw fail(`subnet ${s} is claimed twice`);
       seen.push(s);
     }
-    apps.push({ instanceId: r.instanceId, mode: r.mode, subnets: [...r.subnets] });
+    const bridges = r.interfaces ?? [];
+    if (!Array.isArray(bridges) || bridges.length > 8 || !bridges.every(isAppBridge)) throw fail(`bad interfaces for ${r.instanceId}`);
+    for (const b of bridges) {
+      if (seen.includes(b)) throw fail(`interface ${b} is claimed twice`);
+      seen.push(b);
+    }
+    apps.push({ instanceId: r.instanceId, mode: r.mode, subnets: [...r.subnets], ...(bridges.length ? { interfaces: [...bridges] } : {}) });
   }
   apps.sort((x, y) => x.instanceId.localeCompare(y.instanceId));
   return { format: 1, apps };
@@ -117,6 +130,20 @@ export function nftRuleset(state: EgressState, opts: { dns: string | null; tunne
       // its own bridge's gateway is this machine (seen live: an offline app reached another app's published port
       // through it): anything addressed to this machine counts as outside the app, whatever its subnet
       mark.push(`    ip saddr ${s} fib daddr type local ct direction original ${m} comment "${app.instanceId} ${app.mode} to this machine"`);
+    }
+  }
+  // Then by where a packet comes in: an address is only what the sender wrote, the app's bridge is a fact. These
+  // rules come after every address rule, so they decide. Replies to connections others opened leave unmarked (this
+  // is the last thing the chain does for them); everything else the app sends out of its network is marked,
+  // whatever source address it carries, also what conntrack does not know. App networks have no IPv6.
+  for (const app of state.apps) {
+    const m = setMark(app.mode === 'vpn' ? MARK_VPN : MARK_OFFLINE);
+    for (const b of app.interfaces ?? []) {
+      const from = `    iifname "${b}"`;
+      mark.push(`${from} ct direction reply return comment "${app.instanceId} replies"`);
+      mark.push(`${from} meta nfproto ipv6 ${m} comment "${app.instanceId} ${app.mode} ipv6"`);
+      mark.push(`${from} ip daddr != { ${app.subnets.join(', ')} } ${m} comment "${app.instanceId} ${app.mode} by interface"`);
+      mark.push(`${from} fib daddr type local ${m} comment "${app.instanceId} ${app.mode} to this machine by interface"`);
     }
   }
   // With a tunnel, a VPN app's lookup goes to the tunnel's resolver. Without one it is turned to this machine and

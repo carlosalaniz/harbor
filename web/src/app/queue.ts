@@ -28,8 +28,7 @@ export function tileStatus(op: OperationDto): { label: string; tone: 'busy' } {
 
 // Where a full uninstall left data it could not reach (REL-20: the drive was not connected).
 export function notDeleted(op: Partial<Pick<OperationDto, 'result'>>): string[] {
-  const v = op.result?.['notDeleted'];
-  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  return op.result?.notDeleted ?? [];
 }
 
 // The tray's sentence for one operation.

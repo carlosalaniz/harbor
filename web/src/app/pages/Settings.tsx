@@ -381,7 +381,7 @@ function AutoUpdateDefault() {
           void api.setUpdatesPolicy(e.target.checked).catch(() => setOn(!e.target.checked));
         }}
       />
-      <span className="muted small">Turn on automatic updates for newly installed apps (each app can be changed in its drawer; failed updates roll back)</span>
+      <span className="muted small">Turn on automatic updates for newly installed apps (each app can be changed on its page; if a new version fails, Harbor starts the old one again)</span>
     </label>
   );
 }

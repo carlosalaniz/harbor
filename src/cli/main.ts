@@ -1,6 +1,6 @@
 import { Command, Option } from 'commander';
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
+import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, InstallLocationRequest, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
 import type { PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto, SpaceDto, SpacesDto } from '../contracts/api.js';
@@ -8,7 +8,7 @@ import { oneTimeValues, refuseExistingFile, saveOneTimeValues } from './one-time
 import { recoveryCheckLines, recoveryReconnectLines } from '../recovery-check-text.js';
 import { repairStep } from './repair.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
-import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
+import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto, PackageReadmeDto } from '../contracts/api.js';
 import { loadConfig } from '../config.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
@@ -22,7 +22,9 @@ import { fileURLToPath } from 'node:url';
 import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js';
 import { exitAfterFlush } from './exit.js';
 import { LOCAL_CONFIG, loadLocalConfig } from './local-config.js';
+import { registerCopyCommands } from './db-copies.js';
 import { gpuFact, planSummary } from './plan-summary.js';
+import { backupLines, backupsBeforeUpdate, updateAfterBackup, waitForUpdateStart } from './update-backup.js';
 import { busyQuestion, canQueueAction, queueStatusLine, queueText } from './queue-view.js';
 import { gpuStatusLine } from '../planner/gpu.js';
 import { formatSettingValue, parseSettingInput } from '../planner/settings.js';
@@ -155,16 +157,15 @@ async function askMissingSecrets(plan: PlanDto, given: Record<string, string>, y
   return out;
 }
 
-// Decision 130: without --location the CLI installs where the console's "Local" does (sealed in the
-// Harbor data folder with Harbor's own key); --unencrypted is the explicit way to plain Docker volumes.
-async function installLocationDir(api: ApiClient, packageId: string, opts: { location?: string; unencrypted?: boolean }): Promise<string | null> {
+// Where an install goes. Nothing said: Harbor encrypts it in its data folder (decision 130; the engine decides, so
+// the console, the CLI and the API agree). --unencrypted is the explicit way to plain Docker volumes.
+async function installLocation(opts: { location?: string; unencrypted?: boolean; passphraseStdin?: boolean }): Promise<{ location?: InstallLocationRequest | null }> {
   if (opts.location && opts.unencrypted) throw new HarborError('INVALID_REQUEST', '--location and --unencrypted cannot be combined');
-  if (opts.location) return opts.location;
-  if (opts.unencrypted) return null;
-  const st = await api.get<HostStorageDto>('/v1/host/storage');
-  const dir = defaultInstallLocation(st.dataFolder.path, st.installCandidates, packageId);
-  if (!dir) throw new HarborError('INVALID_STATE', `the Harbor data folder (${st.dataFolder.path}) cannot hold encrypted apps right now`, { nextAction: 'Choose a drive with --location <candidate>/<package>, or install on plain Docker volumes with --unencrypted (not encrypted; starts on its own after a reboot).' });
-  return dir;
+  if (opts.unencrypted) return { location: null };
+  // --passphrase-stdin with empty input means Harbor's own key
+  const passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() : '';
+  if (!opts.location && !passphrase) return {};
+  return { location: { ...(opts.location ? { dir: opts.location } : {}), ...(passphrase ? { passphrase } : {}) } };
 }
 
 function encryptedCell(home: InstanceSummary['home']): string {
@@ -173,9 +174,9 @@ function encryptedCell(home: InstanceSummary['home']): string {
 
 function operationSummary(o: OperationDto, credentialsFile?: string): string {
   const lines = [`Operation ${o.id}: ${o.kind} ${o.state} (${o.phase})`];
-  if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])} (${String(o.result['exposureState'] ?? '')})`);
-  const kept = o.result?.['notDeleted'];
-  if (Array.isArray(kept) && kept.length) lines.push(`  NOT deleted, because its drive was not connected: ${kept.join(', ')}`, '  To delete it, connect the drive and delete that folder.');
+  if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])}${o.result.exposureState ? ` (${o.result.exposureState})` : ''}`);
+  const kept = o.result?.notDeleted;
+  if (kept?.length) lines.push(`  NOT deleted, because its drive was not connected: ${kept.join(', ')}`, '  To delete it, connect the drive and delete that folder.');
   const once = oneTimeValues(o);
   if (once.length && credentialsFile) lines.push(`  One-time values written to ${credentialsFile} (0600); they are not shown again.`);
   else for (const v of once) lines.push(`  ${v}  [shown once]`);
@@ -201,11 +202,15 @@ async function waitOperation(api: ApiClient, id: string, follow: boolean): Promi
   }
 }
 
-async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string }): Promise<void> {
+async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string; backup?: boolean }): Promise<void> {
   refuseExistingFile(opts.credentialsFile);
   // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
   const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
   if (!globals().json) process.stderr.write(planSummary(plan) + '\n');
+  // #53: `harbor update` (opts.backup given) backs the app up first when it can
+  const backups = opts.backup === undefined ? null : await backupsBeforeUpdate(api, plan);
+  const backupFirst = Boolean(opts.backup && backups?.can);
+  if (opts.backup !== undefined && !globals().json) process.stderr.write(backupLines(backups, backupFirst));
   if (!opts.yes) {
     const ok = await confirm('Apply this plan?');
     if (!ok) throw new HarborError('INVALID_REQUEST', 'plan not approved', { nextAction: 'Re-run with --yes to approve non-interactively.' });
@@ -221,9 +226,16 @@ async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: bool
   const key = opts.idempotencyKey ?? `cli-${randomUUID()}`;
   const secrets = await askMissingSecrets(plan, opts.secrets ?? {}, Boolean(opts.yes));
   let submitted: { operationId: string; created: boolean } | null = null;
+  const values = { planId: plan.id, ...(Object.keys(secrets).length ? { secrets } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) };
+  if (backupFirst) {
+    const waiting = await updateAfterBackup(api, plan, values);
+    if (opts.wait === false) return out(waiting, () => `Harbor is backing ${plan.name} up. The update starts by itself when that is done; ${PRODUCT.cliName} queue shows it then.`);
+    if (!globals().json) process.stderr.write(`Backing ${plan.name} up first…\n`);
+    submitted = { operationId: await waitForUpdateStart(api, plan), created: true };
+  }
   for (let attempt = 0; attempt < 3 && !submitted; attempt++) {
     try {
-      submitted = await api.post<{ operationId: string; created: boolean }>('/v1/operations', { planId: plan.id, ...(opts.passphrase ? { passphrase: opts.passphrase } : {}), ...(Object.keys(secrets).length ? { secrets } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) }, { 'idempotency-key': key });
+      submitted = await api.post<{ operationId: string; created: boolean }>('/v1/operations', { ...values, ...(opts.passphrase ? { passphrase: opts.passphrase } : {}) }, { 'idempotency-key': key });
     } catch (e) {
       // Transport failures retry with the same key; API errors do not.
       if (HarborError.is(e, 'STATE_UNAVAILABLE') && attempt < 2) continue;
@@ -315,6 +327,14 @@ catalogCmd
     if (s.source && s.error) process.exitCode = 1;
   });
 
+catalogCmd
+  .command('readme <app-id>')
+  .description("show the notes an app's package carries (its README): logins, limits, how to start")
+  .action(async (id: string) => {
+    const r = await client().get<PackageReadmeDto>(`/v1/catalog/${encodeURIComponent(id)}/readme`);
+    out(r, () => r.text.trimEnd());
+  });
+
 program
   .command('list')
   .description('list instances including retained records')
@@ -364,17 +384,8 @@ program
   .option('--unencrypted', 'install on plain Docker volumes instead of the sealed Harbor data folder (not encrypted)', false)
   .action(async (kind: string, target: string | undefined, opts: { name?: string; location?: string; passphraseStdin?: boolean; unencrypted?: boolean }) => {
     const api = client();
-    const extra: Record<string, unknown> = {};
     if ((opts.location || opts.unencrypted) && kind !== 'install') throw new HarborError('INVALID_REQUEST', '--location and --unencrypted only apply to install');
-    const dir = kind === 'install' && target ? await installLocationDir(api, target, opts) : null;
-    if (dir) {
-      // The Harbor data folder seals with Harbor's own key (no passphrase);
-      // removable drives need one. --passphrase-stdin with empty input means
-      // "default key"; an interactive prompt is skipped only when stdin pipes
-      // a passphrase, otherwise the daemon decides by location.
-      const passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() : '';
-      extra['location'] = passphrase ? { dir, passphrase } : { dir };
-    }
+    const extra: Record<string, unknown> = kind === 'install' && target ? await installLocation(opts) : {};
     const plan = await createPlan(api, kind, target, opts.name, extra);
     out(plan, () => planSummary(plan) + `\nApply with: ${PRODUCT.cliName} apply ${plan.id} --idempotency-key <key>${opts.location ? ' --passphrase-stdin < passphrase.txt' : ''}`);
   });
@@ -532,7 +543,8 @@ program
   .option('--internet <direct|vpn|offline>', 'internet access instead of the app\'s default: straight out, only through the VPN (harbor vpn), or none at all (decision 184)')
   .option('--tailnet', 'also give it an address on your tailnet once it runs (not its main address; decision 186)')
   .option('--no-tailnet', 'keep it off your tailnet even while every-app Tailscale addresses are on')
-  .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195)")
+  .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195); already the default for an app that does not always ask for its own login")
+  .option('--no-app-password', 'leave the app open to anyone who can reach its address, even if it has no login of its own')
   .option('--credentials-file <path>', 'write one-time values (admin login, shown-once secrets) to this new file (0600) instead of the terminal')
   .option('--yes', 'approve the shown plan non-interactively', false)
   .option('--no-wait', 'return the operation ID instead of waiting')
@@ -545,33 +557,31 @@ program
       storage[s.slice(0, eq)] = { hostPath: s.slice(eq + 1) };
     }
     const extra: Record<string, unknown> = Object.keys(storage).length ? { storage } : {};
-    let passphrase: string | undefined;
-    const dir = await installLocationDir(api, pkg, opts);
-    if (dir) {
-      passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() || undefined : undefined;
-      extra['location'] = passphrase ? { dir, passphrase } : { dir };
-    }
+    const place = await installLocation(opts);
+    Object.assign(extra, place);
+    const passphrase = place.location?.passphrase;
     const secrets = await readSecretFlags(opts.secret, Boolean(opts.passphraseStdin));
     const links = await readLinkFlags(api, opts.link);
     if (Object.keys(links).length) extra['links'] = links;
     const settings = readSetFlags(opts.set);
     if (opts.internet !== undefined) extra['internet'] = internetFlag(opts.internet, false);
     if (opts.tailnet !== undefined) extra['tailnet'] = opts.tailnet;
-    if (opts.appPassword) extra['login'] = true;
+    if (opts.appPassword !== undefined) extra['login'] = opts.appPassword;
     const plan = await createPlan(api, 'install', pkg, opts.name, extra);
     await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, passphrase, secrets, settings, ...(opts.credentialsFile ? { credentialsFile: opts.credentialsFile } : {}) });
   });
 
 program
   .command('update <instance>')
-  .description('update an installed app to the newest revision of its package (from the official catalog, which Harbor refreshes on its own, or your upload); keeps data, ports and addresses; rolls back automatically if the new release does not start')
+  .description('update an installed app to the newest revision of its package (from the official catalog, which Harbor refreshes on its own, or your upload); keeps ports and addresses; backs the app up first when it has a backup place; starts the old release again if the new one does not start (what the new one changed in the data stays changed)')
   .option('--storage <claim=/host/path>', 'folder for a storage claim the new release adds (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--secret <id=@file|id=->', 'a value for an operator-provided secret the new release adds (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--link <id=app[/endpoint]>', 'provider for a link the new release adds (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--set <id=value>', 'a value for a setting the new release adds (repeatable; change existing ones with harbor configure --set)', (v: string, acc: string[]) => [...acc, v], [] as string[])
+  .option('--no-backup', 'update without backing the app up first')
   .option('--yes', 'approve the shown plan non-interactively', false)
   .option('--no-wait', 'return after submission')
-  .action(async (ref: string, opts: { storage: string[]; secret: string[]; link: string[]; set: string[]; yes: boolean; wait: boolean }) => {
+  .action(async (ref: string, opts: { storage: string[]; secret: string[]; link: string[]; set: string[]; backup: boolean; yes: boolean; wait: boolean }) => {
     const api = client();
     const storage: Record<string, { hostPath: string }> = {};
     for (const s of opts.storage) {
@@ -587,7 +597,7 @@ program
     const plain = !Object.keys(storage).length && !Object.keys(links).length && !Object.keys(secrets).length && !Object.keys(settings).length;
     const plan = plain ? await planOrQueue(api, 'update', ref, { yes: opts.yes, wait: opts.wait }) : await createPlan(api, 'update', ref, undefined, { ...(Object.keys(storage).length ? { storage } : {}), ...(Object.keys(links).length ? { links } : {}) });
     if (!plan) return;
-    await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, secrets, settings });
+    await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, secrets, settings, backup: opts.backup });
   });
 
 program
@@ -1723,7 +1733,7 @@ program
   .option('--proxy-from <ip>', 'via proxy: the LAN address your reverse proxy connects from')
   .option('--endpoint <id>', 'endpoint id (default: the package primary endpoint)')
   .option('--host <fqdn>', 'public hostname (public/proxy); run again with another --host to add a second public name')
-  .option('--protect <none|basic>', 'basic-auth protection (public only; default basic for apps without their own login)')
+  .option('--protect <none|basic>', 'basic-auth protection (public only; default basic for an app that does not always ask for its own login)')
   .option('--primary', 'make this the primary address (re-renders apps that embed their base URL)', false)
   .option('--ui', 'expose the Harbor UI itself on the tailnet (never public)', false)
   .option('--credentials-file <path>', 'write the one-time basic-auth login to this new file (0600) instead of the terminal')
@@ -2385,7 +2395,7 @@ selfUpdateCmd
 
 program
   .command('tools-install <tool>')
-  .description('ROOT, run by harbor-tools-install@<tool>.service: install cockpit|portainer with the bootstrap recipe and record it in state')
+  .description('ROOT, run by harbor-tools-install@<tool>.service: install cockpit|portainer with the bootstrap recipe; the daemon records the result')
   .action(async (tool: string) => {
     const { applyToolInstall } = await import('../bootstrap/tools-install-apply.js');
     await applyToolInstall(tool, (m) => process.stderr.write(`[tools-install] ${m}\n`));
@@ -2575,6 +2585,7 @@ recoveryCmd
       ].join('\n'),
     );
   });
+registerCopyCommands(recoveryCmd, out);
 
 function catalogStatusText(s: CatalogStatusDto): string {
   const built = s.createdAt ? ` from ${s.createdAt.slice(0, 10)}` : '';

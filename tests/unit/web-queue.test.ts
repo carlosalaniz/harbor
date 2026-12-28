@@ -109,10 +109,10 @@ describe('what the tray keeps once an operation finishes (C12, C17, R9)', () => 
     expect(keepFinished(ok, true)).toBe(true); // accepted from this console: kept whatever the actor
     expect(keepFinished(op({ state: 'failed', actor: 'auto-update', error: { code: 'REVIEW_NEEDED', message: 'm', nextAction: 'n' } }))).toBe(true);
     expect(keepFinished(op({ state: 'needs_action', actor: 'drive-guard' }))).toBe(true);
-    expect(keepFinished(op({ state: 'succeeded', actor: 'auto-update', result: { credentials: { username: 'a' } } }))).toBe(true);
+    expect(keepFinished(op({ state: 'succeeded', actor: 'auto-update', result: { instanceId: 'i', name: 'n', credentials: { username: 'a', password: 'FIXTURE' } } }))).toBe(true);
   });
   it('Clear finished leaves only the items whose values are shown once', () => {
-    const words = op({ id: 'w', state: 'succeeded', result: { recoveryKey: 'x y z' } });
+    const words = op({ id: 'w', state: 'succeeded', result: { instanceId: 'i', name: 'n', recoveryKey: 'x y z' } });
     const failed = op({ id: 'f', state: 'failed' });
     expect(clearFinished([op({ id: 's', state: 'succeeded' }), words, failed])).toEqual([words]);
   });
@@ -134,7 +134,7 @@ describe('why a waiting item has no Cancel (C14)', () => {
 
 describe('a full uninstall that could not reach the data (#49)', () => {
   it('never reads as if everything was deleted', () => {
-    const done = op({ kind: 'purge', state: 'succeeded', result: { notDeleted: ['/mnt/photos/harbor-apps/immich/immich'] } });
+    const done = op({ kind: 'purge', state: 'succeeded', result: { instanceId: 'i1', name: 'immich', notDeleted: ['/mnt/photos/harbor-apps/immich/immich'] } });
     expect(opTitle(done, 'immich')).toBe('immich was uninstalled, but not all of its data was deleted');
     expect(notDeleted(done)).toEqual(['/mnt/photos/harbor-apps/immich/immich']);
     expect(opTitle(op({ kind: 'purge', state: 'succeeded' }), 'immich')).not.toMatch(/not all/);

@@ -41,7 +41,11 @@ const SETTLED = `new Promise(requestAnimationFrame).then(() => Promise.all(docum
 
 async function scan(page: Page, where: string) {
   await page.evaluate(SETTLED);
-  const { violations } = await new AxeBuilder({ page }).analyze();
+  // the drawn letter of an app without a picture is hidden from screen readers, but this rule reads it as part of the label
+  const NAME_RULE = 'label-content-name-mismatch';
+  const all = await new AxeBuilder({ page }).disableRules([NAME_RULE]).analyze();
+  const names = await new AxeBuilder({ page }).exclude('.icon-btn:has(.monogram)').withRules([NAME_RULE]).analyze();
+  const violations = [...all.violations, ...names.violations];
   const bad = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
   expect.soft(bad, where).toEqual([]);
 }
@@ -71,8 +75,16 @@ for (const scheme of ['light', 'dark'] as const) {
         await scan(page, `app page, ${tab}`);
       }
       await app.getByRole('button', { name: 'Close dialog' }).click();
-      await page.goto('/#/store/jellyfin');
       const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
+      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+      const openInstall = async () => {
+        await page.goto('/#/store/jellyfin');
+        const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
+        await expect(install.or(another).first()).toBeVisible();
+        if (await another.isVisible()) await another.click();
+        await expect(install).toBeVisible();
+      };
+      await openInstall();
       await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
       await scan(page, 'install page');
       await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
@@ -267,8 +279,16 @@ test('on a phone all five app tabs are on screen', async ({ page }) => {
 
 test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
   await login(page);
-  await page.goto('/#/store/jellyfin');
   const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
+  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+  const openInstall = async () => {
+    await page.goto('/#/store/jellyfin');
+    const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
+    await expect(install.or(another).first()).toBeVisible();
+    if (await another.isVisible()) await another.click();
+    await expect(install).toBeVisible();
+  };
+  await openInstall();
   const files = wiz.getByRole('region', { name: 'Where are your files?' });
   const own = files.getByLabel(/in a folder of my own \(not encrypted\)/);
   await own.check(); // no need to open More options
@@ -291,7 +311,7 @@ test('install: files first for a media app, honest encryption text, and the revi
   await review.getByRole('button', { name: 'Cancel' }).click();
   // and without it
   await page.goto('/#/home');
-  await page.goto('/#/store/jellyfin');
+  await openInstall();
   await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
   await tailscale.uncheck();
   await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();

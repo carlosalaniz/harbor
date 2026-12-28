@@ -30,6 +30,7 @@ import type {
   DeveloperModeDto,
   SpaceDto,
   SpacesDto,
+  UpdateAfterBackupDto,
 } from '../../../src/contracts/api';
 import {
   mockAppearance,
@@ -379,6 +380,7 @@ export const mockApi = {
     const next = (id: string) => (taken.has(id) ? `${id}-${[...Array(998).keys()].map((n) => n + 2).find((n) => !taken.has(`${id}-${n}`))}` : id);
     return mockCatalog().map((item) => ({ ...item, proposedName: next(item.id) }));
   },
+  packageReadme: async (id: string) => ({ id, revision: '1', text: `# ${id}\n\n**There is no sign-in**: anyone who can open the address can use it.\n\n- Website: https://${id}.example.org\n\n## First start\n\n1. Open it.\n2. Pick a folder in \`Settings\`.\n` }),
   catalogStatus: async () => mockCatalogStatus(),
   catalogRefresh: async () => {
     await beat(600);
@@ -406,7 +408,7 @@ export const mockApi = {
   installTool: async (id: string): Promise<PlatformToolDto> => {
     await beat();
     const t = mockTools().find((x) => x.id === id)!;
-    return { ...t, install: { state: 'succeeded', message: 'Mock install finished.', at: new Date().toISOString() } };
+    return { ...t, install: { tool: id, state: 'succeeded', message: 'Mock install finished.', at: new Date().toISOString() } };
   },
   exposures: async (): Promise<{ items: ExposureDto[]; ui: UiExposureDto | null }> => mockExposures(),
   links: async (): Promise<LinkDto[]> => [],
@@ -572,7 +574,7 @@ export const mockApi = {
   submit: async (planId: string) => {
     await beat();
     const op = opFor('install', instances[0]!.id, planId);
-    op.result = { recoveryKey: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', recoveryNote: 'Mock recovery key: write down these 12 words in the real console.' };
+    op.result = { instanceId: instances[0]!.id, name: instances[0]!.name, recoveryKey: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', recoveryNote: 'Mock recovery key: write down these 12 words in the real console.' };
     finishedOps.set(op.id, op);
     return { operationId: op.id, created: true, operation: op };
   },
@@ -740,7 +742,19 @@ export const mockApi = {
     instances = instances.map((i) => (i.id === instanceId ? next : i));
     return next;
   },
-  applyAllUpdates: async () => ({ started: [{ instanceId: 'inst-immich', name: 'immich', operationId: 'op-mock-update' }], skipped: [] }),
+  applyAllUpdates: async () => ({ started: [{ instanceId: 'inst-immich', name: 'immich', operationId: 'op-mock-update' }], backingUp: [], skipped: [] }),
+  updateAfterBackup: async (id: string): Promise<UpdateAfterBackupDto> => {
+    await beat(200);
+    const i = instances.find((x) => x.id === id)!;
+    const u: UpdateAfterBackupDto = { instanceId: id, revision: i.updateAvailable?.revision ?? i.revision, state: 'backing-up', message: null, operationId: null, since: new Date().toISOString() };
+    i.updateAfterBackup = u;
+    return u;
+  },
+  waitingUpdate: async (id: string): Promise<UpdateAfterBackupDto> => instances.find((x) => x.id === id)!.updateAfterBackup!,
+  cancelUpdateAfterBackup: async (id: string) => {
+    await beat(100);
+    delete instances.find((x) => x.id === id)?.updateAfterBackup;
+  },
   packageSources: async () => [],
   // decision 226: one signed-in account; a new sign-in finishes on the third look
   githubAccounts: async () => ({ items: mockGithub.accounts, installUrl: 'https://github.com/apps/harbor-app-manager/installations/new' }),

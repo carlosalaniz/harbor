@@ -20,7 +20,7 @@ ships the latest one as an offline seed.
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
   LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **273**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **294**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -141,8 +141,11 @@ Key separations (do not blur them):
    - New engine behavior → `tests/unit/` (pure) + `tests/integration/` (daemon in-process, fake
      adapter). Integration files run **serially** (`fileParallelism: false`) — never rely on
      parallel ports/state.
-   - New route → extend `src/contracts/api.ts` schemas AND `tests/unit/openapi.test.ts` (it pins
-     the exact route list), then run `pnpm openapi` to regenerate `docs/openapi.json`.
+   - New route → its answer type in `src/contracts/api.ts` and one line in `src/contracts/api-routes.ts` (name,
+     tag, summary, status, `route<AnswerDto>()`), then `pnpm openapi`: it generates the answer schemas from the
+     types (`src/contracts/api-schemas.generated.ts`) and `docs/openapi.json`. Never write a `response:` schema.
+   - Any change to a DTO, an answer or an operation result → `pnpm openapi`. The integration harness checks every
+     answer against these schemas and refuses a field its type does not name.
    - New console flow → extend `tests/e2e/ui.spec.ts` (or `setup.spec.ts` for first-run).
      Playwright selectors: prefer `{ exact: true }` on labels/buttons — the eye-toggle
      `aria-label="Show password"` and "Log out of other sessions" both caused strict-mode
@@ -170,7 +173,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **273**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **294**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
@@ -184,7 +187,8 @@ Key separations (do not blur them):
 6. **Contributors**: a branch and a pull request, with the reasons in its text. Leave the version and the logs alone.
    **[Maintainer] Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`
    Actions secret (decision 168, `docs/design/SIGNING.md`; the release job fails without it). Bump `package.json`
-   `version` when the change deserves a release (CI tags `v<version>` from it). Never run
+   `version` when the change deserves a release (CI tags `v<version>` from it) and run `pnpm openapi` (the document
+   carries the version). Never run
    `gh release create` manually; never push with a red local suite.
 
 ### 4.2 Writing apps for Harbor (package authoring)

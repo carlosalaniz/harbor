@@ -11,6 +11,7 @@ import { internetHint, internetSummary } from './internet-text';
 import type { Action } from './store';
 import { appActionGates, appQueueLine } from './queue';
 import { SettingsDialog } from './settings-fields';
+import { UPDATE_NOTE, UpdateWait, updateWaits } from './update-backup';
 import { settingText } from './setting-draft';
 import { tabKeys } from './tab-keys';
 
@@ -320,11 +321,14 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               {updateLine(inst, upd)}
               {upd.releaseNotes ? ` · ${upd.releaseNotes}` : ''}
             </span>
-            <p className="muted small">Your data, addresses and ports stay. If the new version does not start, Harbor puts the current one back.</p>
+            <p className="muted small">{UPDATE_NOTE}</p>
+            <UpdateWait inst={inst} onChanged={() => void api.instance(inst.id).then((d) => (setDetail(d), onChanged?.(d)), (e: Error) => setError(e.message))} />
           </div>
-          <button className="btn primary" disabled={!gate.update} onClick={() => onAction({ kind: 'update', instance: inst })} aria-label={`Update ${inst.name}`}>
-            Update
-          </button>
+          {!updateWaits(inst) && (
+            <button className="btn primary" disabled={!gate.update} onClick={() => onAction({ kind: 'update', instance: inst })} aria-label={`Update ${inst.name}`}>
+              Update
+            </button>
+          )}
         </div>
       )}
       {error && <p className="error">{error}</p>}
@@ -637,7 +641,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <label className="page-row">
           <span className="page-row-text">
             Update automatically
-            <span className="muted small block">Backs up first if it has a backup place. Puts the current version back if the new one fails.</span>
+            <span className="muted small block">Backs up first if its backups are on. If the new version fails, Harbor starts the old one again; data the new one changed stays changed.</span>
           </span>
           <input
             type="checkbox"

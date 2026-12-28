@@ -118,7 +118,7 @@ describe('a whole app on a drive (REL-12)', () => {
     expect(plan.warnings.join('\n')).toContain(`NOT deleted: it stays in ${inst.home!.path}`);
     expect(plan.warnings.join('\n')).not.toMatch(/deletes the app's data for good/);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
-    expect(op.result?.['notDeleted']).toEqual([inst.home!.path]);
+    expect(op.result?.notDeleted).toEqual([inst.home!.path]);
     const said = op.events.map((e) => e.message);
     expect(said.filter((m) => m.startsWith('NOT deleted') && m.includes(inst.home!.path))).toHaveLength(1);
     expect(said.filter((m) => /^deleted (?!secrets)/.test(m))).toEqual([]);

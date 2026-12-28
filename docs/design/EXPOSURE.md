@@ -135,7 +135,7 @@ ordinary `expose` plan `{ via: 'tailnet', makePrimary: false }` with actor `tail
   are dropped from `except` (when the observer's check or a write next runs; reads filter them); a retained
   one keeps its entry so Reinstall honours it.
 - Off never withdraws anything. Install plans carry a note while the policy is on, and a warning when the
-  app has `setup` or `defaultCredentials` (its first-run page is reachable from the tailnet as soon as it
+  app says `access.ownLogin: first-visitor` or has `defaultCredentials` and no Harbor password in front (its first-run page is reachable from the tailnet as soon as it
   answers; Harbor cannot tell when setup is done).
 - Isolated since 0.42.0 (decision 196): `tailscale serve` targets a loopback relay on `hostPort + 10000` with the decision-167 cookie firewall and cross-app Origin checks; headers pass untouched. A new Harbor starts with the policy on, an existing one is asked once (decision 197).
 - API: `GET`/`PUT /v1/exposures/tailnet-all` (`TailnetAllDto`: enabled, status off|waiting|on, reason,
@@ -184,7 +184,10 @@ created by Harbor are never touched. Uninstalling a provider requires no active 
 
 - Public exposure puts the *app* on the internet. Apps without their own login get `basic`
   protection by default; the administrator can opt out per exposure and the UI says so in red.
-- The Harbor UI/API is loopback and tailnet only. Tailnet exposure relies on your tailnet ACLs.
+- The Harbor UI/API is loopback, LAN (LAN mode) and tailnet only. Tailnet exposure relies on your tailnet ACLs and
+  follows its own switch: while it is off, the API refuses requests that came over Tailscale, also in LAN mode
+  (`src/system/tailnet-peer.ts`: the connection's own address, the Host, or the client Caddy names; no Tailscale
+  interface, no check).
 - Caddy and tailscaled run as host services with their own upstream update channels; Harbor does not
   update them.
 - Generated basic-auth credentials are retained instance secrets, shown once at creation.

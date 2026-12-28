@@ -10,6 +10,7 @@ import type { Console } from '../store';
 import { SHARED_WARNING, SpaceDialog } from '../Spaces';
 import { BackupCard } from '../BackupCard';
 import { RecoveryReminder } from '../RecoveryReminder';
+import { UPDATE_NOTE, UpdateWait, updateWaits } from '../update-backup';
 import type { SpaceDto } from '../../../../src/contracts/api';
 
 const LOOSE = 'loose'; // the main grid's group key (space ids are hex)
@@ -163,7 +164,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
               <h2 id="upd-h">
                 {updates.length} update{updates.length === 1 ? '' : 's'} available
               </h2>
-              <p className="muted small">Your data, addresses and ports stay. If a new version does not start, Harbor puts the current one back.</p>
+              <p className="muted small">{UPDATE_NOTE}</p>
             </div>
             {updates.length > 1 && (
               <button
@@ -185,11 +186,14 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
                   <span>
                     <strong>{appLabel(i, data.instances)}</strong> <span className="muted small">{updateLine(i, i.updateAvailable!)}</span>
                     {i.updateAvailable!.releaseNotes && <span className="muted small"> · {i.updateAvailable!.releaseNotes}</span>}
+                    <UpdateWait inst={i} onChanged={() => void c.refresh()} />
                   </span>
                 </span>
-                <button className="btn primary" onClick={() => c.start({ kind: 'update', instance: i })} aria-label={`Update ${i.name}`}>
-                  Update
-                </button>
+                {!updateWaits(i) && (
+                  <button className="btn primary" onClick={() => c.start({ kind: 'update', instance: i })} aria-label={`Update ${i.name}`}>
+                    Update
+                  </button>
+                )}
               </li>
             ))}
           </ul>

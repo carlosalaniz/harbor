@@ -234,6 +234,7 @@ export class RootBackupEngine implements BackupEngine {
 
 interface FakeSnapshot extends SnapshotInfo {
   data: Map<string, Buffer>; // <home>/volumes relative path → bytes
+  dirs: string[]; // its folders, the empty ones too (restic keeps them)
   stage: StageFile[];
 }
 interface FakeRepo {
@@ -258,6 +259,11 @@ function readTree(root: string, base = ''): Map<string, Buffer> {
     else if (st.isFile()) out.set(rel, readFileSync(path.join(root, rel)));
   }
   return out;
+}
+
+function readDirs(root: string): string[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true, recursive: true }).filter((e) => e.isDirectory()).map((e) => path.relative(root, path.join(e.parentPath, e.name))).sort();
 }
 
 // Remote repositories keyed by a stable string from the target's config, so two daemons in one test
@@ -366,13 +372,13 @@ export class FakeBackupEngine implements BackupEngine {
     onProgress?.({ percent: 1, bytesDone: total, totalBytes: total, at: new Date().toISOString() });
     const id = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
     const stagePath = stageDirFor(pass.instanceId, c.target.id);
-    r.snapshots.push({ id, shortId: id.slice(0, 8), time: new Date().toISOString(), paths: [pass.home, stagePath], tags: [...pass.tags], hostname: 'harbor', totalBytes: total, dataAdded: added, data, stage: pass.stage.map((f) => ({ ...f })) });
+    r.snapshots.push({ id, shortId: id.slice(0, 8), time: new Date().toISOString(), paths: [pass.home, stagePath], tags: [...pass.tags], hostname: 'harbor', totalBytes: total, dataAdded: added, data, dirs: readDirs(sealedDir(pass.home)), stage: pass.stage.map((f) => ({ ...f })) });
     return { snapshotId: id, dataAdded: added, totalBytes: total, filesNew: data.size, filesChanged: 0, durationSeconds: this.passSeconds, partial: this.partial };
   }
   async snapshots(c: TargetCall, filterTags?: string) {
     const r = this.repo(c, 'snapshots');
     const want = filterTags ? filterTags.split(',') : [];
-    return r.snapshots.filter((s) => want.every((t) => s.tags.includes(t))).map(({ data: _d, stage: _s, ...info }) => ({ ...info }));
+    return r.snapshots.filter((s) => want.every((t) => s.tags.includes(t))).map(({ data: _d, dirs: _f, stage: _s, ...info }) => ({ ...info }));
   }
   async restoreMeta(c: TargetCall, snapshotId: string, sourceStage: string) {
     const r = this.repo(c, 'restore-meta');
@@ -386,6 +392,7 @@ export class FakeBackupEngine implements BackupEngine {
     if (!s || !s.paths.includes(o.sourceHome)) throw new HarborError('NOT_FOUND', `no snapshot ${o.snapshotId} of ${o.sourceHome}`);
     const dest = sealedDir(o.destHome);
     if (!existsSync(dest) || !statSync(dest).isDirectory()) throw new HarborError('DATA_MISSING', `${dest} does not exist`);
+    for (const rel of s.dirs) mkdirSync(path.join(dest, rel), { recursive: true });
     for (const [rel, bytes] of s.data) {
       const p = path.join(dest, rel);
       mkdirSync(path.dirname(p), { recursive: true });

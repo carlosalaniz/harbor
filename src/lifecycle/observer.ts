@@ -18,6 +18,8 @@ import { listDevices, type DeviceInfo } from '../system/host-storage.js';
 import { driveAttentionText } from '../system/drive-attention.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
+import { HOME_NEXT_ACTION } from '../storage/home-layout.js';
+import { HomeWatch } from './home-guard.js';
 import { linkNameDrift } from './link-members.js';
 import { checkTailnetKey } from './tailnet-key.js';
 import type { LinkRow } from '../state/repo.js';
@@ -135,6 +137,7 @@ export class Observer {
         for (const a of apps.values()) if (a.runtime !== 'running') this.settle(a, 'unknown', now);
         this.autoStartRecovered(apps, missing);
         this.autoStartUnlocked(apps, missing);
+        await this.askSeals(apps); // a root step, so after the guards; what it finds counts from the next tick
       }
       await Promise.all([...apps.values()].flatMap((a) => [this.sampleUsage(a, atOnce), ...(a.runtime === 'running' ? [this.probe(a, now, atOnce)] : [])]));
       this.dropStaleNotices();
@@ -156,6 +159,7 @@ export class Observer {
         this.lastTailnetKeyCheck = Date.now();
         await checkTailnetKey(this.ctx);
       }
+      await this.service.updatesAfterBackup.tick();
       await this.service.runAutoUpdates();
       await this.verifyExposures(now);
     } catch (e) {
@@ -285,7 +289,7 @@ export class Observer {
           continue;
         }
         if (key && compareRevisions(cur!.revision, i.revision) > 0) {
-          this.ctx.notifier.notify({ kind: 'update-available', severity: 'info', title: `Update for ${i.displayName ?? i.name}`, body: `Revision ${i.revision} → ${cur!.revision}${cur!.version ? ` (${cur!.version})` : ''}. Update from the app drawer or Home; your data stays.`, instanceId: i.id, dedupeKey: key });
+          this.ctx.notifier.notify({ kind: 'update-available', severity: 'info', title: `Update for ${i.displayName ?? i.name}`, body: `Revision ${i.revision} → ${cur!.revision}${cur!.version ? ` (${cur!.version})` : ''}. Update from the app page or Home; the review shows its last backup.`, instanceId: i.id, dedupeKey: key });
         } else if (key) this.ctx.notifier.resolve(key);
       }
     } catch {
@@ -430,20 +434,22 @@ export class Observer {
   private checkDrives(apps: Map<string, Seen>): Set<string> {
     const missing = new Set<string>();
     const waiting = waitingForDrive(this.ctx.repo);
-    for (const { inst, present } of apps.values()) {
+    for (const { inst, present, running } of apps.values()) {
       if (inst.installState !== 'installed') continue;
       try {
         const label = inst.displayName ?? inst.name;
         for (const r of this.ctx.repo.resources(inst.id)) {
           if (r.kind !== 'bind' && r.role !== HOME_ROLE) continue;
           const key = `storage-missing:${inst.id}:${r.role}`;
-          const reason = r.role === HOME_ROLE ? homeProblem(r.name, inst.id, this.host) : this.folderProblem(inst, r);
+          const lost = r.role === HOME_ROLE ? homeProblem(r.name, inst.id, this.host) : this.folderProblem(inst, r);
+          const changed = !lost && r.role === HOME_ROLE ? this.homes.problem(r, running.length > 0) : null;
+          const reason = lost ?? changed;
           if (!reason) {
             this.ctx.notifier.resolve(key);
             continue;
           }
           const purpose = r.role === HOME_ROLE ? HOME_PURPOSE : ((r.metadata?.['storageId'] as string | undefined) ?? r.role);
-          this.ctx.notifier.notify({ kind: 'storage-missing', severity: 'error', ...lostDriveNotice(label, r.name, purpose, reason, this.autoStartOn()), instanceId: inst.id, dedupeKey: key });
+          this.ctx.notifier.notify({ kind: 'storage-missing', severity: 'error', ...(changed ? { title: `${label} has a different data folder`, body: `${changed} Harbor keeps the app stopped to protect its data. ${HOME_NEXT_ACTION}` } : lostDriveNotice(label, r.name, purpose, reason, this.autoStartOn())), instanceId: inst.id, dedupeKey: key });
           missing.add(inst.id);
           // restarting counts too: Docker keeps trying to bring such a container up
           this.stopForMissingDrive(inst.id, r.name, reason, present.some((c) => ['running', 'restarting', 'paused'].includes(c.info.state)));
@@ -486,6 +492,13 @@ export class Observer {
     } catch (e) {
       return e instanceof Error ? `${e.message.replace(/\.$/, '')}.` : String(e);
     }
+  }
+
+  // The same stop + bell for an encrypted app whose home is not the one Harbor sealed (home-guard.ts).
+  private readonly homes = new HomeWatch();
+  private async askSeals(apps: Map<string, Seen>): Promise<void> {
+    const rows = this.ctx.repo.resourcesByKind('volume').filter((r) => r.role === HOME_ROLE);
+    await this.homes.askNext(this.ctx.crypto, rows, (id) => (apps.get(id)?.running.length ?? 0) > 0 && !this.ctx.repo.instance(id)?.activeOperationId);
   }
 
   // Stop an app whose drive vanished: one queued stop plan per (instance,
