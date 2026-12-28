@@ -11,7 +11,7 @@ import type {
   GithubSignInDto, GuardLookupDto, HostStorageDto, InstanceDetail, InstanceLogsDto, InstanceSummary, LinkDto, LogsDto, NetworkHttpsDto, NotificationChannelDto, NotificationsDto,
   OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PassphraseCheckDto, PlanDto, PlatformToolDto, RecoveryKeyCheckDto, RecoveryKeyRotationDto, SecurityDto,
   SelfUpdateStatusDto, SessionDto, SessionInfoDto, SetupResultDto, SetupStatusDto, SpaceDto, SpacesDto, StorageUsageDto, SystemDto, SystemHostDto, SystemMetricsDto, TailnetAllDto,
-  ConfirmPasswordDto, TailscaleLoginDto, TotpSetupDto, UiExposureDto, VpnDto, WidgetDto,
+  ConfirmPasswordDto, RecoveryKeyShownDto, RecoveryReconnectDto, TailscaleLoginDto, TotpSetupDto, UiExposureDto, VpnDto, WidgetDto,
 } from './api.js';
 
 export const API_TAGS = {
@@ -101,7 +101,10 @@ export const API_ROUTES = {
   'POST /v1/account/totp/enable': done('enableTwoFactor', 'Account', 'Turn two-factor login on', { errors: [409] }),
   'POST /v1/account/totp/disable': done('disableTwoFactor', 'Account', 'Turn two-factor login off', PASSWORD),
   'POST /v1/account/recovery-key': route<RecoveryKeyRotationDto>('replaceRecoveryKey', 'Account', 'Replace the Harbor recovery key', { errors: [409, 422, 429] }),
-  'POST /v1/account/recovery-key/check': route<RecoveryKeyCheckDto>('checkRecoveryKey', 'Account', 'Check a recovery key without changing anything', { errors: [429] }),
+  'POST /v1/account/recovery-key/check': route<RecoveryKeyCheckDto>('checkRecoveryKey', 'Account', 'Check a recovery key without changing any key', { errors: [429] }),
+  'POST /v1/account/recovery-key/confirm': route<{ confirmed: boolean }>('confirmRecoveryKey', 'Account', 'Say that you wrote the recovery key down', { errors: [429] }),
+  'POST /v1/account/recovery-key/show': route<RecoveryKeyShownDto>('showRecoveryKey', 'Account', 'See the recovery key again, until it is confirmed', { errors: [409, 422, 429] }),
+  'POST /v1/account/recovery-key/reconnect': route<RecoveryReconnectDto>('reconnectRecoveryKey', 'Account', 'Connect encrypted apps and backups again after a password reset', { errors: [409, 429] }),
 
   'GET /v1/system': route<SystemDto>('getSystem', 'System', 'Get the state of Harbor and Docker'),
   'GET /v1/system/host': route<SystemHostDto>('getHost', 'System', 'Get facts about the machine'),

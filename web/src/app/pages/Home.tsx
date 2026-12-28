@@ -9,6 +9,7 @@ import { tileStatus } from '../queue';
 import type { Console } from '../store';
 import { SHARED_WARNING, SpaceDialog } from '../Spaces';
 import { BackupCard } from '../BackupCard';
+import { RecoveryReminder } from '../RecoveryReminder';
 import type { SpaceDto } from '../../../../src/contracts/api';
 
 const LOOSE = 'loose'; // the main grid's group key (space ids are hex)
@@ -154,6 +155,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
       </header>
       <SystemStrip m={data.metrics} dockerAvailable={data.system?.docker.available ?? null} />
       <DrivesCard />
+      <RecoveryReminder status={data.system?.recovery} onChanged={() => void c.refresh()} />
       {updates.length > 0 && (
         <section className="card updates" aria-labelledby="upd-h">
           <div className="row between wrap">

@@ -7,6 +7,7 @@ import type { Repo } from '../state/repo.js';
 import type { Clock, Ids } from '../util.js';
 import { rfc3339 } from '../util.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
+import { credentialLost } from '../packages/git.js';
 import { unwrapSecretForMachine, wrapSecretForMachine, type MachineWrappedKey } from '../storage/app-home.js';
 import { parseRestrictedYaml } from '../packages/yaml.js';
 import { validateManifestShape } from '../packages/manifest.js';
@@ -106,7 +107,12 @@ export class GithubAccounts {
     const mk = this.deps.machineKey.take();
     if (!mk) throw this.locked();
     try {
-      const b = unwrapSecretForMachine(a.token, mk);
+      let b: Buffer;
+      try {
+        b = unwrapSecretForMachine(a.token, mk);
+      } catch {
+        throw credentialLost(`the GitHub sign-in of ${a.login}`, `Sign in to ${a.login} again: App Store → Your own app → GitHub → Add account.`);
+      }
       try {
         return b.toString('utf8');
       } finally {

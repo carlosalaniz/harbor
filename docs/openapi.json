@@ -6297,6 +6297,102 @@
           "unreachable"
         ]
       },
+      "RecoveryKeyShownDto": {
+        "type": "object",
+        "properties": {
+          "recoveryKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recoveryKey"
+        ]
+      },
+      "RecoveryReconnectDto": {
+        "type": "object",
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "instanceId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "ready",
+                    "own-passphrase",
+                    "other-words",
+                    "unreachable"
+                  ]
+                }
+              },
+              "required": [
+                "instanceId",
+                "name",
+                "state"
+              ]
+            }
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "targetId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "ready",
+                    "other-words",
+                    "unreachable"
+                  ]
+                }
+              },
+              "required": [
+                "targetId",
+                "name",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "apps",
+          "places"
+        ]
+      },
+      "RecoveryStatusDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "none",
+              "words-needed",
+              "unconfirmed",
+              "confirmed"
+            ]
+          },
+          "setup": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "setup"
+        ]
+      },
       "ResourceDto": {
         "type": "object",
         "properties": {
@@ -6501,10 +6597,19 @@
                 "properties": {
                   "createdAt": {
                     "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "words-needed",
+                      "unconfirmed",
+                      "confirmed"
+                    ]
                   }
                 },
                 "required": [
-                  "createdAt"
+                  "createdAt",
+                  "state"
                 ]
               },
               {
@@ -7257,6 +7362,9 @@
           "unlockNeeded": {
             "type": "boolean"
           },
+          "recovery": {
+            "$ref": "#/components/schemas/RecoveryStatusDto"
+          },
           "developerMode": {
             "$ref": "#/components/schemas/DeveloperModeDto"
           }
@@ -7274,6 +7382,7 @@
           "installationId",
           "managementOrigin",
           "unlockNeeded",
+          "recovery",
           "developerMode"
         ]
       },
@@ -14491,8 +14600,8 @@
         "tags": [
           "Account"
         ],
-        "summary": "Check a recovery key without changing anything",
-        "description": "Check 12 words without changing anything: whether they are the Harbor recovery key Harbor holds now (current, null when it cannot tell), which encrypted apps they open, and which words are not on the list (typos). Ten wrong checks per ten minutes, then RATE_LIMITED.",
+        "summary": "Check a recovery key without changing any key",
+        "description": "Check 12 words without changing any key: whether they are the Harbor recovery key Harbor holds now (current, null when it cannot tell), which encrypted apps they open, and which words are not on the list (typos). Ten wrong checks per ten minutes, then RATE_LIMITED.",
         "requestBody": {
           "required": true,
           "content": {
@@ -14547,6 +14656,343 @@
           },
           "403": {
             "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong tries; wait and try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/recovery-key/confirm": {
+      "post": {
+        "operationId": "confirmRecoveryKey",
+        "tags": [
+          "Account"
+        ],
+        "summary": "Say that you wrote the recovery key down",
+        "description": "The operator wrote these 12 words down. True when they are the current recovery key: Harbor stops reminding, and does not show them again.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "words"
+                ],
+                "properties": {
+                  "words": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "confirmed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "confirmed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong tries; wait and try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/recovery-key/show": {
+      "post": {
+        "operationId": "showRecoveryKey",
+        "tags": [
+          "Account"
+        ],
+        "summary": "See the recovery key again, until it is confirmed",
+        "description": "The 12 words again, while system.recovery.key is unconfirmed. Password required; wrong ones count against the login limits. After recovery-key/confirm (or a right recovery-key/check) Harbor does not show them any more.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryKeyShownDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong tries; wait and try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/recovery-key/reconnect": {
+      "post": {
+        "operationId": "reconnectRecoveryKey",
+        "tags": [
+          "Account"
+        ],
+        "summary": "Connect encrypted apps and backups again after a password reset",
+        "description": "After a password reset (system.recovery.key is words-needed): type the 12 words once, so encrypted apps open at login again and backups go on. Wrong words count like recovery-key/check.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "words"
+                ],
+                "properties": {
+                  "words": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryReconnectDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20932,7 +21378,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "boolean"
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
             },
             "in": "query",
             "name": "refresh",

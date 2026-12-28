@@ -168,10 +168,10 @@ Re-running bootstrap is safe: it updates the release files and unit, and keeps s
 administrator and applications. A conflicting unrelated `/opt/harbor` or `harbor.service` is an
 error, never overwritten.
 
-**Reset the administrator** (daemon stopped; invalidates all sessions; touches nothing else).
-Resetting destroys the sealed machine key, so data-folder apps lose silent unlock until each is
-unlocked with its own passphrase or recovery key. Export a recovery bundle first (section 4f),
-then:
+**Reset the administrator** (you forgot the password). Harbor must be stopped, and every session ends.
+Your old password also protected the key that opens your encrypted apps and your backups. A reset
+cannot keep that key, so have your **12 recovery words** ready. Export a recovery file first
+(section 4f), then:
 
 ```sh
 sudo systemctl stop harbor
@@ -179,6 +179,20 @@ sudo /opt/harbor/bin/harbor recovery export --config /etc/harbor/harbor.json --f
 sudo /opt/harbor/bin/harbor enroll --config /etc/harbor/harbor.json --reset --username admin --i-understand-data-loss
 sudo systemctl start harbor
 ```
+
+Then log in with the new password and type the 12 words once: Settings → Account → Recovery key (or
+`harbor recovery reconnect`). After that:
+
+- **Encrypted apps** open by themselves at login again. An app with its own passphrase still needs that passphrase.
+- **Backups** go on at every place that answers. A place that is offline gets the new key on the next backup.
+- **GitHub sign-ins and access tokens** of private repositories are gone: sign in or type the token again.
+
+Before you type the words you can already install apps, encrypted ones too. Backups wait.
+
+**Lost the 12 words too?** Make new ones in the same place (*I lost them*). New encrypted apps and new
+backups work with the new words. Apps encrypted with the old words stay locked, except those with
+their own passphrase, and the old backups stay where they are but open only with the old words. Keep the
+locked apps: if you find the paper later, type the old words on the app's page to open it.
 
 ## 3. Access: browser and SSH forwarding
 
@@ -327,23 +341,21 @@ There is no undo.
 - Secrets live in `/var/lib/harbor/instances/<uuid>/secrets/` (0600) and appear in plaintext in the
   private generated Compose file. That is deliberate for the trusted local preview; there is no
   encrypted vault.
-- Back up (outside Harbor): `/var/lib/harbor` (state, secrets, release snapshots). Application data
-  volumes are the application's responsibility.
+- Harbor's own state (`/var/lib/harbor`) goes into the recovery file (4f); the data of encrypted apps goes
+  into app backups (4g). Data on plain Docker volumes and in your own folders is yours to back up.
 
-## 4f. If this machine dies (recovery bundle)
+## 4f. If this machine dies (recovery file)
 
-Harbor keeps two different kinds of data, and only one of them is in the recovery bundle:
+You need two things, and only one of them is the recovery file:
 
-- **Harbor-owned state** — the database (which apps exist, ports, addresses, settings), the
-  per-instance secrets, the stored release snapshots, your uploaded packages, and the app-home
-  envelopes (which app lives where, and how to unlock it). This is what
-  `harbor recovery export` writes into one passphrase-wrapped file.
-- **Application data** — the databases, photos, files and workflows inside the apps. The bundle
-  never includes these; app backups (4g) do, for every encrypted app you turn them on for. Managed
-  Docker volumes live on the engine; drive apps live on their drive.
+- **The recovery file** brings back Harbor itself: which apps exist, their settings, passwords, internet
+  mode and limits, addresses, your uploaded packages, backup places, VPN, Access Guard, wallpaper and
+  icons, and Harbor's own certificate for https on your network (so your devices keep trusting it).
+- **App backups** (4g) bring back the data inside the apps: photos, documents, databases. The recovery
+  file never holds these.
 
-Export regularly (daemon stopped; the passphrase is the only key — without it the file is
-unreadable, so store both somewhere that is not this machine):
+**Make the file** regularly, and keep it and its passphrase somewhere that is not this machine. Without the
+passphrase nobody can read it, you included. Harbor opens the file again before it says it was written.
 
 ```sh
 sudo systemctl stop harbor
@@ -351,8 +363,8 @@ sudo /opt/harbor/bin/harbor recovery export --config /etc/harbor/harbor.json --f
 sudo systemctl start harbor
 ```
 
-Restore onto a **fresh** machine (a new Ubuntu install with Harbor bootstrapped but no apps yet;
-import refuses to overwrite existing state):
+**Restore it on a new machine.** Install Harbor (section 2) and stop there: do not create an account in
+the browser. Copy the file to the machine, then:
 
 ```sh
 sudo systemctl stop harbor
@@ -360,19 +372,24 @@ sudo /opt/harbor/bin/harbor recovery import --config /etc/harbor/harbor.json --f
 sudo systemctl start harbor
 ```
 
-Then, per app:
+Log in with the username and password of the old machine; the setup code is not needed. Import works
+only while this Harbor has no administrator and no apps, and refuses otherwise without changing anything.
+The empty state it replaces is kept in `/var/lib/harbor/before-recovery-<time>/`; delete it when all is well.
 
-- **Drive apps** are portable: re-insert the drive, find the app under Settings → Storage →
-  Found apps, and *Adopt* it with its own passphrase or recovery key. Ports are allocated fresh;
-  addresses differ from the old machine.
-- **Data-folder apps** unlock silently after restore (the sealed machine key travels in the
-  bundle) as long as the administrator password is unchanged. After an `enroll --reset`, unlock
-  each one with its own passphrase or recovery key instead.
-- **Managed volumes** (apps without a drive home) are **not** in the bundle: their data lived on
-  the dead machine's Docker engine. Reinstall the app; its configuration is back, its data is
-  whatever the app's own backup holds.
-- **Apps you back up** (4g below) come back from their backup place with their data, even when the
-  machine and its disks are gone.
+A file made by Harbor 0.57 or older does not hold each app's own settings. The import names the apps: check
+their internet mode, password and limits before you start them.
+
+Then bring back each app. Their containers were on the old machine, so *Start* cannot find them:
+
+- **Encrypted apps with a backup** (4g): open the app → Backups → *Restore*. The data, settings and version
+  of that day come back. This works even when the old disks are gone.
+- **Encrypted apps whose drive you still have:** connect the drive at the same path as before, then
+  *Remove* the app and *Reinstall* it. Remove keeps the data.
+- **Apps that keep no data, or only use your own folders:** put the folders back at the same path, then
+  *Remove* and *Reinstall*.
+- **Apps on plain Docker volumes** (not encrypted): their data was on the old machine and Harbor has no
+  copy. *Reinstall* refuses, so that it never starts them empty. Uninstall them completely and install
+  them again.
 
 ### Failure states
 
@@ -627,16 +644,25 @@ prompt until the drive is mounted). A machine that cannot seal (no ext4, no
 `fscrypt`) refuses the install with the exact fix — Harbor never installs an
 app it would later call encrypted on plaintext.
 
-**Your Harbor recovery key.** Setting Harbor up shows you twelve words, once,
-and never again. They are the master key to everything this Harbor encrypts:
-with them you open your apps on another machine even if this one is stolen,
-wiped or dead. Harbor keeps them only behind your password, which is why it
-cannot show them twice. Write them on paper and keep them away from the
-machine, the way you would a spare house key. When an install issues words (the Harbor key the
-first time, or an app's own words), the tray shows them; Harbor keeps them in memory for a day and
-never writes them to its database, so a daemon restart before you have copied them loses them —
-then make new ones (*Replace it…* below, or *Change passphrase…* for an app's own words). Settings → Account tells you
-when they were issued and lets you *Replace it…* if the paper is lost or
+**Your Harbor recovery key.** Setting Harbor up shows you twelve words. They open everything this Harbor
+encrypts: together with a backup you open your apps on another machine, even if this one is stolen,
+wiped or dead. **The words are not a backup.** Without a backup (section 4g) or the app's own drive there
+is nothing for them to open. Write them on paper and keep them away from the machine, the way you would
+a spare house key.
+
+- **Until you confirm** that you wrote them down, Harbor can show them again: *Show my words* on Home or in
+  Settings → Account → Recovery key, or `harbor recovery show`. It asks for your password. If you closed or
+  reloaded the browser during setup, your next login shows that step again.
+- **After you confirm** (*I wrote it down* → *Done*, or type them right once with `harbor recovery check`),
+  Harbor does not show them again.
+- **Home reminds you** until the words are confirmed. A second card reminds you while no app is backed up (section 4g): the
+  words open a backup, they are not one.
+
+When an install issues words (the Harbor key the first time, or an app's own words), the tray and the CLI show
+them (`--credentials-file` saves them to a file instead). Harbor keeps an app's own words in memory for a day and
+never writes them to its database, so a restart before you have copied them loses them: then use
+*Change passphrase…* on that app. Settings → Account tells you when the Harbor key was issued and
+lets you *Replace it…* if the paper is lost or
 someone saw it. Replacing re-stamps every app Harbor can reach at that moment
 and names any it could not, for example an app on an unplugged drive: those
 keep opening with the old words until you plug the drive in and replace again,
@@ -725,7 +751,8 @@ passphrase equal to your Harbor password unlocks at login, any other one must be
 reboot. Switching back to Harbor's own key removes the app's own words. The data is never re-encrypted —
 only the key that opens it is wrapped anew, so it takes a second.
 
-**Check a passphrase or your recovery key** (decision 233). Nothing changes; Harbor only answers.
+**Check a passphrase or your recovery key** (decision 233). No key changes; Harbor only answers. (Typing your
+Harbor recovery key right also stops the reminder on Home.)
 - App details → *Check passphrase…*, or `harbor passphrase <app> --check`: does this passphrase, the app's own
   12 words or your Harbor recovery key open the app? It works while the app is locked, too.
 - Settings → Account → Recovery key → *Check it…*, or `harbor recovery check`: are these 12 words your current

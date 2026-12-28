@@ -14,8 +14,9 @@
 //     homes auto-adopt silently. A daemon restart returns to BFU.
 //   Password change: the machine key is re-sealed under the new password
 //     (needs the current password, which the change flow already requires).
-//     A password reset without the old password destroys the sealed blob —
-//     app homes stay recoverable through their own passphrases.
+//     A password reset without the old password destroys the sealed blob. The
+//     next login makes a new key; the 12 recovery words, typed once, wrap the
+//     app keys and the backup key under it (lifecycle/recovery-words.ts).
 //
 // The sealed blob lives in the settings table (`security.machineKey`, JSON),
 // so no schema migration is needed. This module is pure key handling: callers

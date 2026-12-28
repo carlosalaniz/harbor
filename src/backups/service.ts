@@ -7,13 +7,14 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Ctx } from '../lifecycle/context.js';
 import { HarborError } from '../errors.js';
-import type { AppBackupsDto, BackupActivityDto, BackupAppDto, BackupAppPolicyDto, BackupPolicyDto, BackupRunDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, RestorePointDto } from '../contracts/api.js';
+import type { AppBackupsDto, BackupActivityDto, BackupAppDto, BackupAppPolicyDto, BackupPolicyDto, RecoveryReconnectDto, BackupRunDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, RestorePointDto } from '../contracts/api.js';
 import type { BackupRunRow, BackupRunTarget, InstanceRow, ResourceRow } from '../state/repo.js';
 import { UUID_RE } from '../contracts/patterns.js';
 import { rfc3339 } from '../util.js';
 import { unwrapMasterKeyForMachine, unwrapSecretForMachine, wrapSecretForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.js';
+import { recoveryWordsNeeded, wordsNeededError } from '../lifecycle/recovery-words.js';
 import { instanceDir, loadReleaseSnapshot, readSecret, readSettingsBytes, SETTINGS_FILE } from '../lifecycle/instance-dir.js';
 import type { BackupPlaceSpec } from '../contracts/types.js';
 import { backupErrorCode, type BackupEngine, type TargetCall } from './engine.js';
@@ -76,6 +77,7 @@ interface RunContext {
   capSeconds: number;
 }
 
+const OLD_WORDS_NOTE = 'The backups here open only with older recovery words. Open them with those 12 words, or pick an empty folder.';
 const PRUNE_EVERY_MS = 7 * 24 * 60 * 60_000;
 const CHECK_EVERY_MS = 30 * 24 * 60 * 60_000;
 // "Only when I ask" is a choice, so it is only mentioned once an app has had no backup for this long.
@@ -319,6 +321,7 @@ export class BackupService {
           zeroKey(k);
         }
       }
+      if (!create && recoveryWordsNeeded(this.ctx.repo)) throw wordsNeededError('Harbor cannot open its backups');
       if (!create) throw new HarborError('INVALID_STATE', 'this Harbor has no backup key yet', { nextAction: 'Add a place in Settings → Backups.' });
       const k = randomBytes(32);
       try {
@@ -333,6 +336,7 @@ export class BackupService {
   }
   private card(): { words: string; minted: boolean; issuedAt: string } {
     const c = this.ctx.service.ensureInstallationRecoveryKey();
+    if (!c && recoveryWordsNeeded(this.ctx.repo)) throw wordsNeededError('Harbor cannot set up a backup place');
     if (!c) throw new HarborError('INVALID_STATE', 'Harbor cannot reach its recovery key right now', { nextAction: 'Log in again, then try again.' });
     const issuedAt = this.ctx.repo.setting<{ createdAt?: string }>(INSTALLATION_RECOVERY_SETTING)?.createdAt ?? this.ctx.repo.now();
     return { ...c, issuedAt };
@@ -357,11 +361,67 @@ export class BackupService {
     const card = this.card();
     if (t.cardIssuedAt === card.issuedAt) return;
     const label = cardKeyLabel(card.issuedAt);
-    const keys = await this.engine.keys(c);
+    const keys = await this.engine.keys(c).catch(async (e: unknown) => {
+      if (backupErrorCode(e) !== 'wrong-password' || !(await this.letInWithCard(t, c.password))) throw e;
+      return this.engine.keys(c);
+    });
     if (!keys.some((k) => k.label === label)) await this.engine.addKey(c, cardPassword(card.words), label);
     for (const k of keys) if (k.label.startsWith('harbor-card-') && k.label !== label && !k.current) await this.engine.removeKey(c, k.id);
     this.saveTarget({ ...this.target(t.id), cardIssuedAt: card.issuedAt });
     this.ctx.log.info(`backup place ${t.name} now opens with the current Harbor recovery key`, { targetId: t.id });
+  }
+
+  // ---- after a password reset the backup key is a new one; the 12 words are a key at every place and let it in
+
+  async wordsOpenAPlace(words: string): Promise<boolean> {
+    for (const t of this.targetsStored()) {
+      try {
+        await this.engine.keys(this.call(t, cardPassword(words)));
+        return true;
+      } catch {
+        /* another key there, or it does not answer now */
+      }
+    }
+    return false;
+  }
+  private async letInWithCard(t: StoredTarget, password: string): Promise<boolean> {
+    const words = this.ctx.service.installationRecoveryKey();
+    if (!words) return false;
+    try {
+      await this.engine.addKey(this.call(t, cardPassword(words)), password, `${KEY_LABEL_BACKUP}-${this.ctx.installationId.slice(0, 8)}`);
+    } catch (e) {
+      if (backupErrorCode(e) === 'wrong-password') return false;
+      throw e;
+    }
+    this.ctx.log.info(`backup place ${t.name} opens with this Harbor's new backup key`, { targetId: t.id });
+    return true;
+  }
+  async reconnectPlaces(): Promise<RecoveryReconnectDto['places']> {
+    const out: RecoveryReconnectDto['places'] = [];
+    const places = this.targetsStored();
+    if (!places.length) return out;
+    const password = this.backupPassword(true);
+    for (const t of places) {
+      let state: RecoveryReconnectDto['places'][number]['state'];
+      try {
+        const { repo } = await this.engine.test(this.call(t, password));
+        const open = repo === 'ours' || (repo === 'foreign' && (await this.letInWithCard(t, password)));
+        state = open ? 'ready' : repo === 'foreign' ? 'other-words' : 'unreachable';
+        if (open) this.saveTarget({ ...this.target(t.id), repo: 'ready', note: null, checkedAt: this.ctx.repo.now() });
+        else if (repo === 'foreign') this.saveTarget({ ...this.target(t.id), repo: 'foreign', note: OLD_WORDS_NOTE, checkedAt: this.ctx.repo.now() });
+      } catch {
+        state = 'unreachable';
+        this.saveTarget({ ...this.target(t.id), cardIssuedAt: null }); // the next backup or test there brings the new key
+      }
+      out.push({ targetId: t.id, name: t.name, state });
+    }
+    return out;
+  }
+  /** New words were made without the old ones: only the old words open what is at these places. */
+  oldWordsLost(): void {
+    if (!this.hasTargets()) return;
+    this.backupPassword(true);
+    for (const t of this.targetsStored()) this.saveTarget({ ...t, repo: 'foreign', note: OLD_WORDS_NOTE });
   }
 
   // ---------------------------------------------------------------- targets
@@ -434,7 +494,9 @@ export class BackupService {
     const t = this.target(id);
     const next = { ...t, checkedAt: this.ctx.repo.now() };
     try {
-      const r = await this.engine.test(this.call(t));
+      const call = this.call(t);
+      const r = await this.engine.test(call);
+      if (r.repo === 'foreign' && (await this.letInWithCard(t, call.password))) r.repo = 'ours';
       next.repo = r.repo === 'ours' ? 'ready' : r.repo === 'foreign' ? 'foreign' : 'unknown';
       next.note = r.repo === 'missing' ? 'The backups that were here are gone (the folder or bucket is empty now). Edit the place to set it up again.' : r.repo === 'foreign' ? t.note : null;
       if (next.repo === 'ready') this.ctx.notifier.resolve(`backup-target:${id}`);
@@ -871,6 +933,10 @@ export class BackupService {
     const instanceId = inst.id;
     const reason = this.ineligible(inst);
     if (reason) return this.finish(runId, inst, 'skipped', `${reason.message}. ${reason.next}`);
+    if (recoveryWordsNeeded(this.ctx.repo)) {
+      const e = wordsNeededError('Backups wait');
+      return this.finish(runId, inst, 'skipped', `${e.message}. ${e.nextAction}`);
+    }
     const homeRow = this.homeRow(inst.id);
     if (!homeRow) return this.finish(runId, inst, 'failed', `${inst.name} has no app home on record; Harbor cannot back it up.`);
     const home = homeRow.name;

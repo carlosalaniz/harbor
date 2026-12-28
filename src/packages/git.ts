@@ -109,6 +109,13 @@ export function gitFailure(command: string, stderr: string, auth: GitAuth | unde
   return new HarborError('OPERATION_FAILED', `git ${command} failed: ${clean.slice(0, 400)}`, { nextAction: 'Check the URL and branch, and that this machine can reach the repository.' });
 }
 
+// A token wrapped under a machine key that a password reset destroyed: only a new one helps.
+const CREDENTIAL_LOST = 'Harbor lost ';
+export function credentialLost(what: string, nextAction: string): HarborError {
+  return new HarborError('SOURCE_REFUSED', `${CREDENTIAL_LOST}${what} when its password was reset`, { nextAction });
+}
+export const isCredentialLost = (message: string | null): boolean => message?.startsWith(CREDENTIAL_LOST) ?? false;
+
 export function sourceRefused(withToken: boolean): HarborError {
   return withToken
     ? new HarborError('SOURCE_REFUSED', 'the repository refused the token', { nextAction: 'The token may have expired, been revoked, or not cover this repository. Make a new one that can read it (GitHub: a fine-grained token for this one repository with Contents: read-only), then replace it: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token (API: token).' })
