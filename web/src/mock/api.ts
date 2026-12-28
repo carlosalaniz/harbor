@@ -793,7 +793,7 @@ export const mockApi = {
   githubCheck: async (_a: string, repo: string, branch: string) => {
     await beat(500);
     if (repo.endsWith('website')) return { apps: [], truncated: false };
-    if (branch === 'next') return { apps: [{ folder: '', id: 'dritmo', name: 'Dritmo', version: '0.9.0', problem: 'manifest.yaml: /release must have required property \'revision\'' }], truncated: false };
+    if (branch === 'next') return { apps: [{ folder: '', id: 'dritmo', name: 'Dritmo', version: '0.9.0', problem: 'manifest.yaml, line 7, column 1: release.revision is missing' }], truncated: false };
     return { apps: [{ folder: '', id: repo.split('/')[1]!, name: repo.endsWith('dritmo') ? 'Dritmo' : 'Swatch Lab', version: '1.2.0', problem: null }, ...(repo.endsWith('dritmo') ? [{ folder: 'tools/admin', id: 'dritmo-admin', name: 'Dritmo Admin', version: '0.1.0', problem: null }] : [])], truncated: false };
   },
   setSourceAccount: async () => {
