@@ -125,6 +125,10 @@ export class ComposeCli implements ComposeRunner {
   }
 }
 
+// The end of a long output, from the start of a line: half a word at the front reads like the message itself.
 function tail(s: string, n = 2000): string {
-  return s.length > n ? s.slice(-n) : s;
+  if (s.length <= n) return s;
+  const cut = s.slice(-n);
+  const line = cut.trimEnd().indexOf('\n');
+  return line < 0 || s[s.length - n - 1] === '\n' ? cut : cut.slice(line + 1);
 }

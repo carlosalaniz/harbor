@@ -24,7 +24,7 @@ const RULES: { when: RegExp; say: PlainError }[] = [
     say: { message: 'This app does not run on this kind of processor.', fix: 'Nothing on this machine fixes that; uninstall it, or look for another version of the app.' },
   },
   {
-    when: /manifest unknown|manifest for .* not found|repository does not exist|pull access denied|requested access to the resource is denied|name unknown/i,
+    when: /manifest unknown|manifest for .* not found|repository does not exist|pull access denied|requested access to the resource is denied|error from registry: (denied|unauthorized)|name unknown/i,
     say: { message: "A part of this app could not be found where it is published. It may have been removed or made private.", fix: 'Look for a newer version of the app in the App Store.' },
   },
   {

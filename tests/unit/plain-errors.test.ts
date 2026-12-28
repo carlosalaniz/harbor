@@ -16,6 +16,7 @@ describe('plain sentences for common failures', () => {
     ['pull', 'toomanyrequests: You have reached your unauthenticated pull rate limit.', /download limit/],
     ['pull', 'failed to register layer: write /usr/lib/x.so: no space left on device', /disk is full/],
     ['pull', 'pull access denied for foo/bar, repository does not exist or may require docker login', /could not be found/],
+    ['pull', 'Image ghcr.io/x/y@sha256:20 Error error from registry: denied\ndenied\nError response from daemon: error from registry: denied\ndenied', /could not be found/],
     ['pull', 'no matching manifest for linux/amd64 in the manifest list entries', /this kind of processor/],
     ['up', 'driver failed programming external connectivity on endpoint hb_x-web-1: failed to bind host port 127.0.0.1:8080/tcp: address already in use', /already uses the port/],
     ['up', 'dependency failed to start: container hb_x-db-1 is unhealthy', /does not answer properly/],
