@@ -100,7 +100,8 @@ The pictures show example data.
 ## Work on it
 
 [CONTRIBUTING.md](CONTRIBUTING.md) takes you from a clone to a running Harbor, without Docker.
-[DEVELOPER_PACKAGES.md](docs/DEVELOPER_PACKAGES.md) is for making an app.
+[DEVELOPER_PACKAGES.md](docs/DEVELOPER_PACKAGES.md) is for making an app, and
+[AUTOMATION.md](docs/AUTOMATION.md) for using Harbor from a script or an AI agent.
 [docs/](docs/README.md) lists everything else, and [FUTURE.md](docs/FUTURE.md) what Harbor leaves out on purpose.
 
 ## Licence

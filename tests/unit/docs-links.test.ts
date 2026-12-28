@@ -39,6 +39,6 @@ describe('links in the documents', () => {
   });
 
   it('README sends people to the pages they need', () => {
-    for (const page of ['docs/OPERATOR_GUIDE.md', 'docs/PRIVACY.md', 'docs/FAQ.md', 'docs/STABILITY.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md']) expect(readFileSync('README.md', 'utf8')).toContain(`](${page}`);
+    for (const page of ['docs/OPERATOR_GUIDE.md', 'docs/PRIVACY.md', 'docs/FAQ.md', 'docs/STABILITY.md', 'docs/AUTOMATION.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md']) expect(readFileSync('README.md', 'utf8')).toContain(`](${page}`);
   });
 });

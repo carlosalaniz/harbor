@@ -188,6 +188,8 @@ Key separations (do not blur them):
      Live-run folders (`docs/evidence/vm-<ts>/`) are git-ignored by default (most are iteration
      scratch): commit ONLY the run VERIFICATION cites, with `git add -f docs/evidence/vm-<ts>`
      and a README.md inside saying what it proves.
+   - What a script does (tokens, plans, operations, errors, `--json`) → `docs/AUTOMATION.md`; its shell blocks run as printed in
+     `tests/integration/automation-doc.test.ts`. A new page for users → `llms.txt` too.
    - New routes → `docs/openapi.json` via `pnpm openapi` (never hand-edit).
    - `tests/unit/stability.test.ts` fails → the change breaks a promise of `docs/STABILITY.md` (API for tokens, commands, exit
      codes, error codes, files): keep the old form too. **[Maintainer]** Before a release, `UPDATE_STABLE=1` on that test takes in what is new.

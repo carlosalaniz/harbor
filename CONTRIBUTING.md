@@ -54,7 +54,7 @@ Write a test that fails first, then the smallest change that makes it pass.
 | You change | Run |
 |---|---|
 | Anything | `pnpm lint`, `pnpm typecheck` and `pnpm test` (the unit tests) |
-| The daemon, the API or the CLI | `pnpm test:integration tests/integration/<file>.test.ts`. Run the whole file: some tests need the ones before them |
+| The daemon, the API or the CLI | `pnpm test:integration tests/integration/<file>.test.ts`. Run the whole file: some tests need the ones before them. `automation-doc.test.ts` also needs `curl` and `jq` |
 | An API route or its types | also `pnpm openapi`, which writes `docs/openapi.json` |
 | The console | `pnpm build`, then `pnpm test:e2e -g "<name of the test>"`. Once before that: `pnpm exec playwright install chromium` |
 | Before the pull request, if your computer is fast enough | `pnpm gate` runs what CI runs, about 5 minutes on a fast laptop. `pnpm gate --shards 2` is lighter |

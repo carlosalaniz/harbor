@@ -390,6 +390,8 @@ readiness URL. It does **not** mean the app's own onboarding is done: n8n shows 
 
 ### Scripts and agents: the API (since 0.58.0)
 
+A script or an AI agent needs only one page: [AUTOMATION.md](AUTOMATION.md), with a script that installs an app. In short:
+
 Everything the console and the CLI do is also in Harbor's API, and Harbor describes it itself:
 `GET /v1/openapi.json` (log in first) lists every call with its answers, for this exact version. Code generators
 for OpenAPI 3.1 can make a typed client from it. The same file is `docs/openapi.json` in the repository.

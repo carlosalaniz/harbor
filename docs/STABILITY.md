@@ -27,7 +27,7 @@ says so when it does.
 
 ## The HTTP API
 
-[openapi.json](openapi.json) describes every operation. The same document for your version is at
+[AUTOMATION.md](AUTOMATION.md) shows how to use it. [openapi.json](openapi.json) describes every operation. The same document for your version is at
 `GET /v1/openapi.json` on your Harbor.
 
 **Promised:** `GET /healthz`, and every operation that an API token may use. Those list `token` under `security` in the
