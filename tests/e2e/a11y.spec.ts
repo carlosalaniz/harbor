@@ -40,14 +40,21 @@ test.beforeAll(async ({ request }) => {
 // Reduced motion still runs every colour change as a 0.01 ms transition: a scan in that frame reads the old colour.
 const SETTLED = `new Promise(requestAnimationFrame).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null)))).then(() => true)`;
 
-async function scan(page: Page, where: string) {
+async function findings(page: Page) {
   await page.evaluate(SETTLED);
   // the drawn letter of an app without a picture is hidden from screen readers, but this rule reads it as part of the label
   const NAME_RULE = 'label-content-name-mismatch';
   const all = await new AxeBuilder({ page }).disableRules([NAME_RULE]).analyze();
   const names = await new AxeBuilder({ page }).exclude('.icon-btn:has(.monogram)').withRules([NAME_RULE]).analyze();
   const violations = [...all.violations, ...names.violations];
-  const bad = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
+  return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
+}
+
+// A page that gets its data in the middle of a scan has a button half way from greyed out to ready: look again then.
+// A real finding is still there.
+async function scan(page: Page, where: string) {
+  let bad = await findings(page);
+  if (bad.length) bad = await findings(page);
   expect.soft(bad, where).toEqual([]);
 }
 
