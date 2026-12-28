@@ -1,20 +1,13 @@
-import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
 import { fenced } from './fence.js';
-import { InterruptedError, engineOrThrow } from './op-run.js';
+import { InterruptedError } from './op-run.js';
 import { HarborError, needsReview, type ErrorCode } from '../errors.js';
-import { ComposeError, DockerError, type ContainerInfo } from '../docker/adapter.js';
-import { LABELS } from '../naming.js';
-import { identityFor } from '../planner/identity.js';
-import { effectiveResources, renderedResourceKeys } from '../planner/resources.js';
-import { hostCapacity } from '../system/capacity.js';
-import { LOGIN_KEY_SECRET } from '../planner/gate.js';
+import { ComposeError, DockerError } from '../docker/adapter.js';
 import { asNoSpaceError } from '../state/no-space.js';
-import type { LoadedPackage } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { ensureInstanceDirs, loadReleaseSnapshot, removeSecret, writeOperatorSecret, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
+import { ensureInstanceDirs } from './instance-dir.js';
 import type { SettingValue } from '../contracts/types.js';
 import { healFalseHomes } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
@@ -22,12 +15,9 @@ import { noteCut, settledNote } from './cut-notice.js';
 import { explain } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import { splitOneTime } from '../state/one-time.js';
-import { relink, rewriteCompose, applyPlannedLinks } from './link-changes.js';
+import { relink } from './link-changes.js';
 import { spaceSync } from './space-networks.js';
-import { dropEgress, upAndRecord } from './operations/containers.js';
-import { checkReadiness } from './operations/ready.js';
-import { renderAndValidate } from './operations/render.js';
-import { storeSettings, readSecrets } from './operations/secrets.js';
+import { dropEgress } from './operations/containers.js';
 import { expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
 import { seal, move } from './operations/seal-move.js';
 import { update } from './operations/update.js';
@@ -36,6 +26,7 @@ import { backupCold } from './operations/backup.js';
 import { restoreInPlace } from './operations/restore.js';
 import { install, reinstall } from './operations/install.js';
 import { purge, remove } from './operations/remove.js';
+import { configure } from './operations/configure.js';
 
 type OpScope = {
   opId: string | null;
@@ -353,7 +344,7 @@ export class OperationRunner implements AddressRun {
         case 'expose': await expose(this, op, plan, inst, secretValues); break;
         case 'unexpose': await unexpose(this, op, plan, inst, secretValues); break;
         case 'reconfigure': await reconfigure(this, op, plan, inst, secretValues); break;
-        case 'configure': await this.configure(op, plan, inst, secretValues); break;
+        case 'configure': await configure(this, op, plan, inst, secretValues); break;
         case 'seal': await seal(this, op, plan, inst, secretValues); break;
         case 'move': await move(this, op, plan, inst, secretValues); break;
         case 'backup': await backupCold(this, op, plan, inst); break;
@@ -463,122 +454,6 @@ export class OperationRunner implements AddressRun {
   hookAfterAddressChange(op: OperationRow, inst: InstanceRow): Promise<void> {
     return hookAfterAddressChange(this, op, inst);
   }
-
-  // Configure (decisions 125/126): new operator-secret values and/or link providers, then re-render + recreate.
-  private async configure(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    this.phase(op, 'applying', 'preparing', `applying new settings to ${inst.name}`);
-    await engineOrThrow(this);
-    this.fence(op); // the secret files below are written directly, not through ctx
-    const dirs = this.dirs(inst);
-    const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    const refs = [...inst.secrets];
-    for (const [id, value] of Object.entries(this.supplied.store)) {
-      writeOperatorSecret(dirs.secrets, id, value, { replace: true });
-      if (!refs.some((r) => r.id === id)) refs.push({ id, file: path.join('secrets', id) });
-      this.event(op, 'preparing', `stored the new value of ${id}`);
-    }
-    for (const id of this.supplied.clear) {
-      removeSecret(dirs.secrets, id);
-      this.event(op, 'preparing', `cleared the optional secret ${id}; its variable is no longer set`);
-    }
-    repo.updateInstance(inst.id, { secrets: refs.filter((r) => !this.supplied.clear.includes(r.id)) });
-    // decision 180: the setting values the plan lists (a value equal to the default removes the override)
-    if (plan.proposal.settingValues && Object.keys(plan.proposal.settingValues).length) storeSettings(this, op, pkg.manifest, plan.proposal.settingValues);
-    // decision 194: app-login switches; a new password gets a new cookie key (every browser signs in again)
-    if (plan.proposal.login) {
-      if (plan.proposal.login.newPassword) removeSecret(dirs.secrets, LOGIN_KEY_SECRET);
-      writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login.choices);
-    }
-    // decision 184: internet access. The containers carry the resolver of their mode, so a running app is re-created
-    // (rules first: upAndRecord applies them between create and start); a stopped one only gets its rules and is
-    // re-created at its next start. The choice is put back when any of that fails, so the app shows what it runs.
-    const reverts: (() => void)[] = [];
-    // decision 205: the CPU/memory choice is stored first, so every render below carries it; put back on failure
-    if (plan.proposal.resources) {
-      const before = readResourceChoice(this.ctx.config.stateDir, inst.id);
-      writeResourceChoice(this.ctx.config.stateDir, inst.id, plan.proposal.resources.choice);
-      reverts.push(() => writeResourceChoice(this.ctx.config.stateDir, inst.id, before));
-    }
-    let revert: (() => void) | null = null;
-    if (plan.proposal.internet) {
-      const before = readInternetChoice(this.ctx.config.stateDir, inst.id);
-      writeInternetChoice(this.ctx.config.stateDir, inst.id, plan.proposal.internet.choice);
-      revert = () => writeInternetChoice(this.ctx.config.stateDir, inst.id, before);
-      const to = plan.proposal.internet.to;
-      this.event(op, 'preparing', `${inst.name}: internet access is now ${to === 'direct' ? 'direct' : to === 'vpn' ? 'through the VPN only' : 'off (offline)'}`);
-    }
-    try {
-      if (plan.proposal.internetOnly && inst.desired !== 'running') {
-        await this.ctx.egress?.sync();
-        this.event(op, 'preparing', `${inst.name} is stopped: its containers follow when it next starts`);
-        return;
-      }
-      const res = plan.proposal.resources;
-      if (plan.proposal.resourcesOnly && res && (!res.changed || inst.desired !== 'running' || res.live)) {
-        await this.applyResourcesInPlace(op, pkg, inst, res, sink);
-        return;
-      }
-      await applyPlannedLinks(this, op, inst, plan.proposal.links ?? [], sink);
-      const identity = identityFor(this.ctx.installationId, inst.id);
-      const fresh = repo.instance(inst.id) ?? inst;
-      const file = await renderAndValidate(this, op, pkg, identity, fresh, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
-      this.phase(op, 'applying', 'starting', 'recreating the containers whose configuration changed (same volumes and ports)');
-      repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
-      const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
-      await checkReadiness(this, op, pkg, fresh, containers);
-      repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-    } catch (e) {
-      for (const r of reverts) r();
-      if (revert) {
-        revert();
-        // the rules may still hold the new choice: never silent; the observer retries until they load (issue #21)
-        await this.ctx.egress?.sync().catch((u: Error) => {
-          this.ctx.log.error(`${inst.name}: could not reload the internet rules after putting its choice back: ${u.message}`, { operationId: op.id, instanceId: inst.id });
-          this.event(op, 'applying', `could not reload ${inst.name}'s internet rules after putting its choice back (${u.message}); Harbor retries on its own`);
-          this.ctx.egress?.resyncLater(u.message, inst.id);
-        });
-      }
-      throw e;
-    }
-  }
-
-  // Decision 205: a CPU/memory change that needs no new containers. Stopped: the next start sees the rendered limits
-  // are stale and re-creates. Running: the Compose file is re-rendered (Restart and updates keep the limits) and each
-  // container gets `docker update`; a readiness check follows (a memory limit below what a service uses stops it).
-  private async applyResourcesInPlace(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow, res: NonNullable<PlanRow['proposal']['resources']>, sink: string[]): Promise<void> {
-    if (!res.changed) {
-      this.event(op, 'preparing', `${inst.name}: stored the choice; its containers keep the same limits`);
-      return;
-    }
-    if (inst.desired !== 'running') {
-      this.event(op, 'preparing', `${inst.name} is stopped: its containers get the new limits when it next starts`);
-      return;
-    }
-    await rewriteCompose(this, op, inst, sink, false, 'with the new limits');
-    const host = hostCapacity();
-    const containers: ContainerInfo[] = [];
-    for (const r of this.ctx.repo.resources(inst.id).filter((x) => x.kind === 'container')) {
-      const c = await this.ctx.docker.inspectContainer(r.dockerId ?? r.name);
-      if (!c || c.labels[LABELS.instance] !== inst.id) continue;
-      containers.push(c);
-      const svc = c.labels[LABELS.service] ?? '';
-      const def = pkg.compose.services[svc];
-      if (!def) continue; // Harbor's own login gate: no limits
-      const want = effectiveResources(def, res.choice, host);
-      const upd: { cpuShares?: number; nanoCpus?: number; memoryBytes?: number } = {};
-      if (want.cpuShares !== null) upd.cpuShares = want.cpuShares;
-      if (want.cpus !== null) upd.nanoCpus = Math.round(want.cpus * 1e9);
-      if (want.memoryMiB !== null) upd.memoryBytes = want.memoryMiB * 1024 * 1024;
-      if (!Object.keys(upd).length) continue;
-      await this.ctx.docker.updateResources(c.id, upd);
-      this.event(op, 'applying', `${svc}: ${Object.entries(renderedResourceKeys(want)).filter(([k]) => k !== 'memswap_limit').map(([k, v]) => `${k} ${String(v)}`).join(', ')} (live, no restart)`);
-    }
-    await checkReadiness(this, op, pkg, inst, containers);
-    this.ctx.repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: this.ctx.repo.now() });
-  }
-
-  // ---------- operations
 }
 
 // Issue #12: how long one operation may run before the watchdog stops waiting (proportionate to what its kind does).
