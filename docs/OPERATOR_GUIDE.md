@@ -380,6 +380,38 @@ Then bring back each app. Their containers were on the old machine, so *Start* c
   copy. *Reinstall* refuses, so that it never starts them empty. Uninstall them completely and install
   them again.
 
+### If only Harbor's database breaks (daily copies)
+
+Harbor keeps what it knows about your apps in one file, `/var/lib/harbor/harbor.db`. Once a day it makes a copy in
+`/var/lib/harbor/db-copies/` and keeps the newest 7. Each copy is checked before an older one goes, so a damaged
+database never replaces the good copies; the bell tells you when a check fails. While less than about 1 GiB would stay
+free, Harbor makes no copy. The copies are on the same disk: they do not replace the recovery file above.
+
+When the database is damaged, Harbor does not start and your apps keep running. The browser (over `http://`; the
+`https://` address does not answer then) and `sudo journalctl -u harbor -n 50` say so. Harbor never goes back to a copy
+on its own, because a copy is older than your apps. You do it, on the machine:
+
+```sh
+sudo /opt/harbor/bin/harbor recovery restore-copy
+```
+
+It lists the copies with their apps, lets you choose, says what you lose, and asks. Harbor then starts by itself; if
+the page does not change after a minute: `sudo systemctl restart harbor`. The damaged file is kept in
+`/var/lib/harbor/before-recovery-<time>/`. (`harbor recovery copies` only lists. When Harbor still runs, stop it first:
+`sudo systemctl stop harbor`.)
+
+The data in your apps stays as it is. **You lose what you changed in Harbor after that copy:**
+
+- **Password:** log in with the password and the two-factor app of that day; the recovery words of that day count.
+  If you changed the password later, the old one opens Harbor and your encrypted apps. Everyone is logged out.
+- **An app you updated later** shows *unknown*: choose **Update** again. Do not remove it first, because Harbor then
+  refuses to reinstall it.
+- **An app you removed later, or whose settings you changed later:** choose **Remove**, then **Reinstall**. This keeps
+  its data. Data you deleted with a full uninstall does not come back.
+- **An app you installed later** is not in Harbor any more. It keeps running with its data, but Harbor cannot manage it,
+  and its internet limits and the password in front of it may stop working.
+- **Settings, addresses, backup places and history** go back to that day.
+
 ### Failure states
 
 - An **install that failed or was cut short**: choose **Try again** (in the tray, on the app page, or `harbor repair
@@ -1495,6 +1527,8 @@ internet:
 | `DATA_MISSING` / `SECRET_MISSING` | Retained volume or key gone/replaced. Restore from your backup; Harbor will not create replacements. For an app folder on a removable drive, see §4a1 (re-insert, restore with marker, or adopt the replacement). |
 | `OWNERSHIP_CONFLICT` | A same-named resource exists that Harbor did not create for this instance. Inspect manually. |
 | `DOCKER_UNAVAILABLE` (503) | `systemctl status docker`. |
+| The browser says *Harbor cannot start: its database is damaged* | Your apps keep running. Go back to a daily copy: `sudo /opt/harbor/bin/harbor recovery restore-copy` (section 4f says what you lose). |
+| *a disk of this machine is full, so Harbor could not save this*, or *Harbor cannot start: the disk is full* | Harbor keeps a 32 MiB file (`/var/lib/harbor/disk-reserve`) and deletes it when the disk is full, so that you can log in. Uninstall an app you do not need, or delete large files on the machine. If something else fills the disk at once, free some space on the machine first. Harbor makes the file again when 1 GiB is free. |
 | An install fails with Docker's `all predefined address pools have been fully subnetted` (Harbor before 0.39.0) | Docker ran out of address ranges for new networks (about 30, often taken by empty networks of Compose stacks you no longer run). Update Harbor: from 0.39.0 it gives each new app network a range from its own block (`10.200.0.0/13`, 2048 networks) and no longer depends on Docker's. Apps already installed keep their networks. To see leftovers: `docker network ls`; `docker network rm <name>` removes one that nothing uses (Harbor never removes networks it did not create). |
 | `no free address range for network …` | Every range in Harbor's block `10.200.0.0/13` is used by a Docker network or overlaps a network this machine is on (a VPN that routes all of `10.0.0.0/8`, for example). Remove Docker networks nothing uses (`docker network ls`, `docker network rm <name>`), or narrow that VPN's routes, then try again. |
 | `http://harbor.local` does not open on one device (often Windows or Android), or on none | Not every device and router can find `.local` names. Use the IP address the installer printed, for example `http://192.168.1.20/`. To see it again, run `hostname -I` on the machine and take the address that starts with `192.168.`, `10.` or `172.16.` to `172.31.` (not the `172.17.` one: that is Docker). Reserve that address for the machine in your router, so it does not change. The device must be on the same network: a guest Wi-Fi usually cannot reach other devices. |

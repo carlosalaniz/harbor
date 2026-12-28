@@ -21,6 +21,7 @@ import { aliasesOn, linkMembers, ownsLinkNetwork } from './link-members.js';
 import { isGateService, ownsSpaceNetwork, readSpaces, spaceNamesOf, spaceOfInstance } from './space-members.js';
 import { SPACE_LABEL, spaceNetworkLabels, spaceNetworkName } from '../planner/spaces.js';
 import type { NetworkInfo } from '../docker/adapter.js';
+import { asNoSpaceError } from '../state/no-space.js';
 import type { LinkRow, PlannedLink } from '../state/repo.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
@@ -277,7 +278,7 @@ export class OperationRunner {
       const inst = repo.instance(op.instanceId);
       const label = inst ? (inst.displayName ?? inst.name) : op.instanceId;
       const verb = op.kind.charAt(0).toUpperCase() + op.kind.slice(1);
-      const err = HarborError.is(e) ? e : new HarborError('INTERNAL', e instanceof Error ? e.message : String(e));
+      const err = HarborError.is(e) ? e : (asNoSpaceError(e) ?? new HarborError('INTERNAL', e instanceof Error ? e.message : String(e)));
       const review = needsReview(err);
       const code: ErrorCode = review ? 'REVIEW_NEEDED' : err.code;
       const message = review ? `${verb} ${label} needs your review: ${err.message}` : err.message;
@@ -3141,6 +3142,8 @@ function classifyRaw(e: unknown, secrets: string[]): { code: ErrorCode; message:
       default: return assertNever(e.kind, 'Docker error kind');
     }
   }
+  const full = asNoSpaceError(e);
+  if (full) return { code: full.code, message: full.message, nextAction: full.nextAction, state: 'failed' };
   const msg = (e as Error)?.message ?? String(e);
   return { code: 'INTERNAL', message: redact(msg), nextAction: 'Check the daemon log.', state: 'failed' };
 }

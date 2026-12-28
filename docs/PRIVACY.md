@@ -90,6 +90,8 @@ Everything else is in `/var/lib/harbor` and in your apps' folders, and is not se
 
 - **History of operations** (who installed, updated or removed what, and when): removed after 12 months. Harbor keeps an older
   entry only while something still points to it: an app's last operation, or a backup in the list.
+- **Daily copies of Harbor's database**: the newest 7, on this machine only. What you delete or change in Harbor, an old
+  password included, is still in the copies until seven newer ones replaced them.
 - **Addresses seen by Access Guard**: 30 days, at most 5,000; an address you tagged stays until you remove the tag.
 - **Log lines**: in the system journal, for as long as the machine keeps its journal.
 - **`harbor diagnostics`** prints a report and sends it nowhere. It masks names, addresses, repositories, your own folders
