@@ -33,13 +33,16 @@ pnpm dev
 Open `http://localhost:18000`. The user name is `admin`; the password is printed once, on the first start. To choose your own,
 start with `HARBOR_DEV_PASSWORD=a-good-password-123 pnpm dev`.
 
-Installing an app works, but it is pretend: no container starts and the app's own page is a placeholder. Everything is
-stored in `.harbor-dev`. Forgot the password, or the apps look broken after a restart? Stop Harbor, delete `.harbor-dev`
-and start again.
+It restarts by itself when you save a file it uses in `src/`, and you stay logged in. A restart can cut off an install
+or backup that is running.
+
+Installing an app works, but it is pretend: no container starts and the app's own page is a placeholder. Installed apps
+keep running across restarts. Pretend backup places do not keep what was stored in them. Everything is stored in
+`.harbor-dev`. Forgot the password, or want an empty Harbor? Stop Harbor, delete `.harbor-dev` and start again.
 
 | You change | Run |
 |---|---|
-| The daemon (`src/`) | `pnpm dev`, and start it again after a change |
+| The daemon (`src/`) | `pnpm dev`; it restarts after each change |
 | The console (`web/src/`) with a real daemon | `pnpm dev` and, in a second terminal, `pnpm dev:web`; open `http://localhost:5173` |
 | Only how the console looks | `pnpm dev:ui`; open `http://localhost:5173`. Example data, no daemon |
 | The first-run wizard | `HARBOR_DEV_ROOT=.harbor-dev/setup HARBOR_DEV_SETUP=1 pnpm dev`; the setup code is `123456` |

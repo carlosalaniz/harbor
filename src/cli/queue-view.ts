@@ -26,7 +26,7 @@ export function queueText(q: OperationQueueDto): string {
 // "<app> is busy (<kind> running|waiting). Queue <kind> to run after it? …"
 export function busyQuestion(app: string, kind: string, busy: Pick<OperationDto, 'kind' | 'state' | 'startedAt'>): string {
   const how = busy.state === 'queued' && !busy.startedAt ? 'waiting' : 'running';
-  return `${app} is busy (${busy.kind} ${how}). Queue ${kind} to run after it? Harbor plans it when its turn comes.`;
+  return `${app} is busy (${busy.kind} ${how}). Queue ${kind} to run after it? Harbor plans it when its turn comes.${kind === 'update' ? ' A queued update is not backed up first.' : ''}`;
 }
 
 // One line for `harbor status`: what runs and how many wait.

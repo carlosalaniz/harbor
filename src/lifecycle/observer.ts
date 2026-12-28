@@ -206,6 +206,7 @@ export class Observer {
         this.lastTailnetKeyCheck = Date.now();
         await checkTailnetKey(this.ctx);
       }
+      await this.service.updatesAfterBackup.tick();
       await this.service.runAutoUpdates();
       await this.verifyExposures(now);
     } catch (e) {
@@ -246,7 +247,7 @@ export class Observer {
           continue;
         }
         if (key && compareRevisions(cur!.revision, i.revision) > 0) {
-          this.ctx.notifier.notify({ kind: 'update-available', severity: 'info', title: `Update for ${i.displayName ?? i.name}`, body: `Revision ${i.revision} → ${cur!.revision}${cur!.version ? ` (${cur!.version})` : ''}. Update from the app drawer or Home; your data stays.`, instanceId: i.id, dedupeKey: key });
+          this.ctx.notifier.notify({ kind: 'update-available', severity: 'info', title: `Update for ${i.displayName ?? i.name}`, body: `Revision ${i.revision} → ${cur!.revision}${cur!.version ? ` (${cur!.version})` : ''}. Update from the app page or Home; the review shows its last backup.`, instanceId: i.id, dedupeKey: key });
         } else if (key) this.ctx.notifier.resolve(key);
       }
     } catch {

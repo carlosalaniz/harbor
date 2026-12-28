@@ -398,8 +398,9 @@ ports, published addresses, data volumes, your folders and secrets. It stops and
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
 release dropped are kept, never deleted), pulls the new images by digest, starts, and checks health.
 If the new release does not start or answer, Harbor puts the previous release back and starts it again;
-the operation fails with a clear message and the app keeps running as before. Data migrations are the
-app's own business: Harbor never touches the contents of a volume.
+the operation fails with a clear message and the app runs the previous release. Data migrations are the
+app's own business: Harbor never touches the contents of a volume, so what the new release already changed
+stays changed. That is why the review offers a backup first; say in `releaseNotes` when a release migrates data.
 
 **The version people see** (decision 174): the Store, the app page and update prompts show `release.version`
 when the manifest has it, word for word. Without it, Harbor shows the version `release.json` records for the image of
@@ -420,7 +421,7 @@ harbor packages validate ./my-app     # the daemon's validators on a folder (or 
 harbor packages add my-app.zip        # upload (pins images, reports what changed)
 harbor install my-app                 # install like any other package
 harbor list                           # UPDATE column shows "-> 2 (1.1.0)" when one is available
-harbor update my-app --yes            # update; rolls back automatically on failure
+harbor update my-app --yes            # update; the old release starts again on failure
 harbor packages remove my-app         # only after every app from it is uninstalled completely
 ```
 

@@ -6,7 +6,7 @@ For whoever changes Harbor's code, person or AI. The map of the repository is `A
 ## 7. Conventions and how to work here
 
 - Commands, the gate and what must be updated with the code: `AGENTS.md` §4.1.
-- Dev daemon: `pnpm dev` (fake Docker adapter, fakes for Tailscale/Caddy/net/fetcher/registry/release feed/power/unit starter; `HARBOR_DEV_SETUP=1 HARBOR_DEV_SETUP_CODE=…` starts in setup-wizard mode). `pnpm dev:ui` renders the console from fixtures (no daemon; `?screen=login` previews the login hero) — fastest UI iteration.
+- Dev daemon: `pnpm dev` (fake Docker adapter, fakes for Tailscale/Caddy/net/fetcher/registry/release feed/power/unit starter; `HARBOR_DEV_SETUP=1 HARBOR_DEV_SETUP_CODE=…` starts in setup-wizard mode); it restarts on each edit (`tsx watch`) and keeps its fake containers and sealed homes in `<HARBOR_DEV_ROOT>/fake-docker.json`. `pnpm dev:ui` renders the console from fixtures (no daemon; `?screen=login` previews the login hero) — fastest UI iteration.
 - Fake mode conveniences live in `src/daemon.ts` (`demoFetcher`, `demoRegistry`, `demoReleaseFeed`) and are shared by dev and tests.
 - Adding a DTO field: `src/contracts/api.ts` → `src/lifecycle/dto.ts` → consumers; web imports the same contract types.
 - Tailscale state (issue #15): `src/exposure/tailscale.ts` maps `BackendState` once into `state` (`TailnetState`, unknown words → `'unknown'`) and `ready` (running + a MagicDNS name). Callers check `st?.ready` (plus `httpsEnabled` where they publish), never the raw `backendState`, which stays only for display.

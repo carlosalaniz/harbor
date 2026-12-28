@@ -277,3 +277,7 @@ scope and behaviour come from [TDD.md](spec/TDD.md); these are the implementatio
 | 270 | 2026-12-28 | **Settings is a list up to 1024 px (#61)** | Tablets work like phones: the list, then one section. |
 | 271 | 2026-12-28 | **Format asks for the drive's label (#60)** | The name a person sees in the list, else the device name. It sits behind More on a drive that can already hold apps. |
 | 272 | 2026-12-28 | **Media and file apps ask for your folder up front (#60)** | "Where are your files?" is on the install page for these two categories; other apps keep it under More options. |
+| 273 | 2026-12-28 | **An app update waits for a fresh backup (#53)** | On by default in the review, Update all and `harbor update` when the app has a backup place. Anything but a full success holds the update and says why. The approved values stay in memory only, so a restart holds the update instead of running it. |
+| 274 | 2026-12-28 | **The daemon records one-click tool installs** | The root step writes a record file and never takes the state lock, which the running daemon holds; the daemon reads the record into its database. |
+| 275 | 2026-12-28 | **`pnpm dev` saves its pretend Docker (#67)** | The fake adapter's containers and volumes go to `fake-docker.json` in the dev folder, so apps survive a dev restart like on a real machine. Dev only. |
+| 276 | 2026-12-28 | **getharbor.app has a privacy page and keeps no request logs (#68)** | The page names the operator and a contact. Deploying is refused until both are filled in, so an anonymous page cannot go live. |

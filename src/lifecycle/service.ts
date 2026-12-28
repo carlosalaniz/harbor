@@ -16,7 +16,7 @@ import { checkSubmittedSettings, formatSettingValue, installSettingChanges, plan
 import { widgetAnswer } from '../system/app-answer.js';
 import { plannedConfigureInternet, plannedInstallInternet, plannedUpdateInternet, packageInternet, packageRequiresVpn } from '../planner/internet.js';
 import type { LinkRow, PlannedLink, PlannedSecret } from '../state/repo.js';
-import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, LoginChange, StorageUsageDto, SystemDto, SystemMetricsDto, WidgetDto } from '../contracts/api.js';
+import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, LoginChange, StorageUsageDto, SystemDto, SystemMetricsDto, UpdateAfterBackupDto, WidgetDto } from '../contracts/api.js';
 import { journalTail } from '../system/logs.js';
 import { lanAppHost, lanNames, lanUrl } from '../system/lan.js';
 import { caPem, ensureTlsCerts, HTTPS_ONLY_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileLanHttps, runtimeLanAccess } from '../system/lan-https.js';
@@ -44,7 +44,7 @@ import { INSTALLATION_RECOVERY_SETTING, newInstallationRecoveryKey, openInstalla
 import { stampInstallationRecovery } from '../storage/app-home.js';
 import type { ResourceRow } from '../state/repo.js';
 import { listMounts } from '../system/host-storage.js';
-import { FINAL_OPERATION_STATES, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PackageSourceRow, type PlanProposal, type PlanRow } from '../state/repo.js';
+import { FINAL_OPERATION_STATES, type BackupRunRow, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PackageSourceRow, type PlanProposal, type PlanRow } from '../state/repo.js';
 import { addSeconds, rfc3339 } from '../util.js';
 import { repoFullNameOf } from '../github/client.js';
 import { credentialLost, isCredentialLost, sourceRefused, validateGitSourceInput, validateGitToken, type GitAuth, type GitHead } from '../packages/git.js';
@@ -67,8 +67,6 @@ import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
 import { isNotificationKind } from '../notify/notifier.js';
 
-// Decision 176: an automatic update waits for its backup this long, and after a failed backup tries again this much later.
-const AUTO_UPDATE_BACKUP_DEADLINE_MS = 6 * 60 * 60_000;
 // decision 233: wrong recovery-key / passphrase checks allowed per window
 const SECRET_CHECK_LIMIT = 10;
 const SECRET_CHECK_WINDOW_MS = 10 * 60_000;
@@ -76,8 +74,10 @@ const SECRET_CHECK_WINDOW_MS = 10 * 60_000;
 function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 }
+// Decision 176: after a failed backup an automatic update tries again this much later.
 const AUTO_UPDATE_BACKUP_RETRY_MS = 4 * 60 * 60_000;
 import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
+import { askForBackup, backupAfter, UPDATE_BACKUP_DEADLINE_MS, UpdatesAfterBackup, whyNot } from './update-after-backup.js';
 
 // decision 193: { enabled: true, since } while developer mode is on (absent = off)
 export const DEVELOPER_MODE_SETTING = 'security.developerMode';
@@ -114,9 +114,12 @@ export class ApplicationService {
 
   // decision 177: "every app gets a Tailscale address" (the observer drives it; routes read and set it)
   readonly tailnetAll: TailnetAllPolicy;
+  // #53: updates a person approved with "Back up first" (the observer drives them)
+  readonly updatesAfterBackup: UpdatesAfterBackup;
 
   constructor(readonly ctx: Ctx) {
     this.tailnetAll = new TailnetAllPolicy(ctx, this);
+    this.updatesAfterBackup = new UpdatesAfterBackup(ctx, this);
   }
 
   onSubmit(wake: () => void): void {
@@ -423,7 +426,7 @@ export class ApplicationService {
         if (i.packageId !== s.packageId || i.installState !== 'installed' || i.activeOperationId) continue;
         const upd = this.updateFor(i, current);
         if (!upd) continue;
-        if (this.autoTried()[i.id] === upd.revision) continue;
+        if (this.autoTried()[i.id] === upd.revision || this.updatesAfterBackup.waiting(i.id)) continue;
         // decision 190: a locked app's update is refused at plan time; wait for the unlock instead of marking it tried
         if (this.homeUnreachable(i)) continue;
         this.setAutoTried(i.id, upd.revision);
@@ -658,9 +661,11 @@ export class ApplicationService {
   }
   // One update plan per eligible instance, submitted through the normal queue ("Update all").
   // Failures roll back per instance and never stop the rest (the queue is serial anyway).
-  async applyAllUpdates(actor: string): Promise<{ started: { instanceId: string; name: string; operationId: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }> {
+  // #53: an app with a backup place is backed up first; its update starts by itself after that (`backingUp`).
+  async applyAllUpdates(actor: string): Promise<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }> {
     const current = this.currentRevisionsSafe();
     const started: { instanceId: string; name: string; operationId: string }[] = [];
+    const backingUp: { instanceId: string; name: string }[] = [];
     const skipped: { instanceId: string; name: string; reason: string }[] = [];
     for (const i of this.ctx.repo.listInstances()) {
       if (!this.updateFor(i, current)) continue;
@@ -680,20 +685,25 @@ export class ApplicationService {
           continue;
         }
         const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, actor);
+        if (this.ctx.backups && !this.ctx.backups.ineligible(i) && this.ctx.backups.appPolicy(i.id).targets.length) {
+          this.updatesAfterBackup.start(plan.id, actor, {});
+          backingUp.push({ instanceId: i.id, name: i.name });
+          continue;
+        }
         const r = this.submit(plan.id, this.ctx.ids.uuid(), actor);
         started.push({ instanceId: i.id, name: i.name, operationId: r.operation.id });
       } catch (e) {
         skipped.push({ instanceId: i.id, name: i.name, reason: e instanceof Error ? e.message : String(e) });
       }
     }
-    return { started, skipped };
+    return { started, backingUp, skipped };
   }
   // Called by the observer: submit updates for auto-enabled instances (actor auto-update).
   // Each (instance, revision) is attempted once — a rolled-back update must not loop. Decision 176: the
   // attempt is remembered in the `updates.autoTried` setting, so a restart does not retry it either; and an
   // app that backs up somewhere gets a fresh restore point first (an update can migrate data in a way the
   // image rollback cannot undo). A backup that fails holds the update and says so; it is tried again later.
-  private autoBackups = new Map<string, { revision: string; since: string; heldUntil: number | null }>();
+  private autoBackups = new Map<string, { revision: string; since: string; over: string[]; heldUntil: number | null }>();
   async runAutoUpdates(): Promise<void> {
     const current = this.currentRevisionsSafe();
     for (const i of this.ctx.repo.listInstances()) {
@@ -730,25 +740,31 @@ export class ApplicationService {
     const label = i.displayName ?? i.name;
     const now = Date.now();
     const held = (why: string): 'wait' => {
-      this.autoBackups.set(i.id, { revision, since: this.ctx.repo.now(), heldUntil: now + AUTO_UPDATE_BACKUP_RETRY_MS });
-      this.ctx.notifier.notify({ kind: 'auto-update-held', severity: 'warning', title: `${label} was not updated automatically`, body: `Harbor backs ${label} up before an automatic update, and that backup did not succeed: ${why} It tries again in a few hours; Update from the app page skips the backup.`, instanceId: i.id, dedupeKey: `auto-update-held:${i.id}` });
+      this.autoBackups.set(i.id, { revision, since: this.ctx.repo.now(), over: [], heldUntil: now + AUTO_UPDATE_BACKUP_RETRY_MS });
+      this.ctx.notifier.notify({ kind: 'auto-update-held', severity: 'warning', title: `${label} was not updated automatically`, body: `Harbor backs ${label} up before an automatic update, and that backup did not succeed: ${why} It tries again in a few hours. You can also update from the app page and choose there whether to back up first.`, instanceId: i.id, dedupeKey: `auto-update-held:${i.id}` });
       return 'wait';
     };
     const pending = this.autoBackups.get(i.id);
     if (pending && pending.revision === revision && pending.heldUntil !== null && now < pending.heldUntil) return 'wait';
     if (!pending || pending.revision !== revision || pending.heldUntil !== null) {
+      let over: string[];
       try {
-        backups.runNow(i.id);
+        over = askForBackup(this.ctx, i.id);
       } catch (e) {
-        return held(e instanceof HarborError && e.nextAction ? `${e.message}. ${e.nextAction}` : e instanceof Error ? e.message : String(e));
+        return held(whyNot(e));
       }
-      this.autoBackups.set(i.id, { revision, since: this.ctx.repo.now(), heldUntil: null });
+      this.autoBackups.set(i.id, { revision, since: this.ctx.repo.now(), over, heldUntil: null });
       this.ctx.log.info(`auto-update of ${i.name}: backing it up first`, { instanceId: i.id, to: revision });
       return 'wait';
     }
-    const run = this.ctx.repo.backupRuns({ instanceId: i.id, kind: 'backup', limit: 5, startedBy: this.ctx.repo.now() }).find((r) => r.startedAt >= pending.since);
-    if (!run || run.state === 'running') {
-      if (now - Date.parse(pending.since) > AUTO_UPDATE_BACKUP_DEADLINE_MS) return held('it did not finish within six hours.');
+    let run: BackupRunRow | null;
+    try {
+      run = backupAfter(this.ctx, i.id, pending.over);
+    } catch (e) {
+      return held(whyNot(e));
+    }
+    if (!run) {
+      if (now - Date.parse(pending.since) > UPDATE_BACKUP_DEADLINE_MS) return held('it did not finish within six hours.');
       return 'wait';
     }
     if (run.state === 'failed' || run.state === 'skipped') return held(run.message ?? `the backup ${run.state === 'failed' ? 'failed' : 'was skipped'}.`);
@@ -1257,12 +1273,13 @@ export class ApplicationService {
 
   // Read-time look that is not a column: links, operator secrets and Hide from Home (decision 131: the
   // operator's per-app choice in the `home.hidden` setting wins over the package's suggestion).
-  private extraLook(i: InstanceRow, meta: { version: string | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null }): ReturnType<ApplicationService['linkLook']> & { version: string | null; hiddenFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; settings: NonNullable<InstanceSummary['settings']>; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits']; recovery: InstanceSummary['recovery'] } {
+  private extraLook(i: InstanceRow, meta: { version: string | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null }): ReturnType<ApplicationService['linkLook']> & { version: string | null; hiddenFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; settings: NonNullable<InstanceSummary['settings']>; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits']; recovery: InstanceSummary['recovery']; updateAfterBackup?: UpdateAfterBackupDto } {
     const choice = this.ctx.repo.setting<Record<string, boolean>>('home.hidden')?.[i.id];
     // decision 180: effective values (the operator's overrides, else the installed release's defaults)
     const settings = meta.settings.length ? settingDtos({ settings: meta.settings }, readSettingOverrides(this.ctx.config.stateDir, i.id)) : [];
     const login = i.installState === 'retained' ? null : this.appLogin(i);
-    return { ...this.linkLook(i, meta), recovery: recoveryOf(this.ctx.repo, i), version: meta.version, hiddenFromHome: choice ?? meta.hideFromHome, apiOnly: meta.apiOnly, ports: meta.ports, settings, ...(login ? { login } : {}), ...(this.ctx.egress ? { internet: this.ctx.egress.internetDto(i) } : {}), ...(this.ctx.advertise && i.installState !== 'retained' ? { announce: this.ctx.advertise.statusFor(i) } : {}), ...(meta.mainService ? { limits: this.resourcesDto(i, meta.mainService) } : {}) };
+    const after = this.updatesAfterBackup.get(i.id);
+    return { ...this.linkLook(i, meta), recovery: recoveryOf(this.ctx.repo, i), version: meta.version, hiddenFromHome: choice ?? meta.hideFromHome, apiOnly: meta.apiOnly, ports: meta.ports, settings, ...(login ? { login } : {}), ...(this.ctx.egress ? { internet: this.ctx.egress.internetDto(i) } : {}), ...(this.ctx.advertise && i.installState !== 'retained' ? { announce: this.ctx.advertise.statusFor(i) } : {}), ...(meta.mainService ? { limits: this.resourcesDto(i, meta.mainService) } : {}), ...(after && after.state !== 'started' ? { updateAfterBackup: after } : {}) };
   }
 
   // Decision 205: this machine's size; CPU and memory limits are bounded by it.
@@ -2241,6 +2258,7 @@ export class ApplicationService {
       if (repo.activeOperationsOf(inst.id).some((o) => o.kind === 'purge')) throw new HarborError('INVALID_STATE', `${label} is being removed completely`, { nextAction: 'Wait for it to finish; there is nothing left to act on afterwards.' });
       const operationId = ids.uuid();
       repo.insertQueuedAction({ id: operationId, idempotencyKey, actor, kind: k, instanceId: inst.id });
+      if (k === 'update') this.updatesAfterBackup.forget(inst.id);
       repo.syncActiveOperation(inst.id);
       repo.addEvent({ operationId, instanceId: inst.id, phase: 'queued', message: `${k} queued for ${label}; planned when its turn comes` });
       return { operation: repo.operation(operationId)!, created: true };
@@ -2907,7 +2925,8 @@ export class ApplicationService {
     const keptStorage: PlanProposal['storage'] = resources
       .filter((r) => (r.kind === 'volume' || r.kind === 'bind') && (next.manifest.storage ?? []).some((c) => c.composeVolume === r.role))
       .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '' }));
-    const droppedVolumes = resources.filter((r) => r.kind === 'volume' && !(next.manifest.storage ?? []).some((c) => c.composeVolume === r.role)).map((r) => r.name);
+    // '__home__' is the encrypted folder that holds all the app's data, not a volume the release names (SDK-2)
+    const droppedVolumes = resources.filter((r) => r.kind === 'volume' && r.role !== '__home__' && !(next.manifest.storage ?? []).some((c) => c.composeVolume === r.role)).map((r) => r.name);
     // endpoints: keep allocations for ids that still exist (container port may change), allocate the new ones
     const kept = inst.endpoints.filter((e) => next.manifest.endpoints[e.id]).map((e) => ({ ...e, service: next.manifest.endpoints[e.id]!.service, containerPort: next.manifest.endpoints[e.id]!.containerPort }));
     const missing = Object.keys(next.manifest.endpoints).filter((id) => !inst.endpoints.some((e) => e.id === id));
@@ -2967,12 +2986,12 @@ export class ApplicationService {
         ...(gpu ? gpuChanges(next.manifest, gpu) : []),
         ...droppedVolumes.map((v) => `Volume ${v} is no longer used by this release; it is kept, not deleted`),
         'Pull the new images by digest, start the new containers, check readiness',
-        'If the new release does not become healthy, put the previous release back and start it again',
+        'If the new release does not become healthy, put the previous release back and start it again. Its data is not put back: what the new release changed stays changed',
       ],
       warnings: [
         ...(next.origin === 'local' ? ['This is your own uploaded package; Harbor has not checked it on a real machine.'] : []),
         ...(internetPlan?.warnings ?? []),
-        'Apps usually migrate their own data forward on first start. Going back to the old release afterwards is only as safe as the app makes it; Harbor keeps your data as it is.',
+        'The new version may change its data when it starts, and the old version may then not be able to read it. Only a backup made before the update brings the old data back.',
         ...(next.manifest.presentation?.releaseNotes ? [`Release notes: ${next.manifest.presentation.releaseNotes}`] : []),
       ],
       releaseHashes: next.hashes,
@@ -3839,17 +3858,12 @@ export class ApplicationService {
         if (existing.planId === planId && existing.actor === actor) return { operation: existing, created: false };
         throw new HarborError('IDEMPOTENCY_CONFLICT', 'this idempotency key was already used for a different request', { operationId: existing.id });
       }
-      const plan = repo.plan(planId);
-      if (!plan) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
-      if (plan.actor !== actor) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
-      if (plan.consumedOperationId) {
-        throw new HarborError('IDEMPOTENCY_CONFLICT', `plan ${planId} was already submitted`, { operationId: plan.consumedOperationId, nextAction: 'Poll the existing operation instead of submitting again.' });
-      }
-      if (new Date(plan.expiresAt).getTime() <= this.ctx.clock.now().getTime()) throw new HarborError('PLAN_EXPIRED', `plan ${planId} expired at ${plan.expiresAt}`);
+      const plan = this.reviewedPlan(planId, actor);
       const operationId = ids.uuid();
       ({ checked, chosen } = this.acceptPlan(plan, operationId, opts));
       repo.insertOperation({ id: operationId, idempotencyKey, planId, actor, kind: plan.kind, instanceId: plan.instanceId });
       repo.consumePlan(planId, operationId);
+      if (plan.kind === 'update') this.updatesAfterBackup.forget(plan.instanceId);
       repo.syncActiveOperation(plan.instanceId);
       repo.addEvent({ operationId, instanceId: plan.instanceId, phase: 'queued', message: `${plan.kind} accepted for instance ${plan.proposal.name}` });
       const chosenLines = Object.entries(chosen).map(([id, v]) => {
@@ -3863,6 +3877,18 @@ export class ApplicationService {
     if (result.created && Object.keys(chosen).length) this.submittedSettings.set(planId, chosen);
     if (result.created) this.wake();
     return result;
+  }
+
+  // A plan that may be submitted now by this actor.
+  reviewedPlan(planId: string, actor: string): PlanRow {
+    const plan = this.ctx.repo.plan(planId);
+    if (!plan) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
+    if (plan.actor !== actor) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
+    if (plan.consumedOperationId) {
+      throw new HarborError('IDEMPOTENCY_CONFLICT', `plan ${planId} was already submitted`, { operationId: plan.consumedOperationId, nextAction: 'Poll the existing operation instead of submitting again.' });
+    }
+    if (new Date(plan.expiresAt).getTime() <= this.ctx.clock.now().getTime()) throw new HarborError('PLAN_EXPIRED', `plan ${planId} expired at ${plan.expiresAt}`);
+    return plan;
   }
 
   // Decision 177: the operator withdrew an app's main tailnet address: the every-app policy leaves it off (now or later).
@@ -3880,12 +3906,8 @@ export class ApplicationService {
     if (plan.proposal.exposure.endpointId === primary) this.tailnetAll.operatorWithdrew(plan.instanceId);
   }
 
-  // The accept half of submit, inside its transaction: the submitted values checked, permissions accepted or refused,
-  // ports claimed, an install's row created. Decision 183: also accepts a queued action planned at its turn
-  // (`queuedOperation` = that operation, already the app's active one).
-  private acceptPlan(plan: PlanRow, operationId: string, opts: SubmitOptions, queuedOperation?: string): { checked: { store: Record<string, string>; clear: string[] }; chosen: Record<string, SettingValue> } {
-    const { repo } = this.ctx;
-    const planId = plan.id;
+  // What a submission carries, checked against its plan: values, settings, accepted permissions. Changes nothing.
+  checkSubmission(plan: PlanRow, opts: SubmitOptions): { checked: { store: Record<string, string>; clear: string[] }; chosen: Record<string, SettingValue> } {
     const checked = checkSubmittedSecrets((plan.proposal.secrets ?? []) as PlannedSecret[], opts.secrets);
     const chosen = checkSubmittedSettings(plan.proposal.settings ?? [], opts.settings);
     // Decision 163: permissions are accepted by the person approving, never by default. Update-all, auto-update
@@ -3903,6 +3925,16 @@ export class ApplicationService {
       const what = [...asked.map((p) => `${p.service} ${p.permission}`), ...opened.map((p) => `open port ${p}`)].join(', ');
       throw new HarborError('PERMISSION_REQUIRED', `${plan.proposal.name} asks for permissions you have not accepted: ${what}`, { nextAction: 'Review them in the plan and approve with them accepted (console: tick the box; CLI: --accept-permissions).' });
     }
+    return { checked, chosen };
+  }
+
+  // The accept half of submit, inside its transaction: the submitted values checked, permissions accepted or refused,
+  // ports claimed, an install's row created. Decision 183: also accepts a queued action planned at its turn
+  // (`queuedOperation` = that operation, already the app's active one).
+  private acceptPlan(plan: PlanRow, operationId: string, opts: SubmitOptions, queuedOperation?: string): { checked: { store: Record<string, string>; clear: string[] }; chosen: Record<string, SettingValue> } {
+    const { repo } = this.ctx;
+    const planId = plan.id;
+    const { checked, chosen } = this.checkSubmission(plan, opts);
     // fixed ports (decision 163): the planner checked them; claim them now, unless this instance already holds one
     const fixedClaims = (instanceId: string) => {
       const claims = repo.claimedPorts();

@@ -75,16 +75,16 @@ for (const scheme of ['light', 'dark'] as const) {
         await scan(page, `app page, ${tab}`);
       }
       await app.getByRole('button', { name: 'Close dialog' }).click();
-      await page.goto('/#/store/jellyfin');
       const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
-  const openInstall = async () => {
-    await page.goto('/#/store/jellyfin');
-    const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
-    await expect(install.or(another).first()).toBeVisible();
-    if (await another.isVisible()) await another.click();
-    await expect(install).toBeVisible();
-  };
+      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+      const openInstall = async () => {
+        await page.goto('/#/store/jellyfin');
+        const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
+        await expect(install.or(another).first()).toBeVisible();
+        if (await another.isVisible()) await another.click();
+        await expect(install).toBeVisible();
+      };
+      await openInstall();
       await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
       await scan(page, 'install page');
       await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();

@@ -2557,9 +2557,9 @@ export class OperationRunner {
         const containers = await this.upAndRecord(op, inv, identity, restored);
         await this.checkReadiness(op, current, restored, containers);
         repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-        this.event(op, 'rollback', `${inst.name} is back on revision ${before.revision}; your data was not changed by Harbor`);
+        this.event(op, 'rollback', `${inst.name} is back on revision ${before.revision}. Harbor did not touch its data; what the new version changed in it stays changed`);
         this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: true };
-        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reasonOf(e)}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again.', reason: 'rolled-back' });
+        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reasonOf(e)}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again. If it misbehaves now, the new release may have changed its data: restore a backup made before the update.', reason: 'rolled-back' });
       } catch (re) {
         if (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back') throw re;
         this.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);

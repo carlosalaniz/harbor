@@ -153,7 +153,7 @@ describe('harbor queue wording (decision 183)', () => {
     expect(queueText({ active: [], recent: [] })).toBe('Nothing is running or waiting.');
   });
   it('asks once before queueing on a busy app, and sums the queue up for harbor status', () => {
-    expect(busyQuestion('Immich', 'update', { kind: 'install', state: 'applying', startedAt: 't' })).toBe('Immich is busy (install running). Queue update to run after it? Harbor plans it when its turn comes.');
+    expect(busyQuestion('Immich', 'update', { kind: 'install', state: 'applying', startedAt: 't' })).toBe('Immich is busy (install running). Queue update to run after it? Harbor plans it when its turn comes. A queued update is not backed up first.');
     expect(busyQuestion('Immich', 'stop', { kind: 'update', state: 'queued', startedAt: null })).toContain('(update waiting)');
     expect(queueStatusLine({ active: [], recent: [] })).toBe('Queue: idle');
     expect(queueStatusLine({ active: [op({ kind: 'install', state: 'applying', phase: 'pulling', startedAt: 't' }), op({}), op({})], recent: [] })).toBe('Queue: install of immich running (pulling), 2 waiting');
