@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -54,5 +54,33 @@ describe('bind marker', () => {
     const stamped = readDriveId(dir, 'inst-1', 'library')!;
     expect(() => verifyBindMarker(dir, 'inst-1', 'library', stamped)).not.toThrow();
     expect(() => verifyBindMarker(dir, 'inst-1', 'library', 'some-other-drive')).toThrowError(/not the drive/);
+  });
+  it('reads the marker only when it is a plain file of a sane size', () => {
+    const marker = { instanceId: 'inst-1', storageId: 'library', driveId: 'd-1' };
+    const outside = path.join(mkdtempSync(path.join(tmpdir(), 'harbor-bind-')), 'elsewhere.json');
+    writeFileSync(outside, JSON.stringify(marker));
+    const linked = mkdtempSync(path.join(tmpdir(), 'harbor-bind-'));
+    symlinkSync(outside, path.join(linked, '.harbor-bind.json'));
+    expect(readDriveId(linked, 'inst-1', 'library')).toBeNull();
+    expect(() => verifyBindMarker(linked, 'inst-1', 'library')).toThrowError(/no Harbor identity/);
+    const large = mkdtempSync(path.join(tmpdir(), 'harbor-bind-'));
+    writeFileSync(path.join(large, '.harbor-bind.json'), JSON.stringify({ ...marker, pad: 'x'.repeat(100_000) }));
+    expect(readDriveId(large, 'inst-1', 'library')).toBeNull();
+    const folder = mkdtempSync(path.join(tmpdir(), 'harbor-bind-'));
+    mkdirSync(path.join(folder, '.harbor-bind.json'));
+    expect(readDriveId(folder, 'inst-1', 'library')).toBeNull();
+  });
+  it('never writes the marker through a link', () => {
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'harbor-bind-'));
+    const kept = path.join(elsewhere, 'kept.txt');
+    writeFileSync(kept, 'keep me');
+    const dir = mkdtempSync(path.join(tmpdir(), 'harbor-bind-'));
+    symlinkSync(kept, path.join(dir, '.harbor-bind.json'));
+    expect(() => writeBindMarker(dir, 'inst-1', 'library', { required: true })).toThrowError(/cannot write in/);
+    expect(() => writeBindMarker(dir, 'inst-1', 'library')).not.toThrow(); // best effort
+    expect(readFileSync(kept, 'utf8')).toBe('keep me');
+    symlinkSync(path.join(elsewhere, 'new.txt'), path.join(elsewhere, '.harbor-bind.json'));
+    expect(() => writeBindMarker(elsewhere, 'inst-1', 'library', { required: true })).toThrowError(/cannot write in/);
+    expect(existsSync(path.join(elsewhere, 'new.txt'))).toBe(false);
   });
 });

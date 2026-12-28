@@ -19,6 +19,8 @@ import { listDevices, type DeviceInfo } from '../system/host-storage.js';
 import { driveAttentionText } from '../system/drive-attention.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
+import { HOME_NEXT_ACTION } from '../storage/home-layout.js';
+import { homeRowOf, HomeWatch } from './home-guard.js';
 import { linkNameDrift } from './link-members.js';
 import { checkTailnetKey } from './tailnet-key.js';
 import type { LinkRow } from '../state/repo.js';
@@ -190,6 +192,7 @@ export class Observer {
       // only act on a tick that could actually see the containers.
       if (ping.available) {
         this.notifyMissingFolders(runningByInstance);
+        await this.guardHomes(runningByInstance);
         this.autoStartRecovered(runningByInstance);
         this.autoStartUnlocked(fullyRunning);
         await this.checkLinkNames();
@@ -408,6 +411,29 @@ export class Observer {
     }
   }
 
+  // The same stop + bell for an encrypted app whose home is not the one Harbor sealed (home-guard.ts).
+  private readonly homes = new HomeWatch();
+  private async guardHomes(runningByInstance: Map<string, boolean>): Promise<void> {
+    try {
+      const rows = this.ctx.repo.resourcesByKind('volume').filter((r) => r.role === '__home__');
+      const running = (id: string) => runningByInstance.get(id) ?? false;
+      await this.homes.askNext(this.ctx.crypto, rows, (id) => running(id) && !this.ctx.repo.instance(id)?.activeOperationId);
+      for (const r of rows) {
+        const key = `storage-missing:${r.instanceId}:${r.role}`;
+        const reason = this.homes.problem(r, running(r.instanceId));
+        if (!reason) {
+          this.ctx.notifier.resolve(key);
+          continue;
+        }
+        const inst = this.ctx.repo.instance(r.instanceId);
+        this.ctx.notifier.notify({ kind: 'storage-missing', severity: 'error', title: `${inst?.displayName ?? inst?.name ?? 'An app'} has a different data folder`, body: `${reason} Harbor keeps the app stopped to protect its data. ${HOME_NEXT_ACTION}`, instanceId: r.instanceId, dedupeKey: key });
+        this.stopForMissingDrive(r.instanceId, r.name, reason, running(r.instanceId));
+      }
+    } catch (e) {
+      this.ctx.log.warn(`app home check failed: ${(e as Error).message}`);
+    }
+  }
+
   // Stop an app whose drive vanished: one queued stop plan per (instance,
   // folder-state), submitted like any other operation. Skips when the app is
   // already stopped, busy, or a stop was already attempted for this state.
@@ -472,6 +498,8 @@ export class Observer {
         } catch {
           ready = false;
         }
+        const home = homeRowOf(this.ctx.repo.resources(inst.id));
+        if (home && this.homes.problem(home, false)) ready = false;
         if (!ready) continue;
         const attempt = `${inst.id}:${folder}`;
         if (this.driveStartAttempts.has(attempt)) continue;

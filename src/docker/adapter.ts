@@ -52,6 +52,8 @@ export interface NetworkInfo {
   gateways: string[];
   // IPAM subnets (decision 184: the firewall marks what an app opens from its own network's subnet)
   subnets: string[];
+  // the bridge interface on this machine that carries the network (absent when Docker does not say)
+  bridge?: string;
 }
 
 // One command run inside a running container (package `afterStart` hooks, decision 116).

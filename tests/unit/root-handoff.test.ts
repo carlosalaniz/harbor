@@ -108,6 +108,25 @@ describe('crypto handoff after a timeout', () => {
     expect(started.at(-1)).toBe(`harbor-app-crypto@${ID}:destroy.service`);
   });
 
+  it('two steps of one app run one after the other, each with its own request and verdict', async () => {
+    const dir = stateDir();
+    const files = appCryptoFiles(dir, ID);
+    let running = 0;
+    const seen: string[] = [];
+    const p = new RootCryptoProvider(dir, async () => {
+      expect(++running).toBe(1);
+      const { action } = JSON.parse(readFileSync(files.request, 'utf8')) as { action: string };
+      await new Promise((r) => setTimeout(r, 20));
+      seen.push(action);
+      writeFileSync(files.status, JSON.stringify({ action, state: 'ok', message: 'ok', encrypted: true, unlocked: action === 'status', at: 'now' }));
+      running -= 1;
+    });
+    const ref = { instanceId: ID, home: '/mnt/a/harbor-apps/app/app' };
+    const [status] = await Promise.all([p.statusApp(ref), p.lockApp(ref)]);
+    expect(status).toEqual({ encrypted: true, unlocked: true });
+    expect(seen).toEqual(['status', 'lock']);
+  });
+
   it('a timeout that was stopped falls through to the normal verdict (none → hard error, nothing blocked)', async () => {
     const dir = stateDir();
     const files = appCryptoFiles(dir, ID);

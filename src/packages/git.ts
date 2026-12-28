@@ -249,6 +249,12 @@ export class FakeGit implements GitFetcher {
 // Read a fetched tree's package directory (<subpath>/harbor/) into the file map the import pipeline eats.
 export function readPackageTree(tree: GitTree, subpath: string | null): Map<string, Buffer> {
   const base = subpath ? path.join(tree.dir, subpath) : tree.dir;
+  // Every folder on the way is a real one too: the path is the operator's, what lies at it is the repository's.
+  let at = tree.dir;
+  for (const part of (subpath ?? '').split('/').filter(Boolean)) {
+    at = path.join(at, part);
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) throw new HarborError('INVALID_PACKAGE', `${path.relative(tree.dir, at)} is a symbolic link in the repository`, { nextAction: 'Point the source at the real folder that holds harbor/.' });
+  }
   const pkgDir = path.join(base, 'harbor');
   // lstat (decision 165): neither harbor/ nor a file in it may be a link (it could read any host file into the package).
   const st = lstatSync(pkgDir, { throwIfNoEntry: false });

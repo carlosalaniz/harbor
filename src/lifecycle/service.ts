@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { spaceOfInstance } from './space-members.js';
 import path from 'node:path';
 import { UUID_RE } from '../contracts/patterns.js';
@@ -33,7 +33,9 @@ import { LABELS } from '../naming.js';
 import { copyNote, identityFor, oneCopyNextAction, ownedVolumeName, proposeName, type InstanceIdentity } from '../planner/identity.js';
 import { allocateEndpoints } from '../planner/ports.js';
 import { renderCompose } from '../planner/render.js';
-import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../storage/host-path.js';
+import { checkHostDirectory, checkOwnFolder, hostPathsOverlap, normalizeHostPath, type HostPathCheck } from '../storage/host-path.js';
+import { isRealDir } from '../storage/real-dir.js';
+import { assertHomeFolders } from '../storage/home-layout.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { installCandidates } from '../storage/install-location.js';
 import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
@@ -515,6 +517,13 @@ export class ApplicationService {
       dataWritable = false;
     }
     return installCandidates(mounts, { path: this.ctx.config.userDataDir, exists: true, writable: dataWritable });
+  }
+  // A folder of the operator's own for one app: what it may not be (storage/host-path.ts). Asked at plan time and
+  // again when the install runs.
+  checkOwnFolder(input: string): HostPathCheck {
+    const homes = this.ctx.repo.resourcesByKind('volume').filter((r) => r.role === '__home__').map((r) => r.name);
+    const appFolders = [...homes, ...this.installCandidates().map((c) => c.dir).filter((d) => existsSync(d))];
+    return checkOwnFolder(input, { stateDir: this.ctx.config.stateDir, dataDir: this.ctx.config.userDataDir, appFolders });
   }
   // The Harbor data folder (system disk, not portable) is the default-encrypt
   // location (decision 94): apps there seal with Harbor's own key, need no
@@ -1989,14 +1998,7 @@ export class ApplicationService {
       // package dir; homes live inside those.
       let packageDirs: string[];
       try {
-        packageDirs = readdirSync(c.dir).filter((n) => {
-          if (n.startsWith('.')) return false;
-          try {
-            return statSync(path.join(c.dir, n)).isDirectory();
-          } catch {
-            return false;
-          }
-        });
+        packageDirs = readdirSync(c.dir).filter((n) => !n.startsWith('.') && isRealDir(path.join(c.dir, n)));
       } catch {
         continue; // candidate dir missing (drive yanked mid-scan): skip quietly
       }
@@ -2036,6 +2038,7 @@ export class ApplicationService {
   // app. Ports re-allocate locally; identity (UUID) travels in the manifest.
   async adoptApp(home: string, passphrase: string, opts: { name?: string; acceptPermissions?: boolean } | undefined, actor: string): Promise<InstanceSummary> {
     const { manifest } = describeAppHome(home);
+    assertHomeFolders(home, [], { mayMiss: true });
     const masterKey = await unlockAppHome(home, passphrase);
     try {
       // decision 183: a row freed by an adopt cancelled before it ran is not "adopted here" (acceptPlan brings it back)
@@ -3143,7 +3146,7 @@ export class ApplicationService {
         if (claim.external?.required) throw new HarborError('INVALID_REQUEST', `${pkg.manifest.metadata.name} needs a folder for ${claim.purpose} (storage claim ${claim.id})`, { nextAction: `Pass storage.${claim.id}.hostPath (CLI: --storage ${claim.id}=/path). ${claim.external.hint}` });
         return { id: claim.id, composeVolume: claim.composeVolume, volumeName: ownedVolumeName(identity, claim.composeVolume), purpose: claim.purpose };
       }
-      const { path: hostPath } = checkHostDirectory(choice.hostPath);
+      const { path: hostPath } = this.checkOwnFolder(choice.hostPath);
       assertMarkerWritable(hostPath); // decision 121: the drive guard needs this app's marker in it
       const clash = inUse.find((u) => hostPathsOverlap(u.path, hostPath));
       if (clash) throw new HarborError('OWNERSHIP_CONFLICT', `${hostPath} overlaps ${clash.path}, already used by instance ${clash.instance}`, { nextAction: 'Choose a different folder; two apps must not share or nest their storage.' });

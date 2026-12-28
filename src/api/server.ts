@@ -25,6 +25,7 @@ import type { SpacesService, SpaceChange } from '../lifecycle/spaces.js';
 import type { BackupAppPolicyDto, BackupPolicyDto } from '../contracts/api.js';
 import { CATALOG_STATUS_SCHEMA, DEVELOPER_MODE_SCHEMA, QUEUEABLE_KINDS, type QueueableKind } from '../contracts/api.js';
 import { isLanPeer, lanHostAllowed } from '../system/lan.js';
+import { cameOverTailnet, tailnetView } from '../system/tailnet-peer.js';
 import { hostname as osHostname } from 'node:os';
 import { hostFacts } from '../system/metrics.js';
 import { ID_PATTERN, UUID_PATTERN } from '../contracts/patterns.js';
@@ -161,6 +162,14 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     const extra = tools.extraOrigins(); // tailnet UI exposure, when configured
     // Decision 165: a LAN name only counts from a peer on a local network (Caddy, in front, checks the same).
     const lanOk = (h: string) => config.lan.enabled && lanHostAllowed(h, config.lan.port, config.listen.port) && isLanPeer(req.socket.remoteAddress);
+    // LAN mode answers on every interface; over Tailscale the console follows its own switch.
+    if (config.lan.enabled && !tools.uiExposure()) {
+      const client = clientOf(req).id;
+      const proxiedFor = client.startsWith('via-proxy:') ? client.slice('via-proxy:'.length) : null;
+      if (cameOverTailnet(tailnetView(), { socket: req.socket, host, lanName: !allowedHosts.has(host), proxiedFor })) {
+        throw new HarborError('FORBIDDEN_ORIGIN', 'Harbor is not open to your Tailscale devices', { nextAction: 'From your home network, or on the machine itself, turn on Settings → Remote access → Harbor on your tailnet. Then open the address shown there.' });
+      }
+    }
     if (!allowedHosts.has(host) && !extra.hosts.includes(host) && !lanOk(host)) {
       throw new HarborError('FORBIDDEN_ORIGIN', `Host ${host || '(missing)'} is not the configured management address`, { nextAction: `Use ${origin}.` });
     }

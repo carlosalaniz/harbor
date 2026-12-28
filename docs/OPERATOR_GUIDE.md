@@ -534,7 +534,10 @@ Rules and behaviour:
   subfolders; *Create folder here* works wherever the `harbor` account may write (the data folder
   always). Typing a path is still possible under *Type a path instead*.
 - Absolute path, must exist and be a directory; system locations (`/etc`, `/usr`, `/var/lib/docker`,
-  `/var/lib/harbor`, …) and the root are refused, also when a symlink points there.
+  `/var/lib/harbor`, …) and the root are refused, also when a symlink points there. So is any folder that
+  holds one of them, Harbor's data folder itself (`/srv/harbor`; a folder inside it is fine) and a folder or
+  drive that holds encrypted apps (`harbor-apps`). Choose a folder with only this app's files. This is checked
+  when you choose the folder: an app that already uses one keeps it.
 - Two instances cannot share or nest their folders; the plan says which instance uses a folder.
 - Remove leaves the folder untouched. Reinstall and start check that it still exists; a missing
   folder blocks with `DATA_MISSING` (mount or restore it at the same path, then retry).
@@ -569,6 +572,10 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   When the right folder is back, Harbor starts the app again by itself
   (*Automatically start apps when their drive returns*, on by default) and the
   bell row disappears.
+- An encrypted app starts only when its folders on the drive are the ones Harbor made (real folders, not
+  links to another place) and its data is encrypted and unlocked. Otherwise the start is refused with
+  `DATA_MISSING`. If Harbor finds this while the app runs, it stops the app and the bell says why. Put the
+  right drive or folder back, or restore the app from a backup.
 - A drive on the wrong filesystem (exFAT, NTFS, vfat — shown as *cannot hold
   apps as-is*) can be converted in place: **Format…** next to the drive
   erases everything on it and formats it as ext4, then remounts it at the usual
@@ -1201,6 +1208,9 @@ Every app has an **Internet access** choice (decision 184):
   notification then goes away. Settings → VPN shows the rules' state meanwhile.
 - **What stays direct**: Harbor itself (updates, the catalog, Tailscale, Let's Encrypt) and image downloads for
   updates (Docker pulls them on the host), so offline and VPN apps still update.
+- **Raw network access**: an app that is offline or goes through the VPN cannot build its own network packets, so
+  some `ping` and network-scan tools inside it do not work. An app that already ran in one of these modes gets this
+  the next time Harbor re-creates its containers (an update, a repair, a restart).
 - **Apps that only go through the VPN** (since 0.48.0, decision 208; e.g. IP Lookup): the package says so, Direct is
   not offered (Offline is), and installing one waits until a VPN is set up.
 - **Packages** may ask for a default (`network.internet`, e.g. *offline* for an app that never needs the internet);
@@ -1352,7 +1362,11 @@ Notes:
 - Tailnet addresses published before 0.23.0 used the app's own port number. Harbor moves each one to its
   own port once after the upgrade (new entry first, old one removed after) and leaves a notification with
   the new address; an app whose main address is the tailnet one should be restarted so its links follow.
-- The Harbor UI is loopback and tailnet only; the API refuses any public exposure of it.
+- The Harbor UI answers on this machine, in LAN mode on your home network, and on your tailnet when you turn on
+  *Harbor on your tailnet* (Settings → Remote access); the API refuses any public exposure of it. While that switch
+  is off, the console also refuses devices that reach it over Tailscale in LAN mode, on this machine's Tailscale
+  address or any other. Turn the switch on from your home network or on the machine itself. App ports in LAN mode are
+  not covered by it: they answer on every interface.
 
 ### Every app on Tailscale (since 0.33.0; on by default for a new Harbor since 0.42.0)
 

@@ -8,7 +8,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { chownTree, type ChownStep, type Owner } from '../bootstrap/safe-write.js';
+import { chownTree, readFileNoFollow, type ChownStep, type Owner } from '../bootstrap/safe-write.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { SETTINGS_FILE } from '../lifecycle/instance-dir.js';
@@ -32,6 +32,16 @@ const count = (files: Map<string, Buffer>) => ({
   appHomes: [...files.keys()].filter((k) => k.startsWith('app-homes/')).length,
 });
 
+// A drive's content is not trusted: only a plain manifest counts, never one read through a link.
+function homeManifest(home: string): Buffer | null {
+  try {
+    const raw = readFileNoFollow(`${home}/manifest.json`);
+    return raw === null ? null : Buffer.from(raw, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 export async function exportRecoveryFile(stateDir: string, file: string, passphrase: string, harborVersion: string): Promise<RecoveryExportResult> {
   const lock = acquireLock(stateDir, 'recovery-export');
   try {
@@ -43,7 +53,8 @@ export async function exportRecoveryFile(stateDir: string, file: string, passphr
       const homes: { home: string; manifest: Buffer }[] = [];
       for (const inst of repo.listInstances()) {
         const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-        if (home && existsSync(`${home.name}/manifest.json`)) homes.push({ home: home.name, manifest: readFileSync(`${home.name}/manifest.json`) });
+        const manifest = home ? homeManifest(home.name) : null;
+        if (home && manifest) homes.push({ home: home.name, manifest });
       }
       addAppHomeManifests(files, homes);
     } finally {

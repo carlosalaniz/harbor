@@ -600,6 +600,10 @@ It is a default, not a permission: the operator's choice wins and is kept across
 changes it moves only apps that follow the default (the update review says so). Images are pulled by Docker on the
 host, so offline and VPN apps update as usual.
 
+In both modes the services run without Docker's `NET_RAW` capability (no raw sockets), except a service with the
+`net-admin` or `privileged` permission. A program that needs raw sockets, such as an image's `ping` with file
+capabilities, fails there; check your app in the mode it asks for.
+
 **Only through the VPN** (`network.requireVpn: true`, Harbor 0.48.0, decision 208): for an app whose outgoing traffic
 must never come from the operator's own address (an app that queries third-party services about other people's
 addresses). Its default becomes `vpn` (`internet:` may still say `offline`; `direct` is refused at upload). The

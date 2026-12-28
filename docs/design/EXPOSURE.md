@@ -184,7 +184,10 @@ created by Harbor are never touched. Uninstalling a provider requires no active 
 
 - Public exposure puts the *app* on the internet. Apps without their own login get `basic`
   protection by default; the administrator can opt out per exposure and the UI says so in red.
-- The Harbor UI/API is loopback and tailnet only. Tailnet exposure relies on your tailnet ACLs.
+- The Harbor UI/API is loopback, LAN (LAN mode) and tailnet only. Tailnet exposure relies on your tailnet ACLs and
+  follows its own switch: while it is off, the API refuses requests that came over Tailscale, also in LAN mode
+  (`src/system/tailnet-peer.ts`: the connection's own address, the Host, or the client Caddy names; no Tailscale
+  interface, no check).
 - Caddy and tailscaled run as host services with their own upstream update channels; Harbor does not
   update them.
 - Generated basic-auth credentials are retained instance secrets, shown once at creation.

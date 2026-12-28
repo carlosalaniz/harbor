@@ -149,6 +149,7 @@ export class FakeCryptoProvider implements CryptoProvider {
   async unlockApp(ref: AppHomeRef, _masterKeyHex: string): Promise<void> {
     this.calls.push({ op: 'unlockApp', home: ref.home });
     this.fail();
+    this.sealed.add(ref.home); // fscrypt unlocks only what is sealed: the disk remembers, this fake does not
     this.open.add(ref.home);
   }
   async lockApp(ref: AppHomeRef): Promise<void> {
@@ -353,7 +354,15 @@ export class RootCryptoProvider implements CryptoProvider {
     this.unsettled = new UnsettledUnits(unitState);
   }
 
-  private async run(ref: AppHomeRef, action: AppCryptoAction, extra: { protectorName?: string; keyHex?: string; imports?: VolumeImport[]; target?: string } = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
+  // One step per app at a time: they share the request and status files (the observer asks for the seal too).
+  private readonly last = new Map<string, Promise<unknown>>();
+  private run(ref: AppHomeRef, action: AppCryptoAction, extra: Parameters<RootCryptoProvider['step']>[2] = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
+    const mine = (this.last.get(ref.instanceId) ?? Promise.resolve()).then(() => this.step(ref, action, extra));
+    this.last.set(ref.instanceId, mine.catch(() => undefined));
+    return mine;
+  }
+
+  private async step(ref: AppHomeRef, action: AppCryptoAction, extra: { protectorName?: string; keyHex?: string; imports?: VolumeImport[]; target?: string } = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
     // a step of this app that timed out and may still run (e.g. a seal) blocks every other one (e.g. its rollback's destroy)
     await this.unsettled.check(ref.instanceId);
     const files = appCryptoFiles(this.stateDir, ref.instanceId);

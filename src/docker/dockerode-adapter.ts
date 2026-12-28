@@ -219,7 +219,7 @@ export class DockerodeAdapter implements DockerAdapter {
   async inspectNetwork(idOrName: string): Promise<NetworkInfo | null> {
     try {
       const n = await this.docker.getNetwork(idOrName).inspect();
-      return { id: n.Id, name: n.Name, labels: n.Labels ?? {}, containerIds: Object.keys(n.Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n) };
+      return { id: n.Id, name: n.Name, labels: n.Labels ?? {}, containerIds: Object.keys(n.Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n), ...bridgeOf(n) };
     } catch (e) {
       if (isNotFound(e)) return null;
       throw e;
@@ -230,7 +230,7 @@ export class DockerodeAdapter implements DockerAdapter {
     const filters: Record<string, string[]> = {};
     if (labels) filters['label'] = Object.entries(labels).map(([k, v]) => `${k}=${v}`);
     const list = await this.docker.listNetworks({ filters: JSON.stringify(filters) });
-    return list.map((n) => ({ id: n.Id, name: n.Name, labels: (n.Labels ?? {}) as Record<string, string>, containerIds: Object.keys((n as { Containers?: Record<string, unknown> }).Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n) }));
+    return list.map((n) => ({ id: n.Id, name: n.Name, labels: (n.Labels ?? {}) as Record<string, string>, containerIds: Object.keys((n as { Containers?: Record<string, unknown> }).Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n), ...bridgeOf(n) }));
   }
 
   async removeNetwork(id: string): Promise<void> {
@@ -356,6 +356,13 @@ export class DockerodeAdapter implements DockerAdapter {
 function subnetsOf(n: unknown): string[] {
   const cfg = (n as { IPAM?: { Config?: { Subnet?: string }[] } }).IPAM?.Config ?? [];
   return cfg.map((c) => c.Subnet).filter((g): g is string => typeof g === 'string' && g.length > 0);
+}
+
+// Docker names a bridge network's interface after its id, unless the network was made with another name.
+function bridgeOf(n: unknown): { bridge?: string } {
+  const net = n as { Id?: string; Driver?: string; Options?: Record<string, string> | null };
+  if (net.Driver !== 'bridge' || !net.Id) return {};
+  return { bridge: net.Options?.['com.docker.network.bridge.name'] ?? `br-${net.Id.slice(0, 12)}` };
 }
 
 function gatewaysOf(n: unknown): string[] {
