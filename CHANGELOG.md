@@ -55,6 +55,13 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - An app's page shows its notes. Search finds more words, and there is a *Recommended* row.
 - *Install tested* now says when, and that it does not cover the features of the app.
 
+**Your own apps**
+
+- `harbor packages init <folder>` writes a small app that works, to change into your own.
+- An error in a package names the file, the line and the column, and says what to write instead.
+- Editors can check `manifest.yaml` and `compose.yaml` while you type: the schemas are in `docs/schemas/`.
+- An app from a git repository now gets its updates also when the `revision` line has a comment behind it.
+
 **The command line**
 
 - New: `harbor updates` (all apps at once, and automatic updates), `harbor notifications` and where they are sent,

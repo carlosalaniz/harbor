@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { CatalogItemDto, InstanceSummary, PackageImportResultDto, PlanDto } from '../../src/contracts/api.js';
+import { scaffoldFiles } from '../../src/packages/scaffold.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { startHarness, type Harness } from './harness.js';
 
@@ -54,6 +55,16 @@ const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circl
 const upload = (files: Record<string, string>, fileName = 'hello.zip') => h.api.expect<PackageImportResultDto>(201, 'POST', '/v1/packages', { fileName, dataUrl: `data:application/zip;base64,${writeZip(files, { folder: 'hello' }).toString('base64')}` });
 const byName = async (name: string) => (await h.api.instances()).find((i) => i.name === name);
 
+it('the files of harbor packages init go into Harbor as they are: upload, install (#73)', async () => {
+  const files = scaffoldFiles({ id: 'starter', name: 'Starter', harborVersion: '0.58.0' });
+  const r = await upload(files, 'starter.zip');
+  expect(r.pinned).toEqual([{ service: 'web', from: 'nginx:1.28-alpine', to: `nginx@sha256:${'2'.repeat(64)}` }]);
+  const { op } = await h.api.run({ kind: 'install', packageId: 'starter' });
+  expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+  await h.api.run({ kind: 'purge', instanceId: (await byName('starter'))!.id });
+  await h.api.expect(204, 'DELETE', '/v1/packages/starter');
+});
+
 describe('your own apps: upload, install, update, rollback, remove', () => {
   it('uploads a package with a tag image: pinned by digest, listed as local, installable; the icon is served', async () => {
     const r = await upload({ 'manifest.yaml': manifest('1'), 'compose.yaml': compose('nginx:1.27-alpine'), 'icon.svg': ICON });
@@ -75,6 +86,10 @@ describe('your own apps: upload, install, update, rollback, remove', () => {
     // bad uploads are refused with a reason
     await h.api.expectError(422, 'INVALID_PACKAGE', 'POST', '/v1/packages', { fileName: 'x.zip', dataUrl: `data:application/zip;base64,${writeZip({ 'manifest.yaml': manifest('1').replace('id: hello', 'id: excalidraw'), 'compose.yaml': compose('nginx:1.27-alpine'), 'icon.svg': ICON }).toString('base64')}` });
     await h.api.expectError(422, 'INVALID_PACKAGE', 'POST', '/v1/packages', { fileName: 'x.zip', dataUrl: `data:application/zip;base64,${Buffer.from('nope nope nope nope nope nope nope').toString('base64')}` });
+    // SDK-17: a file that does not fit: the line and the column, in the answer too
+    const bad = await h.api.expectError(422, 'INVALID_PACKAGE', 'POST', '/v1/packages', { fileName: 'x.zip', dataUrl: `data:application/zip;base64,${writeZip({ 'manifest.yaml': manifest('1').replace('containerPort: 80', 'containerPort: "80"'), 'compose.yaml': compose('nginx:1.27-alpine'), 'icon.svg': ICON }).toString('base64')}` });
+    expect(bad.error.message).toBe('manifest.yaml, line 18, column 5: endpoints.web.containerPort must be a whole number, not text: write it without quotes');
+    expect(bad.error.details).toEqual(['line 18, column 5: endpoints.web.containerPort must be a whole number, not text: write it without quotes']);
     // install like any other app
     const plan = await h.api.plan({ kind: 'install', packageId: 'hello' });
     expect(plan.warnings.join(' ')).toMatch(/your own uploaded app/);

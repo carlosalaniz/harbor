@@ -82,7 +82,7 @@ scripts/        catalog-pin/hash/verify/bundle (take --catalog <dir> or HARBOR_C
                 the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed), vm/ controllers
 docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package authoring),
                 VERIFICATION.md (evidence log), FUTURE.md (deliberately not built), TODO.md (wanted, not built yet),
-                design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json (GENERATED — never hand-edit)
+                design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json + schemas/ (GENERATED — never hand-edit)
 ```
 
 Key separations (do not blur them):
@@ -180,7 +180,8 @@ Key separations (do not blur them):
    - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **313**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
-   - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
+   - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes
+     `docs/schemas/`); `docs/DEVELOPER_PACKAGES.md` (its §1 template = `src/packages/scaffold.ts`) and the relevant
      `docs/design/*.md`.
    - **[Maintainer]** New version behavior → `docs/VERIFICATION.md` section + `docs/dev/PROGRESS.md` phase row + counts.
      Live-run folders (`docs/evidence/vm-<ts>/`) are git-ignored by default (most are iteration
