@@ -8,6 +8,7 @@ import { asNoSpaceError } from '../state/no-space.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
 import { ensureInstanceDirs } from './instance-dir.js';
+import { storedSecrets } from './operations/secrets.js';
 import type { SettingValue } from '../contracts/types.js';
 import { healFalseHomes } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
@@ -373,7 +374,7 @@ export class OperationRunner implements AddressRun {
         this.ctx.log.warn(`${op.kind} interrupted by shutdown; left in state ${repo.operation(op.id)?.state} for recovery`, { operationId: op.id });
         return;
       }
-      const { code, message, state, raw, ...said } = classify(e, secretValues);
+      const { code, message, state, raw, ...said } = classify(e, [...secretValues, ...storedSecrets(this.ctx.config.stateDir, inst.id), ...this.freshLogins.map((l) => l.value)]);
       // a failed update that was rolled back leaves the app installed and running on the previous release
       const rolledBack = (op.kind === 'update' || op.kind === 'seal' || op.kind === 'move' || op.kind === 'restore' || op.kind === 'backup') && this.opResult?.['rolledBack'] === true;
       // A stale plan (the catalog moved on before the queue reached it) changed nothing: the app keeps its state,
@@ -498,7 +499,8 @@ export function classify(e: unknown, secrets: string[]): { code: ErrorCode; mess
 }
 
 function classifyRaw(e: unknown, secrets: string[]): { code: ErrorCode; message: string; nextAction: string; state: 'failed' | 'needs_action' } {
-  const redact = (s: string) => secrets.reduce((acc, v) => (v ? acc.split(v).join('[redacted]') : acc), s);
+  // the longest first: a secret inside another one must not leave the rest of it readable
+  const redact = (s: string) => [...secrets].sort((a, b) => b.length - a.length).reduce((acc, v) => (v ? acc.split(v).join('[redacted]') : acc), s);
   if (e instanceof HarborError) {
     const needsAction: ErrorCode[] = ['OWNERSHIP_CONFLICT', 'DATA_MISSING', 'SECRET_MISSING', 'STATE_CHANGED'];
     return { code: e.code, message: redact(e.message), nextAction: e.nextAction, state: needsAction.includes(e.code) ? 'needs_action' : 'failed' };

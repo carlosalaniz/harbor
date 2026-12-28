@@ -1,6 +1,6 @@
 import { gatedEndpoints, LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, legacyLoginKeySecret, legacyLoginPasswordSecret } from '../planner/gate.js';
 import { readChoice, type ResourceChoice } from '../planner/resources.js';
-import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import type { InternetMode, LoadedPackage, Manifest, SettingValue } from '../contracts/types.js';
 import { UUID_RE } from '../contracts/patterns.js';
@@ -186,6 +186,23 @@ export function removeSecret(secretsDir: string, secretId: string): void {
 
 export function secretExists(secretsDir: string, secretId: string): boolean {
   return statSync(secretFile(secretsDir, secretId), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+// Every secret stored for an app, for the list of words an error may not show. A step that reads one more file cannot
+// forget to add it. Never throws and never makes the folder: the app may be gone by now.
+export function everyStoredSecret(stateDir: string, instanceId: string): string[] {
+  const dir = path.join(instanceDir(stateDir, instanceId), 'secrets');
+  const out: string[] = [];
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const value = readFileSync(path.join(dir, e.name), 'utf8').trim();
+      if (value.length >= 4) out.push(value, encodeURIComponent(value)); // hiding every "a" or "no" would only garble the text
+    }
+  } catch {
+    /* no folder, or gone while reading: what was read so far still counts */
+  }
+  return out;
 }
 
 export function writeJsonPrivate(file: string, value: unknown): void {

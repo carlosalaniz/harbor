@@ -3,7 +3,7 @@ import { HarborError } from '../../errors.js';
 import { appLoginOf, gateCookieName, gatedEndpoints, gatePasswordHash, LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, type GateRender } from '../../planner/gate.js';
 import type { LoadedPackage, SettingValue } from '../../contracts/types.js';
 import type { InstanceRow, OperationRow } from '../../state/repo.js';
-import { adoptLegacyLogin, generateSecretOnce, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, secretExists, writeOperatorSecret, writeSettingOverrides, readLoginChoices } from '../instance-dir.js';
+import { adoptLegacyLogin, everyStoredSecret, generateSecretOnce, instanceDir, loginSecretId, readOperatorSecret, readSecret, readSettingOverrides, secretExists, writeOperatorSecret, writeSettingOverrides, readLoginChoices } from '../instance-dir.js';
 import { applySettingValues, formatSettingValue, settingsOf } from '../../planner/settings.js';
 import type { OpRun } from '../op-run.js';
 
@@ -140,4 +140,19 @@ export function provisionedLabel(pkg: LoadedPackage): string {
 
 export function shownOnce(pkg: LoadedPackage, values: Record<string, string>): { id: string; label: string; value: string }[] {
   return (pkg.manifest.secrets ?? []).filter((s) => s.showOnce && s.source !== 'operator' && values[s.id] !== undefined).map((s) => ({ id: s.id, label: s.showOnce!, value: values[s.id]! }));
+}
+
+// What an error of this app may not show: every stored secret, and the hash of its login page (made from two of them).
+export function storedSecrets(stateDir: string, instanceId: string): string[] {
+  const values = everyStoredSecret(stateDir, instanceId);
+  const secretsDir = path.join(instanceDir(stateDir, instanceId), 'secrets');
+  try {
+    if (secretExists(secretsDir, LOGIN_PASSWORD_SECRET) && secretExists(secretsDir, LOGIN_KEY_SECRET)) {
+      const hash = gatePasswordHash(readOperatorSecret(secretsDir, LOGIN_PASSWORD_SECRET), readOperatorSecret(secretsDir, LOGIN_KEY_SECRET));
+      values.push(hash, hash.replaceAll('$', '$$$$')); // Compose files write $ as $$
+    }
+  } catch {
+    /* an empty or unreadable file holds nothing to hide */
+  }
+  return values;
 }
