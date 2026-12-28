@@ -249,6 +249,7 @@ harbor passphrase <name>          # change an encrypted app's passphrase (or --h
 harbor move <name> --location /mnt/photos/harbor-apps   # an encrypted app to another place, same key
 harbor repair <name>              # an app whose last change failed or was cut short: try its install again, or run its stored release again (alias: retry)
 harbor repair <name> --again      # after a cut encryption or move: delete the unfinished copy and start it over
+                                  # (after a cut restore or update, `harbor repair <name>` says which data and release the app runs on)
 harbor plan install n8n && harbor apply <plan-id> --idempotency-key <key>
 harbor queue                      # what runs now, what waits (in order) and what finished lately
 harbor queue cancel <operation>   # take a waiting item out of the queue (nothing is changed)
@@ -402,13 +403,24 @@ Then bring back each app. Their containers were on the old machine, so *Start* c
   the app runs on its original data again while the unfinished copy is deleted; or it came after, and the app runs on
   the new copy and the old one is deleted once the app answers. When the cut came before, **Clean up and try again**
   deletes the unfinished copy and starts the encryption or move over (`harbor repair <app> --again`).
+- A power cut while an app is **restored**: press **Put it back** (`harbor repair <app>`). The review says which of the
+  two it does: the cut came before the restored data was complete, and the app gets its data, secrets and settings from
+  before the restore back; or it came after, and the app starts on the restored data (when that does not start, the data
+  from before is put back). Harbor never deletes the data from before the restore here.
+- A power cut while an app is **updated**: **Repair** finishes the update when the new release was ready, downloading
+  the images that are missing, and goes back to the old release when it was not, or when the new one does not start. The
+  finished item in the tray says which of the two happened.
+- A power cut while an app is **stopped for its backup**: nothing to do. Harbor starts the app again by itself; an
+  encrypted app that is still locked starts once you log in. An app you had stopped yourself stays stopped.
+- Every change a power cut stopped sends one notification that names the app and the button to press. It goes away when
+  the app is settled.
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
 - Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
   (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation
   that stops waiting on Docker this way ends in `needs_action` (Docker may have done it anyway). As a last
   resort an operation that runs far past what its kind needs (about 36 min for a start or stop, about 96 min
   for an install or update, 24 h for a backup, restore, move or encryption) also ends in `needs_action`
-  and the queue moves on to the next item; background checks that hang longer than 10 min start over on
+  (a backup just fails, and its app is started again) and the queue moves on to the next item; background checks that hang longer than 10 min start over on
   the next pass. Check `systemctl status docker`, then inspect the app.
 
 ## 4g. Backups of your apps (encrypted, incremental, to several places)
@@ -485,7 +497,8 @@ skipped, never forced open.
 
 **Restore in place** (the app's *Backups* → a restore point → *Restore…*): Harbor stops the app,
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
-release of that moment, and starts it. Anything that fails puts it back exactly as it was. The copy
+release of that moment, and starts it. Anything that fails puts it back exactly as it was; after a power
+cut in the middle, press **Put it back** (see *Failure states* above). The copy
 kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`), so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 

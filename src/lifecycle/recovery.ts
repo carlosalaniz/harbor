@@ -5,10 +5,19 @@
 import path from 'node:path';
 import type { AppRecoveryDto } from '../contracts/api.js';
 import type { InstanceRow, Repo } from '../state/repo.js';
-import { cutAdvice, unfinishedOf, type Unfinished } from './unfinished.js';
+import { cutAdvice } from './cut-advice.js';
+import { unfinishedOf, type Unfinished } from './unfinished.js';
 
 type Action = AppRecoveryDto['actions'][number];
 const REPAIR: Action = { kind: 'restart', label: 'Repair' };
+// #48: a cut restore. The data from before it comes back; when there was none, the restore is asked for again.
+function restoreActions(repo: Repo, u: Unfinished): Action[] | null {
+  if (u.kind !== 'restore' || u.stage !== 'copying') return null;
+  if (u.oldHome) return [{ kind: 'restart', label: 'Put it back' }];
+  const planId = repo.operation(u.operationId)?.planId;
+  const point = planId ? repo.plan(planId)?.proposal.restore : undefined;
+  return point ? [{ kind: 'restore', label: 'Restore again', runId: point.runId, targetId: point.targetId }] : [];
+}
 
 // The operation that made this unfinished copy, started again (its plan deletes the copy first).
 function retryOf(u: Unfinished): Action | null {
@@ -20,7 +29,8 @@ function retryOf(u: Unfinished): Action | null {
 
 export function recoveryOf(repo: Repo, inst: InstanceRow): AppRecoveryDto | null {
   if (inst.purgedAt || inst.activeOperationId || inst.installState === 'installing') return null;
-  const u = unfinishedOf(repo, inst.id);
+  const found = unfinishedOf(repo, inst.id);
+  const u = found?.kind === 'backup' ? null : found; // Harbor starts that app again by itself
   const last = inst.lastOperationId ? repo.operation(inst.lastOperationId) : null;
   const said = last?.errorMessage ?? null;
   if (!inst.everInstalled) return { message: said ?? `The install of ${inst.name} did not finish.`, actions: [{ kind: 'reinstall', label: u ? 'Clean up and try again' : 'Try again' }] };
@@ -31,6 +41,12 @@ export function recoveryOf(repo: Repo, inst: InstanceRow): AppRecoveryDto | null
     // it runs, but a copy could not be deleted yet (a drive that was away)
     return { message: `An unused copy of ${inst.name}'s data is still on the disk.`, actions: inst.runtime === 'running' ? [{ kind: 'restart', label: 'Clean up' }] : [] };
   }
+  const message = said ?? (u ? cutAdvice(repo, inst, u.kind).message : null) ?? `The last change to ${inst.name} did not finish.`;
+  // half uninstalled: some of it is gone, so only the uninstall can finish
+  if (last?.kind === 'purge') return { message, actions: [{ kind: 'purge', label: 'Uninstall again' }] };
+  if (last?.kind === 'remove') return { message, actions: [{ kind: 'remove', label: 'Uninstall again' }, REPAIR] };
+  const restore = u ? restoreActions(repo, u) : null;
+  if (restore) return { message, actions: restore };
   const retry = u ? retryOf(u) : null;
-  return { message: said ?? (u ? cutAdvice(repo, inst, u.kind)?.message : null) ?? `The last change to ${inst.name} did not finish.`, actions: retry ? [retry, REPAIR] : [REPAIR] };
+  return { message, actions: retry ? [retry, REPAIR] : [REPAIR] };
 }

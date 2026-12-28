@@ -7,6 +7,7 @@ type RecoveryAction = NonNullable<InstanceSummary['recovery']>['actions'][number
 
 function actionOf(inst: InstanceSummary, a: RecoveryAction): Action | null {
   if (a.kind === 'move') return a.location ? { kind: 'move', instance: inst, dir: a.location.dir } : null;
+  if (a.kind === 'restore') return a.runId ? { kind: 'restore', instance: inst, runId: a.runId, ...(a.targetId ? { targetId: a.targetId } : {}) } : null;
   return { kind: a.kind, instance: inst };
 }
 

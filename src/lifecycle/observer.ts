@@ -17,6 +17,7 @@ import { compareRevisions } from '../packages/store.js';
 import { sampleDisk } from '../system/metrics.js';
 import { listDevices, type DeviceInfo } from '../system/host-storage.js';
 import { driveAttentionText } from '../system/drive-attention.js';
+import { setUnfinished, unfinishedOf } from './unfinished.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { linkNameDrift } from './link-members.js';
@@ -174,7 +175,7 @@ export class Observer {
         // A locked app is not broken (#60): "Log in to start your apps" covers those a login opens, and one whose
         // key just came back is started by lock-guard further down this tick.
         const lock = runtime === 'running' ? null : sealedHomeState(this.ctx, inst.id);
-        if (lock === 'needs-login' || (lock === 'open' && this.autoStartOn() && !this.unlockStartAttempts.has(inst.id))) this.lockQuiet.add(inst.id);
+        if (lock === 'needs-login' || (lock === 'open' && (this.autoStartOn() || this.cutBackup(inst.id)) && !this.unlockStartAttempts.has(inst.id))) this.lockQuiet.add(inst.id);
         if (this.lockQuiet.has(inst.id)) this.ctx.notifier.resolve(`app-degraded:${inst.id}`);
         else if (inst.desired === 'running' && inst.installState === 'installed' && (readiness === 'unhealthy' || runtime === 'stopped')) {
           this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${inst.displayName ?? inst.name} is not answering`, body: lock === 'needs-passphrase' ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: `app-degraded:${inst.id}` });
@@ -496,18 +497,28 @@ export class Observer {
   // itself re-checks the seal; locking the app again (service.onAppLocked)
   // starts a new cycle. Same policy switch as the drive guard.
   private readonly unlockStartAttempts = new Set<string>();
+  // REL-6: Harbor itself stopped this app for a backup that was cut short, so it starts it again whatever the switch says.
+  private cutBackup(instanceId: string): boolean {
+    return unfinishedOf(this.ctx.repo, instanceId)?.kind === 'backup';
+  }
   private autoStartUnlocked(fullyRunning: Map<string, boolean>): void {
     try {
-      if ((this.ctx.repo.setting<boolean>('storage.autoStart') ?? true) !== true) return;
+      const on = this.autoStartOn();
       const crypto = this.ctx.crypto;
       if (!crypto) return;
       for (const inst of this.ctx.repo.listInstances()) {
         if (inst.installState !== 'installed' || inst.activeOperationId) continue;
         if (inst.desired !== 'running') continue;
-        if (fullyRunning.get(inst.id) ?? false) continue;
+        const cut = this.cutBackup(inst.id);
+        if (fullyRunning.get(inst.id) ?? false) {
+          if (cut) setUnfinished(this.ctx.repo, inst.id, null);
+          continue;
+        }
+        if (!on && !cut) continue;
         const home = this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-        if (!home || home.metadata?.['kernelSealed'] !== true) continue;
-        if (crypto.kernelState(home.name) !== 'open') continue;
+        const sealed = home?.metadata?.['kernelSealed'] === true;
+        if (!home || (!sealed && !cut)) continue;
+        if (sealed && crypto.kernelState(home.name) !== 'open') continue;
         if (this.unlockStartAttempts.has(inst.id)) continue;
         this.unlockStartAttempts.add(inst.id);
         void this.service

@@ -31,6 +31,7 @@ export interface FakeBehaviour {
   failPull?: string | null; // error message
   failUp?: string | null;
   failUpImage?: string | null; // fail `up` only when a service image contains this text (update rollback tests)
+  needImages?: boolean; // like Docker with --pull never: `up` fails for an image nobody pulled since this was set
   failBuild?: string | null; // fail docker build (git-source tests)
   failExec?: string | null; // afterStart hook exits 1 with this output
   engineDown?: boolean;
@@ -321,6 +322,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
       throw new ComposeError(`docker compose pull failed (exit 18): ${msg}`, { command: ['pull'], exitCode: 18, stderrTail: msg, timedOut: false });
     }
     if (this.behaviour.pullWait) await this.behaviour.pullWait(images);
+    for (const image of images) this.pulled.add(image);
     this.log.push(`pull ${inv.projectName}`);
     return { stdout: '', stderr: '' };
   }
@@ -350,6 +352,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     if (this.behaviour.failUpImage && Object.values(doc.services).some((svc) => svc.image.includes(this.behaviour.failUpImage!))) {
       throw new ComposeError(`docker compose up failed: image ${this.behaviour.failUpImage} refuses to start (simulated)`, { command: ['up'], exitCode: 1, stderrTail: 'simulated failure', timedOut: false });
     }
+    const absent = this.behaviour.needImages ? Object.values(doc.services).find((svc) => !this.pulled.has(svc.image) && !this.builtTags.includes(svc.image)) : undefined;
+    if (absent) throw new ComposeError(`docker compose up failed: No such image: ${absent.image}`, { command: ['up'], exitCode: 1, stderrTail: `No such image: ${absent.image}`, timedOut: false });
     const netName = doc.networks?.['default']?.name ?? `${inv.projectName}_default`;
     let net = [...this.networks.values()].find((n) => n.name === netName);
     if (!net) {
@@ -445,6 +449,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     }
     return { stdout: '', stderr: '' };
   }
+  readonly pulled = new Set<string>();
   // docker build (git sources): records the tag; behaviour.failBuild simulates a broken Dockerfile.
   builtTags: string[] = [];
   async build(opts: { contextDir: string; dockerfile: string; tag: string; timeoutMs: number; onLog?: (line: string) => void }): Promise<void> {

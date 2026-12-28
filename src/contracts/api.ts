@@ -296,7 +296,8 @@ export interface ExposureDto {
 
 export interface AppRecoveryDto {
   message: string;
-  actions: { kind: 'reinstall' | 'restart' | 'seal' | 'move'; label: string; location?: { dir: string } }[];
+  // location: for a move; runId and targetId: for a restore
+  actions: { kind: 'reinstall' | 'restart' | 'seal' | 'move' | 'restore' | 'remove' | 'purge'; label: string; location?: { dir: string }; runId?: string; targetId?: string }[];
 }
 
 export interface InstanceSummary {

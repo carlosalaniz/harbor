@@ -10,12 +10,16 @@
 //
 // Kept in the settings table (one JSON doc per app, no migration). Another operation that swaps data can join by adding
 // its kind: everything below reads only the stage and the four lists.
+//
+// `restore` and `update` (#48) replace what the app runs on in the same place, so what it ran on before is named in
+// `before` and put back by cut-repair.ts, never thrown away by `discardLeftovers`. `backup` only says that Harbor
+// itself stopped the app and will start it again.
 import { existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { LABELS } from '../naming.js';
 import { APP_HOME_MANIFEST, APP_HOME_VAULT, APP_HOME_VOLUMES, describeAppHome } from '../storage/app-home.js';
-import type { Repo, ResourceRow } from '../state/repo.js';
+import type { InstanceRow, Repo, ResourceRow } from '../state/repo.js';
 import type { Ctx } from './context.js';
 
 export interface VolumeRef {
@@ -23,14 +27,26 @@ export interface VolumeRef {
   token: string | null;
 }
 export interface Unfinished {
-  kind: 'install' | 'seal' | 'move';
+  kind: 'install' | 'seal' | 'move' | 'restore' | 'update' | 'backup';
   operationId: string;
   stage: 'copying' | 'switched';
   newHome: string | null;
   newVolumes: VolumeRef[];
   oldHome: string | null;
   oldVolumes: VolumeRef[];
+  before?: Before; // restore and update
 }
+// What the app ran on before a restore or an update. Its files are kept beside release/ until the operation is settled.
+export interface Before {
+  revision: string;
+  releaseHashes: Record<string, string>;
+  endpoints: InstanceRow['endpoints'];
+  settings: string | null; // settings.json as base64; null = every default
+  to: string; // what the operation goes to: the new revision, or the time of the restore point
+}
+// These two are settled by cut-repair.ts: going on, or putting back what was there before.
+export type Swap = Unfinished & { kind: 'restore' | 'update'; before: Before };
+export const isSwap = (u: Unfinished | null): u is Swap => (u?.kind === 'restore' || u?.kind === 'update') && u.before !== undefined;
 
 const keyOf = (instanceId: string) => `unfinished:${instanceId}`;
 
@@ -46,45 +62,47 @@ export const volumeRef = (r: Pick<ResourceRow, 'name' | 'token'>): VolumeRef => 
 
 // The copy the app does not run on.
 export function leftoversOf(u: Unfinished): { home: string | null; volumes: VolumeRef[] } {
+  // the copy a restore kept aside is the person's own data: only Uninstall completely deletes it
+  if (u.kind === 'restore') return { home: u.oldHome, volumes: [] };
   return u.stage === 'copying' ? { home: u.newHome, volumes: u.newVolumes } : { home: u.oldHome, volumes: u.oldVolumes };
 }
 
+// The lines a plan shows about it (none: nothing is left over).
+export function leftoverLines(u: Unfinished | null): string[] {
+  const { home, volumes } = u ? leftoversOf(u) : { home: null, volumes: [] };
+  return u && (home || volumes.length) ? [leftoverChange(u)] : [];
+}
 // One plain line for a plan or the app page: what is left over and what happens to it.
 export function leftoverChange(u: Unfinished): string {
   const { home, volumes } = leftoversOf(u);
+  if (u.kind === 'restore') return `Delete the copy of its data from before the restore (${home})`;
   const what = [...(home ? [home] : []), ...volumes.map((v) => `volume ${v.name}`)].join(', ');
   return u.stage === 'copying' ? `Delete the unfinished copy left by the interrupted ${WORD[u.kind]}${what ? ` (${what})` : ''}; the app's own data is not in it` : `Delete the old copy of its data, once the app answers on the new one${what ? ` (${what})` : ''}`;
 }
-export const WORD: Record<Unfinished['kind'], string> = { install: 'install', seal: 'encryption', move: 'move' };
-
-// What a restart (or the watchdog) says about an operation of these kinds it cut short. Null = nothing special.
-export function cutAdvice(repo: Repo, inst: { id: string; name: string; everInstalled: boolean }, kind: string): { message: string; nextAction: string } | null {
-  const u = unfinishedOf(repo, inst.id);
-  if (kind === 'install' || (kind === 'reinstall' && !inst.everInstalled)) {
-    return { message: `The install of ${inst.name} did not finish: Harbor stopped (a restart or a power cut) while it was running`, nextAction: `Open ${inst.name} and choose Try again (or run: harbor repair ${inst.name}): it goes on from there.` };
-  }
-  if (['start', 'stop', 'restart', 'reinstall', 'update', 'configure'].includes(kind)) {
-    return { message: `Harbor stopped (a restart or a power cut) before the ${kind} of ${inst.name} finished`, nextAction: `Open ${inst.name} and choose Repair (or run: harbor repair ${inst.name}).` };
-  }
-  if (kind !== 'seal' && kind !== 'move') return null;
-  if (u?.stage === 'switched') {
-    return kind === 'seal'
-      ? { message: `${inst.name} is encrypted, but Harbor stopped before it finished; the old unencrypted copy of its data is still on this disk`, nextAction: `Open ${inst.name} and choose Repair: it starts on the encrypted data and the old copy is deleted.` }
-      : { message: `${inst.name} is in its new place, but Harbor stopped before it finished; the old copy is still at ${u.oldHome}`, nextAction: `Open ${inst.name} and choose Repair: it starts from the new place and the old copy is deleted.` };
-  }
-  return kind === 'seal'
-    ? { message: `${inst.name} was not encrypted: Harbor stopped before the copy was complete. Its original data was not changed`, nextAction: `Open ${inst.name} and choose Repair: it runs unencrypted as before. Then encrypt it again.` }
-    : { message: `${inst.name} was not moved: Harbor stopped before the copy was complete. Its original data was not changed`, nextAction: `Open ${inst.name} and choose Repair: it runs from where it was. Then move it again.` };
-}
+export const WORD: Record<Unfinished['kind'], string> = { install: 'install', seal: 'encryption', move: 'move', restore: 'restore', update: 'update', backup: 'backup' };
 
 // Delete the copy the app does not run on, then forget the record. Throws when something could not be deleted (the
-// record stays, so the next try finds it again). Never deletes what the app's own records name.
-export async function discardLeftovers(ctx: Ctx, inst: { id: string; name: string }, say: (message: string) => void): Promise<void> {
+// record stays, so the next try finds it again). Never deletes what the app's own records name. `uninstall`: everything
+// of this app goes, also the data a cut restore kept aside.
+export async function discardLeftovers(ctx: Ctx, inst: { id: string; name: string }, say: (message: string) => void, uninstall = false): Promise<void> {
   const u = unfinishedOf(ctx.repo, inst.id);
   if (!u) return;
+  if (u.kind === 'restore' && !uninstall) throw new HarborError('STATE_CHANGED', `the data of ${inst.name} from before its restore is not a leftover; not deleting it`);
+  if (u.kind === 'restore') await ctx.backups?.engine.stopRestores(inst.id);
   const { home, volumes } = leftoversOf(u);
   const inUse = new Set(ctx.repo.resources(inst.id).filter((r) => r.kind === 'volume').map((r) => r.name));
   // volumes first: Docker refuses to drop one whose folder is already gone on some engines
+  await deleteVolumes(ctx, inst, volumes, u.kind === 'seal' && u.stage === 'switched' ? 'plain volume' : 'volume', say);
+  if (home) {
+    if (inUse.has(home)) throw new HarborError('STATE_CHANGED', `${home} holds the data ${inst.name} runs on; not deleting it`);
+    if (await deleteHome(ctx, inst.id, home, u.stage === 'switched' && u.kind !== 'restore', say)) say(`deleted ${u.kind === 'restore' ? 'the copy from before the restore' : u.stage === 'copying' ? 'the unfinished home' : 'the old home'} ${home}`);
+  }
+  setUnfinished(ctx.repo, inst.id, null);
+}
+
+// Volumes this app created and does not run on. Anything Harbor cannot prove is its own stays.
+export async function deleteVolumes(ctx: Ctx, inst: { id: string; name: string }, volumes: VolumeRef[], word: string, say: (message: string) => void): Promise<void> {
+  const inUse = new Set(ctx.repo.resources(inst.id).filter((r) => r.kind === 'volume').map((r) => r.name));
   for (const v of volumes) {
     if (inUse.has(v.name)) throw new HarborError('STATE_CHANGED', `volume ${v.name} holds the data ${inst.name} runs on; not deleting it`);
     const found = await ctx.docker.inspectVolume(v.name);
@@ -94,18 +112,13 @@ export async function discardLeftovers(ctx: Ctx, inst: { id: string; name: strin
       continue;
     }
     await ctx.docker.removeVolume(v.name);
-    say(u.kind === 'seal' && u.stage === 'switched' ? `deleted plain volume ${v.name}` : `deleted volume ${v.name}`);
+    say(`deleted ${word} ${v.name}`);
   }
-  if (home) {
-    if (inUse.has(home)) throw new HarborError('STATE_CHANGED', `${home} holds the data ${inst.name} runs on; not deleting it`);
-    if (await deleteHome(ctx, inst.id, home, u.stage === 'switched', say)) say(`deleted ${u.stage === 'copying' ? 'the unfinished home' : 'the old home'} ${home}`);
-  }
-  setUnfinished(ctx.repo, inst.id, null);
 }
 
 // A home folder this record names. Harbor writes the manifest last, so a cut can leave the folder without one: then it
 // goes only when it holds nothing but the empty folders Harbor makes first.
-async function deleteHome(ctx: Ctx, instanceId: string, home: string, lockFirst: boolean, say: (message: string) => void): Promise<boolean> {
+export async function deleteHome(ctx: Ctx, instanceId: string, home: string, lockFirst: boolean, say: (message: string) => void): Promise<boolean> {
   let st;
   try {
     st = lstatSync(home);
