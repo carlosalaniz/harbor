@@ -187,7 +187,7 @@ Key separations (do not blur them):
    pnpm gate    # 5 to 9 min: the CI commands in parallel groups, like CI's jobs (decision 231)
    ```
    It runs, side by side: lint, typecheck, unit (1,820 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
-   `tests/fixtures/catalog`, `openapi -- --check`; integration (756 + 4 live-Docker skipped) in 4 shards, files
+   `tests/fixtures/catalog`, `openapi -- --check`; integration (757 + 4 live-Docker skipped) in 4 shards, files
    serial inside each; `build`, then e2e (96 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
    ports 18500 to 18959). Each group
    logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine; `--slot 1` or `2` moves every

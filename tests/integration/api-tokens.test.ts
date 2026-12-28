@@ -328,7 +328,7 @@ describe('the command line', () => {
   it('makes a token into a file of its own, uses it from the environment, and lists and revokes it', async () => {
     const file = path.join(tempDir(), 'agent.token');
     const args = ['tokens', 'create', 'cli agent', '--can', 'read,plan', '--days', '7', '--file', file];
-    expect((await run(args)).stderr).toContain('Type your password'); // no terminal to ask in
+    expect((await run(args)).stderr).toContain('in a terminal: it asks for the password'); // no terminal to ask in
     await h.api.expect(200, 'POST', '/v1/account/confirm', { password: ADMIN.password });
     const made = await run(args);
     expect(made.code, made.stderr).toBe(0);
