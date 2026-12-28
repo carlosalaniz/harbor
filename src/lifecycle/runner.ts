@@ -44,6 +44,7 @@ import { retainedExposures, setRetainedExposures, toRetained } from './retained-
 import { discardLeftovers, healFalseHomes, isSwap, setUnfinished, unfinishedOf, volumeRef, type Swap, type Unfinished, type VolumeRef } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
+import { deleteKeptCopy } from './kept-copy.js';
 import { forgetBefore, keepBefore, outcomeOf, putBack } from './cut-repair.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
 import { explain, notReady, reasonOf } from './plain-errors.js';
@@ -2479,6 +2480,8 @@ export class OperationRunner {
     }
     this.phase(op, 'applying', 'purging', 'deleting retained data of this app (verified as Harbor-created first)');
     if (!(await this.clearLeftovers(op, inst, 'purging', false))) setUnfinished(repo, inst.id, null); // said above; the rest still goes
+    const left = await deleteKeptCopy(this.ctx, inst, (m) => this.event(op, 'purging', m));
+    if (left) this.opResult = { outcome: left };
     const resources = repo.resources(inst.id);
     for (const r of resources.filter((x) => x.kind === 'volume')) {
       // The encrypted app home is a folder on disk, not a Docker volume:

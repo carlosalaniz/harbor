@@ -420,7 +420,8 @@ queued items would read as Harbor's own and could not be cancelled.
 uninstall: in the console open the app's details, expand *Uninstall completely…*, type the app's name,
 confirm; or `harbor purge <instance>` (asks you to type the name unless `--yes`). It deletes the
 containers, the data volumes Harbor created for that app (after checking they really are Harbor's),
-its secrets and stored release, and frees the name and ports. Folders of yours are never touched.
+its secrets and stored release, and frees the name and ports. The copy a restore kept aside goes too (when its
+drive is not connected, Harbor goes on and says where that copy still is). Folders of yours are never touched.
 There is no undo.
 
 ### Data retention
@@ -634,7 +635,8 @@ skipped, never forced open.
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
 release of that moment, and starts it. Anything that fails puts it back exactly as it was; after a power
 cut in the middle, press **Put it back** (see *Failure states* above). The copy
-kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`), so a wrong
+kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`) or uninstall the app
+completely, so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 
 **4. Restore on a new machine.** Install Harbor, then Settings → Backups → *Add a place* with the same

@@ -264,3 +264,55 @@ describe('a volume an older Harbor left outside the home', () => {
     expectAllInside(now);
   });
 });
+
+describe('Uninstall completely after a finished restore', () => {
+  const setting = (id: string) => h.daemon.ctx.backups!.previous(id);
+  async function restored(name: string): Promise<{ app: InstanceSummary; aside: string }> {
+    const app = await install(name);
+    await ok({ kind: 'restore', instanceId: app.id, runId: await backUp(app.id) });
+    const aside = setting(app.id)!.path;
+    expect(existsSync(aside)).toBe(true);
+    return { app, aside };
+  }
+
+  it('names the copy the restore kept and deletes it; Remove keeps it', async () => {
+    const { app, aside } = await restored('tidy');
+    await ok({ kind: 'remove', instanceId: app.id });
+    expect(existsSync(aside)).toBe(true);
+    expect(setting(app.id)).not.toBeNull();
+    const { plan } = await ok({ kind: 'purge', instanceId: app.id });
+    expect(plan.changes.join('\n')).toContain(aside);
+    expect(existsSync(aside)).toBe(false);
+    expect(existsSync(app.home!.path)).toBe(false);
+    expect(setting(app.id)).toBeNull();
+  });
+
+  it('leaves a folder that is not this app\'s, says so, and goes on', async () => {
+    const { app, aside } = await restored('swapped');
+    const m = JSON.parse(readFileSync(path.join(aside, 'manifest.json'), 'utf8'));
+    writeFileSync(path.join(aside, 'manifest.json'), JSON.stringify({ ...m, instanceId: '00000000-0000-4000-8000-000000000000' }));
+    const { op } = await ok({ kind: 'purge', instanceId: app.id });
+    expect(existsSync(aside)).toBe(true);
+    expect(op.events.map((e) => e.message).join('\n')).toMatch(/belongs to another app/);
+    expect(setting(app.id)).toBeNull();
+  });
+
+  it('goes on when the drive with the copy is away, and says the copy is still there', async () => {
+    const { app, aside } = await restored('away');
+    // the app moves to a drive of its own; the copy stays where the restore put it
+    const drive = mkdtempSync(path.join(tmpdir(), 'harbor-parts-away-'));
+    mkdirSync(path.join(drive, 'harbor-apps'));
+    const moved = await ok({ kind: 'move', instanceId: app.id, location: { dir: path.join(drive, 'harbor-apps', 'grower') } });
+    expect(moved.plan.warnings.join('\n')).toContain(aside);
+    expect(setting(app.id)?.path).toBe(aside); // still there, still named, still deletable
+    const parked = `${path.dirname(aside)}-unplugged`;
+    renameSync(path.dirname(aside), parked);
+    const { plan, op } = await ok({ kind: 'purge', instanceId: app.id });
+    renameSync(parked, path.dirname(aside));
+    expect(plan.warnings.join('\n')).toMatch(/not connected/);
+    expect(op.events.map((e) => e.message).join('\n')).toMatch(new RegExp(`${path.basename(aside)}.*not connected`));
+    expect(op.result?.['outcome']).toMatch(/not connected/);
+    expect(existsSync(aside)).toBe(true);
+    expect(setting(app.id)).toBeNull();
+  });
+});

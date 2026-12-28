@@ -66,6 +66,7 @@ import { isSwap, leftoverChange, leftoverLines, unfinishedOf, WORD, type Unfinis
 import { notEncryptedParts, plainPartsOf } from './home-guard.js';
 import { sealedDir } from '../storage/fscrypt.js';
 import { recoveryOf } from './recovery.js';
+import { keptCopyMoveWarnings, keptCopyPurgeLines } from './kept-copy.js';
 import { releaseDirToRun, repairLines } from './cut-repair.js';
 import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
 import { gatePassHeader, instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
@@ -2734,6 +2735,7 @@ export class ApplicationService {
           ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
           ...this.linkRemovalNotes(inst).changes,
           ...leftoverLines(unfinishedOf(repo, inst.id)),
+          ...keptCopyPurgeLines(this.ctx, inst.id).changes,
           `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
           'Delete its secrets, settings and stored release',
           `Free the name "${inst.name}" and its ports`,
@@ -2767,7 +2769,7 @@ export class ApplicationService {
         req.kind === 'remove'
           ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' && leftoverLines(unfinishedOf(repo, inst.id)).length ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
           : req.kind === 'purge'
-            ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
+            ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...keptCopyPurgeLines(this.ctx, inst.id).warnings, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
             : [],
       releaseHashes: inst.releaseHashes,
     };
@@ -3307,6 +3309,7 @@ export class ApplicationService {
         `${pkgName} is down while its data is copied.`,
         `Needs free space for a full copy at ${dir}.`,
         ...(toDrive ? ['On a drive the app stops when the drive is unplugged and starts again when it is back.'] : []),
+        ...keptCopyMoveWarnings(this.ctx, inst.id),
       ],
       releaseHashes: inst.releaseHashes,
     };
