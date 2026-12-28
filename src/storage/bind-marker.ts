@@ -10,6 +10,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HarborError } from '../errors.js';
 import { readFileNoFollow } from '../bootstrap/safe-write.js';
+import { letHarborWriteToo } from './let-harbor-write.js';
 
 export const BIND_MARKER = '.harbor-bind.json';
 
@@ -68,7 +69,7 @@ export function assertMarkerWritable(dir: string): void {
 function unwritableFolder(dir: string, e: unknown): HarborError {
   const code = (e as NodeJS.ErrnoException)?.code ?? 'EACCES';
   return new HarborError('INVALID_REQUEST', `Harbor cannot write in ${dir} (${code}): it keeps a small identity file there so a swapped or missing drive is never mistaken for this app's data`, {
-    nextAction: 'Choose a folder under /srv/harbor, /mnt or /media (where Harbor may write), or make this one writable for the harbor service user.',
+    nextAction: code === 'EACCES' || code === 'EPERM' ? `Run this on the machine, then try again (it changes only this folder, not what is in it): ${letHarborWriteToo(dir)}` : 'Choose a folder under /srv/harbor, /mnt or /media, where Harbor may write.',
   });
 }
 

@@ -31,6 +31,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
   exist after every restart.
 - A drive you mounted yourself that Harbor may not write to: Harbor now gives the command that allows it. Before, the
   install page offered to format the drive, which erases it.
+- A folder of your own (books, photos) that Harbor may not write to: Harbor gives the command that allows it, too.
 - `harbor install`, `move` and `backup restore-app` take the drive itself: `--location /mnt/usb`. `harbor storage` lists
   the places that can hold apps.
 - After an update of Harbor that was taken back, Settings says so. Before, it said *Updating…* for ever.

@@ -1403,6 +1403,11 @@ Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12
 | `systemctl restart harbor` during an install (Excalidraw, Nextcloud) | **Found:** *failed*, with Docker's raw text. Fixed (decision 349): *cut short*, and `harbor repair` finishes the install |
 | Password in front of an app | a browser is sent to the login page, a program gets 401 |
 | An app without internet | no way out, no `CAP_NET_RAW`, still answers on the network |
+| Every app of the store (163, catalog of 2026-12-28), one after the other: install encrypted, wait until it answers, uninstall completely | 161 healthy; the slowest was ComfyUI with 264 s. "Healthy" is the package's own check, not a test of the app's features. IP Lookup refuses without a VPN, as it should. **Zeronote cannot be installed any more:** its source and its image are gone |
+| Gitea, Forgejo, encrypted | **Found:** an app that runs as a user of its own could not enter its data folder (in 0.57 too). Fixed (decision 350, `tests/unit/home-layout.test.ts`); both healthy |
+| Home Assistant, first start | **Found:** its package restarted it before it could take the signal, which stopped the container. Fixed in the package (harbor-apps, revision 9); tried by hand on the same image: no restart of the container |
+| An image that was taken down (Zeronote) | **Found:** *esent locally*, the end of a cut line. Fixed (`tests/unit/plain-errors.test.ts`, `compose-cli.test.ts`): *A part of this app could not be found where it is published* |
+| Kavita with a folder of books that belongs to root | **Found:** refused without saying how to fix it. Fixed (`tests/unit/bind-marker.test.ts`); with the command it now shows, the install worked and the books kept their owner |
 
 ## 0.57.0 (decision 226)
 

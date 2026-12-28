@@ -722,6 +722,7 @@ changes or deletes it.
 ```sh
 harbor catalog                                              # lists claims that accept a folder
 sudo mkdir -p /mnt/photos                                   # the folder must already exist
+sudo chgrp harbor /mnt/photos && sudo chmod g+rwx /mnt/photos   # and let Harbor write one small file in it
 harbor install immich --storage library=/mnt/photos         # claim=path, repeatable
 harbor install jellyfin --storage media=/mnt/media          # Jellyfin sees it at /media
 harbor inspect immich                                       # `bind` resources show the folder and whether it is present
@@ -736,7 +737,9 @@ Rules and behaviour:
 - **Where:** under `/mnt`, `/media` or `/srv/harbor`. Harbor writes one small identity file
   (`.harbor-bind.json`) into the folder so a swapped or missing drive is never mistaken for the app's
   data, and its service may write only there. A folder elsewhere (or a read-only mount) is refused at
-  plan time with that reason (decision 121); `/home` is not visible to the service at all.
+  plan time with that reason (decision 121); `/home` is not visible to the service at all. A folder that belongs to
+  you or to root: Harbor shows the command from the example above. It changes only the folder itself, not its owner and
+  not what is in it.
 
 - In the console you pick the folder in a browser: disks, the Harbor data folder (`/srv/harbor`) and
   subfolders; *Create folder here* works wherever the `harbor` account may write (the data folder
