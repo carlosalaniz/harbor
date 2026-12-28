@@ -49,7 +49,7 @@ metadata:
   description: One sentence about what it does
 release:
   revision: "1"              # raise it (2, 3, …) with every change: a higher one is an update
-  #minHarbor: "0.58.0"       # the oldest Harbor it works on; "access" below needs this one
+  #minHarbor: "0.58.0"       # the oldest Harbor it works on; "access" and "hardening" below need this one
 deployment:
   compose: compose.yaml
   multiInstance: true        # false if a machine may have only one copy
@@ -79,6 +79,12 @@ presentation:
 # first account. "none": the app itself. Until you say it, Harbor puts its own password in front of a new install.
 #access:
 #  ownLogin: none
+
+# With minHarbor 0.58.0 or newer, no program in your app can get more rights than it started with (no-new-privileges).
+# Does your image use sudo, su or another setuid program? Then switch that off for the service.
+#hardening:
+#  web:
+#    noNewPrivileges: false
 
 # Does your app keep files? Then use these lines and the volume lines in compose.yaml. What is not in a volume is
 # lost at the next update.
@@ -201,6 +207,10 @@ permissions:                     # optional (0.29.0, decision 163): per service,
                                  # browser's own sandbox inside the container: see "The browser-sandbox permission".
                                  # kvm (0.53.0, decision 223; set release.minHarbor: "0.53.0") = /dev/kvm, to run
                                  # virtual machines: see "The kvm permission".
+hardening:                       # optional, Harbor >= 0.58.0 (declare release.minHarbor: "0.58.0"): per service, see
+  app:                           # "Limits Harbor sets for every app"
+    noNewPrivileges: false       # false = the image needs sudo, su or another setuid program
+    processLimit: 20000          # processes and threads at once, 64-65536; Harbor's own limit is 8192
 health:
   endpoint: web
   path: /                        # must answer before any account exists; a published address of this
@@ -479,6 +489,28 @@ in the firmware, or a virtual machine without nested virtualization) the install
 `privileged` stays refused as a `compose.yaml` key: only the permission renders it, and the operator accepts it in
 the review like every other permission (an update that adds it waits for a person).
 
+**Limits Harbor sets for every app** (since Harbor 0.58.0). You write nothing for these:
+
+| What | Harbor renders | Which apps |
+|---|---|---|
+| Log size | `logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}`: the last 30 MB of each service. Only on a machine where Docker logs with `json-file`, its default; another log driver is left as it is | every service |
+| Processes | `pids_limit: 8192`; threads count too | every service without the `privileged` permission |
+| No new privileges | `security_opt: [no-new-privileges:true]`: a program never gets more rights than the one that started it | every service without the `privileged` permission, in a package with `release.minHarbor: "0.58.0"` or newer |
+
+With no new privileges, `sudo`, `su`, and every other setuid program give no extra rights, and neither do file
+capabilities (`setcap`). An image that starts as root and then changes to its own user (`gosu`, `su-exec`, s6) works: that
+needs no setuid program. Because an image can break, Harbor turns it on only when you say you tested the app on a Harbor
+that does it: that is what `minHarbor: "0.58.0"` means here. `harbor packages validate` lists the services that run with it.
+
+- Raise `minHarbor` to 0.58.0, install the app and use the parts that call other programs (mail, cron, ping, backups).
+  Something says *must be setuid root* or *effective uid is not 0*? Switch it off for that service only:
+  `hardening: {<service>: {noNewPrivileges: false}}`.
+- `processLimit` is for a service that really needs more than 8192 processes and threads, or that should have fewer. At
+  the limit, the app's log says *Resource temporarily unavailable* or *can't start new thread*.
+- `hardening` with a `privileged` service: nothing is on unless you write it.
+- An installed app gets these limits when Harbor makes its containers again: with an update, Restart or Repair, not with
+  Stop and Start.
+
 **CPU and memory limits** (Harbor 0.47.0, decision 205; set `release.minHarbor: "0.47.0"`). Per service:
 
 | Key | Meaning | Bounds |
@@ -489,7 +521,7 @@ the review like every other permission (an update that adds it waits for a perso
 
 `cpu_shares: 1024` renders nothing: Docker only leaves an app at the kernel's default weight when the key is unset
 (runc before 1.3 turns an explicit 1024 into a lower weight). Other resource keys (`cpuset`, `cpu_quota`,
-`memswap_limit`, `mem_reservation`, `pids_limit`, `deploy`) stay refused. The operator can override all three per
+`memswap_limit`, `mem_reservation`, `pids_limit`, `deploy`) stay refused (for `pids_limit`, see `hardening` above). The operator can override all three per
 app from the app page or `harbor limits <app>`; their choice applies to every service, on top of the package's values.
 
 **Health checks** take one form, a list that starts with `CMD`. When the check needs a shell, name the shell:

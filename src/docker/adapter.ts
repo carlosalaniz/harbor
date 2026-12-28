@@ -83,11 +83,16 @@ export interface DockerDiskUsage {
   volumes: { name: string; sizeBytes: number }[];
 }
 
+export interface DockerFacts {
+  runtimes: string[];
+  logDriver: string | null; // json-file unless daemon.json names another; null = Docker did not say
+}
+
 export interface DockerAdapter {
   readonly description: string;
   ping(): Promise<EngineInfo>;
-  // decision 179: `docker info` facts the GPU probe needs (registered runtimes, e.g. runc, nvidia)
-  info(): Promise<{ runtimes: string[] }>;
+  // `docker info` facts: the registered runtimes (decision 179: runc, nvidia) and the default log driver (issue #50)
+  info(): Promise<DockerFacts>;
   listContainers(opts: { all: boolean; labels?: Record<string, string> }): Promise<ContainerInfo[]>;
   inspectContainer(id: string): Promise<ContainerInfo | null>;
   startContainer(id: string): Promise<void>;

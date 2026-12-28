@@ -12,6 +12,7 @@ import { defaultNetworkName, identityFor, ownedVolumeName, volumeLabels, type In
 import { HARBOR_SUBNET_BLOCK, isHarborSubnet, pickSubnet } from '../planner/subnets.js';
 import { renderCompose, type ConsumerLink } from '../planner/render.js';
 import { effectiveResources, renderedResourceKeys } from '../planner/resources.js';
+import { hardeningFromRendered, type ServiceHardening } from '../planner/hardening.js';
 import { hostCapacity } from '../system/capacity.js';
 import { gpuChanges, gpuFromRendered, gpuServicesOf } from '../planner/gpu.js';
 import { needsBinder } from '../planner/permissions.js';
@@ -779,7 +780,7 @@ export class OperationRunner {
 
   // `binding`: how the ports are published. Default = what the settings want now (LAN mode, HTTPS only); a
   // re-render with no restart (rewriteCompose) passes the binding the running containers already have.
-  private async renderAndValidate(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, runtimeDir: string, secretValues: Record<string, string>, primary?: PrimaryExposure, provisioned?: { username: string; password: string } | null, binding?: { bindHost: string; lanRelay: boolean }, keepGpu?: HostGpu): Promise<string> {
+  private async renderAndValidate(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, runtimeDir: string, secretValues: Record<string, string>, primary?: PrimaryExposure, provisioned?: { username: string; password: string } | null, binding?: { bindHost: string; lanRelay: boolean }, keepGpu?: HostGpu, keepHardening?: Record<string, ServiceHardening>): Promise<string> {
     const externalStorage = Object.fromEntries(this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'bind').map((r) => [r.role, { hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) }]));
     const builtImages = Object.fromEntries(Object.entries(pkg.release.builds ?? {}).map(([svc, b]) => [svc, b.tag]));
     // Decision 126: every active link network exists before the containers start (Restart re-applies);
@@ -796,7 +797,7 @@ export class OperationRunner {
     const settingOverrides = settingsOf(pkg.manifest).length ? readSettingOverrides(this.ctx.config.stateDir, inst.id) : {};
     const subnet = await this.appSubnet(op, identity);
     const gates = this.gatesFor(op, pkg, inst);
-    const rendered = renderCompose({ manifest: pkg.manifest, compose: pkg.compose, identity, endpoints: inst.endpoints, secretValues, volumeNames, endpointUrls: this.endpointUrlsFor(inst, primary), externalStorage, bindHost: bind.bindHost, lanRelay: bind.lanRelay, provisioned: provisioned ?? this.provisionedFor(pkg, inst), builtImages, consumerLinks, ...(gpu ? { gpu } : {}), settingOverrides, internet: this.ctx.egress?.modeOf(inst, pkg.manifest) ?? 'direct', ...(subnet ? { subnet } : {}), ...(gates.length ? { gates } : {}), resources: readResourceChoice(this.ctx.config.stateDir, inst.id), host: hostCapacity() });
+    const rendered = renderCompose({ manifest: pkg.manifest, compose: pkg.compose, identity, endpoints: inst.endpoints, secretValues, volumeNames, endpointUrls: this.endpointUrlsFor(inst, primary), externalStorage, bindHost: bind.bindHost, lanRelay: bind.lanRelay, provisioned: provisioned ?? this.provisionedFor(pkg, inst), builtImages, consumerLinks, ...(gpu ? { gpu } : {}), settingOverrides, internet: this.ctx.egress?.modeOf(inst, pkg.manifest) ?? 'direct', ...(subnet ? { subnet } : {}), ...(gates.length ? { gates } : {}), resources: readResourceChoice(this.ctx.config.stateDir, inst.id), host: hostCapacity(), logDriver: (await this.ctx.docker.info()).logDriver, ...(keepHardening ? { keepHardening } : {}) });
     if (gpu && !keepGpu) this.event(op, 'preparing', gpuChanges(pkg.manifest, gpu).join('; '));
     const file = writeRuntimeCompose(runtimeDir, rendered.yaml);
     try {
@@ -1383,9 +1384,11 @@ export class OperationRunner {
       const identity = identityFor(this.ctx.installationId, fresh.id);
       const access = runtimeLanAccess(this.ctx.config.stateDir, fresh.id);
       const binding = access === null ? undefined : { bindHost: access === 'lan' ? '0.0.0.0' : '127.0.0.1', lanRelay: access === 'relay' };
-      // decision 179: and the graphics card they run with (a toolkit installed since is used by the next Restart)
-      const keepGpu = gpuServicesOf(pkg.manifest).length ? gpuFromRendered(readRuntimeModel(dirs.runtime), gpuServicesOf(pkg.manifest)) : undefined;
-      await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink), undefined, undefined, binding, keepGpu);
+      // decision 179: and the graphics card they run with (a toolkit installed since is used by the next Restart);
+      // issue #50: and the log, process and privilege limits they were made with (none before 0.58.0)
+      const running = readRuntimeModel(dirs.runtime);
+      const keepGpu = gpuServicesOf(pkg.manifest).length ? gpuFromRendered(running, gpuServicesOf(pkg.manifest)) : undefined;
+      await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink), undefined, undefined, binding, keepGpu, hardeningFromRendered(running));
       this.event(op, 'preparing', `updated the private Compose file of ${fresh.name} ${why}`);
     } catch (e) {
       if (!bestEffort) throw e;

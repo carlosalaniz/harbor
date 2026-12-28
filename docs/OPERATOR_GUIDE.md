@@ -1408,6 +1408,19 @@ From a terminal: `harbor limits <app>` shows them; `harbor limits <app> --priori
 changes them (`none` removes a limit, `default` follows the app again). `harbor configure <app>` takes the same three
 flags.
 
+**What every app gets** (since 0.58.0), with nothing to set:
+
+- **Logs**: Harbor keeps the last 30 MB of the log of each part of an app; older lines go away. Before, a noisy app could
+  fill the disk. If you told Docker to log somewhere else (the system journal, for example), that stays as it is.
+- **Processes**: each part of an app may run 8192 processes and threads at once, far more than a normal app uses, so an app
+  that goes wrong cannot take the whole machine down. An app with full control of the machine has no such limit.
+- **Rights**: programs inside a newer app cannot get more rights than they started with. The author of the app decides
+  when the app is ready for this.
+
+An app you installed before 0.58.0 gets the first two when Harbor makes its containers again: with its next update, a
+Restart, a Repair, or a changed setting that restarts it. Stop and Start, or restarting the machine, does not do it. To get
+them now: `harbor restart <app>`.
+
 ### VPN and offline apps (since 0.36.0)
 
 Every app has an **Internet access** choice (decision 184):

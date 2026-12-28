@@ -11,6 +11,7 @@ import { browserSandboxSecurityOpt } from './seccomp.js';
 import { effectiveSettings, settingBindingValue } from './settings.js';
 import { renderedDns } from '../egress/rules.js';
 import { GATE_DIR, GATE_PORT, gateService, gateServiceDef, type GateRender } from './gate.js';
+import { gateHardening, hardeningOf, renderedHardeningKeys, type ServiceHardening } from './hardening.js';
 import { effectiveResources, renderedResourceKeys, type HostCapacity, type ResourceChoice } from './resources.js';
 
 // Decision 126: an active link where this instance is the consumer: its bound services get the provider's
@@ -66,6 +67,10 @@ export interface RenderInput {
   // and this machine's size (limits at or above it are dropped). No host = no clamp.
   resources?: ResourceChoice;
   host?: HostCapacity;
+  // issue #50: the log driver of this machine's Docker (absent = json-file, its default)
+  logDriver?: string | null;
+  // issue #50: service -> the limits its running container has, for a file rewritten without making containers again
+  keepHardening?: Record<string, ServiceHardening>;
 }
 
 export interface RenderedCompose {
@@ -207,7 +212,9 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     // decision 193: everything at once (all devices, every capability, no seccomp/AppArmor); trusted sources only
     if (perms.includes('privileged')) def['privileged'] = true;
     // decision 201: Docker's default seccomp profile plus namespaces and chroot, from the file Harbor ships (AppArmor untouched)
-    if (perms.includes('browser-sandbox')) def['security_opt'] = browserSandboxSecurityOpt(input.seccompProfile);
+    const securityOpt = perms.includes('browser-sandbox') ? browserSandboxSecurityOpt(input.seccompProfile) : [];
+    // issue #50: log size, process limit and no-new-privileges
+    Object.assign(def, renderedHardeningKeys(input.keepHardening?.[service] ?? hardeningOf(manifest, service, input.logDriver), securityOpt));
     // decision 179: the graphics card, from host facts (none: nothing, the app runs on the CPU)
     if (perms.includes('gpu') && input.gpu?.kind === 'nvidia') {
       def['deploy'] = { resources: { reservations: { devices: [{ ...NVIDIA_DEVICE_REQUEST, capabilities: [...NVIDIA_DEVICE_REQUEST.capabilities] }] } } };
@@ -244,7 +251,8 @@ export function renderCompose(input: RenderInput): RenderedCompose {
       ports: [{ target: GATE_PORT, published: String(ep.hostPort), host_ip: input.bindHost ?? '127.0.0.1', protocol: 'tcp', mode: 'host' }],
       gateDir: input.gateDir ?? GATE_DIR,
     });
-    services[gateService(g.endpointId)] = def;
+    const gate = gateService(g.endpointId);
+    services[gate] = { ...def, ...renderedHardeningKeys(input.keepHardening?.[gate] ?? gateHardening(input.logDriver)) };
   }
 
   const volumes: Record<string, unknown> = {};

@@ -177,6 +177,9 @@ export function validateManifestReferences(manifest: Manifest, compose: ComposeS
   for (const svc of Object.keys(manifest.permissions ?? {})) {
     if (!(svc in manifest.deployment.services)) problems.push(`permissions references unknown service ${svc}`);
   }
+  for (const svc of Object.keys(manifest.hardening ?? {})) {
+    if (!(svc in manifest.deployment.services)) problems.push(`hardening references unknown service ${svc}`);
+  }
   // Decision 179: on a service granted gpu, the NVIDIA toolkit's device and capability variables are Harbor's (the
   // renderer's device request decides them), never a compose literal or a secret, link, setting or configuration value
   for (const svc of Object.keys(manifest.permissions ?? {}).filter((x) => manifest.permissions![x]!.includes('gpu'))) {

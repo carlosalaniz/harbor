@@ -4,6 +4,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
+import { hardeningNotes } from '../planner/hardening.js';
 import { validateComposeSource } from './compose-source.js';
 import { validateManifestReferences, validateManifestShape } from './manifest.js';
 import { parseRestrictedYaml } from './yaml.js';
@@ -63,6 +64,7 @@ export function validatePackageFolder(input: string): FolderValidation {
       notes.push(`${svc} is built from source on the machine (context ${build.context})`);
     } else if (tagged[svc]) notes.push(`${svc}: ${tagged[svc]} is pinned by digest when Harbor imports the package`);
   }
+  notes.push(...hardeningNotes(manifest));
   if (!readFile(dir, 'README.md', 256 * 1024, false)) notes.push('No README.md: Harbor writes a short one from the manifest.');
   for (const name of [...(manifest.presentation?.icon ? [manifest.presentation.icon] : []), ...(manifest.presentation?.gallery ?? [])]) {
     if (!ASSET_RE.test(name)) throw new HarborError('INVALID_PACKAGE', `presentation asset ${name} must be a lowercase svg/png/jpg/webp file name at the package root`);

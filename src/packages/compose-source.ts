@@ -36,6 +36,9 @@ const INSTEAD: Record<string, string> = {
   privileged: 'see permissions in manifest.yaml',
   cap_add: 'see permissions in manifest.yaml',
   devices: 'see permissions in manifest.yaml',
+  security_opt: 'remove it; Harbor adds no-new-privileges itself, see hardening in manifest.yaml',
+  pids_limit: 'remove it; Harbor sets a limit itself, see hardening in manifest.yaml',
+  logging: 'remove it; Harbor limits the size of the logs itself',
   deploy: 'use cpus and mem_limit for limits, and permissions in manifest.yaml for the graphics card',
 };
 const FORBIDDEN_ROOT_KEYS = new Set(['networks', 'configs', 'secrets', 'include', 'name', 'version', 'x-harbor']);

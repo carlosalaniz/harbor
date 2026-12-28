@@ -1,6 +1,6 @@
 import Docker from 'dockerode';
 import { toDockerError } from './adapter.js';
-import type { ContainerInfo, ContainerStats, DockerAdapter, DockerDiskUsage, EngineInfo, ExecResult, NetworkInfo, VolumeInfo } from './adapter.js';
+import type { ContainerInfo, ContainerStats, DockerAdapter, DockerDiskUsage, DockerFacts, EngineInfo, ExecResult, NetworkInfo, VolumeInfo } from './adapter.js';
 import { demuxDockerLogs } from '../system/logs.js';
 
 type InspectInfo = Docker.ContainerInspectInfo;
@@ -122,9 +122,9 @@ export class DockerodeAdapter implements DockerAdapter {
     }
   }
 
-  async info(): Promise<{ runtimes: string[] }> {
-    const i = (await this.docker.info()) as { Runtimes?: Record<string, unknown> };
-    return { runtimes: Object.keys(i.Runtimes ?? {}).sort() };
+  async info(): Promise<DockerFacts> {
+    const i = (await this.docker.info()) as { Runtimes?: Record<string, unknown>; LoggingDriver?: string };
+    return { runtimes: Object.keys(i.Runtimes ?? {}).sort(), logDriver: i.LoggingDriver || null };
   }
 
   async listContainers(opts: { all: boolean; labels?: Record<string, string> }): Promise<ContainerInfo[]> {
