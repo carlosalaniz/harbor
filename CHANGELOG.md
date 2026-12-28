@@ -67,6 +67,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 **Your own apps**
 
 - `harbor packages init <folder>` writes a small app that works, to change into your own.
+- `harbor packages try <folder>` runs an app on the Docker of your own computer, as Harbor would, and removes it again.
+- `harbor packages add` also takes a folder, not only a zip file.
 - An error in a package names the file, the line and the column, and says what to write instead.
 - Editors can check `manifest.yaml` and `compose.yaml` while you type: the schemas are in `docs/schemas/`.
 - An app from a git repository now gets its updates also when the `revision` line has a comment behind it.

@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { checkSubmittedSecrets } from '../../src/planner/secrets.js';
 
 // SDK-19 (issue #70): the reader of an error may have sent it over HTTP. A hint that names a CLI option for a value
-// also names the API field. Options of commands that only run on the machine (bootstrap, enroll) have no field.
+// also names the API field. Options of commands that only run on the machine (bootstrap, enroll) or never
+// ask Harbor (packages try) have no field.
 const FLAGS = /--(accept-permissions|generate|host|internet|link|location|password-stdin|secret|set|storage|token-stdin|unencrypted|yes)\b/;
 const MACHINE_ONLY = /harbor bootstrap|harbor recovery/;
 const API_FIELD = /API\b|`\w+`|Pass storage\./;
 const SRC = path.resolve(import.meta.dirname, '../../src');
-const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && !/^(cli|bootstrap|contracts)\//.test(f) && f !== 'maintenance.ts');
+const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && !/^(cli|bootstrap|contracts|try)\//.test(f) && f !== 'maintenance.ts');
 
 describe('API errors speak to both readers', () => {
   it('a hint that names a CLI option also names the API field', () => {

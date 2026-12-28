@@ -36,7 +36,7 @@ describe('harbor packages init', () => {
     const checked = await cli.ok(['packages', 'validate', dir]);
     expect(checked).toContain('My Notes (my-notes) revision 1: the package is valid.');
     expect(checked).toContain('nginx:1.28-alpine is pinned by digest when Harbor imports the package');
-    expect(checked).toContain('zip -r ../my-notes.zip .');
+    expect(checked).toContain(`Next: harbor packages try '${dir}' (runs it on the Docker of this computer), or harbor packages add '${dir}'`);
   });
   it('--json gives the same to a program', async () => {
     const dir = path.join(temp(), 'app');

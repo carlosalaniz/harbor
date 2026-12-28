@@ -78,8 +78,9 @@ describe('exit codes and errors', () => {
       [['install', 'memos', '--fast'], "unknown option '--fast'"],
       [['expose', 'memos'], 'required option'],
       [['packages', 'add', '/nonexistent/app.zip'], 'there is no such file'],
-      [['packages', 'add', files], 'it is a folder, not a file'],
+      [['packages', 'add', files], 'manifest.yaml is missing'], // a folder is fine, but not this one
       [['install', 'memos', '--secret', 'token=@/nonexistent/token'], 'there is no such file'],
+      [['install', 'memos', '--secret', `token=@${files}`], 'it is a folder, not a file'],
       [['install', 'no-such-app', '--yes'], 'no-such-app'],
       [['inspect', 'no-such-app'], 'no-such-app'],
       [['install', 'memos', '--credentials-file', '/nonexistent/folder/login.txt'], '/nonexistent/folder'],

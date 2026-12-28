@@ -1,10 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { CatalogItemDto, InstanceSummary, PackageImportResultDto, PlanDto } from '../../src/contracts/api.js';
 import { scaffoldFiles } from '../../src/packages/scaffold.js';
 import { writeZip } from '../../src/packages/zip.js';
+import { Cli } from './cli-run.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -63,6 +65,24 @@ it('the files of harbor packages init go into Harbor as they are: upload, instal
   expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
   await h.api.run({ kind: 'purge', instanceId: (await byName('starter'))!.id });
   await h.api.expect(204, 'DELETE', '/v1/packages/starter');
+});
+
+it('harbor packages add takes a folder: only the files of the package are sent, and nobody needs a zip program (#75)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'harbor-add-'));
+  for (const [name, text] of Object.entries({ ...scaffoldFiles({ id: 'from-folder', name: 'From Folder', harborVersion: '0.58.0' }), '.env': 'KEY=not-for-harbor' })) writeFileSync(path.join(dir, name), text);
+  const cli = new Cli(h.baseUrl, h.api.token);
+  const said = await cli.ok(['packages', 'add', dir]);
+  expect(said).toContain('From Folder (from-folder) revision 1');
+  expect(said).not.toContain('Ignored');
+  // the same folder as a repository would build: not in a zip
+  mkdirSync(path.join(dir, 'harbor'));
+  for (const f of ['manifest.yaml', 'icon.svg']) renameSync(path.join(dir, f), path.join(dir, 'harbor', f));
+  writeFileSync(path.join(dir, 'harbor', 'compose.yaml'), 'services:\n  web:\n    build: {context: ..}\n');
+  writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch\n');
+  const no = await cli.json<{ error: { message: string; nextAction: string } }>(['packages', 'add', dir]);
+  expect(no).toMatchObject({ code: 2, body: { error: { message: 'service web is built from source (build:), and a zip cannot carry that' } } });
+  expect(no.body.error.nextAction).toContain('harbor sources add');
+  await h.api.expect(204, 'DELETE', '/v1/packages/from-folder');
 });
 
 describe('your own apps: upload, install, update, rollback, remove', () => {

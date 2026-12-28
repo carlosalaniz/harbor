@@ -29,6 +29,7 @@
     "gate": "node scripts/gate.mjs",
     "test:vm": "node scripts/vm/run-vm-tests.mjs",
     "package": "node scripts/package.mjs",
+    "package:author": "node scripts/author-package.mjs",
     "catalog:verify": "tsx scripts/catalog-verify.ts",
     "catalog:hash": "tsx scripts/catalog-hash.ts",
     "catalog:bundle": "tsx scripts/catalog-bundle.ts",

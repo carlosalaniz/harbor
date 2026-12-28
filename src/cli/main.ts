@@ -60,7 +60,7 @@ function buildProgram(json: boolean) {
   registerVpn(program, deps);
   registerAccess(program, deps);
   registerSpaces(program, deps);
-  registerPackages(program, deps);
+  registerPackages(program, deps, productVersion());
   registerSources(program, deps);
   registerPublishing(program, deps);
   registerBackup(program, deps);

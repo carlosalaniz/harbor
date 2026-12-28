@@ -1,41 +1,28 @@
 // `harbor packages …`: your own app packages.
 import type { Command } from 'commander';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { readUserFile } from '../args.js';
 import type { CliDeps } from '../context.js';
 import { table } from '../text.js';
 import type { CatalogItemDto, PackageImportResultDto } from '../../contracts/api.js';
-import { productVersion } from '../../daemon.js';
-import { validatePackageFolder } from '../../packages/validate-folder.js';
-import { initPackageFolder, shellWord } from '../packages-init.js';
+import { zipPackageFolder } from '../../packages/validate-folder.js';
+import { harborAdd, registerAuthorCommands } from '../author-commands.js';
 
-export function registerPackages(program: Command, { client, out }: CliDeps): void {
+export function registerPackages(program: Command, { client, out }: CliDeps, version: string): void {
   const packagesCmd = program.command('packages').description('your own apps: start one, check it, add it to Harbor, remove it');
   packagesCmd.action(async () => {
     const { items } = await client().get<{ items: CatalogItemDto[] }>('/v1/catalog');
     const mine = items.filter((i) => i.origin === 'local');
-    out(mine, () => (mine.length ? table([['ID', 'NAME', 'REV', 'VERSION', 'AVAILABILITY'], ...mine.map((i) => [i.id, i.name, i.revision, i.version ?? '-', i.availability + (i.reason ? ` (${i.reason})` : '')])]) : 'No uploaded packages. Add one with: harbor packages add <file.zip>'));
+    out(mine, () => (mine.length ? table([['ID', 'NAME', 'REV', 'VERSION', 'AVAILABILITY'], ...mine.map((i) => [i.id, i.name, i.revision, i.version ?? '-', i.availability + (i.reason ? ` (${i.reason})` : '')])]) : 'No uploaded packages. Add one with: harbor packages add <folder or zip>'));
   });
+  registerAuthorCommands(packagesCmd, { out, version, command: 'harbor packages', add: harborAdd });
   packagesCmd
-    .command('init <folder>')
-    .description('start a new app: write a small working package (manifest.yaml, compose.yaml, README.md, icon.svg) into a new or empty folder; offline, no login needed')
-    .action((folder: string) => {
-      const r = initPackageFolder(folder, productVersion());
-      out(r, () => [`${r.name} (${r.id}) is in ${r.dir}: ${r.files.join(', ')}. It works as it is and shows an nginx page.`, 'Change:', ...r.change.map((c) => `  ${c}`), `Every field: ${r.guide}`, `Next: ${r.next}`].join('\n'));
-    });
-  packagesCmd
-    .command('validate <dir>')
-    .description('check a package folder (or a repository with a harbor/ folder) with the same validators the daemon uses, before zipping or pushing it; offline, no login needed')
-    .action((dir: string) => {
-      const r = validatePackageFolder(dir);
-      out(r, () => [`${r.name} (${r.id}) revision ${r.revision}: the package is valid.`, ...r.notes.map((n) => `  note: ${n}`), nextAfterValidate(r)].join('\n'));
-    });
-  packagesCmd
-    .command('add <zip>')
-    .description('upload a package zip (manifest.yaml, compose.yaml, README.md, icon…); tag images are pinned by digest for you')
+    .command('add <folder-or-zip>')
+    .description('send a package to Harbor: its folder, or a zip of it (manifest.yaml, compose.yaml, README.md, icon…); tag images are pinned by digest for you')
     .action(async (file: string) => {
-      const bytes = readUserFile(file);
-      const r = await client().post<PackageImportResultDto>('/v1/packages', { fileName: path.basename(file), dataUrl: `data:application/zip;base64,${bytes.toString('base64')}` });
+      const { fileName, bytes } = packageZip(file);
+      const r = await client().post<PackageImportResultDto>('/v1/packages', { fileName, dataUrl: `data:application/zip;base64,${bytes.toString('base64')}` });
       out(r, () =>
         [
           `${r.item.name} (${r.item.id}) revision ${r.item.revision}${r.item.version ? ` version ${r.item.version}` : ''} is in your App Store${r.replacedRevision ? ` (replaces revision ${r.replacedRevision})` : ''}.`,
@@ -55,8 +42,8 @@ export function registerPackages(program: Command, { client, out }: CliDeps): vo
     });
 }
 
-// How the folder gets into Harbor: a repository is pushed, a plain folder is zipped.
-function nextAfterValidate({ dir, id }: { dir: string; id: string }): string {
-  if (path.basename(dir) === 'harbor') return 'Next: push it, then: harbor sources add <address of the repository>';
-  return `Next: (cd ${shellWord(dir)} && zip -r ../${id}.zip .) && harbor packages add ${shellWord(path.join(path.dirname(dir), `${id}.zip`))}`;
+function packageZip(file: string): { fileName: string; bytes: Buffer } {
+  if (!statSync(file, { throwIfNoEntry: false })?.isDirectory()) return { fileName: path.basename(file), bytes: readUserFile(file) };
+  const { id, bytes } = zipPackageFolder(file);
+  return { fileName: `${id}.zip`, bytes };
 }
