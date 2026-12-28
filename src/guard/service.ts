@@ -14,7 +14,7 @@ import path from 'node:path';
 import { HarborError } from '../errors.js';
 import type { Ctx } from '../lifecycle/context.js';
 import type { AccessGuardDto, BlockedAddressDto, GeoDto, GuardEntryDto, GuardLookupDto, OnlineLookupDto } from '../contracts/api.js';
-import { instanceDir, loadReleaseSnapshot } from '../lifecycle/instance-dir.js';
+import { gatePassHeader, instanceDir, loadReleaseSnapshot } from '../lifecycle/instance-dir.js';
 import { canonicalAddress, cidrText, contains, displayCidr, EXEMPT_RANGES, isExempt, MAX_ENTRIES, parseCidr, tooWide, type GuardState } from './rules.js';
 import type { GuardProvider, GuardReport } from './provider.js';
 import { GEO_ATTRIBUTION, type GeoSource } from './geo.js';
@@ -361,19 +361,20 @@ export class GuardService {
 
   // ---------------------------------------------------------------- lookups
 
-  lookupApps(): { instanceId: string; name: string; running: boolean; port: number | null; path: string }[] {
+  lookupApps(): { instanceId: string; name: string; running: boolean; port: number | null; path: string; pass: () => Record<string, string> }[] {
     const out = [];
     for (const inst of this.ctx.repo.listInstances()) {
       if (inst.installState !== 'installed') continue;
-      let spec: { endpoint: string; path: string } | undefined;
+      let manifest;
       try {
-        spec = loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId).manifest.provides?.ipLookup;
+        manifest = loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId).manifest;
       } catch {
         continue;
       }
+      const spec = manifest.provides?.ipLookup;
       if (!spec) continue;
       const port = inst.endpoints.find((e) => e.id === spec.endpoint)?.hostPort ?? null;
-      out.push({ instanceId: inst.id, name: inst.displayName ?? inst.name, running: inst.runtime === 'running' && port !== null, port, path: spec.path });
+      out.push({ instanceId: inst.id, name: inst.displayName ?? inst.name, running: inst.runtime === 'running' && port !== null, port, path: spec.path, pass: () => gatePassHeader(this.ctx.config.stateDir, inst.id, manifest, spec.endpoint) });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -392,7 +393,7 @@ export class GuardService {
         throw new HarborError('INVALID_STATE', 'no running app answers address lookups', { nextAction: 'Install IP Lookup from the App Store (it needs the VPN), or start it.' });
       }
       try {
-        const answer = await askLookupApp(app.port, app.path, a, this.fetchImpl);
+        const answer = await askLookupApp(app.port, app.path, a, this.fetchImpl, app.pass());
         online = { instanceId: app.instanceId, app: app.name, at: this.ctx.repo.now(), note: answer.note, results: answer.results };
       } catch (e) {
         throw new HarborError('OPERATION_FAILED', `${app.name}: ${(e as Error).message}`, { nextAction: `Check ${app.name} (its log), then try again.` });

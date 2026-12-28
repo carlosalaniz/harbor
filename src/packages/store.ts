@@ -1,3 +1,4 @@
+import type { PackageReadmeDto } from '../contracts/api.js';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CatalogIndex, LoadedPackage, Manifest, ReleaseInventory } from '../contracts/types.js';
@@ -53,6 +54,10 @@ export function compareRevisions(a: string, b: string): number {
   }
   return 0;
 }
+
+// eslint-disable-next-line no-control-regex -- removing control characters is the point
+const UNSAFE_TEXT = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+export const plainPackageText = (text: string): string => text.replace(/\r\n?/g, '\n').replace(UNSAFE_TEXT, '');
 
 export class PackageStore {
   private readonly bundled: () => string;
@@ -113,6 +118,15 @@ export class PackageStore {
     const origin = this.originOf(id);
     if (!origin) throw new HarborError('NOT_FOUND', `unknown package ${id}`);
     return loadPackage(origin === 'bundled' ? this.bundledDir : this.localDir, id).assets[name] ?? null;
+  }
+
+  // The package's README.md as plain text (CAT-5), also without the minHarbor gate. Control characters and the invisible
+  // marks that turn text around go: a terminal or a browser would act on them.
+  loadReadme(id: string): PackageReadmeDto {
+    const origin = this.originOf(id);
+    if (!origin) throw new HarborError('NOT_FOUND', `unknown package ${id}`);
+    const pkg = loadPackage(origin === 'bundled' ? this.bundledDir : this.localDir, id);
+    return { id, revision: pkg.revision, text: plainPackageText(pkg.readme) };
   }
 
   // ---- uploads

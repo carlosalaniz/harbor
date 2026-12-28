@@ -10,6 +10,8 @@ import { FormatDriveDialog } from './FormatDriveDialog';
 import { DriveIcon, GlobeIcon, LockIcon, PeopleIcon } from './icons';
 import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from './internet-text';
 import { reachText } from './reach-text';
+import { nextStepText, openAppText, ownLoginText, testedText } from './access-text';
+import { PackageNotes } from './ReadmeView';
 import type { Action, Console } from './store';
 import { isRetry, retrySummary } from './Recovery';
 import { BackupFirstField, useBackupFirst } from './update-backup';
@@ -619,7 +621,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
     ? [
         { id: 'local', label: addr.local.kind === 'loopback' ? 'This machine only' : `Your home network — ${addr.local.kind}://${addr.local.host}`, ok: localOk },
         ...(addr.tailnet ? [{ id: 'tailnet', label: `Tailscale — https://${addr.tailnet.hostname}`, ok: true }] : []),
-        ...addr.domains.map((d) => ({ id: `public:${d}`, label: `Your domain — https://${d}`, ok: true })),
+        ...(item.access?.keepPrivate ? [] : addr.domains).map((d) => ({ id: `public:${d}`, label: `Your domain — https://${d}`, ok: true })),
       ]
     : [];
   const mainSel = mainPick ?? mainChoices.find((m) => m.ok)?.id ?? null;
@@ -629,7 +631,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
   // Decision 197: a new Harbor has the policy on, so its apps join Tailscale; "Not now" on an existing one is respected.
   const alsoTailnet = tailnetPick ?? tailnetPolicyOn;
   const tailnetReq = offerTailnet && tailnetPick !== null && tailnetPick !== tailnetPolicyOn ? { tailnet: tailnetPick } : {};
-  const [askPassword, setAskPassword] = useState(false); // decision 195
+  const [askPassword, setAskPassword] = useState(item.access?.askByDefault ?? true); // decision 195; on unless the app asks itself
   const external = item.claims.filter((c) => c.external);
   const missingRequired = external.some((c) => c.external!.required && !(folders[c.id] ?? '').trim());
   const storage = Object.fromEntries(Object.entries(folders).filter(([, v]) => v.trim()).map(([k, v]) => [k, { hostPath: v.trim() }]));
@@ -843,9 +845,12 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
   const onTs = Boolean(addr?.tailnet) && (mainSel === 'tailnet' || alsoTailnet);
   const reach = reachText({ home: addr !== null && addr.local.kind !== 'loopback', tailscale: onTs, internet: Boolean(mainSel?.startsWith('public:')) });
   const reachLine = [addr && addr.local.kind !== 'loopback' ? `${addr.local.kind}://${addr.local.host}` : null, onTs && addr?.tailnet ? `https://${addr.tailnet.hostname}` : null, mainSel?.startsWith('public:') ? `https://${mainSel.slice('public:'.length)}` : null].filter(Boolean).join(' · ');
-  const hasPassword = item.login?.locked === 'required' || askPassword;
+  const canAsk = item.login?.locked === null;
+  const hasPassword = item.login?.locked === 'required' || (canAsk && askPassword);
+  // nothing asks for a password: said before the install, not after (CAT-4)
+  const openText = hasPassword ? null : openAppText(item.name, item.access);
   // decision 195: an app behind Harbor's password has no account to create at the door
-  const nextStep = hasPassword ? `After install, copy its password${item.setup ? ', then finish setup inside the app' : ''}.` : item.setup ? `After install you'll create your ${item.name} account.` : item.defaultCredentials ? 'After install, sign in with the default login above.' : `After install, ${item.name} is ready to open.`;
+  const nextStep = nextStepText(item, hasPassword);
   const formatButton = (d: HostStorageDto['devices'][number]) => (
     <button
       type="button"
@@ -987,6 +992,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
           )}
         </div>
       )}
+      {item.availability === 'available' && <PackageNotes id={item.id} name={item.name} />}
       {appPage ? (
         <>
           <section className="install-section" aria-labelledby={`${sectionId}-have`}>
@@ -1234,12 +1240,18 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                   ) : (
                     <label className="check">
                       <input type="checkbox" checked={askPassword} onChange={(e) => setAskPassword(e.target.checked)} aria-label="Ask for a password first" /> <strong>Ask for a password first</strong>
-                      <span className="muted small block">{item.login.ownLogin ? `${item.name} has its own login, so this would ask twice.` : 'One password for the whole app, at every address.'} Harbor makes one and shows it after install.</span>
+                      <span className="muted small block">{ownLoginText(item.name, item.access)} Harbor makes one password for the whole app and shows it after install.</span>
                     </label>
                   )}
                 </div>
               </div>
             )}
+            {openText && (
+              <p className="warn small" role="alert">
+                {openText}
+              </p>
+            )}
+            {item.access?.keepPrivate && <p className="muted small">The makers of this package say to keep {item.name} off the internet, so Harbor gives it no public address.</p>}
             <div className="choice">
               <span className="choice-icon">
                 <GlobeIcon />
@@ -1348,7 +1360,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
                   {[
                     item.version ? `Version ${item.version.replace(/^v(?=\d)/, '')}` : null,
                     `Harbor package revision ${item.revision}`,
-                    item.origin === 'local' ? 'your own upload' : item.qualification === 'passed' ? 'tested on a real machine' : 'not yet tested on a real machine',
+                    testedText(item),
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -1399,7 +1411,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
             <button
               className="btn primary"
               disabled={item.availability !== 'available' || nameBlocked || mainBlocked || missingRequired || missingLink || locationMissingPass || locationBlocked || (place === 'local' && !locationDir) || (place === 'external' && !locationDir && !formattedDrive)}
-              onClick={() => onStart({ kind: 'install', packageId: item.id, name: nameTrim, storage, ...(main ? { main } : {}), ...tailnetReq, ...(askPassword ? { login: true } : {}), ...(Object.keys(links).length ? { links } : {}), ...(internetPick !== internetDefault ? { internet: internetPick } : {}), ...(locationDir ? (customPass ? { location: { dir: locationDir, passphrase } } : { location: { dir: locationDir } }) : formattedDrive && driveDir ? (customPass ? { location: { dir: `${driveDir}/${item.id}`, passphrase } } : { location: { dir: `${driveDir}/${item.id}` } }) : {}) })}
+              onClick={() => onStart({ kind: 'install', packageId: item.id, name: nameTrim, storage, ...(main ? { main } : {}), ...tailnetReq, ...(canAsk ? { login: askPassword } : {}), ...(Object.keys(links).length ? { links } : {}), ...(internetPick !== internetDefault ? { internet: internetPick } : {}), ...(locationDir ? (customPass ? { location: { dir: locationDir, passphrase } } : { location: { dir: locationDir } }) : formattedDrive && driveDir ? (customPass ? { location: { dir: `${driveDir}/${item.id}`, passphrase } } : { location: { dir: `${driveDir}/${item.id}` } }) : {}) })}
               aria-label={`Install ${item.name} now`}
               title={nameError ? nameError : locationBlocked ? (locationNeedsFormat ? 'This drive needs formatting as ext4 first' : 'Mount the drive before installing') : locationMissingPass ? 'The encryption passphrase needs 8+ characters' : undefined}
             >
@@ -1434,6 +1446,8 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
   const login = inst.login;
   const canAsk = Boolean(login && login.locked === null && !login.on);
   const [askPassword, setAskPassword] = useState(Boolean(login && !login.ownLogin));
+  const keepPrivate = inst.access?.keepPrivate === true;
+  const openText = login?.on || (canAsk && askPassword) ? null : openAppText(inst.name, inst.access);
   useEffect(() => {
     api.domains().then(
       (d) => {
@@ -1466,6 +1480,31 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
   };
   const recordValue = domains?.publicIp.v4 ?? domains?.publicIp.v6 ?? null;
   const recordType = domains?.publicIp.v4 ? 'A' : 'AAAA';
+  // the same question for a domain and for your own proxy: both can be on the internet
+  const passwordChoice = (
+    <>
+      {login && login.on && <p className="muted small">The internet gets this app's one password first{login.locked === 'required' ? ' (always on)' : ''}.</p>}
+      {canAsk && (
+        <label className="check">
+          <input type="checkbox" checked={askPassword} onChange={(e) => setAskPassword(e.target.checked)} aria-label="Ask for a password first" /> Ask for a password first
+          <span className="muted small block">
+            {ownLoginText(inst.name, inst.access)} {login!.hasPassword ? 'Uses the password it already has.' : 'Harbor makes one and shows it once.'} {inst.name} restarts once.
+          </span>
+        </label>
+      )}
+      {openText && (
+        <p className="warn small" role="alert">
+          {openText}
+        </p>
+      )}
+      {inst.access?.ownLogin === 'first-visitor' && !login?.on && !askPassword && <p className="warn small">Whoever opens {inst.name} first becomes its owner. Create your account in it before you publish it.</p>}
+      {keepPrivate && (
+        <p className="warn small" role="alert">
+          The makers of this package say to keep {inst.name} off the internet. Harbor does not give it a public address; use Tailscale to reach it from elsewhere.
+        </p>
+      )}
+    </>
+  );
   const title = mode === 'manage' ? `Addresses of ${inst.name}` : mode === 'proxy' ? `Use your own proxy for ${inst.name}` : `Add a domain to ${inst.name}`;
   return (
     <Dialog title={title} onClose={onClose}>
@@ -1584,15 +1623,7 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
               {dnsError}
             </p>
           )}
-          {login && login.on && <p className="muted small">The internet gets this app's one password first{login.locked === 'required' ? ' (always on)' : ''}.</p>}
-          {canAsk && (
-            <label className="check">
-              <input type="checkbox" checked={askPassword} onChange={(e) => setAskPassword(e.target.checked)} aria-label="Ask for a password first" /> Ask for a password first
-              <span className="muted small block">
-                {login!.ownLogin ? `${inst.name} has its own login, so this would ask twice.` : `${inst.name} has no login of its own.`} {login!.hasPassword ? 'Uses the password it already has.' : 'Harbor makes one and shows it once.'} {inst.name} restarts once.
-              </span>
-            </label>
-          )}
+          {passwordChoice}
           <label className="check">
             <input type="checkbox" checked={makePrimary} onChange={(e) => setMakePrimary(e.target.checked)} aria-label="Make this the main address" /> Make this the main address
             <span className="muted small block">Links the app sends will use it.</span>
@@ -1605,7 +1636,7 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
               <button className="btn" onClick={onClose}>
                 Cancel
               </button>
-              <button className="btn primary" disabled={!proxyReady || !validHost || Boolean(taken)} onClick={() => onStart({ kind: 'expose', instance: inst, via: 'public', hostname, protection: 'none', makePrimary, ...(canAsk && askPassword ? { login: true } : {}) })}>
+              <button className="btn primary" disabled={!proxyReady || !validHost || Boolean(taken) || keepPrivate} onClick={() => onStart({ kind: 'expose', instance: inst, via: 'public', hostname, protection: 'none', makePrimary, ...(canAsk && askPassword ? { login: true } : {}) })}>
                 Review…
               </button>
             </span>
@@ -1625,11 +1656,12 @@ export function PublishWizard({ inst, exposures, tools, mode: startMode = 'domai
           <p className="muted small">
             Your proxy keeps the certificate and forwards to this machine on port {primary?.hostPort ?? '…'} (turn WebSockets on). Harbor tells the app about the hostname and trusts forwarded headers only from that address.
           </p>
+          {passwordChoice}
           <div className="row end">
             <button className="btn" onClick={onClose}>
               Cancel
             </button>
-            <button className="btn primary" disabled={has || !hostname || !proxyFrom} onClick={() => onStart({ kind: 'expose', instance: inst, via: 'proxy', hostname, protection: 'none', makePrimary: false, proxyFrom })}>
+            <button className="btn primary" disabled={has || !hostname || !proxyFrom || keepPrivate} onClick={() => onStart({ kind: 'expose', instance: inst, via: 'proxy', hostname, protection: 'none', makePrimary: false, proxyFrom, ...(canAsk && askPassword ? { login: true } : {}) })}>
               {has ? 'Already on your proxy' : 'Review…'}
             </button>
           </div>

@@ -96,7 +96,17 @@ async function dismissRecovery(page: Page) {
   for (let n = await plain.count(); n > 0; n--) await plain.first().click();
 }
 
-async function installFromStore(page: Page, pkgName: string) {
+// on the install page: untick Harbor's password, which a new install has by default (0.58.0)
+async function withoutPassword(wiz: Locator, pkgName: string) {
+  await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
+  const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
+  await expect(ask).toBeChecked();
+  await ask.uncheck();
+  await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
+}
+
+// open: without Harbor's password in front
+async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
   // decision 170: once a copy is installed the card offers "Add another copy…" instead of Install
@@ -105,6 +115,7 @@ async function installFromStore(page: Page, pkgName: string) {
   // summary, defaults accepted) and continues to plan review.
   const wiz = page.getByRole('dialog');
   await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  if (opts.open) await withoutPassword(wiz, pkgName);
   await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
 }
 
@@ -220,11 +231,19 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await expect(about).toContainText('a stolen drive cannot be read without the key');
   // the technical details wait behind Advanced
   await about.getByText(/^More options/).click();
-  await expect(about.locator('code.path')).toContainText('excalidraw/excalidraw');
+  await expect(about.locator('code.path').first()).toContainText('excalidraw/excalidraw');
+  // CAT-17: what the test proves; CAT-5: the package's own notes, as text
+  await expect(about).toContainText(/install tested on \d{4}-\d\d-\d\d .*its features are not checked/);
+  await expect(about).not.toContainText('real machine');
+  await about.getByText('Notes about Excalidraw: logins, limits and first start').click();
+  await expect(about).toContainText('No persistent storage claims: drawings live in the browser');
   await expect(about.getByRole('link', { name: 'Website ↗' })).toHaveAttribute('href', 'https://excalidraw.com');
   // Main address (decision 116) behind Change: only what is set up — this machine, plus the (fake) tailnet; full URLs, no ellipsis.
   await about.getByRole('button', { name: 'Change who can reach Excalidraw' }).click();
   await expect(about.getByRole('group', { name: 'Opens first at' })).toBeVisible();
+  // CAT-3: the package does not say it has a login, so Harbor's password is on and the reason is there
+  await expect(about.getByRole('checkbox', { name: 'Ask for a password first', exact: true })).toBeChecked();
+  await expect(about).toContainText('does not say whether Excalidraw has a login of its own');
   await expect(about.getByRole('radio', { name: 'This machine only' })).toBeChecked();
   await expect(about.getByRole('radio', { name: /^Tailscale — https:\/\/[^…]+$/ })).toBeEnabled();
   await about.getByRole('button', { name: 'Install Excalidraw now' }).click();
@@ -253,6 +272,34 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   const href = await open.getAttribute('href');
   const res = await page.request.get(href!); // fake app listener on the allocated loopback port
   expect(res.status()).toBe(200);
+});
+
+test('the App Store finds apps by the search words of their package, and shows what the catalog recommends', async ({ page }) => {
+  await page.route('**/v1/catalog', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { id: string; presentation: Record<string, unknown> }[] };
+    for (const i of body.items) {
+      if (i.id === 'memos') i.presentation['keywords'] = ['zettel'];
+      if (i.id === 'bentopdf') i.presentation['recommended'] = true;
+    }
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route('**/v1/catalog/memos/readme', (route) => route.fulfill({ json: { id: 'memos', revision: '1', text: '# Memos\n\nHello <img src=x onerror="document.title=1"> ![a cat](https://example.com/cat.png)\n\n[bad](javascript:alert(1)) [good](https://example.com/)\n' } }));
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  const row = page.getByRole('list', { name: 'Recommended' });
+  await expect(row.locator('.tile.store')).toHaveCount(1);
+  await expect(row).toContainText('BentoPDF');
+  await page.getByRole('searchbox').fill('zettel');
+  await expect(page.locator('.tile.store')).toHaveCount(1);
+  await expect(row).toHaveCount(0);
+  // CAT-5: text from a package never becomes a tag, a picture or a script link
+  await page.getByRole('button', { name: 'About Memos' }).click();
+  const notes = page.getByRole('dialog').locator('details', { hasText: 'Notes about Memos' });
+  await expect(notes).toContainText('Hello <img src=x onerror="document.title=1"> a cat');
+  await expect(notes.locator('img')).toHaveCount(0);
+  await expect(notes.getByRole('link')).toHaveCount(1);
+  await expect(notes.getByRole('link', { name: 'good' })).toHaveAttribute('href', 'https://example.com/');
 });
 
 test('reload requires login and then resumes existing state; no token in browser storage or cookies', async ({ page, context }) => {
@@ -400,7 +447,7 @@ test('logout returns to login and the API rejects the old token', async ({ page 
 
 test('publishing: the Tailscale switch of an app; Add a domain asks for its one password; several domains; withdraw', async ({ page }) => {
   await login(page);
-  await installFromStore(page, 'Excalidraw'); // fresh instance for this test → excalidraw-2
+  await installFromStore(page, 'Excalidraw', { open: true }); // fresh instance for this test → excalidraw-2
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
@@ -2071,8 +2118,9 @@ test.describe('queue', () => {
     await dismissRecovery(page);
 
     // Uptime Kuma's download is held: it keeps the queue's single runner busy while the rest happens
+    // (installed open: a card that shows a new password would stay after Clear finished)
     holdPulls('louislam/uptime-kuma');
-    await installFromStore(page, 'Uptime Kuma');
+    await installFromStore(page, 'Uptime Kuma', { open: true });
     await approve(page, 'Install');
     const tray = page.locator('aside.tray');
     await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
@@ -2483,6 +2531,7 @@ ui:
   await up.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('tab', { name: 'Your apps' }).click();
   await page.locator('.tile.store').filter({ hasText: 'Gate E2E' }).getByRole('button', { name: 'Install Gate E2E', exact: true }).click();
+  await withoutPassword(page.getByRole('dialog'), 'Gate E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Gate E2E now' }).click();
   await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
   await trayDone(page, 'Install');

@@ -81,10 +81,6 @@ plaintext on disk.
       `cache`, Ollama `data`) are tens of GB that can be downloaded again, and every app backup copies them. An
       optional `storage[].backup: skip` (or `cache: true`) would leave them out of restic runs, with the restore saying
       which volumes come back empty. Format grows: optional field + minHarbor.
-- [ ] **`setup:` without an account** (found with ComfyUI, decision 182): Harbor reads `setup` as "the app has its
-      own login" (the install note "you'll create your … account", no default basic-auth on a public domain), so an
-      app with first steps but no login (ComfyUI) cannot show them in the console. An optional `setup.account: false`
-      would keep the instructions without the login claims.
 - [ ] **Update bot: a version for tag-only images** (decision 182): `yanwk/comfyui-boot` tags are builds
       (`cu130-slim-v2-20261021`), not ComfyUI versions, so `catalog:upstream apply` writes the tag as
       `release.version`. A per-app `version` source in updates.json (an image label, or "keep") would keep the

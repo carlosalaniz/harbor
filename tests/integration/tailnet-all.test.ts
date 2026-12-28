@@ -13,7 +13,7 @@ const ids: Record<string, string> = {};
 beforeAll(async () => {
   h = await startHarness();
   writePackage(h.catalogDir, 'demo', { manifest: MINIMAL_MANIFEST, compose: `services:\n  web:\n    image: example/demo@${DIGEST_A}\n`, images: { web: `example/demo@${DIGEST_A}` } });
-  const withSetup = MINIMAL_MANIFEST.replace('id: demo', 'id: demo-setup').replace('name: Demo', 'name: Demo Setup') + 'setup:\n  endpoint: web\n  instructions: The first visitor creates the owner account.\n';
+  const withSetup = MINIMAL_MANIFEST.replace('id: demo', 'id: demo-setup').replace('name: Demo', 'name: Demo Setup') + 'access:\n  ownLogin: first-visitor\nsetup:\n  endpoint: web\n  instructions: The first visitor creates the owner account.\n';
   writePackage(h.catalogDir, 'demo-setup', { manifest: withSetup, compose: `services:\n  web:\n    image: example/demo@${DIGEST_A}\n`, images: { web: `example/demo@${DIGEST_A}` } });
 });
 afterAll(async () => {

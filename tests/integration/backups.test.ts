@@ -109,6 +109,7 @@ describe('backup places (decision 152)', () => {
     memos = await byName(h, 'memos');
     mkdirSync(path.dirname(dataFile(memos)), { recursive: true });
     writeFileSync(dataFile(memos), 'version one');
+    mkdirSync(path.join(path.dirname(dataFile(memos)), 'still-empty'));
     writeFileSync(settingsJson(h, memos.id), SETTINGS_AT_BACKUP);
     await h.api.expectError(422, 'INVALID_REQUEST', 'PUT', `/v1/instances/${memos.id}/backups`, { enabled: true, targets: [] });
     const p = await h.api.expect<AppBackupsDto>(200, 'PUT', `/v1/instances/${memos.id}/backups`, { enabled: true, targets: [target.id] });
@@ -160,6 +161,7 @@ describe('backup places (decision 152)', () => {
     const after = await byName(h, 'memos');
     expect(after).toMatchObject({ id: memos.id, runtime: 'running' });
     expect(readFileSync(dataFile(after), 'utf8')).toBe('version one');
+    expect(existsSync(path.join(path.dirname(dataFile(after)), 'still-empty'))).toBe(true);
     expect(readFileSync(settingsJson(h, memos.id), 'utf8')).toBe(SETTINGS_AT_BACKUP); // decision 180: as at the restore point
     const b = await backups(h, memos.id);
     expect(b.previous?.path).toMatch(/\.before-restore-/);

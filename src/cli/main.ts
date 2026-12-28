@@ -1,6 +1,6 @@
 import { Command, Option } from 'commander';
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
+import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundAppDto, FoundBackupAppDto, HostStorageDto, InstallLocationRequest, LinkChoice, LinkDto, TailnetAllDto } from '../contracts/api.js';
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
 import type { PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto, SpaceDto, SpacesDto } from '../contracts/api.js';
@@ -8,7 +8,7 @@ import { oneTimeValues, refuseExistingFile, saveOneTimeValues } from './one-time
 import { recoveryCheckLines, recoveryReconnectLines } from '../recovery-check-text.js';
 import { repairStep } from './repair.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
-import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
+import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto, PackageReadmeDto } from '../contracts/api.js';
 import { loadConfig } from '../config.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
@@ -157,16 +157,15 @@ async function askMissingSecrets(plan: PlanDto, given: Record<string, string>, y
   return out;
 }
 
-// Decision 130: without --location the CLI installs where the console's "Local" does (sealed in the
-// Harbor data folder with Harbor's own key); --unencrypted is the explicit way to plain Docker volumes.
-async function installLocationDir(api: ApiClient, packageId: string, opts: { location?: string; unencrypted?: boolean }): Promise<string | null> {
+// Where an install goes. Nothing said: Harbor encrypts it in its data folder (decision 130; the engine decides, so
+// the console, the CLI and the API agree). --unencrypted is the explicit way to plain Docker volumes.
+async function installLocation(opts: { location?: string; unencrypted?: boolean; passphraseStdin?: boolean }): Promise<{ location?: InstallLocationRequest | null }> {
   if (opts.location && opts.unencrypted) throw new HarborError('INVALID_REQUEST', '--location and --unencrypted cannot be combined');
-  if (opts.location) return opts.location;
-  if (opts.unencrypted) return null;
-  const st = await api.get<HostStorageDto>('/v1/host/storage');
-  const dir = defaultInstallLocation(st.dataFolder.path, st.installCandidates, packageId);
-  if (!dir) throw new HarborError('INVALID_STATE', `the Harbor data folder (${st.dataFolder.path}) cannot hold encrypted apps right now`, { nextAction: 'Choose a drive with --location <candidate>/<package>, or install on plain Docker volumes with --unencrypted (not encrypted; starts on its own after a reboot).' });
-  return dir;
+  if (opts.unencrypted) return { location: null };
+  // --passphrase-stdin with empty input means Harbor's own key
+  const passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() : '';
+  if (!opts.location && !passphrase) return {};
+  return { location: { ...(opts.location ? { dir: opts.location } : {}), ...(passphrase ? { passphrase } : {}) } };
 }
 
 function encryptedCell(home: InstanceSummary['home']): string {
@@ -175,7 +174,7 @@ function encryptedCell(home: InstanceSummary['home']): string {
 
 function operationSummary(o: OperationDto, credentialsFile?: string): string {
   const lines = [`Operation ${o.id}: ${o.kind} ${o.state} (${o.phase})`];
-  if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])} (${String(o.result['exposureState'] ?? '')})`);
+  if (o.result?.['url']) lines.push(`  Address: ${String(o.result['url'])}${o.result.exposureState ? ` (${o.result.exposureState})` : ''}`);
   const once = oneTimeValues(o);
   if (once.length && credentialsFile) lines.push(`  One-time values written to ${credentialsFile} (0600); they are not shown again.`);
   else for (const v of once) lines.push(`  ${v}  [shown once]`);
@@ -326,6 +325,14 @@ catalogCmd
     if (s.source && s.error) process.exitCode = 1;
   });
 
+catalogCmd
+  .command('readme <app-id>')
+  .description("show the notes an app's package carries (its README): logins, limits, how to start")
+  .action(async (id: string) => {
+    const r = await client().get<PackageReadmeDto>(`/v1/catalog/${encodeURIComponent(id)}/readme`);
+    out(r, () => r.text.trimEnd());
+  });
+
 program
   .command('list')
   .description('list instances including retained records')
@@ -375,17 +382,8 @@ program
   .option('--unencrypted', 'install on plain Docker volumes instead of the sealed Harbor data folder (not encrypted)', false)
   .action(async (kind: string, target: string | undefined, opts: { name?: string; location?: string; passphraseStdin?: boolean; unencrypted?: boolean }) => {
     const api = client();
-    const extra: Record<string, unknown> = {};
     if ((opts.location || opts.unencrypted) && kind !== 'install') throw new HarborError('INVALID_REQUEST', '--location and --unencrypted only apply to install');
-    const dir = kind === 'install' && target ? await installLocationDir(api, target, opts) : null;
-    if (dir) {
-      // The Harbor data folder seals with Harbor's own key (no passphrase);
-      // removable drives need one. --passphrase-stdin with empty input means
-      // "default key"; an interactive prompt is skipped only when stdin pipes
-      // a passphrase, otherwise the daemon decides by location.
-      const passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() : '';
-      extra['location'] = passphrase ? { dir, passphrase } : { dir };
-    }
+    const extra: Record<string, unknown> = kind === 'install' && target ? await installLocation(opts) : {};
     const plan = await createPlan(api, kind, target, opts.name, extra);
     out(plan, () => planSummary(plan) + `\nApply with: ${PRODUCT.cliName} apply ${plan.id} --idempotency-key <key>${opts.location ? ' --passphrase-stdin < passphrase.txt' : ''}`);
   });
@@ -543,7 +541,8 @@ program
   .option('--internet <direct|vpn|offline>', 'internet access instead of the app\'s default: straight out, only through the VPN (harbor vpn), or none at all (decision 184)')
   .option('--tailnet', 'also give it an address on your tailnet once it runs (not its main address; decision 186)')
   .option('--no-tailnet', 'keep it off your tailnet even while every-app Tailscale addresses are on')
-  .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195)")
+  .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195); already the default for an app that does not always ask for its own login")
+  .option('--no-app-password', 'leave the app open to anyone who can reach its address, even if it has no login of its own')
   .option('--credentials-file <path>', 'write one-time values (admin login, shown-once secrets) to this new file (0600) instead of the terminal')
   .option('--yes', 'approve the shown plan non-interactively', false)
   .option('--no-wait', 'return the operation ID instead of waiting')
@@ -556,19 +555,16 @@ program
       storage[s.slice(0, eq)] = { hostPath: s.slice(eq + 1) };
     }
     const extra: Record<string, unknown> = Object.keys(storage).length ? { storage } : {};
-    let passphrase: string | undefined;
-    const dir = await installLocationDir(api, pkg, opts);
-    if (dir) {
-      passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() || undefined : undefined;
-      extra['location'] = passphrase ? { dir, passphrase } : { dir };
-    }
+    const place = await installLocation(opts);
+    Object.assign(extra, place);
+    const passphrase = place.location?.passphrase;
     const secrets = await readSecretFlags(opts.secret, Boolean(opts.passphraseStdin));
     const links = await readLinkFlags(api, opts.link);
     if (Object.keys(links).length) extra['links'] = links;
     const settings = readSetFlags(opts.set);
     if (opts.internet !== undefined) extra['internet'] = internetFlag(opts.internet, false);
     if (opts.tailnet !== undefined) extra['tailnet'] = opts.tailnet;
-    if (opts.appPassword) extra['login'] = true;
+    if (opts.appPassword !== undefined) extra['login'] = opts.appPassword;
     const plan = await createPlan(api, 'install', pkg, opts.name, extra);
     await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, passphrase, secrets, settings, ...(opts.credentialsFile ? { credentialsFile: opts.credentialsFile } : {}) });
   });
@@ -1735,7 +1731,7 @@ program
   .option('--proxy-from <ip>', 'via proxy: the LAN address your reverse proxy connects from')
   .option('--endpoint <id>', 'endpoint id (default: the package primary endpoint)')
   .option('--host <fqdn>', 'public hostname (public/proxy); run again with another --host to add a second public name')
-  .option('--protect <none|basic>', 'basic-auth protection (public only; default basic for apps without their own login)')
+  .option('--protect <none|basic>', 'basic-auth protection (public only; default basic for an app that does not always ask for its own login)')
   .option('--primary', 'make this the primary address (re-renders apps that embed their base URL)', false)
   .option('--ui', 'expose the Harbor UI itself on the tailnet (never public)', false)
   .option('--credentials-file <path>', 'write the one-time basic-auth login to this new file (0600) instead of the terminal')

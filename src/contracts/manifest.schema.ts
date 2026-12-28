@@ -191,6 +191,15 @@ export const MANIFEST_SCHEMA = {
         requireVpn: { type: 'boolean' },
       },
     },
+    // Harbor 0.58.0: who can get in. ownLogin = what the app itself asks for (absent = Harbor assumes no login):
+    // account = always an account that already exists; first-visitor = always a login, but whoever opens it first creates
+    // the owner; optional = a login that is off until turned on; none = no login. keepPrivate = never on a public address.
+    access: {
+      type: 'object',
+      additionalProperties: false,
+      minProperties: 1,
+      properties: { ownLogin: { enum: ['account', 'first-visitor', 'optional', 'none'] }, keepPrivate: { type: 'boolean' } },
+    },
     // Decision 209 (Harbor 0.48.0): services this app offers to Harbor itself. ipLookup = Harbor asks this app about
     // an address (Settings → Allowed addresses → Ask online): GET http://127.0.0.1:<endpoint port><path>?ip=<address>,
     // answered with the documented JSON (docs/DEVELOPER_PACKAGES.md).
@@ -424,6 +433,10 @@ export const MANIFEST_SCHEMA = {
         releaseNotes: plainText(1000),
         // decision 148: plain-words disk need shown on the install page, e.g. "About 2 GB, plus your photos"
         sizeHint: plainText(120),
+        // Harbor 0.58.0: more words people search for ("ad block", "invoice"); only used by the App Store's search
+        keywords: { type: 'array', minItems: 1, maxItems: 20, uniqueItems: true, items: plainText(40) },
+        // Harbor 0.58.0: in the App Store's Recommended row (read from the official catalog only)
+        recommended: { type: 'boolean' },
         // decision 131: helpers without a page of their own (an MCP gateway, a document server)
         hideFromHome: { type: 'boolean' },
         // Home widget (decision 81): the app exposes JSON on its own port; the daemon proxies it.

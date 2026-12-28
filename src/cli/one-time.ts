@@ -1,7 +1,7 @@
 // Decision 138: values an operation shows once (a provisioned login, basic-auth, recovery words, values a package
 // marks showOnce). With --credentials-file they go to a 0600 file and the terminal only says where.
 import { existsSync, writeFileSync } from 'node:fs';
-import type { OperationDto } from '../contracts/api.js';
+import type { OperationDto, OperationResultDto } from '../contracts/api.js';
 import { HarborError } from '../errors.js';
 import { ONE_TIME_RESULT_KEYS } from '../state/one-time.js';
 
@@ -34,5 +34,5 @@ export function saveOneTimeValues(o: OperationDto, file: string, title: string):
   writeFileSync(file, `# ${title}\n${values.join('\n')}\n`, { mode: 0o600, flag: 'wx' });
   const result: Record<string, unknown> = { ...o.result, oneTimeValuesFile: file };
   for (const k of ['credentials', 'shownOnce', ...ONE_TIME_RESULT_KEYS]) delete result[k];
-  return { saved: true, shown: { ...o, result } };
+  return { saved: true, shown: { ...o, result: result as unknown as OperationResultDto } };
 }

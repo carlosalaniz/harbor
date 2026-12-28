@@ -391,15 +391,22 @@ replaced, same count), numerically newer, never a version→date switch; level =
 further for 0.x (0.11 → 0.12 is major) and 0.0.x always major. Infrastructure services and known databases stay
 within their major. Lockstep groups = same registry owner + same current tag; a group takes the newest tag every
 member has. A candidate must resolve for linux/amd64, be at least `minAgeDays` (2) old and newer than the pinned
-image (that check removed old date tags like heimdall's 2021.11.28 in the first full run).
+image (that check removed old date tags like heimdall's 2021.11.28 in the first full run). Since 0.58.0 patch and minor
+moves go first for the whole app and a major is offered only when none is left; an app with `permissions` waits
+`minAgeDaysWithPermissions` (7) and takes no image without a build date. `check` also returns `skipped` (every newer
+major not taken, with the reason; `newestMajor` sees one written another way, 10.11.11 → 12.4) and `--report` writes it as
+an issue text.
 
 **Proving it** (`scripts/catalog-smoke.ts`): the daemon in-process with the real Dockerode adapter and `docker
 compose`, a throwaway state dir, one-app catalogs. With `--base`: install the current revision, close the daemon
 (the app keeps running), start it on the new catalog, update; the update must succeed without a rollback. Then purge
 and install the new revision fresh. Each phase ends with a settle window (60 s in CI): every container running with
-no restart, Harbor's readiness not unhealthy. Only resources labelled with the run's installation id are removed.
+no restart, Harbor's readiness not unhealthy. Then the new revision's page is opened (`scripts/smoke-page.ts`, a real
+browser when there is one): an HTTP error, an error page, a missing script or stylesheet, a 5xx behind it, a call to
+the visitor's own localhost or a data-loss warning fails the phase. Only resources labelled with the run's installation id are removed.
 A pass with `--record` writes `qualification: passed` (host = the runner: Ubuntu 24.04 x86-64, its Docker and
-Compose versions) and refreshes the hashes. GitHub's runners are disposable x86-64 Ubuntu machines; the droplet's
+Compose versions, and `Install tested with Harbor x.y.z` as a note: older Harbors refuse new keys in release.json) and
+refreshes the hashes. GitHub's runners are disposable x86-64 Ubuntu machines; the droplet's
 `qualify-catalog.mjs` stays the deeper check (systemd bootstrap, browser, sealed homes).
 
 **Not covered yet.** A floating tag (`postgres:16`, `redis:7`) whose digest moved is not refreshed (same tag, no

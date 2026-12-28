@@ -3873,6 +3873,9 @@ fieldset.gh-step legend {
 .tile.tool .pill {
   justify-self: start;
 }
+.tray-item p {
+  overflow-wrap: anywhere; /* a long folder name in an error */
+}
 .technical > summary {
   cursor: pointer;
   padding: 6px 0;

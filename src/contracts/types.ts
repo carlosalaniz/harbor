@@ -13,6 +13,7 @@ export interface Manifest {
   ports?: Record<string, ManifestPort>; // decision 163
   permissions?: Record<string, ManifestPermission[]>; // decision 163
   network?: { internet?: InternetMode; requireVpn?: boolean }; // decisions 185, 208
+  access?: { ownLogin?: OwnLogin; keepPrivate?: boolean }; // Harbor 0.58.0: who can get in (src/planner/access.ts)
   provides?: { ipLookup?: { endpoint: string; path: string }; backupPlace?: BackupPlaceSpec }; // decisions 209, 227
   health: { endpoint: string; path: string; expectedStatus: number[]; timeoutSeconds: number; deadlineSeconds: number };
   ui: { primaryEndpoint: string };
@@ -50,6 +51,8 @@ export interface PackagePresentation {
   website?: string;
   source?: string;
   releaseNotes?: string;
+  keywords?: string[]; // Harbor 0.58.0: more words the App Store's search finds it by
+  recommended?: boolean; // Harbor 0.58.0: in the Recommended row (official catalog only)
   sizeHint?: string; // decision 148: plain-words disk need for the install page
   // Home widget (decision 81): JSON the app serves on its own port, proxied by the daemon.
   widget?: { endpoint: string; path: string; kind: 'metrics' | 'list'; refreshSeconds?: number };
@@ -57,6 +60,9 @@ export interface PackagePresentation {
   hideFromHome?: boolean;
 }
 
+// Harbor 0.58.0: the app's own login. account = always asks, for an account that already exists; first-visitor = always
+// asks, but whoever opens it first creates the owner; optional = off until turned on in the app; none = it has none.
+export type OwnLogin = 'account' | 'first-visitor' | 'optional' | 'none';
 // Decision 163: a fixed host port published on every interface (no proxy, no URL)
 export interface ManifestPort {
   service: string;

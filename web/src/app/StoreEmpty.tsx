@@ -4,7 +4,7 @@ import { near } from './search';
 
 // #62: a search that finds nothing still helps: apps that are close, a way back, and adding the app yourself.
 export function StoreEmpty({ q, category, catalog, onOpen, onClear, onUpload }: { q: string; category: string | null; catalog: CatalogItemDto[]; onOpen: (item: CatalogItemDto) => void; onClear: () => void; onUpload: () => void }) {
-  const close = near(q, catalog, (i) => ({ title: i.name, text: `${i.presentation.tagline ?? ''} ${i.description}` }));
+  const close = near(q, catalog, (i) => ({ title: i.name, text: `${i.presentation.tagline ?? ''} ${i.description} ${(i.presentation.keywords ?? []).join(' ')}` }));
   return (
     <div className="store-empty">
       <p className="empty-title" role="status">

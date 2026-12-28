@@ -26,7 +26,7 @@ describe('several public hostnames per endpoint (decision 127)', () => {
     h = await startHarness();
     // Like an ERP: has its own login, embeds its main address and keeps a host list (hook).
     writePackage(h.catalogDir, 'erpapp', {
-      manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: erpapp') + 'setup:\n  endpoint: web\n  instructions: Create the owner.\nconfiguration:\n  - {service: web, environment: BASE_URL, endpoint: web}\n' + HOOK,
+      manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: erpapp') + 'access:\n  ownLogin: first-visitor\nsetup:\n  endpoint: web\n  instructions: Create the owner.\nconfiguration:\n  - {service: web, environment: BASE_URL, endpoint: web}\n' + HOOK,
       compose: `services:\n  web:\n    image: example/erpapp@${DIGEST_A}\n`,
       images: { web: `example/erpapp@${DIGEST_A}` },
     });

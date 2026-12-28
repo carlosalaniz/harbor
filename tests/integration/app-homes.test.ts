@@ -808,6 +808,9 @@ ui:
     expect(adopted.packageId).toBe('gpullm');
     const op = await other.api.waitOperation(adopted.operationId!);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+    // the package does not say it has a login of its own: Harbor's password is on here, as on a new install
+    const there = await other.api.expect<InstanceDetail>(200, 'GET', `/v1/instances/${op.instanceId!}`);
+    expect(there.login).toMatchObject({ on: true, ownLogin: false });
   });
 
   // Decision 183: an adopt waits in the queue like any install. Cancelled before it ran (by a person or a restart),

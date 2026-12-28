@@ -227,6 +227,8 @@ export interface PlanProposal {
   // decision 194: configure: the app-login switches after this plan, and the endpoints that get a new password
   // decision 195: one login per app; generate = Harbor makes the password and shows it once (install, Add a domain)
   login?: { choices: Record<string, boolean>; newPassword: boolean; generate?: boolean };
+  // update: the new release puts Harbor's password up or takes it away; refused when nobody read the plan
+  loginReview?: boolean;
   // decision 186: install: Also on Tailscale, recorded by the install operation (absent = the policy decides)
   tailnet?: boolean;
   onTailnet?: boolean; // install: it will get a tailnet address, by that choice, the policy or its main address

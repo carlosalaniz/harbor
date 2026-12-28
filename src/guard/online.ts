@@ -68,13 +68,13 @@ export function sanitizeOnlineAnswer(doc: unknown): OnlineAnswer {
   return { results, note: str(d.note, 300) ?? null };
 }
 
-type Fetch = (url: string, init?: { signal?: AbortSignal; redirect?: 'error' }) => Promise<{ ok: boolean; status: number; body?: ReadableStream<Uint8Array> | null; text(): Promise<string> }>;
+type Fetch = (url: string, init?: { signal?: AbortSignal; redirect?: 'error'; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; body?: ReadableStream<Uint8Array> | null; text(): Promise<string> }>;
 
-export async function askLookupApp(hostPort: number, pathPart: string, address: string, fetchImpl: Fetch = (u, i) => fetch(u, i)): Promise<OnlineAnswer> {
+export async function askLookupApp(hostPort: number, pathPart: string, address: string, fetchImpl: Fetch = (u, i) => fetch(u, i), headers: Record<string, string> = {}): Promise<OnlineAnswer> {
   const url = `http://127.0.0.1:${hostPort}${pathPart}?ip=${encodeURIComponent(address)}`;
   let res;
   try {
-    res = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), redirect: 'error' });
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), redirect: 'error', headers });
   } catch (e) {
     throw new Error((e as Error).name === 'TimeoutError' ? 'the app did not answer within 20 seconds' : `the app could not be reached (${(e as Error).message})`, { cause: e });
   }

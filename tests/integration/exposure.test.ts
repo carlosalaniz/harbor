@@ -127,7 +127,7 @@ describe('exposure: tailnet and public paths on the generic engine', () => {
 
   it('a package with its own onboarding defaults to no basic auth; making a public address primary re-renders the base URL', async () => {
     writePackage(h.catalogDir, 'ownauth', {
-      manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: ownauth') + 'setup:\n  endpoint: web\n  instructions: Create the owner.\nconfiguration:\n  - {service: web, environment: BASE_URL, endpoint: web}\n',
+      manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: ownauth') + 'access:\n  ownLogin: first-visitor\nsetup:\n  endpoint: web\n  instructions: Create the owner.\nconfiguration:\n  - {service: web, environment: BASE_URL, endpoint: web}\n',
       compose: `services:\n  web:\n    image: example/ownauth@${DIGEST_A}\n`,
       images: { web: `example/ownauth@${DIGEST_A}` },
     });
