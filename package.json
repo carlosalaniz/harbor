@@ -2,6 +2,7 @@
   "name": "harbor",
   "version": "0.57.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "Harbor — simple self-hosted application manager (local preview)",
   "type": "module",
   "engines": {
