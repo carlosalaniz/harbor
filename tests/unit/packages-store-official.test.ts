@@ -104,7 +104,7 @@ describe('package store: the official catalog', () => {
     // a manifest written for a newer Harbor (a field this one does not know) still says what it needs
     writePackage(official, 'demo', { manifest: declaring('0.29.0', 'futureField: true\n'), compose: MINIMAL_COMPOSE, images: { web: `example/demo@${DIGEST_A}` } });
     expect(old.list().find((i) => i.id === 'demo')).toMatchObject({ availability: 'unavailable', reason: 'needs Harbor 0.29.0 or newer', name: 'demo' });
-    expect(fresh.list().find((i) => i.id === 'demo')?.reason).toMatch(/must NOT have additional properties/);
+    expect(fresh.list().find((i) => i.id === 'demo')?.reason).toMatch(/not a field Harbor knows/);
   });
 
   it('a declared release.minHarbor must be canonical x.y.z and at least 0.28.2 (0.28.0 and 0.28.1 do not know the field)', () => {
@@ -119,10 +119,10 @@ describe('package store: the official catalog', () => {
     expect(load('0.28.1')).toThrow(/release\.minHarbor 0\.28\.1 must be 0\.28\.2 or newer: Harbor 0\.28\.0 and 0\.28\.1 do not know the field/);
     expect(load('0.28.0')).toThrow(/release\.minHarbor 0\.28\.0 must be 0\.28\.2 or newer/);
     expect(load('0.9.99')).toThrow(/must be 0\.28\.2 or newer/);
-    expect(load('0.29')).toThrow(/release\/minHarbor: must match pattern/);
-    expect(load('v0.29.0')).toThrow(/release\/minHarbor: must match pattern/);
+    expect(load('0.29')).toThrow(/release\.minHarbor must be a Harbor release such as/);
+    expect(load('v0.29.0')).toThrow(/release\.minHarbor must be a Harbor release such as/);
     // canonical only: spelled like the release tag the harbor-apps CI looks up (the index pattern stays as it was)
-    for (const v of ['0.028.2', '00.28.2', '0.28.02', '1.0.00', '01.0.0']) expect(load(v), v).toThrow(/release\/minHarbor: must match pattern/);
+    for (const v of ['0.028.2', '00.28.2', '0.28.02', '1.0.00', '01.0.0']) expect(load(v), v).toThrow(/release\.minHarbor must be a Harbor release such as/);
   });
 
   it('uploads (and git sources, the same import path) refuse a package that needs a newer Harbor', async () => {

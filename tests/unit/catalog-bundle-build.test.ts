@@ -224,7 +224,7 @@ describe('declared minHarbor (decision 161)', () => {
     const low = verifyCatalog(catalogWith('0.28.0'));
     expect(low.failed).toBe(1);
     expect(low.lines.find((l) => l.startsWith('FAIL'))).toMatch(/^FAIL demo: .*release\.minHarbor 0\.28\.0 must be 0\.28\.2 or newer/);
-    expect(verifyCatalog(catalogWith('0.28')).lines.find((l) => l.startsWith('FAIL'))).toMatch(/^FAIL demo: .*minHarbor.*must match pattern/);
+    expect(verifyCatalog(catalogWith('0.28')).lines.find((l) => l.startsWith('FAIL'))).toMatch(/^FAIL demo: .*minHarbor must be a Harbor release such as/);
     const mismatch = catalogWith('0.28.2');
     setIndexMin(mismatch, 'demo', '0.28.3');
     expect(verifyCatalog(mismatch).lines.find((l) => l.startsWith('FAIL'))).toMatch(/^FAIL demo: index\.json minHarbor 0\.28\.3 does not match/);
@@ -247,7 +247,7 @@ describe('declared minHarbor (decision 161)', () => {
 
   it('plan refuses an invalid declaration or a package that does not load', () => {
     expect(() => planCatalog(catalogWith('0.28.0'))).toThrow(/demo: .*release\.minHarbor 0\.28\.0 must be 0\.28\.2 or newer/);
-    expect(() => planCatalog(catalogWith('1.2'))).toThrow(/demo: .*must match pattern/);
+    expect(() => planCatalog(catalogWith('1.2'))).toThrow(/demo: .*must be a Harbor release such as/);
     const mismatch = catalogWith('0.28.2');
     setIndexMin(mismatch, 'demo', '0.28.0');
     expect(() => planCatalog(mismatch)).toThrow(/demo: index\.json minHarbor 0\.28\.0 does not match/);

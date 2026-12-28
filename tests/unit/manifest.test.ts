@@ -89,8 +89,8 @@ describe('manifest schema', () => {
     expect(full(N8N_LIKE_MANIFEST, N8N_LIKE_COMPOSE).manifest.secrets?.length).toBe(2);
   });
   it('rejects unknown fields anywhere', () => {
-    expectCode(() => manifestOf(MINIMAL_MANIFEST + 'extra: 1\n'), 'INVALID_PACKAGE', /additional/);
-    expectCode(() => manifestOf(MINIMAL_MANIFEST.replace('  primaryEndpoint: web', '  primaryEndpoint: web\n  theme: dark')), 'INVALID_PACKAGE', /additional/);
+    expectCode(() => manifestOf(MINIMAL_MANIFEST + 'extra: 1\n'), 'INVALID_PACKAGE', /not a field Harbor knows/);
+    expectCode(() => manifestOf(MINIMAL_MANIFEST.replace('  primaryEndpoint: web', '  primaryEndpoint: web\n  theme: dark')), 'INVALID_PACKAGE', /not a field Harbor knows/);
   });
   it('rejects wrong apiVersion/kind and missing required fields', () => {
     expectCode(() => manifestOf(MINIMAL_MANIFEST.replace('harbor/v1alpha1', 'harbor/v1')), 'INVALID_PACKAGE', /apiVersion/);
@@ -165,7 +165,7 @@ describe('compose source subset', () => {
     expectCode(() => composeOf(MINIMAL_COMPOSE + '    environment:\n      A: $HOME\n'), 'INVALID_PACKAGE', /interpolation/);
     expectCode(() => composeOf(MINIMAL_COMPOSE + '    environment:\n      A: "$$HOME"\n'), 'INVALID_PACKAGE', /interpolation/);
     expect(composeOf(MINIMAL_COMPOSE + '    environment:\n      PRICE: "5$ or $ 5"\n').services['web']?.environment?.['PRICE']).toBe('5$ or $ 5');
-    expectCode(() => composeOf(MINIMAL_COMPOSE + '    environment:\n      A: 1\n'), 'INVALID_PACKAGE', /string/);
+    expectCode(() => composeOf(MINIMAL_COMPOSE + '    environment:\n      A: 1\n'), 'INVALID_PACKAGE', /environment\.A must be text, not a number: write it in quotes, "1"/);
     // mixed case is legal (POSIX names); a key starting with a digit or containing '-' is not
     expect(composeOf(MINIMAL_COMPOSE + '    environment:\n      Mixed_case: x\n').services['web']?.environment?.['Mixed_case']).toBe('x');
     expectCode(() => composeOf(MINIMAL_COMPOSE + '    environment:\n      1BAD: x\n'), 'INVALID_PACKAGE', /1BAD|propertyNames|pattern/);
