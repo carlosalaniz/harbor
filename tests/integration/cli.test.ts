@@ -127,6 +127,27 @@ describe('exit codes and errors', () => {
     expect((await cli.run(['power', 'restart'], 'n\n')).code).toBe(2);
     expect(h.power.calls).toEqual([]);
   });
+
+  it('while an app is being changed: 3 for a restart, a shutdown and an update of Harbor, unless --anyway', async () => {
+    let release = (): void => undefined;
+    h.fake.behaviour.pullWait = () => new Promise<void>((r) => (release = r));
+    h.releaseFeed.info = { version: '99.0.0', tag: 'v99.0.0', publishedAt: null, notes: null, url: null, archiveUrl: 'https://example.com/a', sumsUrl: 'https://example.com/b', sigUrl: 'https://example.com/c' };
+    await cli.ok(['self-update', 'check']);
+    const { body } = await cli.json<{ operationId: string }>(['install', 'jellyfin', '--name', 'tv', '--unencrypted', '--no-app-password', '--yes', '--no-wait']);
+    try {
+      for (const args of [['power', 'restart'], ['power', 'shutdown'], ['self-update', 'start']]) {
+        expect(await refused([...args, '--yes']), args.join(' ')).toMatchObject({ exit: 3, code: 'BUSY', next: expect.stringContaining('--anyway') });
+      }
+      expect([h.power.calls, h.unitStarter.started]).toEqual([[], []]);
+      for (const args of [['power', 'restart'], ['power', 'shutdown'], ['self-update', 'start']]) await cli.ok([...args, '--yes', '--anyway']);
+      expect([h.power.calls, h.unitStarter.started]).toEqual([['reboot', 'poweroff'], ['harbor-self-update@99.0.0.service']]);
+    } finally {
+      delete h.fake.behaviour.pullWait;
+      release();
+      await h.api.waitOperation(body.operationId);
+      await cli.ok(['purge', 'tv', '--yes']);
+    }
+  });
 });
 
 describe('an app from install to purge', () => {

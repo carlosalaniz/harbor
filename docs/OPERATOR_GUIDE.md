@@ -341,9 +341,20 @@ harbor repair <name> --again      # after a cut encryption or move: delete the u
 harbor plan install n8n && harbor apply <plan-id> --idempotency-key <key>
 harbor queue                      # what runs now, what waits (in order) and what finished lately
 harbor queue cancel <operation>   # take a waiting item out of the queue (nothing is changed)
+harbor updates                    # which apps have an update, and which update themselves
+harbor updates all                # update them all (backs up first where it can); --yes does not ask
+harbor updates app <name> on      # let this app update itself; `updates new-apps on` for apps you install from now on
+harbor notifications              # what Harbor has to tell you; `notifications read all`, `notifications dismiss <id>`
+harbor drives                     # removable drives; `drives mount|unmount|take-over|format <drive>`
+harbor storage folders /mnt       # folders on this machine; `storage create-folder <path>`
+harbor recovery show              # your 12 recovery words, until you confirmed them; `recovery replace-key` makes new ones
 harbor tools                      # Cockpit, Portainer, Tailscale and the public proxy: their state
+harbor tools bind cockpit --address https://localhost:9090/   # use a Cockpit or Portainer you already have
 harbor doctor
 ```
+
+`harbor --help` lists every command in groups; `harbor <command> --help` says more about one. `--url` is always the
+address of Harbor itself (`harbor tools bind … --url` still works and tells you to use `--address`).
 
 **A second copy of an app** (decision 170). Once an app is installed its Store card and its page say
 **Open** (the copy you have; when it is not running, Open shows its page in Harbor instead). An app that
@@ -356,8 +367,21 @@ second Install at all; when its only copy was removed with its data kept, its ca
 The install review repeats the line, and `harbor install` prints it too; `harbor install immich --name photos-2`
 names the copy from the terminal, and `harbor catalog` shows `one` or `many` under COPIES.
 
-Exit codes: 0 success, 1 operation failed, 2 invalid request, 3 conflict/action required,
-4 dependency unavailable, 5 authentication. `--json` for machine-readable output.
+**Exit codes**, for scripts:
+
+| Code | Meaning | Examples |
+|---|---|---|
+| 0 | Done | |
+| 1 | Harbor tried and it failed, or a check said no | an install whose app never answered; `recovery check` with the wrong words; `backup test` of a place that cannot be reached; `updates all` when an app was not updated |
+| 2 | The command is wrong, or you did not say yes; nothing was changed | an unknown command or option, a missing file, an app or place that does not exist, no `--yes` and nobody to answer |
+| 3 | Harbor cannot do it now, or it needs you | the app is busy, a name is taken, a permission was not accepted, a drive is missing; `updates all` when it skipped an app that asks for something new |
+| 4 | Something Harbor needs does not answer | Harbor itself, Docker, its configuration or its database |
+| 5 | Log in | not logged in, a wrong password at login, too many tries |
+
+With `--json`, stdout is one JSON document and nothing else, also when the command stops with an error:
+`{"error": {"code", "message", "nextAction"}}`, in the form of the API's errors. An operation that failed prints the operation; its `error` says why.
+Progress and questions go to stderr. A command that asks a question and gets no answer (a script, cron) changes
+nothing and ends with 2.
 
 States: **install** installing/installed/failed/needs_action/retained · **desired**
 running/stopped/retained · **runtime** running/stopped/starting/unavailable/unknown ·
@@ -646,7 +670,8 @@ ones are; re-upload your own apps first). From then on this Harbor can back it u
 there* and type the place's name to delete them too.
 
 CLI: `harbor backup` (overview), `harbor backup add s3 B2 --set endpoint=… --set bucket=… --set
-accessKeyId=… --secret secretAccessKey=@key.txt`, `harbor backup enable immich --to B2 --to "USB disk"`,
+accessKeyId=… --secret secretAccessKey=@key.txt`, `harbor backup edit B2 --name "Backblaze"` (`--set` and `--secret`
+change an answer; a place that has a secret wants it again when another answer changes), `harbor backup enable immich --to B2 --to "USB disk"`,
 `harbor backup now immich`, `harbor backup points immich`, `harbor restore immich <run-id>`,
 `harbor backup policy --window 03:30 --max-downtime 10`, `echo "<12 words>" | harbor backup open "Old
 USB"`, `harbor backup found "Old USB"`, `harbor backup restore-app "Old USB" <instance-id> <run-id>`.
@@ -743,6 +768,9 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
     ejected in Harbor never nags.
   The × on the card hides it (and the bell row) until something changes — the drive is fixed,
   unplugged, or has a different problem.
+- CLI: `harbor drives` lists them and says which need you; `harbor drives mount|unmount|take-over|format|dismiss <drive>`
+  (the name in the list, e.g. `sdb1`; format asks you to type it), `harbor drives settings --auto-mount off --auto-start
+  off`. `harbor storage accept-folder <app>` is *Use this folder instead*.
 - **Moving a drive between machines** (decision 122): Harbor's identity files (`.harbor-bind.json`)
   are readable by any user, and every Harbor mount re-owns just those files to this machine's
   `harbor` user (each machine's `harbor` has a different number), so a folder an app used on another
@@ -821,7 +849,7 @@ them (`--credentials-file` saves them to a file instead). Harbor keeps an app's 
 never writes them to its database, so a restart before you have copied them loses them: then use
 *Change passphrase…* on that app. Settings → Account tells you when the Harbor key was issued and
 lets you *Replace…* if the paper is lost or
-someone saw it. Replacing re-stamps every app Harbor can reach at that moment
+someone saw it (`harbor recovery replace-key`; it asks for your password). Replacing re-stamps every app Harbor can reach at that moment
 and names any it could not, for example an app on an unplugged drive: those
 keep opening with the old words until you plug the drive in and replace again,
 so keep the old paper until the list comes back empty. If you set Harbor up
@@ -962,6 +990,10 @@ Harbor sends them only inside TLS, either *secure* (implicit TLS, usually port 4
 server offers on 587. A server that offers neither gets no password and the test says so. The from and to
 addresses are one line each.
 
+CLI: `harbor notifications channels` lists where Harbor sends them. `harbor notifications channels add ntfy <topic>`,
+`add webhook <address>` or `add email <to> --smtp <host:port> --from <address>` adds one; the token, signing secret or mail password
+comes from `--secret-stdin` or `--secret-file`, never from the command line. `… channels test` tries them all.
+
 The bell (bottom of the sidebar, a badge when something is unread) collects updates, warnings and
 failures. Clicking a row marks it read and, for app rows, opens the app. Each row has a **×** to
 dismiss it, and the panel header has **Dismiss all** to clear the list; **Mark all read** quiets the
@@ -1036,7 +1068,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (its *Data* tab). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
-  - CLI: `harbor list` (UPDATE column), `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed).
+  - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed).
 - **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
