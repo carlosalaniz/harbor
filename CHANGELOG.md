@@ -5,6 +5,15 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 
 ## Unreleased (0.58.0)
 
+**Look at these before you update**
+
+- You open Harbor itself over Tailscale? Turn on *Harbor on your tailnet* (Settings → Remote access) first. While it is
+  off, Harbor now refuses Tailscale devices in LAN mode too. Your apps are not affected.
+- An app that goes through the VPN, or has no internet, can no longer send raw network packets. A `ping` inside such an app
+  may stop working.
+- You have scripts? Some exit codes changed, and an install through the API is encrypted unless it says otherwise. See
+  *The command line* and *Also* below.
+
 **Installing and removing Harbor**
 
 - The installer checks the machine before it changes anything, and says what to do when something is in the way.
@@ -89,7 +98,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 **The command line**
 
 - New: `harbor updates` (all apps at once, and automatic updates), `harbor notifications` and where they are sent,
-  `harbor drives`, `harbor recovery replace-key`, `harbor backup edit`, and folders under `harbor storage`.
+  `harbor drives`, `harbor recovery replace-key`, `harbor backup edit`, `harbor account sessions`, `harbor access edit`, and
+  folders under `harbor storage`.
 - For scripts: a wrong command or a missing file now ends with exit code 2 (it was 1), and with `--json` every error is
   JSON. A command that asks a question and gets no answer ends with 2 (it was 0).
 - `harbor --help` lists the commands in groups. `harbor tools bind` takes `--address`.
