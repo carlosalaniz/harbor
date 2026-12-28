@@ -3,13 +3,20 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ApiErrorBody, BackupTargetDto, InstanceSummary, OperationDto } from '../../src/contracts/api.js';
+import type { AccessGuardDto, ApiErrorBody, AppBackupsDto, BackupTargetDto, InstanceSummary, OperationDto, SessionInfoDto } from '../../src/contracts/api.js';
 import { FakeBackupEngine } from '../../src/backups/engine.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { ADMIN, freePort, startHarness, type Harness } from './harness.js';
 import { Cli } from './cli-run.js';
 
-const engine = new FakeBackupEngine();
+class HeldEngine extends FakeBackupEngine {
+  wait: Promise<void> | null = null;
+  override async backup(...a: Parameters<FakeBackupEngine['backup']>) {
+    if (this.wait) await this.wait;
+    return super.backup(...a);
+  }
+}
+const engine = new HeldEngine();
 let h: Harness;
 let cli: Cli;
 let files: string;
@@ -266,6 +273,26 @@ describe('backups and updates', () => {
     expect(await app('saved')).toMatchObject({ revision: '2' });
   });
 
+  it('updates cancel: forgets a held update, and stops one that waits for its backup; the backup goes on', async () => {
+    expect(await cli.ok(['updates', 'cancel', 'saved'])).toBe('saved is not updated.\n'); // held by the test above
+    expect(await refused(['updates', 'cancel', 'saved'])).toMatchObject({ exit: 2, code: 'NOT_FOUND', message: 'no update of this app waits for a backup' });
+
+    let release = () => {};
+    engine.wait = new Promise<void>((r) => (release = r));
+    try {
+      expect((await cli.run(['updates', 'all', '--yes', '--no-wait'])).stdout).toContain('saved: backed up first, then updated');
+      expect(await cli.ok(['updates', 'cancel', 'saved'])).toBe('saved is not updated. The backup goes on.\n');
+    } finally {
+      release();
+      engine.wait = null;
+    }
+    const saved = await app('saved');
+    const newest = async () => (await h.api.expect<AppBackupsDto>(200, 'GET', `/v1/instances/${saved.id}/backups`)).runs[0]!.state;
+    await expect.poll(newest, { timeout: 20_000 }).toBe('succeeded');
+    await h.daemon.observer.tick();
+    expect(await app('saved')).toMatchObject({ revision: '2', updateAvailable: { revision: '3' } });
+  });
+
   it('switches automatic updates per app and for new apps', async () => {
     expect(await cli.ok(['updates', 'app', 'memos', 'on'])).toBe('memos updates itself from now on.\n');
     expect(await app('memos')).toMatchObject({ autoUpdate: true });
@@ -278,6 +305,32 @@ describe('backups and updates', () => {
 });
 
 describe('what the console could and the CLI could not', () => {
+  it('account: lists where you are logged in, and logs out everywhere else', async () => {
+    const other = await h.api.login();
+    const { items } = (await cli.json<{ items: SessionInfoDto[] }>(['account', 'sessions'])).body;
+    expect(items.filter((s) => s.current)).toHaveLength(1);
+    expect(await cli.ok(['account', 'sessions'])).toMatch(/^LOGGED IN +LAST USED +ENDS +KIND\n[\s\S]*session, this one/);
+    expect((await cli.json(['account', 'logout-others'])).body).toEqual({ loggedOut: items.length - 1 });
+    await h.api.expect(401, 'GET', '/v1/sessions', undefined, { authorization: `Bearer ${other.token}` });
+    expect(await cli.ok(['account', 'logout-others'])).toBe('There was no other session.\n');
+    expect(await cli.ok(['account', 'sessions'])).toContain('this one');
+  });
+
+  it('access edit: changes what you name and keeps the rest', async () => {
+    const edit = async (...args: string[]) => (await cli.json<AccessGuardDto>(['access', 'edit', '203.0.113.7', ...args])).body.entries[0]!;
+    await cli.ok(['access', 'add', '203.0.113.7', '--label', 'home', '--tag', 'family', '--hours', '1']);
+    const before = (await cli.json<AccessGuardDto>(['access'])).body.entries[0]!;
+    expect(await edit('--label', 'office')).toEqual({ ...before, label: 'office' });
+    expect(await edit('--tag', 'work', 'vpn', '--no-expiry')).toEqual({ ...before, label: 'office', tags: ['work', 'vpn'], expiresAt: null });
+    expect(Date.parse((await edit('--hours', '48')).expiresAt!)).toBeGreaterThan(Date.now() + 47 * 3600_000);
+    expect(await edit('--label', '', '--no-tags', '--no-expiry')).toEqual({ ...before, label: null, tags: [], expiresAt: null });
+    expect(await refused(['access', 'edit', '203.0.113.7'])).toMatchObject({ exit: 2, message: 'nothing to change' });
+    expect(await refused(['access', 'edit', '203.0.113.7', '--tag', 'x', '--no-tags'])).toMatchObject({ exit: 2, message: 'give --tag or --no-tags, not both' });
+    expect(await refused(['access', 'edit', '203.0.113.7', '--hours', '0'])).toMatchObject({ exit: 2, message: '--hours must be between 1 and 8784' });
+    expect(await refused(['access', 'edit', '203.0.113.8', '--label', 'x'])).toMatchObject({ exit: 2, code: 'NOT_FOUND' });
+    await cli.ok(['access', 'remove', '203.0.113.7/32']);
+  });
+
   it('notifications: list, read, dismiss', async () => {
     const list = async (...args: string[]) => (await cli.json<{ items: { id: string; read: boolean }[]; unread: number }>(['notifications', ...args])).body;
     const first = (await list()).items.find((n) => !n.read)!; // the failed install left one
