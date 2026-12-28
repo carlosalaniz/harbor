@@ -459,11 +459,10 @@ export interface NetworkHttpsDto {
   caLimited?: boolean;
   // Decision 116: apps whose only HTTPS address is the secure LAN one (they stop working when it is
   // turned off), and running apps that must be restarted to pick up a change of addresses.
-  // (only on GET/PUT /v1/network/https; the system DTO's copy omits them)
   breaksWhenOff?: string[];
   restartToApply?: string[];
   // Decision 167: running apps whose ports follow the HTTPS-only switch only after a restart (still open on
-  // plain http while it is on; secure address only while it is off). Same GET/PUT-only rule as above.
+  // plain http while it is on; secure address only while it is off).
   rebindToApply?: string[];
 }
 
@@ -716,14 +715,51 @@ export interface OperationDto {
   queuedAction: boolean;
   // decision 183: a person may cancel it now (waiting, not picked yet, not queued by Harbor to protect something)
   cancellable: boolean;
+  /** Finished: succeeded, failed, needs_action or cancelled. Not finished: queued, applying or verifying. */
   state: OperationState;
   phase: string;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
   error: { code: string; message: string; nextAction: string } | null;
-  result: Record<string, unknown> | null;
+  /** What came out of it; null until it succeeds (or was rolled back). */
+  result: OperationResultDto | null;
   events: EventDto[];
+}
+
+// What a finished operation reports. Which fields are there depends on the kind of operation.
+export interface OperationResultDto {
+  instanceId: string;
+  name: string;
+  /** The address that opens the app (install), or the address just published (expose). */
+  url?: string;
+  exposureId?: string;
+  /** degraded: published, but it did not answer yet. */
+  exposureState?: 'active' | 'degraded';
+  /** A login made for you. Shown once. */
+  credentials?: { username: string; password: string };
+  credentialsLabel?: string;
+  credentialsNote?: string;
+  /** Generated values that are shown once. */
+  shownOnce?: { id: string; label: string; value: string }[];
+  /** 12 words that open this one app. Shown once. */
+  recoveryKey?: string;
+  recoveryNote?: string;
+  /** The Harbor recovery key: 12 words that open every app this Harbor encrypts. Shown once, when it is first made. */
+  installationRecoveryKey?: string;
+  installationRecoveryNote?: string;
+  // update
+  fromRevision?: string;
+  toRevision?: string;
+  /** true: it failed, and the app runs as it did before. */
+  rolledBack?: boolean;
+  // backup
+  downtimeMs?: number;
+  places?: number;
+  failed?: string[];
+  // restore: the time of the restore point, and where the data from before it is kept
+  restoredFrom?: string;
+  previous?: string;
 }
 
 // GET /v1/operations (decision 183): the queue. `active` in run order (the running one first); `recent` finished,
@@ -799,7 +835,7 @@ export interface SystemDto {
   // https://harbor.local/ (plus <hostname>.local) with a Harbor-minted local
   // CA the operator trusts once per device. Apps get one secure address each.
   network: {
-    https: { enabled: boolean; httpsOnly: boolean; url: string | null; fingerprint: string | null; expiresAt: string | null; hosts: string[] }; // httpsOnly: decision 167
+    https: NetworkHttpsDto;
   };
   update: SelfUpdateStatusDto;
   docker: { available: boolean; observedAt: string | null; version: string | null; error: string | null };
@@ -823,12 +859,6 @@ export interface DeveloperModeDto {
   // installed apps holding a trusted-only permission without coming from the official catalog
   untrustedApps: string[];
 }
-export const DEVELOPER_MODE_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['enabled', 'since', 'untrustedApps'],
-  properties: { enabled: { type: 'boolean' }, since: { type: ['string', 'null'] }, untrustedApps: { type: 'array', items: { type: 'string' } } },
-} as const;
 
 export interface PlatformToolDto {
   id: string;
@@ -842,7 +872,7 @@ export interface PlatformToolDto {
   // provider facts (tailscale: node dns name / tailnet; proxy: public address) for the UI
   facts?: Record<string, string | boolean | null>;
   // one-click install from the console (cockpit/portainer only): the root oneshot's progress
-  install?: { state: 'requested' | 'installing' | 'succeeded' | 'failed'; message: string; at: string } | null;
+  install?: { tool: string; state: 'requested' | 'installing' | 'succeeded' | 'failed'; message: string; at: string } | null;
 }
 
 export interface SessionDto {
@@ -866,6 +896,7 @@ export interface SessionInfoDto {
   current: boolean;
 }
 
+// code: see ERROR_CODES in src/errors.ts; new codes may be added
 export interface ApiErrorBody {
   // reason (issue #18): a typed discriminant within a code (see ERROR_REASONS in src/errors.ts); absent from older daemons
   error: { code: string; message: string; nextAction: string; operationId?: string; details?: string[]; reason?: string };
@@ -877,20 +908,19 @@ export interface InstallLocationRequest {
   // {manifest.json, vault/}) is created inside it at apply time (decision 97:
   // enforced <candidate>/<packageId> nesting; the instance name is not part
   // of the dir because the unique -2 suffix is only known at plan time).
-  dir: string;
-  // Encrypt the whole app home. Required for removable drives (the drive is
-  // portable, so its contents must be sealed); optional for the Harbor data
-  // folder (the system disk is not portable, so the default is Harbor's own
-  // key — silent unlock, no passphrase to remember). Shown once at install;
-  // a custom passphrase (or recovery key) is the only way to adopt on
-  // another machine.
+  // Absent = the Harbor data folder (<data folder>/harbor-apps/<package>).
+  dir?: string;
+  // The app's own passphrase. Absent = Harbor's own key: it unlocks at login
+  // here, and the Harbor recovery key opens it on another machine.
   passphrase?: string;
 }
 export type PlanRequest =
   // internet (decision 184): the operator's choice for the new app (absent = the package's default)
   // tailnet (decision 186): Also on Tailscale — an address on the tailnet once it runs (absent = what Every app on
   // Tailscale says; false keeps it off while that is on). Not the main address: that is `main`.
-  | { kind: 'install'; packageId: string; name?: string; storage?: Record<string, { hostPath: string }>; location?: InstallLocationRequest; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
+  // location: absent = encrypted in the Harbor data folder (the same from the console, the CLI and the API);
+  // null = asked for without encryption, on plain Docker volumes
+  | { kind: 'install'; packageId: string; name?: string; storage?: Record<string, { hostPath: string }>; location?: InstallLocationRequest | null; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
   | { kind: 'start' | 'stop' | 'restart' | 'remove' | 'reinstall' | 'purge'; instanceId: string }
   | { kind: 'update'; instanceId: string; storage?: Record<string, { hostPath: string }>; links?: Record<string, LinkChoice> }
   // decisions 125/126: secrets listed in `secrets` are replaced by the values the submission carries;
@@ -1125,22 +1155,6 @@ export interface CatalogStatusDto {
   checkedAt: string | null; // last check since the daemon started
   error: string | null; // why the last check failed (the active catalog is unchanged)
 }
-// Route response schema (fastify serialises with it; keep it in step with the interface above).
-export const CATALOG_STATUS_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['source', 'serial', 'commit', 'createdAt', 'origin', 'packages', 'checkedAt', 'error'],
-  properties: {
-    source: { type: ['string', 'null'] },
-    serial: { type: 'integer' },
-    commit: { type: ['string', 'null'] },
-    createdAt: { type: ['string', 'null'] },
-    origin: { type: 'string', enum: ['bundled', 'downloaded'] },
-    packages: { type: 'integer' },
-    checkedAt: { type: ['string', 'null'] },
-    error: { type: ['string', 'null'] },
-  },
-} as const;
 
 // ---- first-run setup (no administrator yet)
 // GET /v1/setup is open (no token). Decision 169: once an administrator exists it answers only `needed: false`

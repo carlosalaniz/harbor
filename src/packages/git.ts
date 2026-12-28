@@ -50,7 +50,7 @@ export const GIT_TOKEN_USER = 'x-access-token';
 export function validateGitSourceInput(url: string, ref: string, subpath: string | null): void {
   // a URL with user:token@ is refused WITHOUT echoing it: that is exactly the text that must not reach a log
   if (/^https?:\/\/[^/]*@/i.test(url)) {
-    throw new HarborError('INVALID_REQUEST', 'the repository URL carries a user name or token', { nextAction: 'Use the plain HTTPS clone URL and give the token separately (harbor sources add <url> --token-stdin, or the Access token field).' });
+    throw new HarborError('INVALID_REQUEST', 'the repository URL carries a user name or token', { nextAction: 'Use the plain HTTPS clone URL and give the token separately (harbor sources add <url> --token-stdin, the Access token field, or token in the API).' });
   }
   if (!URL_RE.test(url)) throw new HarborError('INVALID_REQUEST', 'the repository URL must be https://…', { nextAction: 'Use the HTTPS clone URL, for example https://github.com/you/your-app.' });
   if (!REF_RE.test(ref)) throw new HarborError('INVALID_REQUEST', `invalid branch name ${ref}`);
@@ -105,7 +105,7 @@ export function gitFailure(command: string, stderr: string, auth: GitAuth | unde
   const clean = redactGitText(stderr, auth);
   if (auth && (AUTH_FAILED_RE.test(clean) || NOT_VISIBLE_RE.test(clean))) return sourceRefused(true);
   if (!auth && AUTH_FAILED_RE.test(clean)) return sourceRefused(false);
-  if (!auth && NOT_VISIBLE_RE.test(clean)) return new HarborError('NOT_FOUND', 'the repository was not found', { nextAction: 'Check the URL. If the repository is private, add it with an access token (harbor sources add <url> --token-stdin, or the Access token field).' });
+  if (!auth && NOT_VISIBLE_RE.test(clean)) return new HarborError('NOT_FOUND', 'the repository was not found', { nextAction: 'Check the URL. If the repository is private, add it with an access token (harbor sources add <url> --token-stdin, the Access token field, or token in the API).' });
   return new HarborError('OPERATION_FAILED', `git ${command} failed: ${clean.slice(0, 400)}`, { nextAction: 'Check the URL and branch, and that this machine can reach the repository.' });
 }
 
@@ -118,8 +118,8 @@ export const isCredentialLost = (message: string | null): boolean => message?.st
 
 export function sourceRefused(withToken: boolean): HarborError {
   return withToken
-    ? new HarborError('SOURCE_REFUSED', 'the repository refused the token', { nextAction: 'The token may have expired, been revoked, or not cover this repository. Make a new one that can read it (GitHub: a fine-grained token for this one repository with Contents: read-only), then replace it: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token.' })
-    : new HarborError('SOURCE_REFUSED', 'the repository asked for a sign-in: it is private, or it does not exist', { nextAction: 'Check the URL. For a private repository, add an access token that can read it (harbor sources add <url> --token-stdin, or the Access token field; GitHub: a fine-grained token for this one repository with Contents: read-only).' });
+    ? new HarborError('SOURCE_REFUSED', 'the repository refused the token', { nextAction: 'The token may have expired, been revoked, or not cover this repository. Make a new one that can read it (GitHub: a fine-grained token for this one repository with Contents: read-only), then replace it: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token (API: token).' })
+    : new HarborError('SOURCE_REFUSED', 'the repository asked for a sign-in: it is private, or it does not exist', { nextAction: 'Check the URL. For a private repository, add an access token that can read it (harbor sources add <url> --token-stdin, the Access token field, or token in the API; GitHub: a fine-grained token for this one repository with Contents: read-only).' });
 }
 
 function git(args: string[], opts: { cwd?: string; timeoutMs: number; url?: string; auth?: GitAuth }): Promise<{ stdout: string }> {

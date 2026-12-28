@@ -1,21 +1,117 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { generateOpenApi } from '../../src/api/openapi.js';
+import { buildApiSchemas, generatedText, GENERATED_FILE } from '../../scripts/api-schemas.js';
+import { undescribed } from '../../src/api/describe.js';
+import { generateOpenApi, withBareApi } from '../../src/api/openapi.js';
+import { API_ROUTES, API_TAGS } from '../../src/contracts/api-routes.js';
+
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const VERSION = (JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
+interface Answer { description: string; content?: Record<string, { schema: Record<string, unknown> }> }
+interface Operation { operationId: string; tags: string[]; summary: string; security?: unknown[]; requestBody?: unknown; responses: Record<string, Answer> }
+const doc = await generateOpenApi(VERSION);
+const operations = Object.entries(doc['paths'] as Record<string, Record<string, Operation>>).flatMap(([url, m]) => Object.entries(m).map(([method, op]) => ({ key: `${method.toUpperCase()} ${url}`, op })));
 
 describe('OpenAPI description', () => {
-  it('covers exactly the implemented routes and matches the committed document', async () => {
-    const doc = await generateOpenApi();
-    const paths = Object.keys(doc['paths'] as object).sort();
-    expect(paths).toEqual(['/healthz', '/v1/access-guard', '/v1/access-guard/check', '/v1/access-guard/enabled', '/v1/access-guard/entries', '/v1/access-guard/entries/{id}', '/v1/access-guard/lookup', '/v1/access-guard/tags', '/v1/account/confirm', '/v1/account/name', '/v1/account/password', '/v1/account/recovery-key', '/v1/account/recovery-key/check', '/v1/account/recovery-key/confirm', '/v1/account/recovery-key/reconnect', '/v1/account/recovery-key/show', '/v1/account/security', '/v1/account/totp/disable', '/v1/account/totp/enable', '/v1/account/totp/setup', '/v1/account/unlock', '/v1/appearance', '/v1/appearance/home', '/v1/appearance/rotation', '/v1/appearance/rotation/next', '/v1/appearance/wallpaper', '/v1/backups', '/v1/backups/policy', '/v1/backups/restore', '/v1/backups/targets', '/v1/backups/targets/{id}', '/v1/backups/targets/{id}/apps', '/v1/backups/targets/{id}/open', '/v1/backups/targets/{id}/remove', '/v1/backups/targets/{id}/test', '/v1/backups/targets/{id}/unlock', '/v1/catalog', '/v1/catalog/refresh', '/v1/catalog/status', '/v1/catalog/{id}/asset/{name}', '/v1/catalog/{id}/readme', '/v1/domains', '/v1/domains/{hostname}', '/v1/domains/{hostname}/check', '/v1/exposures', '/v1/exposures/tailnet-all', '/v1/found-apps', '/v1/found-apps/adopt', '/v1/github/accounts', '/v1/github/accounts/{id}', '/v1/github/accounts/{id}/branches', '/v1/github/accounts/{id}/check', '/v1/github/accounts/{id}/repositories', '/v1/github/install-link', '/v1/github/sign-in', '/v1/github/sign-in/{id}', '/v1/host/devices/{name}/dismiss', '/v1/host/devices/{name}/format', '/v1/host/devices/{name}/format-status', '/v1/host/devices/{name}/mount', '/v1/host/devices/{name}/status', '/v1/host/devices/{name}/takeover', '/v1/host/devices/{name}/unmount', '/v1/host/folders', '/v1/host/storage', '/v1/host/storage/policy', '/v1/instances', '/v1/instances/{id}', '/v1/instances/{id}/adopt-drive', '/v1/instances/{id}/appearance', '/v1/instances/{id}/auto-update', '/v1/instances/{id}/backups', '/v1/instances/{id}/backups/previous', '/v1/instances/{id}/backups/run', '/v1/instances/{id}/icon', '/v1/instances/{id}/lock', '/v1/instances/{id}/login/reveal', '/v1/instances/{id}/logs', '/v1/instances/{id}/passphrase', '/v1/instances/{id}/passphrase/check', '/v1/instances/{id}/secrets/reveal', '/v1/instances/{id}/tailnet-all', '/v1/instances/{id}/unlock', '/v1/instances/{id}/update-after-backup', '/v1/instances/{id}/widget', '/v1/links', '/v1/logs/harbor', '/v1/network/addresses', '/v1/network/https', '/v1/network/https/ca', '/v1/network/https/ca.crt', '/v1/network/https/probe', '/v1/notifications', '/v1/notifications/channels', '/v1/notifications/channels/test', '/v1/notifications/read-all', '/v1/notifications/{id}', '/v1/notifications/{id}/read', '/v1/operations', '/v1/operations/{id}', '/v1/operations/{id}/cancel', '/v1/package-sources', '/v1/package-sources/{id}', '/v1/package-sources/{id}/account', '/v1/package-sources/{id}/auto-redeploy', '/v1/package-sources/{id}/check', '/v1/package-sources/{id}/ref', '/v1/package-sources/{id}/token', '/v1/packages', '/v1/packages/{id}', '/v1/plans', '/v1/plans/{id}', '/v1/platform-tools', '/v1/platform-tools/tailscale/login', '/v1/platform-tools/tailscale/logout', '/v1/platform-tools/{id}', '/v1/platform-tools/{id}/install', '/v1/sessions', '/v1/sessions/current', '/v1/sessions/others', '/v1/setup', '/v1/spaces', '/v1/spaces/{id}', '/v1/system', '/v1/system/developer-mode', '/v1/system/diagnostics', '/v1/system/host', '/v1/system/metrics', '/v1/system/name', '/v1/system/power', '/v1/system/storage/usage', '/v1/system/update', '/v1/system/update/apply', '/v1/system/update/check', '/v1/ui-exposure', '/v1/updates/apply-all', '/v1/updates/policy', '/v1/vpn', '/v1/vpn/all-apps', '/v1/vpn/check']);
-    const committed = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../docs/openapi.json'), 'utf8'));
-    expect(committed.paths).toEqual(doc['paths']);
-    // Login and liveness are the only unauthenticated routes.
-    const p = doc['paths'] as Record<string, Record<string, { security?: unknown[] }>>;
-    expect(p['/healthz']!['get']!.security).toEqual([]);
-    expect(p['/v1/sessions']!['post']!.security).toEqual([]);
-    expect(p['/v1/catalog/{id}/asset/{name}']!['get']!.security).toEqual([]); // <img src> cannot send a bearer token
-    expect(p['/v1/network/https/ca.crt']!['get']!.security).toEqual([]); // the CA cert is public key material; the trust sheet downloads it from plain HTTP
-    expect(p['/v1/plans']!['post']!.security).toBeUndefined(); // inherits global bearer
+  // The route list is API_ROUTES (src/contracts/api-routes.ts): a new route is one line there, then `pnpm openapi`.
+  it('covers exactly the implemented routes and matches the committed document', () => {
+    expect(undescribed(doc)).toEqual({ missing: [], stale: [] });
+    const committed = JSON.parse(readFileSync(path.join(ROOT, 'docs/openapi.json'), 'utf8'));
+    expect(committed, 'run pnpm openapi').toEqual(JSON.parse(JSON.stringify(doc)));
+    expect(committed.info.version).toBe(VERSION);
+    expect(committed.info.description).not.toMatch(/loopback-only/i);
+  });
+
+  it('only these routes are open; every other one needs a session', () => {
+    expect(operations.filter(({ op }) => op.security?.length === 0).map(({ key }) => key).sort()).toEqual([
+      'GET /healthz',
+      'GET /v1/appearance/wallpaper',
+      'GET /v1/catalog/{id}/asset/{name}', // <img src> cannot send a bearer token
+      'GET /v1/instances/{id}/icon',
+      'GET /v1/network/https/ca.crt', // the CA cert is public key material; the trust sheet downloads it from plain HTTP
+      'GET /v1/network/https/probe',
+      'GET /v1/setup',
+      'POST /v1/sessions',
+      'POST /v1/setup',
+    ]);
+  });
+
+  it('names every operation and says what it answers, errors too', () => {
+    const ids = operations.map(({ op }) => op.operationId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const { key, op } of operations) {
+      expect(op.operationId, key).toMatch(/^[a-z][A-Za-z]+$/);
+      expect(Object.keys(API_TAGS), key).toContain(op.tags[0]);
+      expect(op.summary, key).toMatch(/^[A-Z].{5,80}[^.]$/);
+      const good = Object.entries(op.responses).filter(([s]) => s.startsWith('2'));
+      expect(good, key).toHaveLength(1);
+      const [status, answer] = good[0]!;
+      if (status === '204') expect(answer.content, key).toBeUndefined();
+      else expect(Object.keys(Object.values(answer.content!)[0]!.schema).length, `${key} answers unknown`).toBeGreaterThan(0);
+      expect(op.responses['default']!.content!['application/json']!.schema, key).toEqual({ $ref: '#/components/schemas/Error' });
+      if (op.security === undefined) expect(op.responses['401'], key).toBeDefined();
+      if (op.requestBody) expect(op.responses['422'], key).toBeDefined();
+    }
+    const all = Object.fromEntries(operations.map(({ key, op }) => [key, op]));
+    expect(all['POST /v1/operations']!.responses['202']!.content!['application/json']!.schema).toEqual({ $ref: '#/components/schemas/SubmitResultDto' });
+  });
+
+  it('every $ref leads somewhere, and no field of an answer is unknown', () => {
+    const schemas = (doc['components'] as { schemas: Record<string, unknown> }).schemas;
+    const walk = (v: unknown, at: string): void => {
+      if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${at}[${i}]`));
+      if (typeof v !== 'object' || v === null) return;
+      const ref = (v as { $ref?: string }).$ref;
+      if (ref) expect(schemas, at).toHaveProperty([ref.split('/').pop()!]);
+      const props = (v as { type?: string; properties?: Record<string, object> });
+      if (props.type === 'object' && props.properties) for (const [k, p] of Object.entries(props.properties)) expect(Object.keys(p).filter((x) => x !== 'description').length, `${at}.${k}`).toBeGreaterThan(0);
+      for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(schemas, 'schemas');
+    walk(operations.map(({ op }) => op.responses), 'responses');
+  });
+});
+
+describe('answer schemas come from the DTO types', () => {
+  const built = buildApiSchemas();
+  it('the generated file is current: a field added to a DTO fails here until pnpm openapi ran', () => {
+    expect(readFileSync(GENERATED_FILE, 'utf8') === generatedText(built), 'run pnpm openapi').toBe(true);
+    expect(Object.keys(built.answers).sort()).toEqual(Object.entries(API_ROUTES).filter(([, r]) => r.status !== 204 && !('file' in r && r.file)).map(([k]) => k).sort());
+  });
+  it('a type becomes the schema that says the same, and what cannot be said stops it', () => {
+    const from = (types: string, answer: string) => buildApiSchemas(path.join(ROOT, 'src/contracts/virtual.ts'), `${types}\nconst route = <A>(): { a?: A } => ({});\nexport const API_ROUTES = { 'GET /x': route<${answer}>() };`);
+    expect(from('interface A { id: string; n?: number | null }\ninterface B extends A {\n/** Why. */\nstate: "on" | "off" | null; both: A & { more: true }; list: A[] }', 'B')).toEqual({
+      schemas: {
+        A: { type: 'object', properties: { id: { type: 'string' }, n: { type: ['number', 'null'] } }, required: ['id'] },
+        B: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            n: { type: ['number', 'null'] },
+            state: { type: ['string', 'null'], enum: ['on', 'off', null], description: 'Why.' },
+            both: { type: 'object', properties: { id: { type: 'string' }, n: { type: ['number', 'null'] }, more: { type: 'boolean', enum: [true] } }, required: ['id', 'more'] },
+            list: { type: 'array', items: { $ref: '#/components/schemas/A' } },
+          },
+          required: ['id', 'state', 'both', 'list'],
+        },
+      },
+      answers: { 'GET /x': { $ref: '#/components/schemas/B' } },
+    });
+    expect(from('interface Items<T> { items: T[] }\ninterface A { id: string }', 'Items<A> | null').answers['GET /x']).toEqual({ anyOf: [{ type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/A' } } }, required: ['items'] }, { type: 'null' }] });
+    expect(() => from('interface A { x: unknown }', 'A')).toThrow(/never says unknown/);
+    expect(() => from('interface A { x(): void }', 'A')).toThrow(/only plain properties/);
+    expect(() => from('', 'Map<string, string>')).toThrow(/built-in/);
+  });
+});
+
+describe('answers are sent as they are', () => {
+  it('a response schema on a route never removes a field', async () => {
+    const answer = { id: 'a', extra: { deep: [1, null] }, count: 2 };
+    const text = await withBareApi(VERSION, async (app) => {
+      app.get('/narrow', { schema: { response: { 200: { type: 'object', properties: { id: { type: 'string' } }, additionalProperties: false } } } }, async () => answer);
+      return (await app.inject({ url: '/narrow', headers: { host: 'localhost:18000' } })).body;
+    });
+    expect(text).toBe(JSON.stringify(answer));
   });
 });

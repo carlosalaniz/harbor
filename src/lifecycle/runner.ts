@@ -823,7 +823,7 @@ export class OperationRunner {
     const dirs = this.dirs(inst);
     adoptLegacyLogin(dirs.secrets, pkg.manifest);
     if (!secretExists(dirs.secrets, LOGIN_PASSWORD_SECRET)) {
-      if (appLoginOf(pkg.manifest, {})?.locked !== 'required') throw new HarborError('SECRET_MISSING', `${inst.name} has no password yet`, { nextAction: 'Set one: app page → Access → Change password, or `harbor app-login <app> --password-stdin`.' });
+      if (appLoginOf(pkg.manifest, {})?.locked !== 'required') throw new HarborError('SECRET_MISSING', `${inst.name} has no password yet`, { nextAction: 'Set one: app page → Access → Change password, or `harbor app-login <app> --password-stdin` (API: a configure plan with login: {password: true}, then secrets["harbor.login"] in POST /v1/operations).' });
       this.generateLogin(op, pkg, inst);
     }
     generateSecretOnce(dirs.secrets, LOGIN_KEY_SECRET, this.ctx.ids);
@@ -1726,6 +1726,9 @@ export class OperationRunner {
       await this.expose(op, plan, repo.instance(inst.id) ?? inst, sink);
       this.opResult = { ...prior, ...(this.opResult ?? {}), ...(prior['credentials'] ? { credentials: prior['credentials'], credentialsLabel: prior['credentialsLabel'] } : {}) };
     }
+    // issue #70: where to open it, so a script needs no second call (a main address published above says its own)
+    const ran = repo.instance(inst.id) ?? inst;
+    this.opResult = { url: this.endpointUrlsFor(ran)[pkg.manifest.ui.primaryEndpoint], ...(this.opResult ?? {}) };
   }
 
   // A retry plan may bring new ports: something else took one of the first ones. Claimed and recorded before anything uses it.
@@ -2475,7 +2478,7 @@ export class OperationRunner {
           const v = this.supplied.store[sec.id];
           if (v === undefined) {
             if (sec.optional) continue;
-            throw new HarborError('SECRET_MISSING', `revision ${u.toRevision} needs a value for ${sec.id} and none arrived with the update`, { nextAction: 'Update again and type the value in the review dialog (CLI: --secret).' });
+            throw new HarborError('SECRET_MISSING', `revision ${u.toRevision} needs a value for ${sec.id} and none arrived with the update`, { nextAction: 'Update again and type the value in the review dialog (CLI: --secret; API: secrets in POST /v1/operations).' });
           }
           writeOperatorSecret(dirs.secrets, sec.id, v, { replace: true });
           refs.push({ id: sec.id, file: path.join('secrets', sec.id) });

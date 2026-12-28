@@ -408,7 +408,7 @@ export const mockApi = {
   installTool: async (id: string): Promise<PlatformToolDto> => {
     await beat();
     const t = mockTools().find((x) => x.id === id)!;
-    return { ...t, install: { state: 'succeeded', message: 'Mock install finished.', at: new Date().toISOString() } };
+    return { ...t, install: { tool: id, state: 'succeeded', message: 'Mock install finished.', at: new Date().toISOString() } };
   },
   exposures: async (): Promise<{ items: ExposureDto[]; ui: UiExposureDto | null }> => mockExposures(),
   links: async (): Promise<LinkDto[]> => [],
@@ -574,7 +574,7 @@ export const mockApi = {
   submit: async (planId: string) => {
     await beat();
     const op = opFor('install', instances[0]!.id, planId);
-    op.result = { recoveryKey: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', recoveryNote: 'Mock recovery key: write down these 12 words in the real console.' };
+    op.result = { instanceId: instances[0]!.id, name: instances[0]!.name, recoveryKey: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', recoveryNote: 'Mock recovery key: write down these 12 words in the real console.' };
     finishedOps.set(op.id, op);
     return { operationId: op.id, created: true, operation: op };
   },

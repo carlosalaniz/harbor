@@ -80,7 +80,8 @@ describe('the runner never calls an unknown operation kind succeeded (issue #13)
     expect(after.installState).toBe('installed');
     expect(after.lastOperationId).toBe(OP);
     // the queue still reads it, and the next item still runs
-    const dto = await h.api.expect<{ state: string; kind: string }>(200, 'GET', `/v1/operations/${OP}`);
+    // plain fetch: the harness refuses an answer with a kind the API does not have
+    const dto = (await (await fetch(`${h.baseUrl}/v1/operations/${OP}`, { headers: { authorization: `Bearer ${h.token}` } })).json()) as { state: string; kind: string };
     expect(dto).toMatchObject({ state: 'needs_action', kind: 'teleport' });
     expect((await h.api.run({ kind: 'stop', instanceId: inst.id })).op.state).toBe('succeeded');
   });

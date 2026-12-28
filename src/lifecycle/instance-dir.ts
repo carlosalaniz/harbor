@@ -141,7 +141,7 @@ export function writeOperatorSecret(secretsDir: string, secretId: string, value:
 export function readOperatorSecret(secretsDir: string, secretId: string): string {
   const file = secretFile(secretsDir, secretId);
   const st = statSync(file, { throwIfNoEntry: false });
-  if (!st?.isFile()) throw new HarborError('SECRET_MISSING', `secret ${secretId} is missing for this instance`, { nextAction: 'Set it again: app page → Settings → Change, or `harbor configure <app> --secret ' + secretId + '=@file`.' });
+  if (!st?.isFile()) throw new HarborError('SECRET_MISSING', `secret ${secretId} is missing for this instance`, { nextAction: 'Set it again: app page → Settings → Change, or `harbor configure <app> --secret ' + secretId + '=@file` (API: secrets in a configure plan, then its value in POST /v1/operations).' });
   const value = readFileSync(file, 'utf8');
   if (!value) throw new HarborError('SECRET_MISSING', `secret ${secretId} is empty for this instance`);
   return value;

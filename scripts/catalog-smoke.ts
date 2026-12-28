@@ -313,12 +313,13 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
     return ok;
   };
 
+  // location: null = plain Docker volumes: a CI runner has no encrypted folders (fscrypt) and needs none here
   try {
     if (prev && prev.revision !== next.revision) {
       const baseDir = path.join(root, 'catalog-base');
       subset(o.base!, o.id, baseDir);
       await start(baseDir);
-      const installed = await phase({ name: 'upgrade-install', revision: prev.revision, version: packageVersionOf(prev) }, () => api.run({ kind: 'install', packageId: o.id, name, login: false, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs), 'at-healthy');
+      const installed = await phase({ name: 'upgrade-install', revision: prev.revision, version: packageVersionOf(prev) }, () => api.run({ kind: 'install', packageId: o.id, name, login: false, location: null, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs), 'at-healthy');
       await stop();
       if (!installed) return result;
       // Harbor restarts on the new catalog, like a box that downloaded it; the app keeps running meanwhile
@@ -333,7 +334,7 @@ export async function smoke(o: ReturnType<typeof args>): Promise<SmokeResult> {
     } else {
       await start(nextDir);
     }
-    const fresh = await phase({ name: 'fresh', revision: next.revision, version: packageVersionOf(next) }, () => api.run({ kind: 'install', packageId: o.id, name, login: false, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs));
+    const fresh = await phase({ name: 'fresh', revision: next.revision, version: packageVersionOf(next) }, () => api.run({ kind: 'install', packageId: o.id, name, login: false, location: null, ...(Object.keys(storage).length ? { storage } : {}) }, secrets, timeoutMs));
     result.ok = fresh && result.phases.every((p) => p.ok);
     const inst = await api.instance(name);
     if (inst) await api.run({ kind: 'purge', instanceId: inst.id }, {}, timeoutMs).catch(() => undefined);
