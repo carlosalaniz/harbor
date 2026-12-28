@@ -9,7 +9,7 @@ import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
-import { listDevices } from '../system/host-storage.js';
+import { listDevices, type DeviceInfo } from '../system/host-storage.js';
 import { prepareFilesystemForSealing } from './app-crypto-apply.js';
 import { writeStatusFile } from './safe-write.js';
 
@@ -55,16 +55,19 @@ function validDeviceName(name: string): boolean {
 export async function applyDeviceCryptoSetup(device: string, log: (m: string) => void): Promise<void> {
   if (!validDeviceName(device)) throw new HarborError('INVALID_REQUEST', `not a device name: ${device}`);
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', 'device crypto setup must run as root');
-  const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
-  const stateDir = config.stateDir;
-  const found = listDevices().find((d) => d.name === device);
+  await runDeviceCryptoSetup(device, loadConfig(`${PRODUCT.paths.etc}/harbor.json`).stateDir, log);
+}
+
+// Everything after the root check (exported for the unit tests, issue #16).
+export async function runDeviceCryptoSetup(device: string, stateDir: string, log: (m: string) => void, h: { listDevices: () => DeviceInfo[]; prepare: typeof prepareFilesystemForSealing } = { listDevices: () => listDevices(), prepare: prepareFilesystemForSealing }): Promise<void> {
+  const found = h.listDevices().find((d) => d.name === device);
   if (!found) throw new HarborError('NOT_FOUND', `device ${device} not found`, { nextAction: 'Re-insert the drive and retry.' });
   if (!found.removable) throw new HarborError('INVALID_REQUEST', `device ${device} is not removable media`);
   const mp = found.mountpoint;
   if (!mp) throw new HarborError('INVALID_STATE', `device ${device} is not mounted`, { nextAction: 'Mount the drive first, then try again.' });
   writeStatus(stateDir, device, 'working', `setting up encryption on ${mp}`, mp);
   try {
-    const mnt = await prepareFilesystemForSealing(mp, log);
+    const mnt = await h.prepare(mp, log);
     writeStatus(stateDir, device, 'ready', `encryption ready on ${mnt.mountpoint}`, mp);
     log(`encryption ready on ${mnt.mountpoint}`);
   } catch (e) {
