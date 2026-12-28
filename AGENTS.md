@@ -36,7 +36,7 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
   docker/       adapter interface, Dockerode adapter, Compose CLI runner, FAKE adapter, port probe
   lifecycle/    plans/operations service, serial runner, readiness, observer (drive-guard stop,
               auto-mount on insert, auto-start on return, lock-guard start once a sealed app's
-              key is back), DTO mapping
+              key is back), DTO mapping; service.ts hands over to package-sources.ts (git sources)
   auth/ api/    scrypt + bearer sessions (+TOTP) + API tokens (`tokens.ts`, decision 327), Fastify routes with Host/Origin/JSON guards
   exposure/     Tailscale + Caddy providers, URL rendering
   appearance/   wallpapers + rotation fetcher        system/  metrics, storage (lsblk devices,

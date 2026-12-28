@@ -47,12 +47,9 @@ import { INSTALLATION_RECOVERY_SETTING, newInstallationRecoveryKey, openInstalla
 import { stampInstallationRecovery } from '../storage/app-home.js';
 import type { ResourceRow } from '../state/repo.js';
 import { listMounts } from '../system/host-storage.js';
-import { FINAL_OPERATION_STATES, type BackupRunRow, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PackageSourceRow, type PlanProposal, type PlanRow } from '../state/repo.js';
+import { FINAL_OPERATION_STATES, type BackupRunRow, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PlanProposal, type PlanRow } from '../state/repo.js';
 import { addSeconds, rfc3339 } from '../util.js';
-import { repoFullNameOf } from '../github/client.js';
-import { credentialLost, isCredentialLost, sourceRefused, validateGitSourceInput, validateGitToken, type GitAuth, type GitHead } from '../packages/git.js';
 import { afterManualUnlock, confirmRecoveryKey, keepHomeKeyFromCard, reconnectRecoveryKey, recoveryStatus, recoveryWordsNeeded, showRecoveryKey } from './recovery-words.js';
-import { unwrapSecretForMachine, wrapSecretForMachine } from '../storage/app-home.js';
 import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
@@ -86,6 +83,7 @@ function sameSecret(a: string, b: string): boolean {
 }
 // Decision 176: after a failed backup an automatic update tries again this much later.
 const AUTO_UPDATE_BACKUP_RETRY_MS = 4 * 60 * 60_000;
+import { PackageSources } from './package-sources.js';
 import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
 import { askForBackup, backupAfter, UPDATE_BACKUP_DEADLINE_MS, UpdatesAfterBackup, whyNot } from './update-after-backup.js';
 
@@ -112,8 +110,6 @@ export interface SubmitOptions {
 // Read paths and the plan/submit contract. Mutations of Docker resources live in the runner.
 // Decision 130: an install that is not encrypted (location: null) is said plainly, wherever it comes from.
 export const NOT_ENCRYPTED_WARNING = 'Not encrypted: the app keeps its data on plain Docker volumes, readable on disk, and starts on its own after a reboot before anyone logs in.';
-
-const ACCOUNT_REFUSED_PREFIX = 'GitHub refused the sign-in of ';
 const revealableOf = (pkg: LoadedPackage): SecretClaim[] => (pkg.manifest.secrets ?? []).filter((s) => s.revealable === true && s.showOnce !== undefined && s.source !== 'operator');
 
 export class ApplicationService {
@@ -130,11 +126,13 @@ export class ApplicationService {
   readonly updatesAfterBackup: UpdatesAfterBackup;
   // issue #71: plans made with an API token, and the ones that wait for a person
   readonly tokenPlans: TokenPlans;
+  private readonly sources: PackageSources;
 
   constructor(readonly ctx: Ctx) {
     this.tailnetAll = new TailnetAllPolicy(ctx, this);
     this.updatesAfterBackup = new UpdatesAfterBackup(ctx, this);
     this.tokenPlans = new TokenPlans(ctx, this);
+    this.sources = new PackageSources(ctx, this);
   }
 
   onSubmit(wake: () => void): void {
@@ -150,311 +148,33 @@ export class ApplicationService {
     else this.usageCache.set(instanceId, { ...usage, sampledAt: rfc3339(this.ctx.clock.now()) });
   }
 
-  // ---- git package sources (decision 80)
-  private sourceDto(s: PackageSourceRow): PackageSourceDto {
-    return {
-      id: s.id,
-      kind: s.kind,
-      url: s.url,
-      ref: s.ref,
-      subpath: s.subpath,
-      packageId: s.packageId,
-      pinnedCommit: s.pinnedCommit,
-      lastSeenCommit: s.lastSeenCommit,
-      autoRedeploy: s.autoRedeploy,
-      createdAt: s.createdAt,
-      checkedAt: s.checkedAt,
-      note: s.note,
-      updateAvailable: Boolean(s.lastSeenCommit && s.pinnedCommit && s.lastSeenCommit !== s.pinnedCommit),
-      hasToken: s.id in this.sourceTokens(),
-      account: this.ctx.github?.accountOfSource(s.id) ?? null,
-    };
-  }
-
-  // Decision 211: a private repository's access token, wrapped under the machine key (AES-256-GCM, like the backup
-  // key) in the `sources.tokens` setting, keyed by source id. Only this process ever holds it in clear, for one git
-  // command at a time; it is never in the source row, a DTO, a log line, an event or an error.
-  private static readonly SOURCE_TOKENS = 'sources.tokens';
-  private sourceTokens(): Record<string, MachineWrappedKey> {
-    return this.ctx.repo.setting<Record<string, MachineWrappedKey>>(ApplicationService.SOURCE_TOKENS) ?? {};
-  }
-  private sourceKeyLocked(): HarborError {
-    return new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so it cannot reach this repository\'s access token', { nextAction: 'Type your password to unlock this machine\'s key (log in again, or run harbor account unlock); checks of private repositories resume on their own.' });
-  }
-  private storeSourceToken(id: string, token: string | null): void {
-    const all = this.sourceTokens();
-    if (token === null) {
-      if (!(id in all)) return;
-      delete all[id];
-    } else {
-      const mk = this.ctx.machineKey.take();
-      if (!mk) throw this.sourceKeyLocked();
-      try {
-        all[id] = wrapSecretForMachine(Buffer.from(token, 'utf8'), mk);
-      } finally {
-        zeroMachineKey(mk);
-      }
-    }
-    if (Object.keys(all).length) this.ctx.repo.setSetting(ApplicationService.SOURCE_TOKENS, all);
-    else this.ctx.repo.deleteSetting(ApplicationService.SOURCE_TOKENS);
-  }
-  // The token for one git command (undefined = public source). Throws MACHINE_KEY_LOCKED before a login.
-  // Decision 226: a source read through a GitHub account takes that account's token.
-  private sourceAuth(id: string): GitAuth | undefined {
-    const accountId = this.ctx.github?.sourceLinks()[id];
-    if (accountId) return { token: this.ctx.github!.token(accountId) };
-    const wrapped = this.sourceTokens()[id];
-    if (!wrapped) return undefined;
-    const mk = this.ctx.machineKey.take();
-    if (!mk) throw this.sourceKeyLocked();
-    try {
-      let b: Buffer;
-      try {
-        b = unwrapSecretForMachine(wrapped, mk);
-      } catch {
-        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token.');
-      }
-      try {
-        return { token: b.toString('utf8') };
-      } finally {
-        b.fill(0);
-      }
-    } finally {
-      zeroMachineKey(mk);
-    }
-  }
-  // A refusal ("sign-in wanted" / "token refused") is recorded on the source and raised once in the bell; the next
-  // successful contact clears both.
-  private static isRefusalNote(note: string | null): boolean {
-    return note === sourceRefused(true).message || note === sourceRefused(false).message || Boolean(note?.startsWith(ACCOUNT_REFUSED_PREFIX)) || isCredentialLost(note);
-  }
-  // decision 226: a refusal through a GitHub account names the account and the two ways to repair it
-  private refusalFor(s: PackageSourceRow, e: HarborError): HarborError {
-    const account = this.ctx.github?.accountOfSource(s.id);
-    if (!account || e.code !== 'SOURCE_REFUSED' || isCredentialLost(e.message)) return e;
-    return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
-  }
-  private recordSourceRefused(s: PackageSourceRow, e: HarborError): void {
-    this.ctx.repo.updatePackageSource(s.id, { note: e.message, checkedAt: rfc3339(this.ctx.clock.now()) });
-    // only on the way into the refused state: the bell re-creates a dismissed row, and channels would get it every poll
-    if (ApplicationService.isRefusalNote(s.note)) return;
-    this.ctx.notifier.notify({ kind: 'source-refused', severity: 'warning', title: `Harbor cannot read the repository of ${s.packageId}`, body: `${e.message}. ${e.nextAction.replace('<app>', s.packageId)}`, dedupeKey: `source-refused:${s.id}` });
-  }
-  private clearSourceRefused(s: PackageSourceRow): void {
-    if (ApplicationService.isRefusalNote(s.note)) this.ctx.repo.updatePackageSource(s.id, { note: null });
-    this.ctx.notifier.resolve(`source-refused:${s.id}`);
-  }
-
+  // ---- git package sources (decision 80): package-sources.ts
   packageSources(): PackageSourceDto[] {
-    return this.ctx.repo.packageSources().map((s) => this.sourceDto(s));
+    return this.sources.packageSources();
   }
-  async addPackageSource(req: { url: string; ref?: string; subpath?: string | null; autoRedeploy?: boolean; token?: string; accountId?: string }, actor: string): Promise<AddSourceResult> {
-    const url = req.url.trim().replace(/\.git$/, '');
-    const ref = req.ref?.trim() || 'main';
-    const subpath = req.subpath?.trim() || null;
-    validateGitSourceInput(url, ref, subpath);
-    const accountId = req.accountId ?? null;
-    if (accountId && req.token) throw new HarborError('INVALID_REQUEST', 'give either a GitHub account or an access token, not both');
-    if (accountId && !repoFullNameOf(url)) throw new HarborError('INVALID_REQUEST', 'a GitHub account reads github.com repositories only', { nextAction: 'Use https://github.com/<owner>/<name>, or add other hosts with an access token.' });
-    if (accountId && !this.ctx.github) throw new HarborError('INVALID_STATE', 'GitHub sign-in is turned off on this Harbor');
-    // decision 226: the account's token (also proves the account exists and the key is unlocked, before any fetch)
-    const token = accountId ? this.ctx.github!.token(accountId) : req.token?.trim() || null;
-    if (token && !accountId) {
-      validateGitToken(token);
-      // before any fetch: a locked key must not leave an imported package behind with no token to update it
-      if (!this.ctx.machineKey.unlocked) throw this.sourceKeyLocked();
-    }
-    if (this.ctx.repo.packageSources().some((s) => s.url === url && s.ref === ref && (s.subpath ?? null) === subpath)) {
-      throw new HarborError('NAME_CONFLICT', 'this repository, branch and path are already a source', { nextAction: 'Use "check now" on the existing source, or remove it first.' });
-    }
-    const tree = await this.ctx.git.fetch(url, ref, token ? { auth: { token } } : {});
-    try {
-      const r = await this.ctx.packages.importGitTree(tree, { url, ref, subpath, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
-      const source: Omit<PackageSourceRow, 'createdAt' | 'checkedAt'> = {
-        id: this.ctx.ids.uuid(),
-        kind: 'git',
-        url,
-        ref,
-        subpath,
-        pinnedCommit: tree.commit,
-        lastSeenCommit: tree.commit,
-        autoRedeploy: req.autoRedeploy ?? false,
-        packageId: r.item.id,
-        note: null,
-      };
-      this.ctx.repo.insertPackageSource(source);
-      if (accountId) this.ctx.github!.linkSource(source.id, accountId);
-      else if (token) this.storeSourceToken(source.id, token);
-      this.ctx.log.info('git source added', { url, ref, commit: tree.commit, packageId: r.item.id, private: Boolean(token), github: accountId ? this.ctx.github!.accountOfSource(source.id)?.login : undefined, actor });
-      const row = this.ctx.repo.packageSource(source.id)!;
-      return { source: this.sourceDto(row), import: { item: r.item, pinned: r.pinned, notes: r.notes, replacedRevision: r.replacedRevision, updatable: [] } };
-    } finally {
-      tree.cleanup();
-    }
+  addPackageSource(req: Parameters<PackageSources['addPackageSource']>[0], actor: string): Promise<AddSourceResult> {
+    return this.sources.addPackageSource(req, actor);
   }
   removePackageSource(id: string): void {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    // The package (and installed apps) stay; only the link to the repository (and its token) goes.
-    this.ctx.repo.deletePackageSource(id);
-    this.storeSourceToken(id, null);
-    this.ctx.github?.linkSource(id, null);
-    this.ctx.notifier.resolve(`source-refused:${id}`);
+    this.sources.removePackageSource(id);
   }
   setSourceAutoRedeploy(id: string, on: boolean): PackageSourceDto {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    this.ctx.repo.updatePackageSource(id, { autoRedeploy: on });
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+    return this.sources.setSourceAutoRedeploy(id, on);
   }
-  // Decision 211: replace (a new token is tried against the branch first; a refused one is never stored) or remove the token.
-  async setSourceToken(id: string, token: string | null, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    if (token === null) {
-      this.storeSourceToken(id, null);
-      this.ctx.log.info('git source token removed', { url: s.url, packageId: s.packageId, actor });
-      return this.sourceDto(this.ctx.repo.packageSource(id)!);
-    }
-    validateGitToken(token);
-    if (!this.ctx.machineKey.unlocked) throw this.sourceKeyLocked();
-    const head = await this.ctx.git.head(s.url, s.ref, { token });
-    this.storeSourceToken(id, token);
-    this.ctx.github?.linkSource(id, null);
-    this.ctx.repo.updatePackageSource(id, { lastSeenCommit: head.commit, checkedAt: rfc3339(this.ctx.clock.now()) });
-    this.clearSourceRefused(s);
-    this.ctx.log.info('git source token replaced', { url: s.url, packageId: s.packageId, actor });
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  setSourceToken(id: string, token: string | null, actor: string): Promise<PackageSourceDto> {
+    return this.sources.setSourceToken(id, token, actor);
   }
-  // Decision 226: read a source through a GitHub account (null = stop; the source goes on without a token). The account
-  // is tried against the branch first; a refused one is not linked. The source's own token (decision 211) goes.
-  async setSourceAccount(id: string, accountId: string | null, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    if (!this.ctx.github) throw new HarborError('INVALID_STATE', 'GitHub sign-in is turned off on this Harbor');
-    if (accountId === null) {
-      this.ctx.github.linkSource(id, null);
-      this.ctx.log.info('git source github account removed', { url: s.url, packageId: s.packageId, actor });
-      return this.sourceDto(this.ctx.repo.packageSource(id)!);
-    }
-    if (!repoFullNameOf(s.url)) throw new HarborError('INVALID_REQUEST', 'a GitHub account reads github.com repositories only');
-    const head = await this.ctx.git.head(s.url, s.ref, { token: this.ctx.github.token(accountId) });
-    this.ctx.github.linkSource(id, accountId);
-    this.storeSourceToken(id, null);
-    this.ctx.repo.updatePackageSource(id, { lastSeenCommit: head.commit, checkedAt: rfc3339(this.ctx.clock.now()) });
-    this.clearSourceRefused(s);
-    this.ctx.log.info('git source reads through a github account', { url: s.url, packageId: s.packageId, login: this.ctx.github.accountOfSource(id)?.login, actor });
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  setSourceAccount(id: string, accountId: string | null, actor: string): Promise<PackageSourceDto> {
+    return this.sources.setSourceAccount(id, accountId, actor);
   }
-  // Decision 222: follow another branch of the same repository, keeping the source's id, stored token and redeploy
-  // switch (before this the only way was Forget + add again, which drops the token). The new branch is fetched with
-  // the stored token and imported first; a refused branch, a missing harbor/ folder or another metadata.id leaves the
-  // source exactly as it was. A different head commit becomes a new package revision like any check would.
-  async setSourceRef(id: string, refIn: string, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    const ref = refIn.trim();
-    validateGitSourceInput(s.url, ref, s.subpath);
-    if (ref === s.ref) return this.sourceDto(s);
-    if (this.ctx.repo.packageSources().some((o) => o.id !== id && o.url === s.url && o.ref === ref && (o.subpath ?? null) === (s.subpath ?? null))) {
-      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Forget that source first, or keep this one on its branch.' });
-    }
-    const auth = this.sourceAuth(id);
-    const head = await this.ctx.git.head(s.url, ref, auth);
-    if (head.commit !== s.pinnedCommit) {
-      const tree = await this.ctx.git.fetch(s.url, ref, { commit: head.commit, ...(auth ? { auth } : {}) });
-      try {
-        await this.ctx.packages.importGitTree(tree, { url: s.url, ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
-      } finally {
-        tree.cleanup();
-      }
-    }
-    this.ctx.repo.updatePackageSource(id, { ref, pinnedCommit: head.commit, lastSeenCommit: head.commit, note: null, checkedAt: rfc3339(this.ctx.clock.now()) });
-    this.clearSourceRefused(s);
-    this.ctx.log.info('git source branch changed', { url: s.url, from: s.ref, to: ref, commit: head.commit, packageId: s.packageId, actor });
-    if (head.commit !== s.pinnedCommit) {
-      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
-    }
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  setSourceRef(id: string, ref: string, actor: string): Promise<PackageSourceDto> {
+    return this.sources.setSourceRef(id, ref, actor);
   }
-  // Fetch the branch head; import a newer commit as a new revision. Returns the refreshed source.
-  // Import + notify only — the update plan flows through the normal update machinery afterwards.
-  async checkPackageSource(id: string, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    let auth: GitAuth | undefined;
-    let head: GitHead;
-    try {
-      auth = this.sourceAuth(id);
-      head = await this.ctx.git.head(s.url, s.ref, auth);
-    } catch (e) {
-      if (e instanceof HarborError && e.code === 'SOURCE_REFUSED') {
-        const refused = this.refusalFor(s, e);
-        this.recordSourceRefused(s, refused);
-        throw refused;
-      }
-      throw e;
-    }
-    this.clearSourceRefused(s);
-    this.ctx.repo.updatePackageSource(id, { lastSeenCommit: head.commit, checkedAt: rfc3339(this.ctx.clock.now()) });
-    if (head.commit !== s.pinnedCommit) {
-      const tree = await this.ctx.git.fetch(s.url, s.ref, { commit: head.commit, ...(auth ? { auth } : {}) });
-      try {
-        await this.ctx.packages.importGitTree(tree, { url: s.url, ref: s.ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
-        this.ctx.repo.updatePackageSource(id, { pinnedCommit: head.commit, note: null });
-        this.ctx.log.info('git source updated', { url: s.url, from: s.pinnedCommit, to: head.commit, actor });
-        this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} ${s.ref} moved to ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
-      } catch (e) {
-        // A broken commit must not wedge the source: record the failure and keep the old revision installed.
-        const msg = e instanceof Error ? e.message : String(e);
-        this.ctx.repo.updatePackageSource(id, { note: `commit ${head.commit.slice(0, 12)} was not imported: ${msg}` });
-        this.ctx.notifier.notify({ kind: 'source-broken', severity: 'warning', title: `Commit ${head.commit.slice(0, 12)} of ${s.packageId} is not installable`, body: msg, dedupeKey: `source-broken:${s.id}:${head.commit}` });
-      } finally {
-        tree.cleanup();
-      }
-    }
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  checkPackageSource(id: string, actor: string): Promise<PackageSourceDto> {
+    return this.sources.checkPackageSource(id, actor);
   }
-  // Called by the observer on its own cadence: check every source; auto-redeploy rides runAutoUpdates
-  // (an imported newer revision makes updateFor() fire; sources with autoRedeploy get the plan below).
-  private sourceWaitingForKey = new Set<string>();
-  async checkAllSources(): Promise<void> {
-    for (const s of this.ctx.repo.packageSources()) {
-      try {
-        await this.checkPackageSource(s.id, 'git-source');
-        this.sourceWaitingForKey.delete(s.id);
-      } catch (e) {
-        // decision 211: a private source waits for the first login after a restart (said once per boot, not every pass)
-        if (e instanceof HarborError && e.code === 'MACHINE_KEY_LOCKED') {
-          if (!this.sourceWaitingForKey.has(s.id)) this.ctx.log.info(`source check ${s.url}@${s.ref} waits for a login: its access token is wrapped under the machine key`);
-          this.sourceWaitingForKey.add(s.id);
-          continue;
-        }
-        this.ctx.log.warn(`source check ${s.url}@${s.ref} failed: ${(e as Error).message}`);
-      }
-    }
-    // Redeploy-on-commit: submit updates for instances of auto-redeploy sources.
-    const current = this.currentRevisionsSafe();
-    for (const s of this.ctx.repo.packageSources()) {
-      if (!s.autoRedeploy) continue;
-      for (const i of this.ctx.repo.listInstances()) {
-        if (i.packageId !== s.packageId || i.installState !== 'installed' || i.activeOperationId) continue;
-        if (!this.runsUnattended(i)) continue;
-        const upd = this.updateFor(i, current);
-        if (!upd) continue;
-        if (this.autoTried()[i.id] === upd.revision || this.updatesAfterBackup.waiting(i.id)) continue;
-        // decision 190: a locked app's update is refused at plan time; wait for the unlock instead of marking it tried
-        if (this.homeUnreachable(i)) continue;
-        this.setAutoTried(i.id, upd.revision);
-        try {
-          const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, 'git-source');
-          this.submit(plan.id, this.ctx.ids.uuid(), 'git-source', { unattended: true });
-          this.ctx.log.info('redeploy-on-commit submitted', { instanceId: i.id, to: upd.revision });
-        } catch (e) {
-          this.ctx.log.warn(`redeploy of ${i.name} could not start: ${(e as Error).message}`);
-        }
-      }
-    }
+  checkAllSources(): Promise<void> {
+    return this.sources.checkAllSources();
   }
 
   // ---- Home widgets (decision 81): the daemon proxies the app's JSON so the browser never
@@ -768,13 +488,13 @@ export class ApplicationService {
   }
   // REL-21: an update starts the app, so one that a person stopped is updated only once they start it again; one whose
   // drive is away (REL-12) waits for its drive.
-  private runsUnattended(i: InstanceRow): boolean {
+  runsUnattended(i: InstanceRow): boolean {
     return i.desired === 'running' && !this.needsDrive(i.id);
   }
-  private autoTried(): Record<string, string> {
+  autoTried(): Record<string, string> {
     return this.ctx.repo.setting<Record<string, string>>('updates.autoTried') ?? {};
   }
-  private setAutoTried(instanceId: string, revision: string | null): void {
+  setAutoTried(instanceId: string, revision: string | null): void {
     const all = this.autoTried();
     if (revision === null) delete all[instanceId];
     else all[instanceId] = revision;
@@ -1008,7 +728,7 @@ export class ApplicationService {
   }
   // Decision 193: refuse a package that asks for a trusted-only permission it may not get from where it came from,
   // and (plans only, never uploads) one that needs a kernel driver or device this machine does not have (binder, kvm: decision 223)
-  private refuseUntrusted(manifest: Manifest, origin: 'bundled' | 'local', what: string, opts: { host?: boolean } = { host: true }): void {
+  refuseUntrusted(manifest: Manifest, origin: 'bundled' | 'local', what: string, opts: { host?: boolean } = { host: true }): void {
     if (opts.host && needsBinder(manifest) && this.ctx.kernel?.binder() === 'missing') {
       const rel = this.ctx.kernel.kernelRelease();
       throw new HarborError('KERNEL_MODULE_MISSING', `${what} needs Android's binder driver, and this machine's kernel (${rel}) does not have it`, {
@@ -1924,7 +1644,7 @@ export class ApplicationService {
     const meta = this.packageMeta(fresh);
     return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
-  private currentRevisionsSafe(): ReturnType<PackageStore['currentRevisions']> {
+  currentRevisionsSafe(): ReturnType<PackageStore['currentRevisions']> {
     try {
       return this.ctx.packages.currentRevisions();
     } catch {
@@ -1932,7 +1652,7 @@ export class ApplicationService {
     }
   }
   // An update exists when the package store holds a newer revision than the one this instance runs.
-  private updateFor(i: InstanceRow, current: ReturnType<PackageStore['currentRevisions']>): InstanceSummary['updateAvailable'] {
+  updateFor(i: InstanceRow, current: ReturnType<PackageStore['currentRevisions']>): InstanceSummary['updateAvailable'] {
     if (i.purgedAt || i.installState === 'installing') return null;
     const cur = current.get(i.packageId);
     if (!cur || compareRevisions(cur.revision, i.revision) <= 0) return null;
