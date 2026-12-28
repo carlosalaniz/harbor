@@ -822,7 +822,7 @@ export class BackupService {
     const dir = instanceDir(this.ctx.config.stateDir, inst.id);
     const record: InstanceRecord = { format: 1, instanceId: inst.id, name: inst.name, displayName: inst.displayName, packageId: inst.packageId, revision: inst.revision, home, installationId: this.ctx.installationId, harborVersion: this.ctx.version, at: this.ctx.repo.now() };
     const manifest = readFileNoFollow(path.join(home, 'manifest.json'));
-    if (!manifest) throw new HarborError('DATA_MISSING', `app home ${home} carries no Harbor manifest`, { nextAction: 'Re-insert the drive that holds this app, then back it up again.' });
+    if (!manifest) throw new HarborError('DATA_MISSING', `The app's folder ${home} has no manifest.json that Harbor can read`, { nextAction: 'If this app is on a drive, plug the drive in, then back it up again.' });
     const files: StageFile[] = [
       { path: 'instance.json', base64: Buffer.from(JSON.stringify(record, null, 2)).toString('base64') },
       { path: 'home-manifest.json', base64: Buffer.from(manifest).toString('base64') },
