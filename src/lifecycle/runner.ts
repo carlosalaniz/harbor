@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
 import { fenced } from './fence.js';
@@ -18,9 +18,9 @@ import { ensureClaimFolder } from '../storage/home-layout.js';
 import { assertHomeReady } from './home-guard.js';
 import { remakeHomeVolume } from './home-volumes.js';
 import type { LoadedPackage } from '../contracts/types.js';
-import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow, type ResourceRow } from '../state/repo.js';
+import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { ensureInstanceDirs, generateSecretOnce, instanceDir, loadReleaseSnapshot, readOperatorSecret, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeSettingsBytes, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
+import { ensureInstanceDirs, instanceDir, loadReleaseSnapshot, readOperatorSecret, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeSettingsBytes, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import type { SettingValue } from '../contracts/types.js';
 import { exposureUrl } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
@@ -29,25 +29,26 @@ import { healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, type 
 import { cutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
 import { deleteKeptCopy } from './kept-copy.js';
-import { forgetBefore, keepBefore, outcomeOf, putBack } from './cut-repair.js';
+import { forgetBefore, keepBefore, putBack } from './cut-repair.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
 import { explain, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import { splitOneTime } from '../state/one-time.js';
-import { packageVersionOf } from '../packages/version.js';
-import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive, pruneLinks, afterProviderEndpointsChanged } from './link-changes.js';
+import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive } from './link-changes.js';
 import { ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
 import { spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
 import { buildImages, fetchImages, recordProjectResources, ensureKernel, needsEgress, applyEgress, dropEgress, upAndRecord, stopContainers, teardownContainers } from './operations/containers.js';
 import { planPackage } from './operations/plan-package.js';
 import { checkReadiness } from './operations/ready.js';
 import { endpointUrlsFor, renderAndValidate, renderedResourcesStale, renderedInternetStale } from './operations/render.js';
-import { PROVISIONED_SECRET, generateSecrets, storeSettings, readSecrets, readProvisioned, generateLogin, provisionedLabel, shownOnce } from './operations/secrets.js';
+import { generateSecrets, storeSettings, readSecrets, readProvisioned, generateLogin, provisionedLabel, shownOnce } from './operations/secrets.js';
 import { createOwnedVolumes, verifyOwnedVolumes } from './operations/volumes.js';
 import { restoreExposures, withdrawExposure, expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
 import { createAppHomeForInstall, clearLeftovers, ensureKernelUnlocked, reconcileAdoptedSeal, destroyHome } from './operations/app-home.js';
 import { restoredFiles, restoredKey, restoredManifest, replaceTree } from './operations/restore-files.js';
 import { seal, move } from './operations/seal-move.js';
+import { startStored, settleSwap } from './operations/swap-repair.js';
+import { update } from './operations/update.js';
 
 type OpScope = {
   opId: string | null;
@@ -361,7 +362,7 @@ export class OperationRunner implements AddressRun {
         case 'restart': await this.restart(op, inst, secretValues); break;
         case 'remove': await this.remove(op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'purge': await this.purge(op, inst, secretValues); await dropEgress(this, op, inst); break;
-        case 'update': await this.update(op, plan, inst, secretValues); break;
+        case 'update': await update(this, op, plan, inst, secretValues); break;
         case 'expose': await expose(this, op, plan, inst, secretValues); break;
         case 'unexpose': await unexpose(this, op, plan, inst, secretValues); break;
         case 'reconfigure': await reconfigure(this, op, plan, inst, secretValues); break;
@@ -708,7 +709,7 @@ export class OperationRunner implements AddressRun {
     const { repo } = this.ctx;
     const dirs = this.dirs(inst);
     const cut = unfinishedOf(repo, inst.id);
-    if (isSwap(cut)) return this.settleSwap(op, inst, cut, sink);
+    if (isSwap(cut)) return settleSwap(this, op, inst, cut, sink);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     await engineOrThrow(this);
     // A cut seal or move: before the switch its unfinished copy goes first and the app runs on its original data;
@@ -730,68 +731,6 @@ export class OperationRunner implements AddressRun {
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now(), ...(repair ? { installState: 'installed', desired: 'running' } : {}) });
     if (repair) this.event(op, 'checking', `${inst.name} is repaired and runs revision ${inst.revision}`);
     if (cut?.stage === 'switched') await clearLeftovers(this, op, inst, 'cleaning', false);
-  }
-
-  // #48: start the app on what its records and its stored release say now, after a restore or an update. `must`: its
-  // images have to come (going on); else the ones it ran on before are still here (going back).
-  private async startStored(op: OperationRow, inst: InstanceRow, sink: string[], must: boolean): Promise<InstanceRow> {
-    const { repo } = this.ctx;
-    const now = repo.instance(inst.id) ?? inst;
-    const dirs = this.dirs(now);
-    const pkg = loadReleaseSnapshot(dirs.release, now.packageId);
-    const identity = identityFor(this.ctx.installationId, now.id);
-    await pruneLinks(this, op, now, pkg, sink);
-    const file = await renderAndValidate(this, op, pkg, identity, now, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
-    const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
-    await fetchImages(this, op, pkg, inv, dirs.release, must);
-    this.phase(op, 'applying', 'starting', `starting ${now.name} on revision ${now.revision}`);
-    repo.updateInstance(now.id, { runtime: 'starting' });
-    const containers = await upAndRecord(this, op, inv, identity, now);
-    await checkReadiness(this, op, pkg, now, containers);
-    return now;
-  }
-
-  // #48 (REL-4, REL-5): Repair of a restore or an update that was cut short. Past the switch the new side is whole: it
-  // is started, and only when that does not work the app goes back. Before it, the app always goes back.
-  private async settleSwap(op: OperationRow, inst: InstanceRow, cut: Swap, sink: string[]): Promise<void> {
-    await engineOrThrow(this);
-    const say = (m: string) => this.event(op, 'preparing', m);
-    const unlock = async () => {
-      const home = this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-      if (home) await ensureKernelUnlocked(this, op, inst, home);
-    };
-    const done = (runsOn: 'new' | 'old', why: string | null = null) => {
-      forgetBefore(this.ctx, inst, cut, runsOn);
-      const outcome = outcomeOf(inst, cut, runsOn, why);
-      this.opResult = { outcome };
-      this.event(op, 'checking', outcome);
-    };
-    let why: string | null = null;
-    if (cut.stage === 'switched') {
-      await unlock();
-      try {
-        this.phase(op, 'applying', 'preparing', `finishing the ${cut.kind} of ${inst.name}`);
-        // links the update adds, which the cut may have kept from being made
-        const planId = this.ctx.repo.operation(cut.operationId)?.planId;
-        const links = (planId ? this.ctx.repo.plan(planId)?.proposal.links : null) ?? [];
-        if (cut.kind === 'update') await applyPlannedLinks(this, op, inst, links.filter((l) => l.change !== 'keep' && this.ctx.repo.link(inst.id, l.id)?.state !== 'active'), sink);
-        const now = await this.startStored(op, inst, sink, true);
-        if (cut.kind === 'update') await afterProviderEndpointsChanged(this, op, now, cut.before.endpoints, sink);
-        return done('new');
-      } catch (e) {
-        const engineAway = (e instanceof DockerError && (e.kind === 'unavailable' || e.kind === 'timeout')) || HarborError.is(e, 'DOCKER_UNAVAILABLE');
-        // nothing to go back to, or not the new side's fault: the next Repair tries again
-        if (e instanceof InterruptedError || engineAway || (cut.kind === 'restore' && !cut.oldHome)) throw e;
-        why = reasonOf(e);
-        this.event(op, 'rollback', `${cut.kind === 'update' ? `revision ${cut.before.to}` : 'the restored data'} did not start (${e instanceof Error ? e.message : String(e)}); going back`);
-      }
-    }
-    this.phase(op, 'applying', 'rollback', `putting ${inst.name} back as it was before the ${cut.kind}`);
-    await teardownContainers(this, op, inst, 'rollback');
-    await putBack(this.ctx, inst, cut, say);
-    await unlock();
-    await this.startStored(op, inst, sink, false);
-    done('old', why);
   }
 
   private async reinstall(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
@@ -1036,133 +975,6 @@ export class OperationRunner implements AddressRun {
     this.event(op, 'purging', notDeleted.length ? `${inst.name} is uninstalled, but this data was NOT deleted: ${notDeleted.join(', ')}; name and ports are free again` : `${inst.name} fully uninstalled; name and ports are free again`);
   }
 
-  // Update: new release, same instance. Containers are recreated from the new release; volumes, folders,
-  // secrets, ports and addresses stay. The previous release is kept next to the new one and put back
-  // automatically if the new one fails to start or answer, so a bad update leaves the app running as before.
-  private async update(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo, config } = this.ctx;
-    const u = plan.proposal.update;
-    if (!u) throw new HarborError('STATE_CHANGED', 'plan carries no update');
-    this.phase(op, 'applying', 'preparing', `loading revision ${u.toRevision} and verifying the installed app`);
-    await engineOrThrow(this);
-    const next = planPackage(this, inst.packageId, u.toRevision, plan.proposal.releaseHashes);
-    const dirs = this.dirs(inst);
-    const current = loadReleaseSnapshot(dirs.release, inst.packageId);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    await verifyOwnedVolumes(this, op, current, identity, inst);
-    // Decision 190: open the data in the kernel BEFORE deleting anything. Live-found: an update
-    // approved while the app was still locked after a reboot deleted the containers, then neither the new nor the
-    // old revision could mount the encrypted volumes, so the rollback failed too. A locked app now stops here.
-    const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-    if (home) await ensureKernelUnlocked(this, op, inst, home);
-    // keep the old release for rollback (and a record of what ran before)
-    const before = keepBefore(this.ctx, inst, 'update', next.revision);
-    let cut: Swap = { kind: 'update', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [], before };
-    setUnfinished(repo, inst.id, cut); // from here Repair knows the way back
-    this.event(op, 'preparing', `kept revision ${inst.revision} at release-previous for rollback`);
-
-    this.phase(op, 'applying', 'stopping', 'stopping and deleting the current containers (data stays)');
-    await teardownContainers(this, op, inst, 'stopping');
-    // from here on a failure must roll back
-    try {
-      this.phase(op, 'applying', 'preparing', `storing revision ${u.toRevision}`);
-      for (const f of readdirSync(dirs.release)) rmSync(path.join(dirs.release, f), { force: true, recursive: true });
-      writeReleaseSnapshot(dirs.release, next);
-      const updated: InstanceRow = { ...inst, revision: next.revision, releaseHashes: next.hashes, endpoints: plan.proposal.endpoints };
-      repo.updateInstance(inst.id, { installState: 'installing', desired: 'running' });
-      // storage: new claims get volumes/folders; existing ones were verified above
-      const rows: Omit<ResourceRow, 'id' | 'createdAt'>[] = [];
-      const newClaims = (next.manifest.storage ?? []).filter((c) => !(current.manifest.storage ?? []).some((o) => o.composeVolume === c.composeVolume));
-      await createOwnedVolumes(this, op, { ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, updated, plan.proposal.storage, home?.name ?? null, false, {
-        rows,
-        about: (v) => setUnfinished(repo, inst.id, (cut = { ...cut, newVolumes: [...cut.newVolumes, v] })),
-      });
-      // secrets: only the ones this release adds
-      const refs = [...inst.secrets];
-      for (const sec of next.manifest.secrets ?? []) {
-        if (refs.some((r) => r.id === sec.id)) continue;
-        if (sec.source === 'operator') {
-          const v = this.supplied.store[sec.id];
-          if (v === undefined) {
-            if (sec.optional) continue;
-            throw new HarborError('SECRET_MISSING', `revision ${u.toRevision} needs a value for ${sec.id} and none arrived with the update`, { nextAction: 'Update again and type the value in the review dialog (CLI: --secret; API: secrets in POST /v1/operations).' });
-          }
-          writeOperatorSecret(dirs.secrets, sec.id, v, { replace: true });
-          refs.push({ id: sec.id, file: path.join('secrets', sec.id) });
-          this.event(op, 'preparing', `stored the value you provided for the new secret ${sec.id}`);
-          continue;
-        }
-        generateSecretOnce(dirs.secrets, sec.id, this.ctx.ids);
-        refs.push({ id: sec.id, file: path.join('secrets', sec.id) });
-        this.event(op, 'preparing', `generated retained secret ${sec.id}`);
-      }
-      // A release that starts provisioning its admin (decision 116: Nextcloud revision 2) gets the
-      // retained credential too; an already set-up app ignores it and keeps the account it has.
-      const newlyProvisioned = Boolean(next.manifest.provisionedCredentials) && !refs.some((r) => r.id === PROVISIONED_SECRET);
-      if (newlyProvisioned) {
-        generateSecretOnce(dirs.secrets, PROVISIONED_SECRET, this.ctx.ids);
-        refs.push({ id: PROVISIONED_SECRET, file: path.join('secrets', PROVISIONED_SECRET) });
-        this.event(op, 'preparing', 'generated the admin credential this release provisions (an app that is already set up keeps its own accounts)');
-      }
-      // Decision 180: kept overrides stay; ones this release drops or no longer allows go; new ones as chosen.
-      storeSettings(this, op, next.manifest, this.chosenSettings, { quietWhenSame: true });
-      // the password in front of it stays up when the new release leaves the choice to the operator (a rollback restores the file)
-      if (plan.proposal.login) writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login.choices);
-      // REL-28: the release, its volumes, ports and secrets are on record together or not at all
-      repo.transaction(() => {
-        for (const ep of plan.proposal.endpoints) if (!inst.endpoints.some((e) => e.id === ep.id)) repo.claimPort(ep.hostPort, inst.id, ep.id);
-        repo.updateInstanceRelease(inst.id, { revision: next.revision, releaseHashes: next.hashes, endpoints: plan.proposal.endpoints });
-        for (const row of rows) repo.upsertResource(row);
-        repo.updateInstance(inst.id, { secrets: refs });
-        setUnfinished(repo, inst.id, (cut = { ...cut, stage: 'switched' }));
-      });
-      // Decision 126: links this release adds get their provider; links it dropped are removed.
-      await pruneLinks(this, op, inst, next, sink);
-      await applyPlannedLinks(this, op, inst, (plan.proposal.links ?? []).filter((l) => l.change !== 'keep'), sink);
-      const values = readSecrets(next, dirs.secrets, sink);
-      const file = await renderAndValidate(this, op, next, identity, updated, dirs.runtime, values);
-      const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
-      await buildImages(this, op, next, dirs.release);
-      if (Object.keys(next.release.images).length) {
-        this.phase(op, 'applying', 'pulling', `pulling ${u.images.length || Object.keys(next.release.images).length} image(s) by digest`);
-        await this.ctx.compose.pull(inv, config.imagePullTimeoutMs);
-      }
-      this.phase(op, 'applying', 'starting', `starting ${next.manifest.metadata.name} revision ${next.revision}`);
-      repo.updateInstance(inst.id, { runtime: 'starting' });
-      const containers = await upAndRecord(this, op, inv, identity, updated);
-      await checkReadiness(this, op, next, updated, containers);
-      this.event(op, 'checking', `${inst.name} now runs revision ${next.revision}${packageVersionOf(next) ? ` (${packageVersionOf(next)})` : ''}`);
-      await afterProviderEndpointsChanged(this, op, updated, before.endpoints, sink);
-      this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: false };
-      const shown = shownOnce(next, values).filter((x) => !inst.secrets.some((r) => r.id === x.id));
-      if (shown.length) this.opResult = { ...this.opResult, shownOnce: shown };
-      // Shown once, like at install: it is the login if the app had not been set up yet.
-      if (newlyProvisioned) {
-        const pc = readProvisioned(next, dirs.secrets, sink);
-        if (pc) this.opResult = { ...this.opResult, credentials: pc, credentialsLabel: provisionedLabel(next), credentialsNote: `${next.manifest.provisionedCredentials?.note ?? ''} If you had already set ${next.manifest.metadata.name} up, keep using your own login.`.trim() };
-      }
-      forgetBefore(this.ctx, inst, cut, 'new');
-    } catch (e) {
-      if (e instanceof InterruptedError) throw e; // Harbor is stopping: Repair settles it from the record
-      const reason = e instanceof Error ? e.message : String(e);
-      this.event(op, 'rollback', `update to revision ${u.toRevision} failed: ${reason}; putting revision ${before.revision} back`);
-      this.phase(op, 'applying', 'rollback', `restoring revision ${before.revision}`);
-      try {
-        await teardownContainers(this, op, { ...inst, endpoints: plan.proposal.endpoints }, 'rollback');
-        await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
-        await this.startStored(op, inst, sink, false);
-        forgetBefore(this.ctx, inst, cut, 'old');
-        this.event(op, 'rollback', `${inst.name} is back on revision ${before.revision}. Harbor did not touch its data; what the new version changed in it stays changed`);
-        this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: true };
-        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reasonOf(e)}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again. If it misbehaves now, the new release may have changed its data: restore a backup made before the update.', reason: 'rolled-back' });
-      } catch (re) {
-        if (re instanceof InterruptedError || (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back')) throw re;
-        this.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs revision ${before.revision} again (drawer → Repair, or harbor repair ${inst.name}).` });
-      }
-    }
-  }
-
   // Decision 151: the cold pass of a backup run. Containers stop (desired stays running), the backup worker
   // sends what changed since its last warm pass to every place within the cap, and the app starts again
   // whatever happened. A failed pass on an app that runs again is rolledBack: it stays installed.
@@ -1298,7 +1110,7 @@ export class OperationRunner implements AddressRun {
         await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
         if (lost) throw new HarborError('DATA_MISSING', `${inst.name} had no data on this machine before the restore`);
         await ensureKernelUnlocked(this, op, inst, homeRow);
-        await this.startStored(op, inst, sink, false);
+        await startStored(this, op, inst, sink, false);
         forgetBefore(this.ctx, inst, cut, 'old');
         this.opResult = { rolledBack: true };
       } catch (re) {
