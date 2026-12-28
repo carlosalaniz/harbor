@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { existsSync, rmSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
 import { fenced } from './fence.js';
@@ -15,32 +14,28 @@ import { asNoSpaceError } from '../state/no-space.js';
 import type { LoadedPackage } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { ensureInstanceDirs, instanceDir, loadReleaseSnapshot, removeSecret, writeOperatorSecret, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
+import { ensureInstanceDirs, loadReleaseSnapshot, removeSecret, writeOperatorSecret, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import type { SettingValue } from '../contracts/types.js';
-import { exposureUrl } from '../exposure/urls.js';
-import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
-import { HOME_ROLE, homeAway } from './drive-guard.js';
-import { healFalseHomes, leftoversOf, setUnfinished, unfinishedOf } from './unfinished.js';
+import { healFalseHomes } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
-import { deleteKeptCopy } from './kept-copy.js';
 import { explain } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import { splitOneTime } from '../state/one-time.js';
-import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove } from './link-changes.js';
-import { spaceSync, pruneSpaceNetworks } from './space-networks.js';
+import { relink, rewriteCompose, applyPlannedLinks } from './link-changes.js';
+import { spaceSync } from './space-networks.js';
 import { dropEgress, upAndRecord } from './operations/containers.js';
 import { checkReadiness } from './operations/ready.js';
 import { renderAndValidate } from './operations/render.js';
 import { storeSettings, readSecrets } from './operations/secrets.js';
-import { withdrawExposure, expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
-import { clearLeftovers, destroyHome } from './operations/app-home.js';
+import { expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
 import { seal, move } from './operations/seal-move.js';
 import { update } from './operations/update.js';
 import { start, stop, restart } from './operations/start-stop.js';
 import { backupCold } from './operations/backup.js';
 import { restoreInPlace } from './operations/restore.js';
 import { install, reinstall } from './operations/install.js';
+import { purge, remove } from './operations/remove.js';
 
 type OpScope = {
   opId: string | null;
@@ -352,8 +347,8 @@ export class OperationRunner implements AddressRun {
         case 'start': await start(this, op, plan, inst); break;
         case 'stop': await stop(this, op, inst, plan.actor); break;
         case 'restart': await restart(this, op, inst, secretValues); break;
-        case 'remove': await this.remove(op, inst, secretValues); await dropEgress(this, op, inst); break;
-        case 'purge': await this.purge(op, inst, secretValues); await dropEgress(this, op, inst); break;
+        case 'remove': await remove(this, op, inst, secretValues); await dropEgress(this, op, inst); break;
+        case 'purge': await purge(this, op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'update': await update(this, op, plan, inst, secretValues); break;
         case 'expose': await expose(this, op, plan, inst, secretValues); break;
         case 'unexpose': await unexpose(this, op, plan, inst, secretValues); break;
@@ -584,147 +579,6 @@ export class OperationRunner implements AddressRun {
   }
 
   // ---------- operations
-
-  // Full uninstall: remove (if needed), then delete every Docker volume this instance created (ownership
-  // verified by labels first), its secrets and release snapshot, and leave every namespace (name, ports).
-  // Folders of the operator's own ("bind" resources) are never touched.
-  private async purge(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo, docker } = this.ctx;
-    if (inst.installState !== 'retained') await this.remove(op, inst, sink);
-    else {
-      // a retained app should have no live addresses; withdraw any left over before deleting (decision 134)
-      for (const e of repo.exposures(inst.id)) {
-        await withdrawExposure(this, op, e);
-        repo.deleteExposure(e.id);
-        this.event(op, 'purging', `withdrew ${e.via} address ${exposureUrl(e)}`);
-      }
-      await unlinkOnRemove(this, op, inst, sink);
-    }
-    if (retainedExposures(repo, inst.id)) {
-      setRetainedExposures(repo, inst.id, null);
-      this.event(op, 'purging', 'forgot the addresses kept for Reinstall');
-    }
-    this.phase(op, 'applying', 'purging', 'deleting retained data of this app (verified as Harbor-created first)');
-    const notDeleted: string[] = []; // REL-20: what is still there afterwards, and where
-    const cut = unfinishedOf(repo, inst.id);
-    const cleared = await clearLeftovers(this, op, inst, 'purging', false);
-    if (!cleared) setUnfinished(repo, inst.id, null); // said above; the rest still goes
-    const cutHome = cut ? leftoversOf(cut).home : null;
-    if (cutHome && (homeAway(cutHome) || (!cleared && existsSync(cutHome)))) notDeleted.push(cutHome);
-    const left = await deleteKeptCopy(this.ctx, inst, (m) => this.event(op, 'purging', m));
-    if (left) this.opResult = { outcome: left };
-    const resources = repo.resources(inst.id);
-    const homeRow = resources.find((x) => x.kind === 'volume' && x.role === HOME_ROLE);
-    const away = homeRow !== undefined && homeAway(homeRow.name);
-    for (const r of resources.filter((x) => x.kind === 'volume')) {
-      // The encrypted app home is a folder on disk, not a Docker volume:
-      // delete it from the filesystem (ownership is proven by the manifest's
-      // instanceId inside, which matches this instance). Docker volumes
-      // rooted inside it are removed below via their own records.
-      if (r.role === HOME_ROLE) {
-        if (away || !existsSync(r.name)) {
-          repo.deleteResource(inst.id, 'volume', r.role);
-          if (away) notDeleted.push(r.name);
-          this.event(op, 'purging', away ? `NOT deleted: ${r.name}. Its drive is not connected; the data is still on it` : `no app home at ${r.name}: nothing to delete there`);
-          continue;
-        }
-        try {
-          const { describeAppHome } = await import('../storage/app-home.js');
-          const { manifest } = describeAppHome(r.name);
-          if (manifest.instanceId !== inst.id) {
-            this.event(op, 'purging', `app home ${r.name} belongs to another instance; left untouched`);
-            continue;
-          }
-        } catch {
-          // Unreadable home: still remove the folder (it is recorded as ours
-          // and purge means delete); a missing folder is already gone.
-        }
-        await destroyHome(this, inst, r.name);
-        repo.deleteResource(inst.id, 'volume', r.role);
-        this.event(op, 'purging', `deleted encrypted app home ${r.name}`);
-        continue;
-      }
-      const vol = await docker.inspectVolume(r.name);
-      if (!vol) {
-        this.event(op, 'purging', `volume ${r.name} already absent`);
-        repo.deleteResource(inst.id, 'volume', r.role);
-        continue;
-      }
-      if (vol.labels[LABELS.instance] !== inst.id || (r.token && vol.labels[LABELS.token] !== r.token)) {
-        this.event(op, 'purging', `volume ${r.name} is not the one this instance created; left untouched`);
-        continue;
-      }
-      await docker.removeVolume(r.name);
-      repo.deleteResource(inst.id, 'volume', r.role);
-      this.event(op, 'purging', away && r.metadata?.['homePath'] ? `Docker forgot volume ${r.name}; its data is in the app home on the drive` : `deleted volume ${r.name}`);
-    }
-    const folders = resources.filter((x) => x.kind === 'bind').map((x) => x.name);
-    if (folders.length) this.event(op, 'purging', `your folder(s) left untouched: ${folders.join(', ')}`);
-    const dir = instanceDir(this.ctx.config.stateDir, inst.id);
-    rmSync(dir, { recursive: true, force: true });
-    rmSync(path.join(this.ctx.config.stateDir, 'icons', `${inst.id}.bin`), { force: true }); // custom launcher icon, if any
-    this.event(op, 'purging', 'deleted secrets, runtime files and the stored release');
-    // archived name keeps the row unique while freeing the name for a fresh install
-    repo.purgeInstance(inst.id, `${inst.name}~purged~${inst.id.slice(0, 8)}`);
-    if (notDeleted.length) this.opResult = { ...this.opResult, notDeleted };
-    this.event(op, 'purging', notDeleted.length ? `${inst.name} is uninstalled, but this data was NOT deleted: ${notDeleted.join(', ')}; name and ports are free again` : `${inst.name} fully uninstalled; name and ports are free again`);
-  }
-
-  private async remove(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo, docker } = this.ctx;
-    this.phase(op, 'applying', 'removing', 'persisting removal intent (data and secrets are retained)');
-    await engineOrThrow(this);
-    repo.updateInstance(inst.id, { desired: 'retained' });
-    // Decision 134: remembered for Reinstall (merged with anything still remembered from before)
-    const live = repo.exposures(inst.id);
-    if (live.length) {
-      const prev = retainedExposures(repo, inst.id);
-      const items = [...(prev?.items ?? []).filter((p) => !live.some((e) => e.via === p.via && e.hostname === p.hostname && e.endpointId === p.endpointId)), ...live.map(toRetained)];
-      setRetainedExposures(repo, inst.id, { primary: inst.primaryExposure, primaryHost: inst.primaryHost, items });
-    }
-    for (const e of live) {
-      await withdrawExposure(this, op, e);
-      repo.deleteExposure(e.id);
-      this.event(op, 'removing', `withdrew ${e.via} address ${exposureUrl(e)} (Reinstall publishes it again)`);
-    }
-    if (inst.primaryExposure !== 'loopback' || inst.primaryHost) repo.updateInstance(inst.id, { primaryExposure: 'loopback', primaryHost: null });
-    const resources = repo.resources(inst.id);
-    for (const r of resources.filter((x) => x.kind === 'container')) {
-      const c = await docker.inspectContainer(r.dockerId ?? r.name);
-      if (!c) {
-        this.event(op, 'removing', `container ${r.name} already absent`);
-        repo.deleteResource(inst.id, 'container', r.role);
-        continue;
-      }
-      if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${r.name} is not owned by this instance; refusing to remove it`);
-      if (c.state !== 'exited' && c.state !== 'created' && c.state !== 'dead') await docker.stopContainer(c.id, 15);
-      await docker.removeContainer(c.id);
-      repo.deleteResource(inst.id, 'container', r.role);
-      this.event(op, 'removing', `removed container ${c.name}`);
-    }
-    await unlinkOnRemove(this, op, inst, sink);
-    await pruneSpaceNetworks(this, op, 'removing', inst.id);
-    const netRec = resources.find((x) => x.kind === 'network' && x.role === 'default');
-    if (netRec) {
-      const net = await docker.inspectNetwork(netRec.dockerId ?? netRec.name);
-      if (!net) {
-        repo.deleteResource(inst.id, 'network', netRec.role);
-      } else if (net.labels[LABELS.instance] !== inst.id) {
-        this.event(op, 'removing', `network ${net.name} is not owned by this instance; left untouched`);
-      } else if (net.containerIds.length) {
-        this.event(op, 'removing', `network ${net.name} still has ${net.containerIds.length} attached container(s); retained with explanation`);
-      } else {
-        await docker.removeNetwork(net.id);
-        repo.deleteResource(inst.id, 'network', netRec.role);
-        this.event(op, 'removing', `removed network ${net.name}`);
-      }
-    }
-    const kept = resources.filter((x) => x.kind === 'volume').map((x) => x.name);
-    this.event(op, 'removing', kept.length ? `retained volume(s): ${kept.join(', ')}` : 'no volumes to retain');
-    const folders = resources.filter((x) => x.kind === 'bind').map((x) => x.name);
-    if (folders.length) this.event(op, 'removing', `your folder(s) untouched: ${folders.join(', ')}`);
-    repo.updateInstance(inst.id, { installState: 'retained', desired: 'retained', runtime: 'stopped', readiness: 'unknown', observedAt: repo.now() });
-  }
 }
 
 // Issue #12: how long one operation may run before the watchdog stops waiting (proportionate to what its kind does).
