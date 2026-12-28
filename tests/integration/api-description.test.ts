@@ -4,10 +4,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { API_ROUTES } from '../../src/contracts/api-routes.js';
 import type { PlanDto } from '../../src/contracts/api.js';
 import { NOT_ENCRYPTED_WARNING } from '../../src/lifecycle/service.js';
 import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import { answerProblem } from './api-answers.js';
+import { Cli } from './cli-run.js';
 import { startHarness, type Harness } from './harness.js';
 
 const VERSION = (JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../package.json'), 'utf8')) as { version: string }).version;
@@ -100,6 +102,36 @@ describe('an install that does not say where', () => {
     } finally {
       vi.unstubAllEnvs();
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+// docs/STABILITY.md, "Output with --json" (issue #69)
+describe('the commands whose JSON is promised', () => {
+  it('print what the API operation in the table answers', async () => {
+    const page = readFileSync(path.resolve(import.meta.dirname, '../../docs/STABILITY.md'), 'utf8');
+    const operationOf = (command: string): string => /`(\w+)`/.exec(page.split('\n').find((l) => l.startsWith('|') && l.split('|')[1]!.includes(command))?.split('|')[2] ?? '')?.[1] ?? 'not in the table';
+    const cli = new Cli(h.baseUrl, h.token);
+    try {
+      const prints = async (command: string, ...args: string[]): Promise<Record<string, unknown>> => {
+        const { code, body } = await cli.json([...command.split(' '), ...args]);
+        expect(code, JSON.stringify(body)).toBe(0);
+        const [key, route] = Object.entries(API_ROUTES).find(([, r]) => r.id === operationOf(command)) ?? [];
+        if (!key) throw new Error(`${command}: ${operationOf(command)} is no operation`);
+        const [method, url] = key.split(' ') as [string, string];
+        expect(answerProblem(method, url.replace(/\{\w+\}/g, 'x'), route!.status, 'application/json', JSON.stringify(Array.isArray(body) ? { items: body } : body)), command).toBeNull();
+        return body;
+      };
+      await prints('catalog');
+      const op = await prints('install', 'excalidraw', '--name', 'printed', '--yes');
+      await prints('list');
+      await prints('inspect', 'printed');
+      await prints('plan', 'stop', 'printed');
+      for (const kind of ['stop', 'start', 'restart', 'remove', 'reinstall']) expect(await prints(kind, 'printed', '--yes'), kind).toMatchObject({ kind, state: 'succeeded' });
+      await prints('operation', String(op['id']));
+      await prints('queue');
+    } finally {
+      cli.close();
     }
   });
 });

@@ -95,6 +95,7 @@ The pictures show example data.
 - **A question or a problem with Harbor:** [open an issue](https://github.com/carlosalaniz/harbor/issues/new/choose).
 - **A problem with one app:** [the apps repository](https://github.com/carlosalaniz/harbor-apps/issues).
 - **What is new:** [CHANGELOG.md](CHANGELOG.md).
+- **What stays the same from 1.0:** [STABILITY.md](docs/STABILITY.md).
 
 ## Work on it
 

@@ -7,6 +7,7 @@ Everything about running Harbor, building for it, and working on it.
 | [OPERATOR_GUIDE.md](OPERATOR_GUIDE.md) | **Operators** | Install, access, lifecycle, publishing, settings, troubleshooting, trust boundary |
 | [FAQ.md](FAQ.md) | **Operators** | Short answers to common questions |
 | [CHANGELOG.md](../CHANGELOG.md) | **Operators** | What changed in each release |
+| [STABILITY.md](STABILITY.md) | Everyone | What a person or a script can rely on from 1.0, what can change, and which versions get fixes |
 | [PRIVACY.md](PRIVACY.md) | **Operators** | Every service Harbor calls: when, what is sent, how to turn it off |
 | [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) | **App authors** | A small app to start from, every option, the Compose subset, uploads, git sources, updates |
 | [SECURITY.md](../SECURITY.md) | Everyone | The trust boundary and how to report a security problem |

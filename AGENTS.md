@@ -189,6 +189,8 @@ Key separations (do not blur them):
      scratch): commit ONLY the run VERIFICATION cites, with `git add -f docs/evidence/vm-<ts>`
      and a README.md inside saying what it proves.
    - New routes → `docs/openapi.json` via `pnpm openapi` (never hand-edit).
+   - `tests/unit/stability.test.ts` fails → the change breaks a promise of `docs/STABILITY.md` (API for tokens, commands, exit
+     codes, error codes, files): keep the old form too. **[Maintainer]** Before a release, `UPDATE_STABLE=1` on that test takes in what is new.
    - A new address Harbor calls → `docs/PRIVACY.md` (a unit test compares it with the code).
 6. **Contributors**: a branch and a pull request, with the reasons in its text. Leave the version and the logs alone.
    **[Maintainer] Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`
