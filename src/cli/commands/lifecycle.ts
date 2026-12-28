@@ -141,7 +141,7 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
   program
     .command('repair <instance>')
     .alias('retry')
-    .description('settle an app whose last change failed or was cut short: an install that never finished is tried again, a cut encryption or move is cleaned up (and started over with --again), anything else runs again from its stored release; data, secrets, ports and addresses stay')
+    .description('settle an app whose last change failed or was cut short: an install that never finished is tried again, a cut encryption or move is cleaned up (and started over with --again), a cut restore puts back the data from before it, a cut update is finished or undone, anything else runs again from its stored release; data, secrets, ports and addresses stay')
     .option('--again', 'after a cut encryption or move: delete the unfinished copy and start it over, instead of only cleaning up', false)
     .option('--secret <id=@file|id=->', 'a value the failed install still needs, from a file or stdin; prompted on a terminal otherwise (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--yes', 'approve without prompting', false)
@@ -151,7 +151,7 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
       const actions = (await resolveInstance(api, ref)).recovery?.actions ?? [];
       const step = repairStep(actions, opts.again);
       const secrets = await readSecretFlags(opts.secret);
-      await approveAndApply(api, await createPlan(api, step.kind, ref, undefined, step.location ? { location: step.location } : {}), { yes: opts.yes, wait: opts.wait, secrets, done: `${ref} is repaired.` });
+      await approveAndApply(api, await createPlan(api, step.kind, ref, undefined, { ...(step.location ? { location: step.location } : {}), ...(step.runId ? { runId: step.runId } : {}), ...(step.targetId ? { targetId: step.targetId } : {}) }), { yes: opts.yes, wait: opts.wait, secrets, done: `${ref} is repaired.` });
     });
 
   for (const kind of ['start', 'stop', 'restart', 'remove', 'reinstall'] as const) {

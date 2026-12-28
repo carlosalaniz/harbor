@@ -32,12 +32,13 @@ export function registerSelfUpdate(program: Command, { client, out }: CliDeps): 
     .command('start')
     .description('ask the daemon to update Harbor to the newest release (it restarts; run `harbor self-update` afterwards)')
     .option('--yes', 'do not ask', false)
-    .action(async (opts: { yes: boolean }) => {
+    .option('--anyway', 'also while an app is being changed (it is cut short)', false)
+    .action(async (opts: { yes: boolean; anyway: boolean }) => {
       const api = client();
       const s = await api.get<SelfUpdateStatusDto>('/v1/system/update');
       if (!s.available || !s.latest) throw new HarborError('INVALID_STATE', `Harbor ${s.current} is the newest known release`, { nextAction: 'Run `harbor self-update check` first.' });
       if (!opts.yes && (await promptVisible(`Update Harbor ${s.current} -> ${s.latest.version}? The daemon restarts for a minute. [y/N] `)).trim().toLowerCase() !== 'y') throw notDone();
-      const r = await api.post<SelfUpdateStatusDto>('/v1/system/update/apply', {});
+      const r = await api.post<SelfUpdateStatusDto>('/v1/system/update/apply', opts.anyway ? { anyway: true } : {});
       out(r, () => `Update to ${s.latest!.version} started. Watch it with: harbor self-update`);
     });
   selfUpdateCmd

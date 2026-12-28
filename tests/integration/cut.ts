@@ -1,4 +1,6 @@
+import type { FakeBackupEngine } from '../../src/backups/engine.js';
 import { OperationRunner } from '../../src/lifecycle/runner.js';
+import type { OperationRow } from '../../src/state/repo.js';
 import type { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import type { Harness } from './harness.js';
 
@@ -20,17 +22,28 @@ export interface Cut {
   operationId: string | null;
 }
 
-export async function runCut(h: Harness, crypto: FakeCryptoProvider, planId: string, nth: number): Promise<Cut> {
+// `backup`: also cut after the root backup step. `events`: also after every line of the operation's own log, which is
+// where the plain file steps between two counted calls are (a rename, a copy). `start`: for an operation Harbor submits
+// itself: how to begin it, and how to find it.
+export interface CutOptions {
+  backup?: FakeBackupEngine;
+  events?: boolean;
+  start?: { go: () => Promise<unknown>; find: () => OperationRow | null };
+}
+
+export async function runCut(h: Harness, crypto: FakeCryptoProvider, planId: string, nth: number, opts: CutOptions = {}): Promise<Cut> {
   const runner = h.daemon.runner as unknown as { abandoned: Set<string>; drain(): Promise<void> };
   if (!(h.daemon.runner instanceof OperationRunner)) throw new Error('no runner');
-  const targets: Record<string, object> = { crypto, docker: h.daemon.ctx.docker, compose: h.daemon.ctx.compose, repo: h.daemon.ctx.repo };
+  const targets: Record<string, object> = { crypto, docker: h.daemon.ctx.docker, compose: h.daemon.ctx.compose, repo: h.daemon.ctx.repo, ...(opts.backup ? { backup: opts.backup } : {}) };
+  const changes = { ...CHANGES, ...(opts.backup ? { backup: ['backup', 'restoreData'] } : {}), repo: [...CHANGES['repo']!, ...(opts.events ? ['addEvent'] : [])] };
+  const find = opts.start?.find ?? (() => h.daemon.ctx.repo.operationByPlan(planId));
   let opId: string | null = null;
   let seen = 0;
   let inTransaction = false; // a cut inside one rolls it back: the same as before it
   const cut: Cut = { after: null, operationId: null };
   const undo: (() => void)[] = [];
   const active = () => {
-    const op = h.daemon.ctx.repo.operationByPlan(planId);
+    const op = find();
     if (op?.state !== 'applying' && op?.state !== 'verifying') return false;
     opId = op.id;
     return true;
@@ -41,7 +54,7 @@ export async function runCut(h: Harness, crypto: FakeCryptoProvider, planId: str
     cut.operationId = opId;
     runner.abandoned.add(opId!);
   };
-  for (const [name, methods] of Object.entries(CHANGES)) {
+  for (const [name, methods] of Object.entries(changes)) {
     const t = targets[name] as Record<string, (...a: unknown[]) => unknown>;
     for (const m of methods) {
       const own = Object.prototype.hasOwnProperty.call(t, m);
@@ -70,11 +83,12 @@ export async function runCut(h: Harness, crypto: FakeCryptoProvider, planId: str
     }
   }
   try {
-    await h.api.submit(planId);
+    if (opts.start) await opts.start.go();
+    else await h.api.submit(planId);
     for (;;) {
       await runner.drain();
-      const op = h.daemon.ctx.repo.operationByPlan(planId)!;
-      if (cut.after || !['queued', 'applying', 'verifying'].includes(op.state)) break;
+      const op = find();
+      if (cut.after || (op && !['queued', 'applying', 'verifying'].includes(op.state))) break;
       await new Promise((r) => setTimeout(r, 5));
     }
   } finally {

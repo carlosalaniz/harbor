@@ -53,6 +53,5 @@ README one-liner, put real data in it, and nothing Harbor says about that data i
 
 ## Explicitly deferred (Carlos, 2026-09-21)
 
-- **No LICENSE file until 1.0.0** or until Carlos says otherwise (decision 100). The repo stays
-  public and all-rights-reserved by default; do not add one autonomously.
+- ~~No LICENSE file until 1.0.0~~: Carlos chose AGPL-3.0-or-later on 2026-12-28 (decision 294).
 - Backups of application data, multi-user/SSO, LAN HTTPS, ARM builds: unchanged, see `docs/FUTURE.md`.

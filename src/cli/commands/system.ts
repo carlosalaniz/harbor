@@ -49,18 +49,20 @@ export function registerSystem(program: Command, { client, out }: CliDeps): void
     .command('restart')
     .description('restart this machine (asks first)')
     .option('--yes', 'do not ask', false)
-    .action(async (opts: { yes: boolean }) => {
+    .option('--anyway', 'also while an app is being changed (it is cut short)', false)
+    .action(async (opts: { yes: boolean; anyway: boolean }) => {
       if (!opts.yes && (await promptVisible('Restart this machine now? Apps come back after the reboot. [y/N] ')).trim().toLowerCase() !== 'y') throw notDone();
-      await client().post('/v1/system/power', { action: 'reboot' });
+      await client().post('/v1/system/power', { action: 'reboot', ...(opts.anyway ? { anyway: true } : {}) });
       out({ action: 'reboot' }, () => 'Restarting…');
     });
   powerCmd
     .command('shutdown')
     .description('turn this machine off (asks first)')
     .option('--yes', 'do not ask', false)
-    .action(async (opts: { yes: boolean }) => {
+    .option('--anyway', 'also while an app is being changed (it is cut short)', false)
+    .action(async (opts: { yes: boolean; anyway: boolean }) => {
       if (!opts.yes && (await promptVisible('Shut this machine down now? You will need physical access (or your provider console) to turn it back on. [y/N] ')).trim().toLowerCase() !== 'y') throw notDone();
-      await client().post('/v1/system/power', { action: 'poweroff' });
+      await client().post('/v1/system/power', { action: 'poweroff', ...(opts.anyway ? { anyway: true } : {}) });
       out({ action: 'poweroff' }, () => 'Shutting down…');
     });
 

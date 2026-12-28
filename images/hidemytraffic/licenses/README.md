@@ -1,5 +1,6 @@
 # Licences of the software in this image
 
+- **Harbor's own code** (the app itself): AGPL-3.0-or-later. Text and source: https://github.com/carlosalaniz/harbor
 - **Alpine Linux packages** (BusyBox, musl, `wg`, `wireguard-go`, `nft`, `ip`, `tor` and what they need): `packages.txt`
   lists every installed package with its version, its source package and its licence.
 - **GPL programs**: BusyBox, apk-tools, `wg` (wireguard-tools), `nft` (nftables) and `ip` (iproute2) are under the GNU GPL

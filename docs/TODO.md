@@ -168,8 +168,8 @@ another machine with the recovery key, console + CLI. Next:
 
 ## Official catalog (decision 158): what 0.28.0 left
 
-Built in 0.28.0: the catalog lives in carlosalaniz/harbor-apps, published as GitHub releases (HTTPS, no
-signature: signing was built and removed before release, decision 158); boxes
+Built in 0.28.0: the catalog lives in carlosalaniz/harbor-apps, published as GitHub releases (HTTPS only then;
+signed since 0.32.0, decision 168); boxes
 check every 6 hours (or on *Check for new apps* / `harbor catalog refresh`) and swap in a newer one
 without a restart; each Harbor release ships the latest as the seed. Next:
 
@@ -241,8 +241,7 @@ The audit of 2026-10-12 fixed every high and medium finding in 0.31.0. Still ope
 
 ## 0.32.0 leftovers (decisions 167–172)
 
-- [ ] Cookie firewall on the tailnet path (decision 167 left it out: a loopback filter listener per endpoint needs a
-      port scheme, makes tailnet apps depend on the daemon, and moves existing serve targets).
+- [x] Cookie firewall on the tailnet path (decision 167 left it out; built in 0.42.0, decision 196).
 - [x] Rollout of signing: `HARBOR_SIGNING_KEY` secret in both repos, merge harbor-apps `signing`, then release; then
       `HARBOR_REQUIRE_SIGNED_CATALOG=1` in Harbor CI (docs/design/SIGNING.md).
 - [ ] Live: cookie firewall with real browsers (Nextcloud, Vaultwarden, Immich over https), HTTPS only with Caddy's
