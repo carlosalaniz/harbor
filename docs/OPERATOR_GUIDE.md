@@ -849,7 +849,7 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
   shows the picture).
 - CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
-- **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing.
+- **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing. While an app is being changed (an install, an update, a backup), both are refused with the app's name: wait until it is done, or choose **Restart anyway** / **Shut down anyway** (`--anyway`) when it looks stuck.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
 
@@ -1233,7 +1233,8 @@ Settings → Overview shows the installed version and, when GitHub has a newer r
 x.y.z** button (release notes underneath; *Check now* asks GitHub immediately, otherwise every 6 hours).
 Harbor downloads the release, checks that Harbor's release key signed it (`SHA256SUMS.sig`, 0.32.0 and later)
 and its checksum, installs it in place and restarts; your apps keep
-running, the console is away for about a minute and reconnects by itself. The same from the terminal:
+running, the console is away for about a minute and reconnects by itself. While an app is being changed the
+update is refused with the app's name: wait until it is done, or choose **Update anyway** (`--anyway`). The same from the terminal:
 `harbor self-update`, `harbor self-update check`, `harbor self-update start`. Manual path, still supported:
 download the archive, check it (section 2b), extract, `sudo ./harbor-<version>-linux-x64/bin/harbor bootstrap --yes`.
 

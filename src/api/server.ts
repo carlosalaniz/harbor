@@ -10,6 +10,7 @@ import { HarborError } from '../errors.js';
 import { sessionLimit, type SessionService } from '../auth/sessions.js';
 import type { ApplicationService } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
+import { refuseWhileBusy } from '../lifecycle/busy.js';
 import type { PlatformToolsService } from '../tools/service.js';
 import type { DeviceMountService } from '../system/device-mount.js';
 import type { AppearanceService } from '../appearance/service.js';
@@ -265,7 +266,10 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   // --- Harbor's own updates
   app.get('/v1/system/update', { preHandler: requireAuth, schema: { description: 'Installed version, newest release, and the state of an update in progress.' } }, async () => service.selfUpdateStatus());
   app.post('/v1/system/update/check', { preHandler: requireAuth, schema: { description: 'Ask GitHub Releases now whether a newer Harbor exists.' } }, async () => service.selfUpdateCheck());
-  app.post('/v1/system/update/apply', { preHandler: requireAuth, schema: { description: 'Update Harbor to the newest release: downloads, verifies, installs in place and restarts the daemon (the console reconnects).' } }, async (req, reply) => reply.status(202).send(await service.selfUpdateApply(req.actor!)));
+  app.post('/v1/system/update/apply', { preHandler: requireAuth, schema: { description: 'Update Harbor to the newest release: downloads, verifies, installs in place and restarts the daemon (the console reconnects). 409 BUSY while an app is being changed, unless `anyway`.', body: { type: ['object', 'null'], additionalProperties: false, properties: { anyway: { type: 'boolean' } } } } }, async (req, reply) => {
+    refuseWhileBusy(service.ctx.repo, 'update', (req.body as { anyway?: boolean } | null)?.anyway === true);
+    return reply.status(202).send(await service.selfUpdateApply(req.actor!));
+  });
 
   // --- sessions
   app.post(
@@ -1088,9 +1092,10 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   });
   app.post(
     '/v1/system/power',
-    { onRequest: [requireAuth, requireConfirmed], schema: { description: 'Restart or shut down the machine (apps come back on their own after a restart). 403 CONFIRM_PASSWORD until the password was confirmed.', body: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { enum: ['reboot', 'poweroff'] } } } } },
+    { onRequest: [requireAuth, requireConfirmed], schema: { description: 'Restart or shut down the machine (apps come back on their own after a restart). 409 BUSY while an app is being changed, unless `anyway`. 403 CONFIRM_PASSWORD until the password was confirmed.', body: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { enum: ['reboot', 'poweroff'] }, anyway: { type: 'boolean' } } } } },
     async (req, reply) => {
-      const { action } = req.body as { action: 'reboot' | 'poweroff' };
+      const { action, anyway } = req.body as { action: 'reboot' | 'poweroff'; anyway?: boolean };
+      refuseWhileBusy(service.ctx.repo, action, anyway === true);
       log.warn(`${action} requested from the console by ${req.actor}`);
       if (action === 'reboot') await power.reboot();
       else await power.powerOff();
