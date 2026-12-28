@@ -8,7 +8,7 @@ Everything about running Harbor, building for it, and working on it.
 | [FAQ.md](FAQ.md) | **Operators** | Short answers to common questions |
 | [CHANGELOG.md](../CHANGELOG.md) | **Operators** | What changed in each release |
 | [PRIVACY.md](PRIVACY.md) | **Operators** | Every service Harbor calls: when, what is sent, how to turn it off |
-| [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) | **App authors** | Package template, Compose subset, uploads, git sources, updates |
+| [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) | **App authors** | A small app to start from, every option, the Compose subset, uploads, git sources, updates |
 | [SECURITY.md](../SECURITY.md) | Everyone | The trust boundary and how to report a security problem |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | **Contributors** | Start here: set up, run, test, open a pull request |
 | [AGENTS.md](../AGENTS.md) | **Contributors + AI agents** | Rules of engagement: what/where/why/HOW, gates, safety boundaries, definition of done |
@@ -19,6 +19,7 @@ Everything about running Harbor, building for it, and working on it.
 | [design/](design/) | Contributors | Design documents, one per topic: UI, catalog, exposure, app homes (encryption), backups, signing, VPN, Access Guard and more |
 | [spec/](spec/) | Contributors | Original spec (`TDD.md`) + historical build order (`plan.md`) — frozen |
 | [dev/](dev/) | Contributors | Build changelog (`PROGRESS.md`), beta checklist (`BETA_TODO.md`) |
+| [schemas/](schemas/) | **App authors** | JSON Schemas of `manifest.yaml`, `compose.yaml` and `release.json`, for editors and tools. Generated: never hand-edit (`pnpm openapi`) |
 | [openapi.json](openapi.json) | Developers | Generated API description — never hand-edit (`pnpm openapi`) |
 | [evidence/](evidence/) | Contributors | Live-run screenshots, logs, reports (VM IPs redacted) |
 | [assets/screenshots/](assets/screenshots/) | Everyone | Console pictures for the README (example data, no real machine) |

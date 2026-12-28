@@ -50,14 +50,16 @@ export function windowIn(window: string, from: string, to: string, now = new Dat
 }
 
 // Folders of your own are never in a backup (bring your own folder): an app that uses one is never plainly "Up to date".
-type OwnFolders = Pick<BackupAppDto, 'notIncluded'>;
+type OwnFolders = Pick<BackupAppDto, 'notIncluded' | 'notEncrypted'>;
 export function upToDateText(apps: readonly OwnFolders[]): string {
   const n = apps.reduce((s, a) => s + (a.notIncluded?.length ?? 0), 0);
-  return n ? `Up to date, except your own folder${n === 1 ? '' : 's'}` : 'Up to date';
+  const except = [...(n ? [`your own folder${n === 1 ? '' : 's'}`] : []), ...(apps.some((a) => a.notEncrypted?.length) ? ['data that is not encrypted'] : [])];
+  return except.length ? `Up to date, except ${except.join(' and ')}` : 'Up to date';
 }
 export function notIncludedText(a: OwnFolders): string | null {
-  if (!a.notIncluded?.length) return null;
-  return `Not in the backup: ${a.notIncluded.join(', ')}. ${a.notIncluded.length === 1 ? 'This is your own folder: back it up yourself.' : 'These are your own folders: back them up yourself.'}`;
+  const parts = a.notEncrypted?.length ? `Not encrypted, so not in the backup: ${a.notEncrypted.join(', ')}. Open the app, then Data, and choose Encrypt the rest.` : null;
+  if (!a.notIncluded?.length) return parts;
+  return `${parts ? `${parts} ` : ''}Not in the backup: ${a.notIncluded.join(', ')}. ${a.notIncluded.length === 1 ? 'This is your own folder: back it up yourself.' : 'These are your own folders: back them up yourself.'}`;
 }
 
 // What a run came to, in words. "partial" is either a place that failed or files that could not be read.

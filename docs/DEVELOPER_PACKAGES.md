@@ -11,7 +11,109 @@ repository**, or `harbor sources add https://github.com/you/your-app`): Harbor f
 imports the `harbor/` folder below, and every new commit becomes an update — deployed automatically
 if you turn on *redeploy on commit*. See §7.
 
-## 1. The zip
+## 1. Start with an app that works
+
+1. **Write the files.** `harbor packages init my-app` makes a new folder `my-app/` with a small app that works as it
+   is: an nginx page. It needs no login and no internet. For an app in a git repository, use
+   `harbor packages init my-repo/harbor` (§7).
+2. **Make it yours.** Put your image in `compose.yaml`, and the port and the health page in `manifest.yaml`. The
+   image must be public and exist for `linux/amd64`; build and push it first, or let Harbor build it from a git
+   repository (§7).
+3. **Check it.** `harbor packages validate my-app` applies the same rules as Harbor itself. An error names the file,
+   the line and the column.
+4. **Run it on your Harbor.** Zip the folder (`cd my-app && zip -r ../my-app.zip .`; on Ubuntu, `sudo apt install zip` if
+   it is missing), then `harbor packages add my-app.zip` and `harbor install my-app`. In the console: **App Store →
+   + Your own app**. Did it not start? `harbor logs my-app` shows why.
+5. **Change it.** Raise `release.revision`, check, zip and add it again, then `harbor update my-app`.
+6. **Share it.** Send the zip, publish the git repository (others add it with `harbor sources add <address>`), or
+   propose the app for the official App Store (§10).
+
+`harbor` is the program on the machine Harbor runs on; steps 4 and 5 need `harbor login` first. On a computer without
+it, write the two files below by hand, zip them and upload the zip in the console: it applies the same rules and shows
+the same errors.
+
+These are the two files `init` writes. Copied as they are, with any `icon.svg` beside them, they make a valid package.
+A `#` with no space after it marks an optional part: remove the `#` to use it.
+
+<!-- tests/unit/package-scaffold.test.ts compares these two blocks with src/packages/scaffold.ts -->
+`manifest.yaml`:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/carlosalaniz/harbor/v0.58.0/docs/schemas/manifest.schema.json
+# What your app is and how people open it.
+apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: my-app
+  name: My App
+  description: One sentence about what it does
+release:
+  revision: "1"              # raise it (2, 3, …) with every change: a higher one is an update
+  #minHarbor: "0.58.0"       # the oldest Harbor it works on; "access" below needs this one
+deployment:
+  compose: compose.yaml
+  multiInstance: true        # false if a machine may have only one copy
+  services:
+    web: application         # every service of compose.yaml; a database is "infrastructure"
+endpoints:
+  web:
+    service: web
+    containerPort: 80        # the port your app listens on inside its container
+    scheme: http
+    exposure: direct
+    browserContext: ordinary # "secure" if it works better over https (camera, clipboard)
+health:                      # Harbor opens this page to see that the app is ready
+  endpoint: web
+  path: /                    # must answer before anyone has an account
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 90        # how long the first start may take
+ui:
+  primaryEndpoint: web       # what the Open button opens
+presentation:
+  tagline: A few words for the App Store
+  category: other            # productivity media files automation network developer ai security finance home other
+  icon: icon.svg             # square, .svg or .png, at most 256 KiB
+
+# What does a stranger see at the address of your app? "account": a login page. "first-visitor": a page to create the
+# first account. "none": the app itself. Until you say it, Harbor puts its own password in front of a new install.
+#access:
+#  ownLogin: none
+
+# Does your app keep files? Then use these lines and the volume lines in compose.yaml. What is not in a volume is
+# lost at the next update.
+#storage:
+#  - id: data
+#    composeVolume: data
+#    purpose: What people put into the app
+#    retention: retain
+```
+
+`compose.yaml`:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/carlosalaniz/harbor/v0.58.0/docs/schemas/compose.schema.json
+# The containers of your app: a small part of Docker Compose. Harbor adds the ports, the network and the restarts.
+services:
+  web:
+    image: nginx:1.28-alpine # your image: public, for linux/amd64. Harbor pins the tag by digest for you
+    #environment:            # put numbers in quotes; passwords go under "secrets" in manifest.yaml
+    #  TZ: UTC
+    #volumes:
+    #  - type: volume
+    #    source: data
+    #    target: /data       # the folder your app writes to
+#volumes:
+#  data: {}
+```
+
+**Help in your editor.** The first line gives an editor with a YAML language server (VS Code with the *YAML* extension
+by Red Hat, Neovim, Zed) the fields, their meaning and your mistakes while you type. The number in the address is a
+Harbor release. The schemas are in [schemas/](schemas/): `manifest.schema.json`, `compose.schema.json`, and
+`release.schema.json` for the file Harbor generates. They check one file at a time; `harbor packages validate` also
+checks that the two files fit together.
+
+### The zip
 
 ```
 my-app/
@@ -22,9 +124,12 @@ my-app/
   shot-1.png        optional screenshots, named in presentation.gallery (≤ 1 MiB each)
 ```
 
-`zip -r my-app.zip my-app/` is fine (the top folder is stripped). Limits: 50 MB zip, 256 files.
+`zip -r my-app.zip my-app/` is fine too (the top folder is stripped). Limits: 50 MB zip, 256 files.
 
-## 2. manifest.yaml (template)
+## 2. manifest.yaml (every option)
+
+This block shows every option at once, to look things up. Do not copy it whole: some options exclude each other, and
+some name services that a small app does not have. Start with §1 and add what you need.
 
 ```yaml
 apiVersion: harbor/v1alpha1
@@ -387,6 +492,10 @@ the review like every other permission (an update that adds it waits for a perso
 `memswap_limit`, `mem_reservation`, `pids_limit`, `deploy`) stay refused. The operator can override all three per
 app from the app page or `harbor limits <app>`; their choice applies to every service, on top of the package's values.
 
+**Health checks** take one form, a list that starts with `CMD`. When the check needs a shell, name the shell:
+`test: [CMD, sh, -c, "pg_isready -U app || exit 1"]`. `CMD-SHELL` and a plain text `test:` mean the same in Docker
+Compose; Harbor refuses them and its error shows the form to write. A `$` variable is not filled in: write the value.
+
 `healthcheck: {disable: true}` (Harbor 0.28.4, decision 162; set `release.minHarbor: "0.28.4"`) switches off a check the
 image carries. Use it when the image's own check cannot pass in your setup or takes longer than Harbor waits: Harbor
 starts apps with `compose up --wait`, so an unhealthy container fails the install. `disable` stands alone (no `test`
@@ -428,7 +537,8 @@ storage only for what is real data.
 **Update** (app drawer, the Home *updates* card, or `harbor update <name>`) keeps the instance name,
 ports, published addresses, data volumes, your folders and secrets. It stops and deletes the current
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
-release dropped are kept, never deleted), pulls the new images by digest, starts, and checks health.
+release dropped are kept, never deleted, and used again if a later release declares them again; in an encrypted
+app a new volume is a folder in its encrypted home, like at install), pulls the new images by digest, starts, and checks health.
 If the new release does not start or answer, Harbor puts the previous release back and starts it again;
 the operation fails with a clear message and the app runs the previous release. Data migrations are the
 app's own business: Harbor never touches the contents of a volume, so what the new release already changed
@@ -448,6 +558,7 @@ automatic updates). This no longer waits for a Harbor release.
 ## 6. Handy commands
 
 ```sh
+harbor packages init ./my-app         # start a new app: a small working package in a new folder
 harbor packages                       # your uploaded packages
 harbor packages validate ./my-app     # the daemon's validators on a folder (or a repo with harbor/), offline
 harbor packages add my-app.zip        # upload (pins images, reports what changed)
@@ -459,13 +570,14 @@ harbor packages remove my-app         # only after every app from it is uninstal
 
 ## 7. Apps from a git repository (develop → push → redeploy)
 
-A repository layout Harbor understands:
+A repository layout Harbor understands (`harbor packages init your-app/harbor` writes the `harbor/` folder; to build your
+own code, put `build:` in place of `image:`):
 
 ```
 your-app/
   harbor/
-    manifest.yaml     required (same template as §2)
-    compose.yaml      required (same subset as §3, plus `build:` below)
+    manifest.yaml     required (as in §1; every option in §2)
+    compose.yaml      required (as in §3, plus `build:` below)
     README.md         optional
     icon.svg          optional
   app/

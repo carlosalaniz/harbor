@@ -237,6 +237,8 @@ export interface AppCryptoRequest {
 export interface VolumeImport {
   from: string; // the engine's mountpoint, e.g. /var/lib/docker/volumes/hb_<instance>_<claim>/_data
   claim: string; // compose volume name; target <home>/volumes/<claim>
+  // the app does not run on what is in that folder (an earlier copy that failed): empty it first instead of refusing
+  replace?: true;
 }
 
 // Decision 142: the root step copies only out of THIS instance's own Docker volumes: an absolute

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { unexpectedErrorHandler } from '../../src/unexpected-error.js';
+import { unexpectedErrorHandler, withoutQuotes } from '../../src/unexpected-error.js';
 
 afterEach(() => vi.useRealTimers());
 
@@ -43,6 +43,23 @@ describe('an unexpected error', () => {
     fails.handler(new Error('boom'), 'uncaughtException');
     await vi.advanceTimersByTimeAsync(1);
     expect(fails.exits).toEqual([1]);
+  });
+
+  it('does not log what an error message quotes: the text that was not JSON, the login in an address', () => {
+    const t = setup();
+    for (const text of ['pw-FIXTURE', `{"a": 1, "password": pw-FIXTURE-${'x'.repeat(60)}}`, `${' '.repeat(60)}pw-FIXTURE "quoted" ${' '.repeat(60)}`]) {
+      const e = (() => {
+        try {
+          return JSON.parse(text) as never;
+        } catch (x) {
+          return x as Error;
+        }
+      })();
+      expect(withoutQuotes(e.message)).not.toContain('FIXTURE');
+      t.handler(e, 'uncaughtException');
+    }
+    expect(withoutQuotes('GET https://me:pw-FIXTURE@example.test/x failed')).toBe('GET https://example.test/x failed');
+    expect(JSON.stringify(t.lines)).not.toContain('pw-FIXTURE');
   });
 
   it('works in a real process: an uncaught throw and a rejected promise both end with code 1 after closing', () => {

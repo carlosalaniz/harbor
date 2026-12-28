@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **313**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **331**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -32,12 +32,12 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
   packages/     restricted YAML parser, manifest/compose validators, catalog loader, zip import,
                 min-harbor.ts (an app's declared `release.minHarbor` gate, decision 161)
   planner/      identity, port allocation, Compose rendering, gpu facts → Docker keys, app settings (PURE functions, no I/O)
-  state/        SQLite (better-sqlite3, SCHEMA_VERSION 13, migrations v1→v13; v9 = `links`, v10 = several public names per endpoint, v11 = `backup_runs`, v12 = recovery words stripped from operation results, v13 = the operation queue: `cancelled`, nullable `plan_id`, `request_json`, `seq`), repositories
+  state/        SQLite (better-sqlite3, SCHEMA_VERSION 14, migrations v1→v14; v9 = `links`, v10 = several public names per endpoint, v11 = `backup_runs`, v12 = recovery words stripped from operation results, v13 = the operation queue: `cancelled`, nullable `plan_id`, `request_json`, `seq`, v14 = `api_tokens`), repositories
   docker/       adapter interface, Dockerode adapter, Compose CLI runner, FAKE adapter, port probe
   lifecycle/    plans/operations service, serial runner, readiness, observer (drive-guard stop,
               auto-mount on insert, auto-start on return, lock-guard start once a sealed app's
               key is back), DTO mapping
-  auth/ api/    scrypt + bearer sessions (+TOTP), Fastify routes with Host/Origin/JSON guards
+  auth/ api/    scrypt + bearer sessions (+TOTP) + API tokens (`tokens.ts`, decision 327), Fastify routes with Host/Origin/JSON guards
   exposure/     Tailscale + Caddy providers, URL rendering
   appearance/   wallpapers + rotation fetcher        system/  metrics, storage (lsblk devices,
               mounts, folders), device-mount service, power, terminal, logs, LAN, self-update
@@ -82,7 +82,7 @@ scripts/        catalog-pin/hash/verify/bundle (take --catalog <dir> or HARBOR_C
                 the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed), vm/ controllers
 docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package authoring),
                 VERIFICATION.md (evidence log), FUTURE.md (deliberately not built), TODO.md (wanted, not built yet),
-                design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json (GENERATED — never hand-edit)
+                design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json + schemas/ (GENERATED — never hand-edit)
 ```
 
 Key separations (do not blur them):
@@ -148,6 +148,7 @@ Key separations (do not blur them):
    - New route → its answer type in `src/contracts/api.ts` and one line in `src/contracts/api-routes.ts` (name,
      tag, summary, status, `route<AnswerDto>()`), then `pnpm openapi`: it generates the answer schemas from the
      types (`src/contracts/api-schemas.generated.ts`) and `docs/openapi.json`. Never write a `response:` schema.
+   - What an API token may do with the new route → its line in `ROUTE_ACCESS` (same file); typecheck asks for it.
    - Any change to a DTO, an answer or an operation result → `pnpm openapi`. The integration harness checks every
      answer against these schemas and refuses a field its type does not name.
    - New console flow → extend `tests/e2e/ui.spec.ts` (Home, Store, installs, drives, settings, backups),
@@ -180,10 +181,11 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **313**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **331**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
-   - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
+   - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes
+     `docs/schemas/`); `docs/DEVELOPER_PACKAGES.md` (its §1 template = `src/packages/scaffold.ts`) and the relevant
      `docs/design/*.md`.
    - **[Maintainer]** New version behavior → `docs/VERIFICATION.md` section + `docs/dev/PROGRESS.md` phase row + counts.
      Live-run folders (`docs/evidence/vm-<ts>/`) are git-ignored by default (most are iteration

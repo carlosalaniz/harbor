@@ -117,6 +117,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
   }, [inst.id]);
   const need = detail?.needsDrive ?? inst.needsDrive;
   const home = detail?.home ?? inst.home;
+  const wholeAppAway = Boolean(need && need.path === home?.path); // its encrypted home, not a folder of the operator's
   const primary = inst.endpoints.find((e) => e.id === inst.primaryEndpoint) ?? inst.endpoints[0];
   const retained = inst.installState === 'retained';
   const locked = home?.state === 'locked';
@@ -253,11 +254,17 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <div className="update-banner needs-drive" role="alert">
           <div>
             <strong>Needs its drive</strong>
+            {wholeAppAway ? (
+              <p className="muted small">
+                Everything {name} saves is in <code className="path">{need.path}</code>, but {need.detail} Connect the drive again. If it is broken, restore {name} from a backup.
+              </p>
+            ) : (
             <p className="muted small">
               <code className="path">{need.path}</code> ({need.purpose}) is not the folder this app was using: {need.detail} Re-insert the drive or restore the folder with its marker at the same path, then start the app.
             </p>
+            )}
           </div>
-          <div className="row wrap">
+          {!wholeAppAway && <div className="row wrap">
             <button
               className="btn"
               disabled={adopting || inst.runtime === 'running' || inst.runtime === 'starting'}
@@ -275,7 +282,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             >
               {adopting ? 'Accepting…' : 'Use this folder instead'}
             </button>
-          </div>
+          </div>}
           {adoptMsg && (
             <p className="small" role="status">
               {adoptMsg}
@@ -380,8 +387,8 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         )}
         <SummaryLink label="Internet" value={internetSummary(inst.internet).label} onGo={() => setTab('network')} />
         {spaceLabel && <SummaryLink label="Space" value={spaceLabel} onGo={() => setTab('network')} />}
-        <SummaryLink label="Encrypted" value={home ? (home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} onGo={() => setTab('data')} />
-        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}${backups.notIncluded ? ', without your own folder' : ''}` : 'Off') : '…'} warn={backups?.eligible === true && (!backups.policy.enabled || Boolean(backups.notIncluded))} onGo={() => setTab('data')} />
+        <SummaryLink label="Encrypted" value={home ? (home.notEncrypted ? `Yes, except ${home.notEncrypted.join(', ')}` : home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} warn={Boolean(home?.notEncrypted)} onGo={() => setTab('data')} />
+        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}${backups.notIncluded ? ', without your own folder' : ''}${backups.notEncrypted ? ', not all of it' : ''}` : 'Off') : '…'} warn={backups?.eligible === true && (!backups.policy.enabled || Boolean(backups.notIncluded ?? backups.notEncrypted))} onGo={() => setTab('data')} />
         <SummaryLink label="Updates" value={autoUpdate ? 'Automatic' : 'Manual'} onGo={() => setTab('settings')} />
       </div>
     </>
@@ -692,6 +699,15 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             {inst.installState === 'installed' && (
               <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt this app: ${inst.name}`} title="Move its data into a sealed home on this machine (Harbor's own key, unlocks when you log in)">
                 Encrypt this app…
+              </button>
+            )}
+          </Row>
+        )}
+        {home?.notEncrypted && (
+          <Row title={`Not encrypted: ${home.notEncrypted.join(', ')}`} sub="An update by an older Harbor put this part of its data in a plain Docker volume: readable on disk, and in no backup.">
+            {inst.installState === 'installed' && !locked && (
+              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt the rest of ${inst.name}`} title="Move it into the encrypted folder the app already has">
+                Encrypt the rest…
               </button>
             )}
           </Row>

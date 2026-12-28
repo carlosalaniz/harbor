@@ -78,7 +78,7 @@ function usage(p: string): { totalBytes: number | null; usedBytes: number | null
   }
 }
 
-function labelFor(mountpoint: string, device: string): string {
+export function labelFor(mountpoint: string, device: string): string {
   if (mountpoint === '/') return 'System disk';
   const base = path.posix.basename(mountpoint);
   if (/^\/media\/|^\/mnt\//.test(mountpoint)) return `Drive "${base}"`;

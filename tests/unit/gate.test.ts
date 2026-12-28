@@ -1,6 +1,8 @@
 // Decision 194: the app login gate (gate/gate.mjs), against a real upstream on loopback.
+import { spawnSync } from 'node:child_process';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain ESM module without types (it runs inside the gate container as is)
 import * as gate from '../../gate/gate.mjs';
@@ -297,5 +299,15 @@ describe('odd input and the failure limits', () => {
     const table = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\neth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\neth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n';
     expect(gate.gatewaysOf(table)).toEqual(['172.17.0.1']);
     expect(gate.gatewaysOf('')).toEqual([]);
+  });
+
+  // issue #83, a real process: an error nothing caught is one line without what the error quotes, then exit 1 (Docker
+  // starts it again)
+  it('an unexpected error ends the process with one line and an error code', () => {
+    const late = `data:text/javascript,setTimeout(() => { throw new TypeError('quotes visitor' + '-FIXTURE') }, 300)`;
+    const r = spawnSync(process.execPath, ['--import', late, path.resolve('gate/gate.mjs')], { encoding: 'utf8', timeout: 20_000, env: { PATH: process.env['PATH'], GATE_PORT: '14990', GATE_UPSTREAM: 'http://127.0.0.1:1', GATE_PASSWORD_HASH: 'x', GATE_COOKIE_KEY: KEY } });
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toMatch(/^harbor gate: unexpected TypeError, starting again at .+\n$/);
+    expect(r.stderr).not.toContain('visitor-FIXTURE');
   });
 });

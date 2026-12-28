@@ -77,7 +77,7 @@ describe('bundled catalog', () => {
     writePackage(dir, 'broken', { manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: broken') + 'bogus: true\n', compose: MINIMAL_COMPOSE, images: { web: `example/demo@${DIGEST_A}` } });
     const items = listCatalog(dir);
     expect(items.find((i) => i.id === 'broken')?.availability).toBe('unavailable');
-    expect(items.find((i) => i.id === 'broken')?.reason).toMatch(/additional/);
+    expect(items.find((i) => i.id === 'broken')?.reason).toMatch(/not a field Harbor knows/);
     expect(items.find((i) => i.id === 'excalidraw')?.availability).toBe('available');
   });
 });

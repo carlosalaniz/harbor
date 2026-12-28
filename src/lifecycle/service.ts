@@ -62,13 +62,19 @@ import type { ExposureDto, ExposureVia, PackageAccessDto, PackageReadmeDto, Pass
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
+import { driveUnplugged, HOME_PURPOSE, homeAway, homeProblem } from './drive-guard.js';
 import { isSwap, leftoverChange, leftoverLines, unfinishedOf, WORD, type Unfinished } from './unfinished.js';
+import { notEncryptedParts, plainPartsOf } from './home-guard.js';
+import { sealedDir } from '../storage/fscrypt.js';
 import { recoveryOf } from './recovery.js';
+import { keptCopyMoveWarnings, keptCopyPurgeLines } from './kept-copy.js';
 import { releaseDirToRun, repairLines } from './cut-repair.js';
 import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
 import { gatePassHeader, instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
+import { tokenNameOf } from '../contracts/api.js';
+import { personOnly, TokenPlans } from './token-plans.js';
 import { isNotificationKind } from '../notify/notifier.js';
 
 // decision 233: wrong recovery-key / passphrase checks allowed per window
@@ -122,10 +128,13 @@ export class ApplicationService {
   readonly tailnetAll: TailnetAllPolicy;
   // #53: updates a person approved with "Back up first" (the observer drives them)
   readonly updatesAfterBackup: UpdatesAfterBackup;
+  // issue #71: plans made with an API token, and the ones that wait for a person
+  readonly tokenPlans: TokenPlans;
 
   constructor(readonly ctx: Ctx) {
     this.tailnetAll = new TailnetAllPolicy(ctx, this);
     this.updatesAfterBackup = new UpdatesAfterBackup(ctx, this);
+    this.tokenPlans = new TokenPlans(ctx, this);
   }
 
   onSubmit(wake: () => void): void {
@@ -430,6 +439,7 @@ export class ApplicationService {
       if (!s.autoRedeploy) continue;
       for (const i of this.ctx.repo.listInstances()) {
         if (i.packageId !== s.packageId || i.installState !== 'installed' || i.activeOperationId) continue;
+        if (!this.runsUnattended(i)) continue;
         const upd = this.updateFor(i, current);
         if (!upd) continue;
         if (this.autoTried()[i.id] === upd.revision || this.updatesAfterBackup.waiting(i.id)) continue;
@@ -731,6 +741,7 @@ export class ApplicationService {
     const current = this.currentRevisionsSafe();
     for (const i of this.ctx.repo.listInstances()) {
       if (!i.autoUpdate || i.installState !== 'installed' || i.activeOperationId) continue;
+      if (!this.runsUnattended(i)) continue;
       const upd = this.updateFor(i, current);
       if (!upd) continue;
       if (this.autoTried()[i.id] === upd.revision) continue;
@@ -746,6 +757,11 @@ export class ApplicationService {
         this.ctx.log.warn(`auto-update of ${i.name} could not start: ${(e as Error).message}`);
       }
     }
+  }
+  // REL-21: an update starts the app, so one that a person stopped is updated only once they start it again; one whose
+  // drive is away (REL-12) waits for its drive.
+  private runsUnattended(i: InstanceRow): boolean {
+    return i.desired === 'running' && !this.needsDrive(i.id);
   }
   private autoTried(): Record<string, string> {
     return this.ctx.repo.setting<Record<string, string>>('updates.autoTried') ?? {};
@@ -1492,6 +1508,11 @@ export class ApplicationService {
   private homeRow(instanceId: string): ResourceRow | undefined {
     return this.ctx.repo.resources(instanceId).find((r) => r.kind === 'volume' && r.role === '__home__');
   }
+  // REL-20: the app's encrypted home is on a drive that is not connected, so an uninstall cannot delete it.
+  private dataAway(instanceId: string): boolean {
+    const home = this.homeRow(instanceId);
+    return home !== undefined && homeAway(home.name);
+  }
   /** Record whether <home>/volumes is kernel-sealed (set by the runner after seal/migrate/adopt-status). */
   markHomeSealed(instanceId: string, sealed = true): void {
     const home = this.homeRow(instanceId);
@@ -1533,7 +1554,8 @@ export class ApplicationService {
         }
       }
       const silentUnlock = home.metadata?.['machineWrapped'] !== undefined;
-      return { path: home.name, encrypted: true, state, sealed, silentUnlock, ...(defaultKey ? { defaultKey: true as const } : {}) };
+      const notEncrypted = notEncryptedParts(this.ctx.repo.resources(instanceId));
+      return { path: home.name, encrypted: true, state, sealed, silentUnlock, ...(defaultKey ? { defaultKey: true as const } : {}), ...(notEncrypted.length ? { notEncrypted } : {}) };
     } catch {
       return null;
     }
@@ -1922,6 +1944,18 @@ export class ApplicationService {
     try {
       const inst = this.ctx.repo.instance(instanceId);
       if (!inst || inst.installState !== 'installed') return null;
+      const home = this.homeRow(instanceId);
+      const lost = home ? homeProblem(home.name, instanceId) : null;
+      if (home && lost) return { path: home.name, purpose: HOME_PURPOSE, detail: lost };
+      return this.lostFolder(inst);
+    } catch {
+      return null;
+    }
+  }
+  // The operator's own folders only: a restore may make a lost home again, but never a folder.
+  private lostFolder(inst: InstanceRow): InstanceSummary['needsDrive'] {
+    const instanceId = inst.id;
+    try {
       for (const r of this.ctx.repo.resources(instanceId).filter((x) => x.kind === 'bind')) {
         try {
           checkHostDirectory(r.name);
@@ -1938,6 +1972,7 @@ export class ApplicationService {
             }
           }
           verifyBindMarker(r.name, inst.id, storageId, driveId);
+          if (driveUnplugged(r.name)) throw new Error('its drive was unplugged.');
         } catch (e) {
           const purpose = (r.metadata?.['storageId'] as string | undefined) ?? r.role;
           return { path: r.name, purpose, detail: e instanceof Error ? e.message : String(e) };
@@ -2225,7 +2260,9 @@ export class ApplicationService {
       const secretsDir = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'secrets');
       for (const s of p.proposal.secrets) secretStates[s.id] = secretExists(secretsDir, s.id) ? 'existing' : 'new';
     }
-    return planDto(p, storageStates, secretStates, { lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), onDrive: p.proposal.location ? !this.isDataFolderLocation(p.proposal.location.dir) : false });
+    const dto = planDto(p, storageStates, secretStates, { lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), onDrive: p.proposal.location ? !this.isDataFolderLocation(p.proposal.location.dir) : false });
+    const approval = this.tokenPlans.approvalOf(p);
+    return approval ? { ...dto, approval } : dto;
   }
 
   operation(id: string): OperationDto {
@@ -2257,6 +2294,7 @@ export class ApplicationService {
     // decision 202: Harbor's own `space` items (actor space-policy) are planned at their turn too; the API never takes them
     const internalKind = kind === 'space' && actor === 'space-policy';
     if (!internalKind && !(QUEUEABLE_KINDS as readonly string[]).includes(kind)) throw new HarborError('INVALID_REQUEST', `${kind} cannot be queued without a review`, { nextAction: `Queueable actions: ${QUEUEABLE_KINDS.join(', ')}. Make a plan for anything else.` });
+    if (kind === 'purge' && tokenNameOf(actor) !== null) throw new HarborError('TOKEN_NOT_ALLOWED', 'an API token cannot delete an app with its data', { nextAction: 'Make a plan for it (POST /v1/plans); a person can approve that in Harbor.' });
     const k = kind as QueueableKind;
     const result = repo.transaction((): SubmitResult => {
       const existing = repo.operationByIdempotencyKey(idempotencyKey);
@@ -2281,7 +2319,9 @@ export class ApplicationService {
       const same = sameQueuedAction(repo.activeOperationsOf(inst.id), k);
       if (same) {
         this.rememberQueueKey(idempotencyKey, { operationId: same.id, actor, kind: k, instanceId: inst.id });
-        return { operation: same, created: false };
+        // a person wants it too: it stays when the token that asked first is revoked
+        if (same.startedAt === null && tokenNameOf(same.actor) !== null && tokenNameOf(actor) === null) repo.setOperationActor(same.id, actor);
+        return { operation: repo.operation(same.id)!, created: false };
       }
       if (repo.activeOperationsOf(inst.id).some((o) => o.kind === 'purge')) throw new HarborError('INVALID_STATE', `${label} is being removed completely`, { nextAction: 'Wait for it to finish; there is nothing left to act on afterwards.' });
       const operationId = ids.uuid();
@@ -2314,6 +2354,8 @@ export class ApplicationService {
     try {
       const required = ((plan.proposal.secrets ?? []) as PlannedSecret[]).filter((s) => s.ask === 'required');
       if (required.length) throw new HarborError('REVIEW_NEEDED', `it needs a value only you can give: ${required.map((s) => s.prompt ?? s.id).join(', ')}`);
+      const person = tokenNameOf(op.actor) !== null ? personOnly(plan) : null;
+      if (person) throw new HarborError('REVIEW_NEEDED', `a person has to approve this ${op.kind} of ${plan.proposal.name}: ${person}`);
       repo.transaction(() => {
         const cur = repo.operation(op.id);
         if (!cur || cur.state !== 'queued' || cur.planId !== null) throw new HarborError('STATE_CHANGED', 'this queued item changed while it was planned');
@@ -2591,7 +2633,7 @@ export class ApplicationService {
         internet: internetPlan.internet,
         ...(alsoTailnet !== undefined ? { tailnet: alsoTailnet } : {}),
         ...(tailnet.publishes || mainExposure?.via === 'tailnet' ? { onTailnet: true } : {}),
-        ...(installLogin ? { login: installLogin.proposal } : {}),
+        ...(installLogin ? { login: installLogin.proposal } : packageAccessOf(pkg.manifest).askByDefault ? { withoutLogin: true } : {}),
         changes: [
           `Install ${pkg.manifest.metadata.name} (${pkg.id} revision ${pkg.revision}) as instance "${proposed.name}"`,
           `Create Compose project ${identity.project} with a private bridge network`,
@@ -2679,7 +2721,7 @@ export class ApplicationService {
         // Refuse at plan time (not only at apply): starting against a missing
         // or swapped drive must never reach Docker.
         const need = this.needsDrive(inst.id);
-        if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder from the app drawer.' });
+        if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: need.purpose === HOME_PURPOSE ? 'Connect the drive at the same place, then start it again. If the drive is broken, restore the app from a backup.' : 'Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder from the app drawer.' });
         // Custom-passphrase apps stay locked until the operator unlocks them
         // per-app (Start carries the passphrase, or unlock first). Refuse a
         // locked start here so the drawer can prompt instead of failing deep
@@ -2733,7 +2775,9 @@ export class ApplicationService {
           ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
           ...this.linkRemovalNotes(inst).changes,
           ...leftoverLines(unfinishedOf(repo, inst.id)),
-          `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
+          ...keptCopyPurgeLines(this.ctx, inst.id).changes,
+          ...(this.dataAway(inst.id) && notEncryptedParts(repo.resources(inst.id)).length ? [`Delete the part(s) of "${inst.name}" that are not on that drive: ${notEncryptedParts(repo.resources(inst.id)).join(', ')}`] : []),
+          this.dataAway(inst.id) ? `Forget the data of "${inst.name}" without deleting it: its drive is not connected` : `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
           'Delete its secrets, settings and stored release',
           `Free the name "${inst.name}" and its ports`,
         );
@@ -2766,7 +2810,7 @@ export class ApplicationService {
         req.kind === 'remove'
           ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' && leftoverLines(unfinishedOf(repo, inst.id)).length ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
           : req.kind === 'purge'
-            ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
+            ? [this.dataAway(inst.id) ? `The drive with ${inst.name}'s data is not connected, so that data is NOT deleted: it stays in ${this.homeRow(inst.id)!.name} on the drive. To delete it too, connect the drive before you uninstall.` : `This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...keptCopyPurgeLines(this.ctx, inst.id).warnings, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
             : [],
       releaseHashes: inst.releaseHashes,
     };
@@ -2935,7 +2979,7 @@ export class ApplicationService {
   // A locked encrypted app (kernel-locked, or never unlocked this boot) can only be touched when the runner can
   // reach a key: this boot's held key, or the machine wrapping while AFU. Otherwise refuse at plan time, so the
   // console prompts and a queued action waits for a person (decision 183) instead of failing deep in the runner.
-  private homeUnreachable(inst: InstanceRow): boolean {
+  homeUnreachable(inst: InstanceRow): boolean {
     const hs = this.homeState(inst.id);
     if (hs?.state !== 'locked') return false;
     return !(this.unlockedApps.has(inst.id) || (hs.silentUnlock && this.ctx.machineKey.unlocked));
@@ -2965,11 +3009,14 @@ export class ApplicationService {
     const resources = repo.resources(inst.id);
     // storage: existing claims keep their volume/folder; new claims are resolved like an install
     const existingClaims = new Set((current.manifest.storage ?? []).map((c) => c.composeVolume));
-    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume));
-    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances);
+    // a claim an earlier release dropped still has its data: it comes back with it
+    const stillThere = (c: { id: string; composeVolume: string }) => !req.storage?.[c.id] && resources.some((r) => (r.kind === 'volume' || r.kind === 'bind') && r.role === c.composeVolume);
+    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume) && !stillThere(c));
+    const home = this.homeRow(inst.id)?.name;
+    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances).map((s) => (home && !s.hostPath ? { ...s, homePath: path.join(sealedDir(home), s.composeVolume) } : s));
     const keptStorage: PlanProposal['storage'] = resources
       .filter((r) => (r.kind === 'volume' || r.kind === 'bind') && (next.manifest.storage ?? []).some((c) => c.composeVolume === r.role))
-      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '' }));
+      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '', ...(typeof r.metadata?.['homePath'] === 'string' ? { homePath: r.metadata['homePath'] } : {}) }));
     // '__home__' is the encrypted folder that holds all the app's data, not a volume the release names (SDK-2)
     const droppedVolumes = resources.filter((r) => r.kind === 'volume' && r.role !== '__home__' && !(next.manifest.storage ?? []).some((c) => c.composeVolume === r.role)).map((r) => r.name);
     // endpoints: keep allocations for ids that still exist (container port may change), allocate the new ones
@@ -3025,7 +3072,7 @@ export class ApplicationService {
         'Keep the name, addresses, ports, data volumes, your folders and secrets',
         'Stop and delete the current containers (the previous release is kept for an automatic rollback)',
         ...images.map((i) => `Image ${i.service}: ${i.from} -> ${i.to}`),
-        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
+        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : s.homePath ? `Create a folder for ${s.purpose} in the app's encrypted home (${s.homePath})` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
         ...newSecrets.map((id) => ((next.manifest.secrets ?? []).find((s) => s.id === id)?.source === 'operator' ? `Store the value you provide for the new secret ${id}` : `Generate retained secret ${id}`)),
         ...this.linkChanges(links, pkgName),
         ...droppedLinks.map((l) => `Remove link ${l.linkId} (this release no longer uses it) and its network ${l.networkName}`),
@@ -3280,6 +3327,7 @@ export class ApplicationService {
     const cand = this.installCandidates().find((c) => dir.startsWith(c.dir + '/'));
     if (cand && cand.fsType !== 'unknown' && !['ext4', 'f2fs'].includes(cand.fsType.toLowerCase())) throw new HarborError('INVALID_STATE', `${cand.label} uses ${cand.fsType}, which cannot seal apps (needs ext4)`, { nextAction: 'Format the drive as ext4 in Settings → Storage, then move the app.' });
     const toDrive = !this.isDataFolderLocation(dir);
+    const plain = plainPartsOf(repo.resources(inst.id));
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: inst.revision,
@@ -3294,6 +3342,7 @@ export class ApplicationService {
         `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
         `Create a sealed home at ${target}/ with the same app key (its passphrase, own words and your Harbor recovery key keep working)`,
         `Copy its data from ${home.name} as root: decrypted only inside the kernel, written sealed at the target, verified by entry counts and bytes`,
+        ...plain.map((r) => `Copy volume ${r.name}, which is not encrypted yet, into the new home too; the plain volume is deleted with the old home`),
         `Start ${pkgName} from the new place and check it answers (same name, ports, addresses, links and secrets)`,
         `Only then delete the old home ${home.name}; any failure before that puts the app back where it was`,
       ],
@@ -3301,6 +3350,7 @@ export class ApplicationService {
         `${pkgName} is down while its data is copied.`,
         `Needs free space for a full copy at ${dir}.`,
         ...(toDrive ? ['On a drive the app stops when the drive is unplugged and starts again when it is back.'] : []),
+        ...keptCopyMoveWarnings(this.ctx, inst.id),
       ],
       releaseHashes: inst.releaseHashes,
     };
@@ -3347,13 +3397,15 @@ export class ApplicationService {
     if (!again) this.refuseUnfinished(inst, 'restore');
     const home = this.homeRow(inst.id);
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
-    if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
+    if (inst.installState === 'installed' && this.lostFolder(inst)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
     if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
     // After `harbor recovery import` on a new machine the app is known but its home is not there: it is made again from
     // the backup, but only where Harbor may put one (never under the mount point of a drive that is not plugged in).
     const lost = again || !existsSync(home.name);
     if (lost) this.resolveInstallLocation(path.dirname(home.name), repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const point = backups.resolvePoint(inst.id, runId, targetId);
+    const parts = notEncryptedParts(repo.resources(inst.id));
+    const notIn = parts.length ? [`${parts.join(', ')} of ${pkgName} is not encrypted, so it is not in this backup: it stays as it is now.`] : [];
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: inst.revision,
@@ -3369,7 +3421,7 @@ export class ApplicationService {
         `Create a fresh sealed home at ${home.name} with the same key and restore the data of ${point.snapshot.time} from ${point.target.name} into it`,
         `Put back its secrets, settings and release as they were then, start it and check it answers (same name, ports, addresses and links)`,
       ],
-      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`] : [`Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
+      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`, ...notIn] : [...notIn, `Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
       releaseHashes: inst.releaseHashes,
       restore: { runId, targetId: point.target.id, snapshotId: point.snapshot.id, sourceHome: point.home, sourceStage: point.stage, time: point.snapshot.time },
     };
@@ -3474,12 +3526,16 @@ export class ApplicationService {
     const cut = this.cutCopy(inst, 'seal');
     if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `sealing needs an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Repair it first (harbor repair).' });
     const resources = repo.resources(inst.id);
-    if (resources.some((r) => r.kind === 'volume' && r.role === '__home__')) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
-    const plain = resources.filter((r) => r.kind === 'volume' && !r.metadata?.['homePath']).sort((a, b) => a.role.localeCompare(b.role));
+    const has = this.homeRow(inst.id); // an encrypted app can still have a part that is not (home-guard.ts)
+    const plain = plainPartsOf(resources);
+    if (has && !plain.length) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
+    if (has && this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before the rest of it can be encrypted`);
+    if (has) this.refuseUnreachableHome(inst, 'encrypt');
     const folders = resources.filter((r) => r.kind === 'bind');
     if (!plain.length) throw new HarborError('INVALID_STATE', `${inst.name} keeps no data in Harbor volumes${folders.length ? ' (only in your own folders, which Harbor never moves)' : ''}; there is nothing to seal`);
-    if (!this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-    const dir = this.resolveInstallLocation(path.posix.join(this.ctx.config.userDataDir, 'harbor-apps', inst.packageId), repo.listInstances(), inst.packageId);
+    if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
+    const dir = has ? path.posix.dirname(has.name) : this.resolveInstallLocation(path.posix.join(this.ctx.config.userDataDir, 'harbor-apps', inst.packageId), repo.listInstances(), inst.packageId);
+    const home = has?.name ?? `${dir}/${inst.name}`;
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: inst.revision,
@@ -3487,19 +3543,19 @@ export class ApplicationService {
       project: inst.project,
       endpoints: inst.endpoints,
       storage: [],
-      location: { dir, defaultKey: true },
+      location: has ? { dir } : { dir, defaultKey: true },
       secrets: inst.secrets.map((s) => ({ id: s.id })),
       changes: [
         ...(cut ? [leftoverChange(cut)] : []),
         `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
-        `Create a sealed home at ${dir}/${inst.name}/ with Harbor's own key; this machine unlocks it when you log in`,
-        ...plain.map((r) => `Copy volume ${r.name} into the sealed home as root and verify entry counts and bytes`),
+        ...(has ? [] : [`Create a sealed home at ${home}/ with Harbor's own key; this machine unlocks it when you log in`]),
+        ...plain.map((r) => `Copy volume ${r.name} into the sealed home${has ? ` the app already has (${home})` : ''} as root and verify entry counts and bytes`),
         `Start ${pkgName} on the sealed copies and check it answers (same name, ports, addresses, links and secrets)`,
         `Only then delete the plain volume${plain.length === 1 ? '' : 's'} ${plain.map((r) => r.name).join(', ')}; any failure before that puts the app back on them`,
       ],
       warnings: [
         `${pkgName} is down while its data is copied.`,
-        'Needs free space for one extra copy of the data on the system disk.',
+        has ? `Needs free space at ${home} for one extra copy of that part.` : 'Needs free space for one extra copy of the data on the system disk.',
         'Old blocks of the plain volumes cannot be scrubbed from the disk: they may stay recoverable until overwritten.',
         ...(folders.length ? [`Your own folder${folders.length === 1 ? '' : 's'} ${folders.map((f) => f.name).join(', ')} stay${folders.length === 1 ? 's' : ''} as ${folders.length === 1 ? 'it is' : 'they are'} (not encrypted).`] : []),
       ],
@@ -3932,6 +3988,7 @@ export class ApplicationService {
       if (chosenLines.length) repo.addEvent({ operationId, instanceId: plan.instanceId, phase: 'queued', message: `with the settings you chose: ${chosenLines.join(', ')}` });
       return { operation: repo.operation(operationId)!, created: true };
     });
+    if (result.created) this.tokenPlans.approved(repo.plan(planId)!);
     if (result.created && checked) this.operatorValues.set(planId, checked);
     if (result.created && Object.keys(chosen).length) this.submittedSettings.set(planId, chosen);
     if (result.created) this.wake();
@@ -3942,7 +3999,11 @@ export class ApplicationService {
   reviewedPlan(planId: string, actor: string): PlanRow {
     const plan = this.ctx.repo.plan(planId);
     if (!plan) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
-    if (plan.actor !== actor) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
+    const token = tokenNameOf(actor);
+    // a person may approve what a token planned (issue #71); nobody else submits another's plan
+    if (plan.actor !== actor && !(token === null && tokenNameOf(plan.actor) !== null)) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
+    const why = token === null ? null : (plan.proposal.approval?.why ?? personOnly(plan));
+    if (why) throw new HarborError('TOKEN_NOT_ALLOWED', `a person has to approve this plan: ${why}`, { nextAction: 'Ask the person to approve it on Harbor’s Home, and follow it with GET /v1/plans/{id}.' });
     if (plan.consumedOperationId) {
       throw new HarborError('IDEMPOTENCY_CONFLICT', `plan ${planId} was already submitted`, { operationId: plan.consumedOperationId, nextAction: 'Poll the existing operation instead of submitting again.' });
     }
@@ -4124,8 +4185,11 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return app('Update now', 'update-app');
     case 'auto-update-held':
       return [...app('Update now', 'update-app'), route('Open Backups', '#/settings/backups')];
+    case 'plan-approval':
+      return [route('Look at it', '#/')];
     case 'app-updated':
     case 'app-degraded':
+    case 'app-part-failing':
     case 'tailnet-moved':
     case 'link-needs-provider':
     case 'operation-failed':

@@ -3,7 +3,7 @@
 // tray keeps once an operation finishes, how often the console polls, and the tray's quiet "why" lines.
 import { describe, expect, it } from 'vitest';
 import type { InstanceSummary, OperationDto } from '../../src/contracts/api.js';
-import { REFRESH_MS, alreadyQueued, appActionGates, clearFinished, keepFinished, notCancellableReason, queuePollMs, reviewHasValues } from '../../web/src/app/queue.js';
+import { REFRESH_MS, alreadyQueued, appActionGates, clearFinished, keepFinished, notCancellableReason, notDeleted, opTitle, queuePollMs, reviewHasValues } from '../../web/src/app/queue.js';
 
 const inst = (installState: InstanceSummary['installState'], extra: Partial<InstanceSummary> = {}): InstanceSummary =>
   ({ id: 'i1', name: 'immich', packageId: 'immich', packageName: 'Immich', installState, runtime: 'running', desired: 'running', displayName: null, ...extra }) as unknown as InstanceSummary;
@@ -20,6 +20,8 @@ describe('a busy app still offers what makes sense after its operation (C9)', ()
   it('keeps today’s gating for a free app', () => {
     expect(appActionGates(inst('installed'), [])).toEqual({ start: false, stop: true, restart: true, remove: true, purge: true, update: true });
     expect(appActionGates(inst('installed', { runtime: 'stopped', desired: 'stopped' }), [])).toEqual({ start: true, stop: false, restart: false, remove: true, purge: true, update: true });
+    // down although it should run (its drive was away, or its containers stopped by themselves)
+    expect(appActionGates(inst('installed', { runtime: 'stopped' }), [])).toMatchObject({ start: true });
     expect(appActionGates(inst('retained', { runtime: 'stopped' }), [])).toEqual({ start: false, stop: false, restart: false, remove: false, purge: true, update: false });
     expect(appActionGates(inst('failed'), [])).toEqual({ start: false, stop: true, restart: false, remove: true, purge: true, update: false });
   });
@@ -101,6 +103,9 @@ describe('what the tray keeps once an operation finishes (C12, C17, R9)', () => 
   it('keeps a person’s operations (any outcome, any tab, after a reload), shown-once values and failures of any actor; drops background successes', () => {
     expect(keepFinished(ok)).toBe(false);
     expect(keepFinished(op({ state: 'cancelled', actor: 'auto-update' }))).toBe(false);
+    // issue #71: what a script or an AI agent did well does not pile up in the tray; what failed stays
+    expect(keepFinished(op({ state: 'succeeded', actor: 'token:agent' }))).toBe(false);
+    expect(keepFinished(op({ state: 'failed', actor: 'token:agent' }))).toBe(true);
     expect(keepFinished(op({ state: 'succeeded', actor: 'drive-guard', kind: 'stop' }))).toBe(false);
     expect(keepFinished(op({ state: 'succeeded', actor: 'admin', kind: 'install' }))).toBe(true); // Update all, adopt, another tab, a reload
     expect(keepFinished(op({ state: 'cancelled', actor: 'admin' }))).toBe(true);
@@ -127,5 +132,15 @@ describe('polling (C13)', () => {
 describe('why a waiting item has no Cancel (C14)', () => {
   it('a backup cold pass is part of a backup run, scheduled or started by hand', () => {
     expect(notCancellableReason({ actor: 'scheduler', kind: 'backup' })).toBe('Part of a backup run; it cannot be cancelled.');
+  });
+});
+
+describe('a full uninstall that could not reach the data (#49)', () => {
+  it('never reads as if everything was deleted', () => {
+    const done = op({ kind: 'purge', state: 'succeeded', result: { instanceId: 'i1', name: 'immich', notDeleted: ['/mnt/photos/harbor-apps/immich/immich'] } });
+    expect(opTitle(done, 'immich')).toBe('immich was uninstalled, but not all of its data was deleted');
+    expect(notDeleted(done)).toEqual(['/mnt/photos/harbor-apps/immich/immich']);
+    expect(opTitle(op({ kind: 'purge', state: 'succeeded' }), 'immich')).not.toMatch(/not all/);
+    expect(notDeleted(op({ result: null }))).toEqual([]);
   });
 });

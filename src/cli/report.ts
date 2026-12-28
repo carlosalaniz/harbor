@@ -25,7 +25,7 @@ function print(e: HarborError, json: boolean): void {
     return;
   }
   process.stderr.write(`error ${e.code}: ${e.message}\n`);
-  for (const d of e.details.slice(0, 5)) process.stderr.write(`  - ${d}\n`);
+  for (const d of e.details.filter((x) => !e.message.endsWith(x)).slice(0, 5)) process.stderr.write(`  - ${d}\n`);
   if (e.nextAction) process.stderr.write(`next: ${e.nextAction}\n`);
   if (e.operationId) process.stderr.write(`operation: ${e.operationId}\n`);
 }

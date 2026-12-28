@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 import { BACKUP_TOOLS, BACKUP_TOOLS_DIR, RCLONE_BIN, RESTIC_BIN } from '../backups/restic.js';
 import { readZip } from '../packages/zip.js';
@@ -24,8 +25,8 @@ export interface ToolsDirHost {
 async function download(get: typeof fetch, url: string, maxBytes: number): Promise<Buffer> {
   const res = await get(url, { redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) });
   if (!res.ok) throw new HarborError('OPERATION_FAILED', `download of ${url} failed: HTTP ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new HarborError('OPERATION_FAILED', `${url} is larger than expected`);
+  const buf = await readWithin(res.body, maxBytes);
+  if (!buf) throw new HarborError('OPERATION_FAILED', `${url} is larger than expected`);
   return buf;
 }
 

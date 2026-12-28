@@ -33,6 +33,7 @@ import { registerSelfUpdate } from './commands/self-update.js';
 import { registerMachine } from './commands/machine.js';
 import { registerRootSteps } from './commands/root-steps.js';
 import { registerRecovery } from './commands/recovery.js';
+import { registerTokenCommands } from './commands/tokens.js';
 
 // One file per command group in commands/. Each registers its commands on the program and gets what they share (deps).
 function buildProgram(json: boolean) {
@@ -75,6 +76,7 @@ function buildProgram(json: boolean) {
   registerMachine(program, deps);
   registerRootSteps(program);
   registerRecovery(program, deps);
+  registerTokenCommands(program, deps);
   program.addOption(new Option('--no-color').hideHelp());
   groupHelp(program);
   return { program, deps };

@@ -16,7 +16,7 @@ export const httpsVerifier: UrlVerifier = (url, opts = {}) =>
     }
     const expected = opts.expectStatus ?? REACHABLE_STATUS;
     const req = httpsRequest({ host: u.hostname, port: Number(u.port || 443), path: `${u.pathname || '/'}${u.search}`, method: 'GET', servername: u.hostname, timeout: opts.timeoutMs ?? 8000, headers: { host: u.host, 'user-agent': 'harbor-exposure-check/1' } }, (res) => {
-      res.resume();
+      res.destroy(); // only the status counts: a page that never ends must not keep a connection for each check
       resolve({ ok: expected.includes(res.statusCode ?? 0), status: res.statusCode ?? null, error: null });
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));

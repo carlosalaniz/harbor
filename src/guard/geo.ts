@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 import { MmdbReader } from './mmdb.js';
 import { contains, parseCidr } from './rules.js';
@@ -35,7 +36,7 @@ export interface GeoSource {
   lookup(address: string): Promise<GeoAnswer | null>;
 }
 
-type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; body: AsyncIterable<Uint8Array> | null }>;
 
 function month(d: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -94,8 +95,8 @@ export class DbIpGeo implements GeoSource {
         last = `HTTP ${res.status}`;
         continue;
       }
-      const gz = Buffer.from(await res.arrayBuffer());
-      if (gz.length > MAX_GZ) throw new HarborError('OPERATION_FAILED', `the location database from DB-IP is larger than expected (${gz.length} bytes)`);
+      const gz = await readWithin(res.body, MAX_GZ);
+      if (!gz) throw new HarborError('OPERATION_FAILED', `the location database from DB-IP is larger than expected (more than ${MAX_GZ} bytes)`);
       let data: Buffer;
       try {
         data = gunzipSync(gz, { maxOutputLength: MAX_DB });

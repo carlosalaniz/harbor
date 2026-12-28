@@ -19,6 +19,7 @@ describe('backups in the review of an update', () => {
     expect(say({ policy: { ...app().policy, targets: [] } })).toMatchObject({ can: false, note: expect.stringContaining('no backup place') });
     expect(say({ eligible: false, reason: 'Notes keeps its data in plain Docker volumes.' })).toMatchObject({ can: false, note: expect.stringContaining('plain Docker volumes') });
     expect(say({ notIncluded: ['/mnt/photos'] })).toMatchObject({ can: true, note: 'Not in the backup: your own folder /mnt/photos.' });
+    expect(say({ notIncluded: ['/mnt/photos'], notEncrypted: ['cache'] }).note).toBe('Not in the backup: your own folder /mnt/photos; cache, which is not encrypted.');
   });
   it('the CLI says what it does about it', () => {
     expect(backupLines(say(), true)).toContain('updates it only when that backup succeeded');

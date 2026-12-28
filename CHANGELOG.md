@@ -24,7 +24,13 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - Harbor copies its own database once a day. If the database breaks, the browser says so and names the command that
   goes back to a copy.
 - When the disk is full, Harbor says so, and you can still log in to make room.
+- If Harbor meets an unexpected error, it writes the reason in the journal, closes and starts again by itself.
 - Before an app with its data on a drive starts, Harbor checks that the drive and the folder are the right ones.
+- When a drive with a whole app on it is pulled out, Harbor stops that app and starts it again when the drive is back.
+- When one part of an app keeps failing, Harbor names the part and says what to do.
+- Harbor warns for every disk it uses, not only the system disk.
+- An uninstall says when it could not delete the data because the drive was not connected.
+- Automatic updates no longer start an app that you stopped.
 
 **Finding things and getting help**
 
@@ -47,6 +53,9 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - *Back up first* in the review of an app update makes a backup before the update.
 - Harbor says when a backup is not complete, and names your own folders that are not in it.
 - For a backup to another disk, you pick the disk and the folder from a list.
+- An update that adds new storage to an encrypted app now keeps it encrypted and in the backup. For an app where an older
+  Harbor did not, the app's page names that part and *Encrypt the rest…* moves it in. Harbor 0.57 and older lose that part
+  when they move the app to another place, so update Harbor before you use *Move to…*.
 
 **Apps and the App Store**
 
@@ -54,6 +63,20 @@ What changed in Harbor, for the people who use it. The newest release is first. 
   the internet, because they are not safe there.
 - An app's page shows its notes. Search finds more words, and there is a *Recommended* row.
 - *Install tested* now says when, and that it does not cover the features of the app.
+
+**Your own apps**
+
+- `harbor packages init <folder>` writes a small app that works, to change into your own.
+- An error in a package names the file, the line and the column, and says what to write instead.
+- Editors can check `manifest.yaml` and `compose.yaml` while you type: the schemas are in `docs/schemas/`.
+- An app from a git repository now gets its updates also when the `revision` line has a comment behind it.
+
+**Scripts and AI agents**
+
+- A token lets a script or an AI agent use Harbor without your password: Settings → Account → *Scripts and AI agents*. You
+  choose what it may do and when it ends.
+- With *plan*, a token can only suggest a change; it waits on Home until you approve it. Deleting data, opening an app to
+  the internet or lowering a protection always waits for you.
 
 **The command line**
 

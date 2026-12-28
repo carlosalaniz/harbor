@@ -3,7 +3,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { openState, SCHEMA_VERSION } from '../../src/state/db.js';
+import { initializeState, openState, SCHEMA_VERSION } from '../../src/state/db.js';
+import { systemClock, systemIds } from '../../src/util.js';
 
 // The v1 schema as shipped in the MVP (tag v0.1.0-mvp), reduced to the tables the migration touches.
 const V1 = `
@@ -96,6 +97,7 @@ describe('state migration v9 -> v10 (decision 127)', () => {
     v9.prepare("INSERT INTO exposures (id, instance_id, endpoint_id, via, hostname, port, protection, state, created_at) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '22222222-2222-4222-8222-222222222222', 'web', 'public', 'erp.example.com', 443, 'basic', 'active', '2026-10-01T00:00:00Z')").run();
     v9.prepare("INSERT INTO exposures (id, instance_id, endpoint_id, via, hostname, port, protection, state, created_at, proxy_from) VALUES ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '22222222-2222-4222-8222-222222222222', 'web', 'proxy', 'lan.example.net', 443, 'none', 'active', '2026-09-01T00:00:00Z', '192.0.2.20')").run();
     expect(() => v9.prepare("INSERT INTO exposures (id, instance_id, endpoint_id, via, hostname, port, protection, state, created_at) VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '22222222-2222-4222-8222-222222222222', 'web', 'public', 'customers.example.org', 443, 'none', 'active', 't')").run()).toThrow(/UNIQUE/);
+    v9.exec('DROP TABLE api_tokens'); // v14
     v9.pragma('user_version = 9');
     v9.close();
 
@@ -151,6 +153,7 @@ describe('state migration v11 -> v12 (decision 165)', () => {
     v11.prepare("INSERT INTO operations (id, idempotency_key, plan_id, actor, kind, instance_id, state, phase, created_at, result_json, seq) VALUES ('44444444-4444-4444-8444-444444444444', 'k', '33333333-3333-4333-8333-333333333333', 'admin', 'install', '22222222-2222-4222-8222-222222222222', 'succeeded', 'succeeded', 't', ?, 1)").run(
       JSON.stringify({ instanceId: '22222222-2222-4222-8222-222222222222', name: 'excalidraw', recoveryKey: words, recoveryNote: 'n', installationRecoveryKey: words, credentials: { username: 'admin', password: 'pw-FIXTURE' } }),
     );
+    v11.exec('DROP TABLE api_tokens'); // v14
     v11.pragma('user_version = 11');
     v11.close();
 
@@ -191,6 +194,7 @@ describe('state migration v12 -> v13 (decision 183)', () => {
     });
     v12.prepare("INSERT INTO plans VALUES ('99999999-3333-4333-8333-333333333333', 'admin', 'start', '22222222-2222-4222-8222-222222222222', '{}', 0, 't', 't', '00000000-0000-4000-8000-000000000000')").run();
     v12.prepare("INSERT INTO operations (id, idempotency_key, plan_id, actor, kind, instance_id, state, phase, created_at) VALUES ('00000000-0000-4000-8000-000000000000', 'k-early', '99999999-3333-4333-8333-333333333333', 'admin', 'start', '22222222-2222-4222-8222-222222222222', 'failed', 'failed', '2026-10-15T08:00:00Z')").run();
+    v12.exec('DROP TABLE api_tokens'); // v14
     v12.pragma('user_version = 12');
     v12.close();
 
@@ -211,6 +215,28 @@ describe('state migration v12 -> v13 (decision 183)', () => {
     // a plan is still consumed by one operation only
     expect(() => opened.prepare("INSERT INTO operations (id, idempotency_key, plan_id, actor, kind, instance_id, state, phase, created_at, seq) VALUES ('ffffffff-1111-4000-8000-000000000000', 'k-q4', '33333333-3333-4333-8333-333333333333', 'admin', 'stop', '22222222-2222-4222-8222-222222222222', 'queued', 'x', 't', 8)").run()).toThrow(/UNIQUE/);
     expect(opened.pragma('foreign_key_check')).toEqual([]);
+    opened.close();
+  });
+});
+
+describe('state migration v13 -> v14 (issue #71)', () => {
+  it('adds the table of API tokens and touches nothing else', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'harbor-mig14-'));
+    initializeState(dir, { clock: systemClock, ids: systemIds, config: { kept: true } });
+    const v13 = new Database(path.join(dir, 'harbor.db'));
+    v13.exec('DROP TABLE api_tokens');
+    v13.prepare("INSERT INTO sessions (token_hash, actor, created_at, expires_at) VALUES ('h', 'admin', 'x', '2099-01-01T00:00:00Z')").run();
+    v13.pragma('user_version = 13');
+    v13.close();
+
+    const opened = openState(dir);
+    expect(opened.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
+    expect(opened.prepare('SELECT config_json FROM installation').get()).toEqual({ config_json: '{"kept":true}' });
+    expect(opened.prepare('SELECT count(*) AS n FROM sessions').get()).toEqual({ n: 1 });
+    const add = (id: string, name: string, hash: string) => opened.prepare("INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, expires_at) VALUES (?, ?, ?, '[]', 't', 't')").run(id, name, hash);
+    add('1', 'agent', 'a');
+    expect(() => add('2', 'AGENT', 'b')).toThrow(/UNIQUE/);
+    expect(() => add('3', 'other', 'a')).toThrow(/UNIQUE/);
     opened.close();
   });
 });

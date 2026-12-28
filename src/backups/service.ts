@@ -17,6 +17,7 @@ import { readFileNoFollow } from '../bootstrap/safe-write.js';
 import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.js';
 import { recoveryWordsNeeded, wordsNeededError } from '../lifecycle/recovery-words.js';
 import { instanceDir, loadReleaseSnapshot, readSecret, readSettingsBytes, SETTINGS_FILE } from '../lifecycle/instance-dir.js';
+import { notEncryptedParts } from '../lifecycle/home-guard.js';
 import type { BackupPlaceSpec } from '../contracts/types.js';
 import { backupErrorCode, type BackupEngine, type TargetCall } from './engine.js';
 import { cardKeyLabel, cardPassword, KEY_LABEL_BACKUP, snapshotTags, tagValue, type SnapshotInfo, type TargetRuntime } from './restic.js';
@@ -261,6 +262,16 @@ export class BackupService {
   /** Decision 190: a backup place exists, so nightly runs need the machine key. */
   hasTargets(): boolean {
     return this.targetsStored().length > 0;
+  }
+  /** Backup places that are a folder on this machine (transport local): the disk they are on can fill up (REL-24). */
+  localFolders(): { name: string; path: string }[] {
+    return this.targetsStored().flatMap((t) => {
+      try {
+        return this.pkg(t.packageId).manifest.transport === 'local' && t.config['path'] ? [{ name: t.name, path: t.config['path'] }] : [];
+      } catch {
+        return []; // an app that holds backups, or a place type this Harbor no longer has
+      }
+    });
   }
   private targetsStored(): StoredTarget[] {
     return this.ctx.repo.setting<StoredTarget[]>(S.targets) ?? [];
@@ -708,8 +719,9 @@ export class BackupService {
     const success = runs.find((r) => r.state === 'succeeded' || r.state === 'partial');
     const g = this.policy();
     const folders = this.ownFolders(inst.id);
+    const parts = notEncryptedParts(this.ctx.repo.resources(inst.id));
     const nextAt = policy.enabled && !reason && !g.paused ? nextWindowStart(this.ctx.clock.now(), effectiveSchedule(g, policy)).toISOString() : null;
-    return { instanceId: inst.id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: !reason, reason: reason ? `${reason.message}. ${reason.next}` : null, policy, nextAt, lastRun: last ? this.runDto(last) : null, lastSuccessAt: success?.finishedAt ?? null, ...(folders.length ? { notIncluded: folders } : {}) };
+    return { instanceId: inst.id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: !reason, reason: reason ? `${reason.message}. ${reason.next}` : null, policy, nextAt, lastRun: last ? this.runDto(last) : null, lastSuccessAt: success?.finishedAt ?? null, ...(folders.length ? { notIncluded: folders } : {}), ...(parts.length ? { notEncrypted: parts } : {}) };
   }
   overview(): BackupsOverviewDto {
     const tools = this.tools.available();

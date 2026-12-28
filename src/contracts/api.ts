@@ -652,6 +652,9 @@ export interface AppHomeDto {
   // false only for homes installed before sealing worked: the next Start
   // seals their data in place (one-time migration).
   sealed: boolean;
+  // parts of its data that are still in plain Docker volumes: not encrypted, in no backup (an update by a Harbor before
+  // 0.58 made them). A `seal` plan moves them into the home. Absent when there are none
+  notEncrypted?: string[];
 }
 
 export interface StorageClaimDto {
@@ -699,6 +702,8 @@ export interface PlanDto {
   update?: { fromRevision: string; toRevision: string; fromVersion: string | null; toVersion: string | null; images: { service: string; from: string; to: string }[]; newSecrets: string[]; newStorage: string[]; newEndpoints: string[]; releaseNotes: string | null };
   // install plans: the app also gets an address on the tailnet once it runs (the review says who can reach it)
   onTailnet?: boolean;
+  // issue #71: an API token made it and only a person may approve it
+  approval?: PlanApprovalDto;
   exposure?: { endpointId: string; via: ExposureVia; url: string; protection: 'none' | 'basic'; makePrimary: boolean; credentials?: { username: string; password: string } };
 }
 
@@ -761,6 +766,8 @@ export interface OperationResultDto {
   // restore: the time of the restore point, and where the data from before it is kept
   restoredFrom?: string;
   previous?: string;
+  /** Uninstalled completely, but the data in these folders was not deleted: its drive was not connected. */
+  notDeleted?: string[];
   /** repair of a restore or an update that was cut short: one sentence that says which side the app runs on now. */
   outcome?: string;
 }
@@ -897,6 +904,42 @@ export interface SessionInfoDto {
   lastSeenAt: string | null;
   kind: 'session' | 'remember';
   current: boolean;
+}
+
+// ---- API tokens (issue #71): how a script or an AI agent uses Harbor without the administrator password
+// read = see apps, operations, the catalog and the machine; plan = make plans, which change nothing;
+// operate = also submit plans. They add up: a token has exactly the ones it was made with.
+export type TokenScope = 'read' | 'plan' | 'operate';
+export const TOKEN_SCOPES: readonly TokenScope[] = ['read', 'plan', 'operate'];
+// Every token starts with this, so that secret scanners can find one that leaked.
+export const TOKEN_PREFIX = 'harbor_pat_';
+export const TOKEN_MAX_DAYS = 365;
+// The actor on a token's plans and operations. ':' cannot be in a login name, so no person can have it.
+export const tokenActor = (name: string): string => `token:${name}`;
+export const tokenNameOf = (actor: string): string | null => (actor.startsWith('token:') ? actor.slice('token:'.length) : null);
+
+export interface ApiTokenDto {
+  id: string;
+  name: string;
+  scopes: TokenScope[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null; // to the minute
+  expired: boolean; // it opens nothing any more; it stays listed until it is revoked or replaced
+}
+// POST /v1/tokens: the only answer that holds the token itself
+export interface NewApiTokenDto extends ApiTokenDto {
+  token: string;
+}
+// A plan a token made that only a person may approve. GET /v1/plans lists the waiting ones; the token follows its own
+// with GET /v1/plans/{id}.
+export interface PlanApprovalDto {
+  tokenName: string;
+  what: string; // e.g. "Update Immich"
+  why: string; // why a person has to approve it
+  state: 'waiting' | 'approved' | 'declined' | 'expired' | 'replaced';
+  operationId: string | null; // approved: the operation that carries it out
+  replacedBy: string | null; // replaced: the newer plan that waits instead (the app changed meanwhile, or the token asked again)
 }
 
 // code: see ERROR_CODES in src/errors.ts; new codes may be added
@@ -1367,6 +1410,8 @@ export interface BackupAppDto {
   lastSuccessAt: string | null;
   // folders of your own this app uses (bring your own folder): no backup holds them. Absent when it uses none
   notIncluded?: string[];
+  // parts of an encrypted app that are not encrypted (AppHomeDto.notEncrypted): no backup holds them either
+  notEncrypted?: string[];
 }
 export interface BackupActivityDto {
   instanceId: string;

@@ -1147,3 +1147,49 @@ test('your own app from GitHub: account, repository, branch, check, then the ins
   await row.getByRole('button', { name: 'Forget', exact: true }).click();
   await expect(row).toHaveCount(0);
 });
+
+test('a token for an AI agent: made in Settings, its change waits on Home, a person approves it, and revoking ends it', async ({ page, request }) => {
+  await login(page);
+  await page.goto('/#/settings/account');
+  const card = page.getByRole('region', { name: 'Scripts and AI agents' });
+  await card.getByRole('button', { name: 'Make a token' }).click();
+  let dlg = page.getByRole('dialog', { name: 'Make a token' });
+  await dlg.getByLabel('Name', { exact: true }).fill('E2E agent');
+  await expect(dlg.getByRole('checkbox', { name: /^See your apps/ })).toBeChecked();
+  await expect(dlg.getByRole('checkbox', { name: /^Suggest changes/ })).toBeChecked();
+  await expect(dlg.getByRole('checkbox', { name: /^Make changes on its own/ })).not.toBeChecked();
+  await dlg.getByLabel('Ends after').selectOption({ label: '30 days' });
+  await dlg.getByRole('button', { name: 'Make token', exact: true }).click();
+  // Harbor asks for the password first (login()'s handler types it; api-tokens.test.ts proves the refusal)
+  dlg = page.getByRole('dialog', { name: 'Token for E2E agent' });
+  await expect(dlg).toContainText('Harbor cannot show it again');
+  const token = (await dlg.locator('code').textContent())!.trim();
+  expect(token).toMatch(/^harbor_pat_/);
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  await expect(card.getByRole('listitem')).toContainText(['E2E agent · can see, suggest changes']);
+  expect(await page.content()).not.toContain(token);
+
+  // the agent, elsewhere: it asks for an app
+  const agent = { authorization: `Bearer ${token}` };
+  const plan = (await (await request.post('/v1/plans', { headers: agent, data: { kind: 'install', packageId: 'excalidraw', name: 'agent-board' } })).json()) as { id: string; approval: { state: string } };
+  expect(plan.approval.state).toBe('waiting');
+  expect((await request.post('/v1/operations', { headers: { ...agent, 'idempotency-key': 'e2e-agent-1' }, data: { planId: plan.id } })).status()).toBe(403);
+
+  await page.goto('/#/home');
+  const asks = page.getByRole('region', { name: 'A program asks you for a change' });
+  await expect(asks).toContainText('Install Excalidraw · asked by E2E agent');
+  await asks.getByRole('button', { name: 'Look at it: Install Excalidraw' }).click();
+  const review = page.getByRole('dialog', { name: 'Review install' });
+  await expect(review).toContainText('Asked by E2E agent, a script or AI agent.');
+  await review.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect(asks).toHaveCount(0);
+  const answer = async () => ((await (await request.get(`/v1/plans/${plan.id}`, { headers: agent })).json()) as { approval: { state: string; operationId: string } }).approval;
+  expect((await answer()).state).toBe('approved');
+  await expect.poll(async () => ((await (await request.get(`/v1/operations/${(await answer()).operationId}`, { headers: agent })).json()) as { state: string }).state, { timeout: 30_000 }).toBe('succeeded');
+
+  await page.goto('/#/settings/account');
+  await card.getByRole('button', { name: 'Revoke E2E agent' }).click();
+  await page.getByRole('dialog', { name: 'Revoke E2E agent?' }).getByRole('button', { name: 'Revoke token' }).click();
+  await expect(card.getByRole('button', { name: 'Revoke E2E agent' })).toHaveCount(0);
+  expect((await request.get('/v1/instances', { headers: agent })).status()).toBe(401);
+});

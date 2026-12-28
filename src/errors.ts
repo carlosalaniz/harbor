@@ -25,6 +25,7 @@ export type ErrorCode =
   | 'UNAUTHENTICATED'
   | 'TOTP_REQUIRED'
   | 'CONFIRM_PASSWORD'
+  | 'TOKEN_NOT_ALLOWED'
   | 'FORBIDDEN_ORIGIN'
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
@@ -72,6 +73,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   TOTP_REQUIRED: 401,
   // 403, not 401: the session is fine, this action asks for the password again
   CONFIRM_PASSWORD: 403,
+  TOKEN_NOT_ALLOWED: 403,
   FORBIDDEN_ORIGIN: 403,
   NOT_FOUND: 404,
   RATE_LIMITED: 429,
@@ -117,6 +119,7 @@ const EXIT_CODE: Record<ErrorCode, number> = {
   UNAUTHENTICATED: 5,
   TOTP_REQUIRED: 5,
   CONFIRM_PASSWORD: 5,
+  TOKEN_NOT_ALLOWED: 5,
   FORBIDDEN_ORIGIN: 5,
   RATE_LIMITED: 5,
   INTERNAL: 1,
@@ -205,6 +208,7 @@ function defaultNextAction(code: ErrorCode): string {
     case 'INVALID_REQUEST': return 'Correct the request and retry.';
     case 'TOTP_REQUIRED': return 'Enter the 6-digit code from your authenticator app.';
     case 'CONFIRM_PASSWORD': return 'Type your password (POST /v1/account/confirm), then try again within ten minutes.';
+    case 'TOKEN_NOT_ALLOWED': return 'Use a token that has this right, or ask a person to do it in Harbor.';
     case 'UNAUTHENTICATED': return 'Log in and retry.';
     case 'FORBIDDEN_ORIGIN': return 'Use the configured local origin.';
     case 'NOT_FOUND': return 'Check the identifier.';

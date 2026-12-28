@@ -253,7 +253,7 @@ error, never overwritten.
 
 #### If you forgot your password
 
-Reset the administrator on the machine. Harbor must be stopped, and every session ends.
+Reset the administrator on the machine. Harbor must be stopped, and every session and every token ends.
 Your old password also protected the key that opens your encrypted apps and your backups. A reset
 cannot keep that key, so have your **12 recovery words** ready. Export a recovery file first
 (section 4f), then:
@@ -394,12 +394,35 @@ Everything the console and the CLI do is also in Harbor's API, and Harbor descri
 `GET /v1/openapi.json` (log in first) lists every call with its answers, for this exact version. Code generators
 for OpenAPI 3.1 can make a typed client from it. The same file is `docs/openapi.json` in the repository.
 
-- **Log in**: `POST /v1/sessions` with `username` and `password` gives a `token`; send it as `Authorization: Bearer <token>`.
+- **Log in**: send a token you made (next section) as `Authorization: Bearer <token>`. `POST /v1/sessions` with `username`
+  and `password` gives a session token with every right: do not hand that one to a script.
 - **Change something**: `POST /v1/plans` says what would happen. `POST /v1/operations` with that `planId` and an
   `Idempotency-Key` header of your choice does it. `GET /v1/operations/<id>` says when it is finished.
 - **Install**: without `location` the app is encrypted in the Harbor data folder, as in the console and the CLI.
   `"location": null` means no encryption. The finished operation's `result.url` is the app's address.
 - **Errors** always have the same form: `error.code`, `error.message` and `error.nextAction`.
+
+### Tokens: let a script or an AI agent use Harbor (since 0.58.0)
+
+A token is a long password for one program, with only the rights you choose and an end date (1 to 365 days). Make one in
+Settings → Account → *Scripts and AI agents*, or with `harbor tokens create <name> --can read,plan --days 90`.
+Harbor shows it once.
+
+| Right | The program can |
+|---|---|
+| `read` | see your apps, the store, backups, storage and notifications; no passwords, no logs |
+| `plan` | suggest a change. It waits up to 24 hours on Home, where you review it and say yes or no |
+| `operate` | make changes on its own. Give it together with `plan` |
+
+- **Always yours, even with `operate`:** deleting an app's data, restoring a backup, opening an app to the internet, giving it
+  more access to the machine, to a folder of yours or to the internet, installing without encryption, and changing
+  whether it asks for a password. These wait for your yes.
+- **Never for a token:** the terminal, passwords and keys, two-factor login, tokens, restarting the machine, updating Harbor and
+  most settings. Each call in `GET /v1/openapi.json` says which right it needs.
+- **Use it:** set `HARBOR_TOKEN`, or `HARBOR_TOKEN_FILE` with the path of a file that holds it, and run `harbor` as usual.
+- **End it:** *Revoke* in the same place, or `harbor tokens revoke <name>`. It stops at once, and what it left waiting is dropped.
+  A new Harbor password ends every token. So does restoring Harbor's database or a recovery file.
+- **From the terminal:** `harbor tokens list`, `harbor tokens waiting`, `harbor tokens approve <plan>`, `harbor tokens decline <plan>`.
 
 ### The queue (since 0.35.0)
 
@@ -444,8 +467,10 @@ queued items would read as Harbor's own and could not be cancelled.
 uninstall: in the console open the app's details, expand *Uninstall completely…*, type the app's name,
 confirm; or `harbor purge <instance>` (asks you to type the name unless `--yes`). It deletes the
 containers, the data volumes Harbor created for that app (after checking they really are Harbor's),
-its secrets and stored release, and frees the name and ports. Folders of yours are never touched.
-There is no undo.
+  its secrets and stored release, and frees the name and ports. The copy a restore kept aside goes too.
+  Folders of yours are never touched. There is no undo. If the app or that copy lives on a drive that is not
+  connected, Harbor cannot delete it: the review and the result say **NOT deleted** and where the data is.
+  Connect the drive first if you want it gone too; afterwards you delete that folder yourself.
 
 ### Data retention
 
@@ -529,7 +554,7 @@ the page does not change after a minute: `sudo systemctl restart harbor`. The da
 The data in your apps stays as it is. **You lose what you changed in Harbor after that copy:**
 
 - **Password:** log in with the password and the two-factor app of that day; the recovery words of that day count.
-  If you changed the password later, the old one opens Harbor and your encrypted apps. Everyone is logged out.
+  If you changed the password later, the old one opens Harbor and your encrypted apps. Everyone is logged out, and every token for a script or AI agent ends.
 - **An app you updated later** shows *unknown*: choose **Update** again. Do not remove it first, because Harbor then
   refuses to reinstall it.
 - **An app you removed later, or whose settings you changed later:** choose **Remove**, then **Reinstall**. This keeps
@@ -591,7 +616,8 @@ or an ext4 drive). An app on plain Docker volumes says *Not encrypted* in its Ba
 first (*Encrypt* in its window, or `harbor seal <app>`). Folders of your own (bring your own folder) are
 not included: Harbor never owns them, back them up with your own tool. Such an app never shows a plain *Up to
 date*: Settings → Backups, its own window, `harbor backup` and the install review name each folder that is
-not in the backup.
+not in the backup. The same goes for a part of an app that is not encrypted yet (see *An encrypted app with a part
+that is not* below).
 
 **Privacy.** Everything is encrypted on this machine before it leaves (restic: AES-256). The place only
 stores pieces it cannot read. It does see sizes and times, the IP address of your connection, and the names of this
@@ -657,7 +683,8 @@ skipped, never forced open.
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
 release of that moment, and starts it. Anything that fails puts it back exactly as it was; after a power
 cut in the middle, press **Put it back** (see *Failure states* above). The copy
-kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`), so a wrong
+kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`) or uninstall the app
+completely, so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 
 **4. Restore on a new machine.** Install Harbor, then Settings → Backups → *Add a place* with the same
@@ -736,14 +763,17 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
 - Insert and removal also raise a bell notification (one row per drive, resolved when it leaves).
   A freshly inserted drive is mounted automatically (Settings → Storage has an
   *Automatically mount inserted drives* toggle, on by default).
-- If a drive holding an app folder is removed, Harbor stops the app to protect its data and the
+- If a drive holding an app folder or a whole app is removed, Harbor stops the app to protect its data and the
   bell says which app lost its drive. Home shows *Needs its drive*; starting is refused
   (`DATA_MISSING`) until the drive (or a restored folder with its marker) is back at the same
   path. A replacement drive can be accepted from the app drawer (*Use this folder instead* —
-  available once the app is stopped); nothing is ever started against the wrong folder.
+  available once the app is stopped; not for a whole app, which needs its own drive or a restore
+  from a backup); nothing is ever started against the wrong folder.
   When the right folder is back, Harbor starts the app again by itself
   (*Automatically start apps when their drive returns*, on by default) and the
-  bell row disappears.
+  bell row disappears. A whole app comes back locked: if nobody has logged in since the machine
+  started, it starts after the next login (an app with its own passphrase, after you type it). An app you
+  stopped yourself stays stopped.
 - An encrypted app starts only when its folders on the drive are the ones Harbor made (real folders, not
   links to another place) and its data is encrypted and unlocked. Otherwise the start is refused with
   `DATA_MISSING`. If Harbor finds this while the app runs, it stops the app and the bell says why. Put the
@@ -923,6 +953,11 @@ one extra copy, and the plain volumes are deleted only after the sealed app has 
 before that leaves it running unencrypted as before. Old blocks of the plain volumes cannot be scrubbed
 and may stay recoverable on the disk until overwritten. Folders of your own are never moved.
 
+**An encrypted app with a part that is not.** Before 0.58, an update that added a new data volume to an encrypted
+app put it in a plain Docker volume: readable on disk, and in no backup. Harbor names such a part on the app's page
+(*Data*), in its backups and in `harbor inspect <app>`. *Encrypt the rest…* there, or `harbor seal <app>`, copies it
+into the encrypted folder the app already has, with the same steps as above. *Move to…* takes it along too.
+
 **Move an app** (decision 145): app details → *Move to…*, or `harbor move <app> --location
 /mnt/photos/harbor-apps` — between the Harbor data folder and an ext4 drive, or drive to drive. It is the
 same app with the same key: its passphrase, its own 12 words and your Harbor recovery key keep working.
@@ -962,7 +997,7 @@ The console's **Settings** page covers what a household operator needs after boo
 
 | Section | What you can do |
 |---|---|
-| Account | change the administrator password (every other logged-in browser or CLI is signed out); *Remember this browser* (30-day session), the session list, *Log out of other sessions*, *Log out*; *What should Home call you?* sets the greeting name Home shows ("Good evening, Carlos") — the login name stays the credential, clearing it falls back to the login name |
+| Account | change the administrator password (every other logged-in browser or CLI is signed out, and every token ends); *Remember this browser* (30-day session), the session list, *Log out of other sessions*, *Log out*; *Scripts and AI agents* (section 4); *What should Home call you?* sets the greeting name Home shows ("Good evening, Carlos") — the login name stays the credential, clearing it falls back to the login name |
 | Who can reach my apps | every app and every way in on one page: your home network, Tailscale, the internet, and whether a password is asked. It changes nothing itself; each line leads to the page that does |
 | Network | **secure addresses** on your home network: turn on HTTPS for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate); the card shows whether *this* browser already trusts it, and *How to trust it on a new device…* walks through macOS, iOS (install the profile, then enable full trust), Windows, Android and Linux, plus the Firefox note. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the card then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
 | Remote access | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the node name; turn *Harbor on your tailnet* on or off; **Every app on Tailscale** (give every app its own tailnet address, see §6a); **Apps on Tailscale** (tick the apps that get an address, *Select all* / *Select none*, review and apply in one go); log out of the tailnet |
@@ -978,7 +1013,7 @@ The console's **Settings** page covers what a household operator needs after boo
 | Overview (name) | rename the machine (shown in Settings and the browser tab) |
 | Help | this guide, for the version you run (it opens on GitHub), the same guide as plain text from your own machine for when there is no internet, and where to ask a question or report a problem |
 
-The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
+The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor tokens create|list|revoke`, `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
 
 On a desktop the section list and the section scroll separately. On a phone or tablet Settings opens as a list;
 tap a section to open it, and *‹ Settings* goes back.
@@ -1008,6 +1043,12 @@ badge without deleting anything. Dismissing deletes the row outright — a one-s
 install) is gone for good, while a row for a problem that still exists (a missing drive) comes back
 on the next check, because the condition is still true. When more than 30 rows pile up, a
 **View all** button opens the full history in a dialog.
+
+Two warnings to know. *A part of … is not working*: an app can be several programs (its page, a
+database, a cache), and one of them has been down or restarting for five minutes; the message names it
+and says what to do. *… is 90% full*: one row for each disk that fills up, for the system disk and for every
+disk that holds an app, a folder you gave an app or a backup place, with the name it has in
+Settings → Storage and what is on it.
 
 Each notification brings its own button: *Harbor x.y.z is available* → **Install now** (opens Overview
 with the update's confirm), an app update → **Update now** (the usual review), a failed backup →
@@ -1066,7 +1107,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
 
 ## 4d. Your own apps and updates
 
-- **Upload a package**: App Store → *+ Your own app* (or `harbor packages add my-app.zip`). A package is a zip with `manifest.yaml`, `compose.yaml`, optionally `README.md`, an icon and screenshots; see [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) for the template. Harbor validates it, pins the images by digest, and lists it under *Your apps*. Install it like any other app. Check a folder before you zip or push it with `harbor packages validate <folder>` (the daemon's own validators, offline, no login).
+- **Upload a package**: App Store → *+ Your own app* (or `harbor packages add my-app.zip`). A package is a zip with `manifest.yaml`, `compose.yaml`, optionally `README.md`, an icon and screenshots; see [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md) for the template. Harbor validates it, pins the images by digest, and lists it under *Your apps*. Install it like any other app. Start a new one with `harbor packages init <folder>` (a small app that works, to change into yours). Check a folder before you zip or push it with `harbor packages validate <folder>`: an error names the file, the line and the column. Both work offline, without a login.
 - **Add an app from GitHub**: App Store → *+ Your own app* → *GitHub* → *Sign in with GitHub*. Approve *Harbor App Manager* on GitHub, check that the next page shows the same code as your Harbor, and press *Connect* (a different code, or none: close the page, somebody else started that sign-in); the browser comes back to Harbor (on a public address, press *Back to Harbor*). Then pick the repository (type to find it; the list shows only those with a `harbor/` folder at the top of the default branch, untick *Only Harbor apps* for an app in a subfolder or on another branch), the branch and *Redeploy on commit*, and press *Next* to install. Repository missing? *Choose repositories on GitHub*. You can add several accounts. If getharbor.app cannot be reached, Harbor shows a code to type on GitHub instead. getharbor.app receives your Harbor's address and passes your sign-in on sealed, so only your Harbor can open it. From the terminal: `harbor github sign-in [--code]`, `harbor github repos|branches|check`, `harbor sources add <url> --github <login>`.
 - **Add an app from another git host**: App Store → *+ Your own app* → *Other git host* (or `harbor sources add https://github.com/you/your-app [--branch main] [--path apps/x] [--auto-redeploy]`). The repository keeps the package in a `harbor/` folder and may build its services from its own Dockerfile ([DEVELOPER_PACKAGES.md §7](DEVELOPER_PACKAGES.md)). Harbor checks the branch every 15 minutes; a new commit becomes an update, deployed by itself if *Redeploy on commit* is on. App Store → *Your repositories* lists them (`harbor sources`), with *Check now*, the redeploy switch and *Forget* (`harbor sources check|redeploy|remove <app>`; the package and installed apps stay).
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *private (token stored)* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your repositories* → *Token* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or remove it there (`--clear`). Forgetting the source deletes its token. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → *Branch* (`harbor sources branch <app> <branch>`, 0.52.0): the token and the redeploy switch stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
@@ -1076,7 +1117,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
   - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed).
-- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
+- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
 ### Where the built-in apps come from (the official catalog)
@@ -1476,6 +1517,10 @@ Restarting Harbor never stops application containers (they belong to Docker with
 intentionally stopped instances stay stopped. Harbor re-observes and reports actual readiness.
 Sealed apps are the exception: they stay locked (and down) until the first login after the
 reboot, and come back on their own once it happened — see §4a2 above.
+
+If Harbor itself meets an error it did not expect, it writes one line to the journal (`unexpected error: …`), closes and
+starts again within seconds. Your apps keep running. A change to an app that was not finished then waits for you in the
+console, like after a power cut.
 
 ## 6. Platform tools
 

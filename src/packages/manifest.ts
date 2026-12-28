@@ -1,21 +1,18 @@
 import { MANIFEST_SCHEMA } from '../contracts/manifest.schema.js';
 import { INTERPOLATION_RE, SECRET_TEMPLATE_SLOT } from '../contracts/patterns.js';
 import type { ComposeSource, Manifest } from '../contracts/types.js';
-import { compile, formatErrors } from '../contracts/validate.js';
-import { HarborError } from '../errors.js';
+import { compile } from '../contracts/validate.js';
 import { declaredMinHarborProblem } from './min-harbor.js';
+import { packageError, problemsFromText, schemaProblems } from './problems.js';
 import { NVIDIA_RESERVED_ENV } from '../planner/gpu.js';
 import { settingValueProblem } from '../planner/settings.js';
 import { ADVERTISE_RESERVED_TXT } from '../advertise/adverts.js';
 
 export function validateManifestShape(value: unknown, label = 'manifest.yaml'): Manifest {
   const validate = compile<Manifest>(MANIFEST_SCHEMA);
-  if (!validate(value)) {
-    const details = formatErrors(validate.errors);
-    throw new HarborError('INVALID_PACKAGE', `${label}: ${details[0] ?? 'invalid'}`, { details });
-  }
+  if (!validate(value)) throw packageError(label, value, schemaProblems(value, MANIFEST_SCHEMA, validate.errors));
   const minHarbor = declaredMinHarborProblem(value.release.minHarbor);
-  if (minHarbor) throw new HarborError('INVALID_PACKAGE', `${label}: ${minHarbor}`);
+  if (minHarbor) throw packageError(label, value, [{ at: ['release', 'minHarbor'], text: minHarbor }]);
   return value;
 }
 
@@ -210,7 +207,5 @@ export function validateManifestReferences(manifest: Manifest, compose: ComposeS
     if (INTERPOLATION_RE.test(text)) problems.push('metadata/setup text must not contain interpolation expressions');
   }
 
-  if (problems.length) {
-    throw new HarborError('INVALID_PACKAGE', `${label}: ${problems[0]}`, { details: problems });
-  }
+  if (problems.length) throw packageError(label, manifest, problemsFromText(manifest, problems));
 }

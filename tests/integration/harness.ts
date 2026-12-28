@@ -163,14 +163,15 @@ export class Api {
 
 // `pnpm gate` runs integration shards side by side (decision 231): each shard gets its own band of app ports
 // (HARBOR_IT_PORT_BAND="20000-21999"), handed out 40 at a time, so two shards never draw overlapping ranges. Without
-// it a range starts after a free port, which is only safe while one process runs the files.
+// it the band is 27000-31999 (clear of every gate slot, below the ports Linux and macOS hand out), from a place that depends on
+// the process. Never a range beside freePort(): macOS hands those out in order, so the next server anywhere that asks
+// for "any port" landed in it, and an app that a backup had stopped for a moment could not start again.
 let bandNext = 0;
-function bandRange(): { from: number; to: number } | null {
+function bandRange(): { from: number; to: number } {
   const m = /^(\d+)-(\d+)$/.exec(process.env['HARBOR_IT_PORT_BAND'] ?? '');
-  if (!m) return null;
-  const [lo, hi] = [Number(m[1]), Number(m[2])];
+  const [lo, hi] = m ? [Number(m[1]), Number(m[2])] : [27_000, 31_999];
   const slots = Math.floor((hi - lo + 1) / 40);
-  const from = lo + (bandNext++ % slots) * 40;
+  const from = lo + (((m ? 0 : process.pid * 7) + bandNext++) % slots) * 40;
   return { from, to: from + 39 };
 }
 export async function startHarness(opts: { catalogDir?: string; overrides?: DaemonOverrides; portRange?: { from: number; to: number }; noAdmin?: boolean; config?: Record<string, unknown> } = {}): Promise<Harness> {
@@ -179,25 +180,8 @@ export async function startHarness(opts: { catalogDir?: string; overrides?: Daem
   const catalogDir = opts.catalogDir ?? path.join(root, 'catalog');
   if (!opts.catalogDir) cpSync(REPO_CATALOG, catalogDir, { recursive: true });
   const port = await freePort();
-  const base = await freePort();
   const clock = new MutableClock();
-  // A private port range far from the default so parallel test files do not collide.
-  // The range must stay clear of the management port AND any test LAN port (testPort(999)
-  // in setup-selfupdate.test.ts): freePort() can hand out any ephemeral port, so if the
-  // random range swallows either one, shift it above both.
-  // …and inside the valid port space: freePort() can hand out anything up to
-  // 65535, and a range running past it fails config validation outright
-  // (flaky "appPortRange/to must be <= 65535" on unlucky draws).
-  let range = opts.portRange ?? bandRange() ?? { from: base + 1, to: base + 40 };
-  if (!opts.portRange && !process.env['HARBOR_IT_PORT_BAND']) {
-    const reserved = [port, testPort(999)];
-    const fits = (r: { from: number; to: number }) => r.to <= 65_000 && !reserved.some((p) => p >= r.from && p <= r.to);
-    let seed = base;
-    while (!fits(range)) {
-      seed = seed > 60_000 ? 34_000 + (seed % 5_000) : seed + 41; // clear of every gate slot's ports (scripts/gate.mjs), also +20000
-      range = { from: seed + 1, to: seed + 40 };
-    }
-  }
+  const range = opts.portRange ?? bandRange();
   const config = normalizeConfig(
     { stateDir, catalogDir, userDataDir: path.join(root, 'data'), docker: { mode: 'fake' }, listen: { host: '127.0.0.1', port }, appPortRange: range, planTtlSeconds: 900, sessionTtlSeconds: 3600, logLevel: 'error', catalog: { url: null }, ...(opts.config ?? {}) },
     root,

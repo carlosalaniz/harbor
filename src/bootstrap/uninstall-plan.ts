@@ -1,6 +1,7 @@
 // What `harbor uninstall` tells the person before and after (issue #59): the apps by name, what happens to their data
 // in words, and what stays on the machine. Pure, except readApps() and what the caller passes in.
 import type { InstanceRow, ResourceRow } from '../state/repo.js';
+import { plainPartsOf } from '../lifecycle/home-guard.js';
 import { PRODUCT } from '../naming.js';
 
 export const CONFIRM_WORD: string = PRODUCT.codename;
@@ -19,8 +20,8 @@ export function readApps(repo: { listInstances(): InstanceRow[]; resources(id: s
     const home = resources.find((r) => r.kind === 'volume' && r.role === '__home__');
     return {
       name: inst.displayName ?? inst.name,
-      // an app with its own folder keeps its data there; its Docker volumes only point into it
-      volumes: home ? 0 : resources.filter((r) => r.kind === 'volume').length,
+      // the volumes of an app with its own folder only point into it, except a part that is not encrypted yet
+      volumes: plainPartsOf(resources).length,
       home: home?.name ?? null,
       encrypted: home?.metadata?.['kernelSealed'] === true,
       folders: resources.filter((r) => r.kind === 'bind').map((r) => r.name),

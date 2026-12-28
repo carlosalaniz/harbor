@@ -5,6 +5,7 @@ import { LOCAL_CONFIG } from '../local-config.js';
 import { promptHidden, readStdinAll } from '../prompt.js';
 import { loadConfig } from '../../config.js';
 import { HarborError } from '../../errors.js';
+import { PRODUCT } from '../../naming.js';
 import { resetTwoFactor } from '../../maintenance.js';
 
 export function registerAccount(program: Command, { client, out }: CliDeps): void {
@@ -27,8 +28,8 @@ export function registerAccount(program: Command, { client, out }: CliDeps): voi
         const again = await promptHidden('New password (again): ');
         if (next !== again) throw new HarborError('INVALID_REQUEST', 'the two new passwords differ');
       }
-      const r = await api.post<{ revokedSessions: number }>('/v1/account/password', { currentPassword: current, newPassword: next }, {}, 'PUT');
-      out(r, () => `Password changed. ${r.revokedSessions} other session(s) logged out.`);
+      const r = await api.post<{ revokedSessions: number; revokedTokens: number }>('/v1/account/password', { currentPassword: current, newPassword: next }, {}, 'PUT');
+      out(r, () => `Password changed. ${r.revokedSessions} other session(s) logged out.${r.revokedTokens ? ` ${r.revokedTokens} token(s) of scripts and AI agents revoked: make new ones (${PRODUCT.cliName} tokens create).` : ''}`);
     });
 
   account

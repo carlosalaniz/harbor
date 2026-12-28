@@ -3,13 +3,20 @@
   "info": {
     "title": "Harbor API",
     "version": "0.57.0",
-    "description": "The API of one Harbor. The console and the `harbor` command use these same routes.\n\n**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.\n\n**Change an app:** `POST /v1/plans` says what would happen and changes nothing. `POST /v1/operations` with the plan id does it. Then poll `GET /v1/operations/{id}` until `state` is `succeeded`, `failed`, `needs_action` or `cancelled`.\n\n**Errors:** every error has the same shape. Decide by `error.code` (and `error.reason` when present); the texts are for people and may change.\n\nFields and values may be added to any answer, so ignore the ones you do not know."
+    "description": "The API of one Harbor. The console and the `harbor` command use these same routes.\n\n**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.\n\n**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Account, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.\n\n**A person decides** what a token may not: every plan of a token without `operate`, and plans that lower a protection, delete or replace data, open an app to the internet or give it more of the machine. Such a plan has `approval`. Poll `GET /v1/plans/{id}` until `approval.state` is `approved` (then `approval.operationId` is the operation), `declined` or `expired`.\n\n**Change an app:** `POST /v1/plans` says what would happen and changes nothing. `POST /v1/operations` with the plan id does it. Then poll `GET /v1/operations/{id}` until `state` is `succeeded`, `failed`, `needs_action` or `cancelled`.\n\n**Errors:** every error has the same shape. Decide by `error.code` (and `error.reason` when present); the texts are for people and may change.\n\nFields and values may be added to any answer, so ignore the ones you do not know."
   },
   "components": {
     "securitySchemes": {
       "bearer": {
         "type": "http",
-        "scheme": "bearer"
+        "scheme": "bearer",
+        "description": "A session: everything the administrator can do."
+      },
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "harbor_pat_…",
+        "description": "An API token, limited to its rights: read, plan, operate."
       }
     },
     "schemas": {
@@ -302,6 +309,52 @@
           "state"
         ]
       },
+      "ApiTokenDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "plan",
+                "operate"
+              ]
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "createdAt",
+          "expiresAt",
+          "lastUsedAt",
+          "expired"
+        ]
+      },
       "AppBackupsDto": {
         "type": "object",
         "properties": {
@@ -349,6 +402,12 @@
             ]
           },
           "notIncluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notEncrypted": {
             "type": "array",
             "items": {
               "type": "string"
@@ -438,6 +497,12 @@
           },
           "sealed": {
             "type": "boolean"
+          },
+          "notEncrypted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -771,6 +836,12 @@
             ]
           },
           "notIncluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notEncrypted": {
             "type": "array",
             "items": {
               "type": "string"
@@ -4788,6 +4859,56 @@
           "hosts"
         ]
       },
+      "NewApiTokenDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "plan",
+                "operate"
+              ]
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "createdAt",
+          "expiresAt",
+          "lastUsedAt",
+          "expired",
+          "token"
+        ]
+      },
       "NotificationActionDto": {
         "type": "object",
         "properties": {
@@ -5386,6 +5507,13 @@
           "previous": {
             "type": "string"
           },
+          "notDeleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Uninstalled completely, but the data in these folders was not deleted: its drive was not connected."
+          },
           "outcome": {
             "type": "string",
             "description": "repair of a restore or an update that was cut short: one sentence that says which side the app runs on now."
@@ -5653,6 +5781,50 @@
           "service",
           "permission",
           "label"
+        ]
+      },
+      "PlanApprovalDto": {
+        "type": "object",
+        "properties": {
+          "tokenName": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "approved",
+              "declined",
+              "expired",
+              "replaced"
+            ]
+          },
+          "operationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replacedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tokenName",
+          "what",
+          "why",
+          "state",
+          "operationId",
+          "replacedBy"
         ]
       },
       "PlanDto": {
@@ -6017,6 +6189,9 @@
           },
           "onTailnet": {
             "type": "boolean"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/PlanApprovalDto"
           },
           "exposure": {
             "type": "object",
@@ -8269,7 +8444,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "What went wrong, for programs. Known codes: INVALID_PACKAGE, UNSUPPORTED_CAPABILITY, INVALID_REQUEST, MALFORMED_JSON, NAME_CONFLICT, PORT_CONFLICT, STATE_CHANGED, IDEMPOTENCY_CONFLICT, OWNERSHIP_CONFLICT, INVALID_STATE, MACHINE_KEY_LOCKED, HOST_KEY_UNCONFIRMED, BUSY, NOT_CANCELLABLE, REVIEW_NEEDED, CANCELLED, DATA_MISSING, SECRET_MISSING, PERMISSION_REQUIRED, UNTRUSTED_SOURCE, SOURCE_REFUSED, KERNEL_MODULE_MISSING, SETTING_INVALID, PLAN_EXPIRED, PLAN_STALE, READINESS_TIMEOUT, DOCKER_UNAVAILABLE, STATE_UNAVAILABLE, UNAUTHENTICATED, TOTP_REQUIRED, CONFIRM_PASSWORD, FORBIDDEN_ORIGIN, NOT_FOUND, RATE_LIMITED, OPERATION_FAILED, INTERNAL. New ones may be added."
+                "description": "What went wrong, for programs. Known codes: INVALID_PACKAGE, UNSUPPORTED_CAPABILITY, INVALID_REQUEST, MALFORMED_JSON, NAME_CONFLICT, PORT_CONFLICT, STATE_CHANGED, IDEMPOTENCY_CONFLICT, OWNERSHIP_CONFLICT, INVALID_STATE, MACHINE_KEY_LOCKED, HOST_KEY_UNCONFIRMED, BUSY, NOT_CANCELLABLE, REVIEW_NEEDED, CANCELLED, DATA_MISSING, SECRET_MISSING, PERMISSION_REQUIRED, UNTRUSTED_SOURCE, SOURCE_REFUSED, KERNEL_MODULE_MISSING, SETTING_INVALID, PLAN_EXPIRED, PLAN_STALE, READINESS_TIMEOUT, DOCKER_UNAVAILABLE, STATE_UNAVAILABLE, UNAUTHENTICATED, TOTP_REQUIRED, CONFIRM_PASSWORD, TOKEN_NOT_ALLOWED, FORBIDDEN_ORIGIN, NOT_FOUND, RATE_LIMITED, OPERATION_FAILED, INTERNAL. New ones may be added."
               },
               "message": {
                 "type": "string",
@@ -8332,7 +8507,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8351,7 +8526,27 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          },
+          {
+            "token": [
+              "plan"
+            ]
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/healthz": {
@@ -8386,7 +8581,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8429,7 +8624,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8534,7 +8729,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8608,7 +8803,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8660,7 +8855,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8679,7 +8874,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/system/update/check": {
@@ -8712,7 +8917,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8793,7 +8998,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8915,7 +9120,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8996,7 +9201,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9041,7 +9246,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9086,7 +9291,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9191,7 +9396,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9342,7 +9547,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9424,7 +9629,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9508,7 +9713,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9580,7 +9785,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9599,7 +9804,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/catalog": {
@@ -9643,7 +9858,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9662,7 +9877,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/catalog/status": {
@@ -9695,7 +9920,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9714,7 +9939,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/catalog/refresh": {
@@ -9747,7 +9982,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9810,7 +10045,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9849,7 +10084,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/catalog/{id}/asset/{name}": {
@@ -9894,7 +10139,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9966,7 +10211,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9985,7 +10230,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/system/storage/usage": {
@@ -10018,7 +10273,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10047,7 +10302,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/notifications": {
@@ -10094,7 +10359,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10123,7 +10388,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "delete": {
         "operationId": "dismissAllNotifications",
@@ -10154,7 +10429,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10217,7 +10492,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10289,7 +10564,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10352,7 +10627,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10435,7 +10710,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10610,7 +10885,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10702,7 +10977,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10762,7 +11037,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10781,7 +11056,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "put": {
         "operationId": "setUpdatePolicy",
@@ -10849,7 +11134,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10951,7 +11236,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11092,7 +11377,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11186,7 +11471,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11310,7 +11595,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11457,7 +11742,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11581,7 +11866,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11684,7 +11969,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11777,7 +12062,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11880,7 +12165,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12004,7 +12289,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12095,7 +12380,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12211,7 +12496,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12335,7 +12620,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12418,7 +12703,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12540,7 +12825,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12616,7 +12901,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12688,7 +12973,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12744,7 +13029,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12848,7 +13133,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12963,7 +13248,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13077,7 +13362,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13188,7 +13473,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13290,7 +13575,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13373,7 +13658,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13447,7 +13732,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13530,7 +13815,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13549,7 +13834,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/instances/{id}": {
@@ -13593,7 +13888,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13632,7 +13927,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/instances/{id}/widget": {
@@ -13683,7 +13988,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13722,7 +14027,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/plans/{id}": {
@@ -13765,7 +14080,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13776,6 +14091,110 @@
           },
           "404": {
             "description": "There is no such thing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          },
+          {
+            "token": [
+              "plan"
+            ]
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "declinePlan",
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Say no to a plan an API token made",
+        "description": "Say no to a token's plan that waits for a person. Nothing was changed by it; the token sees `declined`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13847,7 +14266,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13886,7 +14305,22 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       }
     },
     "/v1/platform-tools": {
@@ -13930,7 +14364,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13949,7 +14383,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/links": {
@@ -13993,7 +14437,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14012,7 +14456,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/exposures": {
@@ -14067,7 +14521,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14086,7 +14540,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/account/password": {
@@ -14096,7 +14560,7 @@
           "Account"
         ],
         "summary": "Change the administrator password",
-        "description": "Change the administrator password (current password required); every other session is revoked.",
+        "description": "Change the administrator password (current password required); every other session and every API token is revoked.",
         "requestBody": {
           "required": true,
           "content": {
@@ -14134,10 +14598,14 @@
                   "properties": {
                     "revokedSessions": {
                       "type": "number"
+                    },
+                    "revokedTokens": {
+                      "type": "number"
                     }
                   },
                   "required": [
-                    "revokedSessions"
+                    "revokedSessions",
+                    "revokedTokens"
                   ]
                 }
               }
@@ -14164,7 +14632,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14275,7 +14743,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14383,7 +14851,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14455,7 +14923,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14555,7 +15023,276 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tokens": {
+      "get": {
+        "operationId": "listTokens",
+        "tags": [
+          "Account"
+        ],
+        "summary": "List API tokens, without the tokens themselves",
+        "description": "API tokens: name, rights, when each was made, last used (to the minute) and ends. Never the tokens themselves: Harbor stores only a hash.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApiTokenDto"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createToken",
+        "tags": [
+          "Account"
+        ],
+        "summary": "Make an API token; the answer is the only place it is shown",
+        "description": "Make an API token for a script or an AI agent (403 CONFIRM_PASSWORD until the password was confirmed). Rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. `token` in the answer is shown this once. An ended token of the same name is replaced.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "scopes",
+                  "days"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "read",
+                        "plan",
+                        "operate"
+                      ]
+                    }
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewApiTokenDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong tries; wait and try again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tokens/{id}": {
+      "delete": {
+        "operationId": "revokeToken",
+        "tags": [
+          "Account"
+        ],
+        "summary": "Revoke an API token; it stops working at once",
+        "description": "Revoke a token. It stops working at once; what it left waiting (plans, operations that have not started, an update that waits for a backup) is dropped.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14617,7 +15354,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14703,7 +15440,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14799,7 +15536,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14902,7 +15639,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15015,7 +15752,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15126,7 +15863,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15229,7 +15966,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15342,7 +16079,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15457,7 +16194,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15530,7 +16267,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15592,7 +16329,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15664,7 +16401,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15746,7 +16483,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15765,7 +16502,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/host/folders": {
@@ -15810,7 +16557,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15923,7 +16670,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16007,7 +16754,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16101,7 +16848,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16195,7 +16942,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16289,7 +17036,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16373,7 +17120,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16457,7 +17204,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16551,7 +17298,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16664,7 +17411,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16726,7 +17473,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16745,7 +17492,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "post": {
         "operationId": "addDomain",
@@ -16807,7 +17564,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16891,7 +17648,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16968,7 +17725,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17050,7 +17807,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17094,7 +17851,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17178,7 +17935,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17231,7 +17988,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17356,7 +18113,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17418,7 +18175,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17514,7 +18271,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17683,7 +18440,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17758,7 +18515,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17867,7 +18624,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17953,7 +18710,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18035,7 +18792,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18054,7 +18811,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/system/power": {
@@ -18138,7 +18905,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18238,7 +19005,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18293,7 +19060,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18376,7 +19143,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18429,7 +19196,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18481,7 +19248,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18500,7 +19267,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "put": {
         "operationId": "setTailscaleForAll",
@@ -18564,7 +19341,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18666,7 +19443,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18793,7 +19570,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18869,7 +19646,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18954,7 +19731,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19007,13 +19784,74 @@
       }
     },
     "/v1/plans": {
+      "get": {
+        "operationId": "listWaitingPlans",
+        "tags": [
+          "Operations"
+        ],
+        "summary": "List plans of API tokens that wait for a person",
+        "description": "Plans an API token made that wait for a person (issue #71), oldest first. Approve one with POST /v1/operations, or with update-after-backup for an update; say no with DELETE. Each waits for 24 hours.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PlanDto"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "operationId": "createPlan",
         "tags": [
           "Operations"
         ],
         "summary": "Plan a change to an app; nothing changes yet",
-        "description": "Create an immutable plan. Install: {kind, packageId, name?, storage?, location?, main?, links?, internet?}; without location the app is encrypted in the Harbor data folder, and location: null installs it on plain Docker volumes, not encrypted. Configure: {kind, instanceId, secrets?, links?, settings?, internet?}. Others: {kind, instanceId}. Operator-provided secret values never go into a plan: they travel with POST /v1/operations.",
+        "description": "Create an immutable plan. Made with an API token, a plan may need a person: then it has `approval`, waits for 24 hours instead of 15 minutes, and GET /v1/plans/{id} says when the person decided. Install: {kind, packageId, name?, storage?, location?, main?, links?, internet?}; without location the app is encrypted in the Harbor data folder, and location: null installs it on plain Docker volumes, not encrypted. Configure: {kind, instanceId, secrets?, links?, settings?, internet?}. Others: {kind, instanceId}. Operator-provided secret values never go into a plan: they travel with POST /v1/operations.",
         "requestBody": {
           "required": true,
           "content": {
@@ -19641,7 +20479,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19700,7 +20538,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "plan"
+            ]
+          }
+        ]
       }
     },
     "/v1/operations": {
@@ -19860,7 +20708,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19919,7 +20767,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       },
       "get": {
         "operationId": "listOperations",
@@ -19961,7 +20819,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19990,7 +20848,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/operations/{id}/cancel": {
@@ -20034,7 +20902,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20127,7 +20995,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20146,7 +21014,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/found-apps/adopt": {
@@ -20223,7 +21101,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20305,7 +21183,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20324,7 +21202,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/network/https": {
@@ -20357,7 +21245,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20376,7 +21264,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "put": {
         "operationId": "setNetworkHttps",
@@ -20439,7 +21337,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20511,7 +21409,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20565,7 +21463,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20627,7 +21525,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20646,7 +21544,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       }
     },
     "/v1/backups/policy": {
@@ -20752,7 +21660,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20877,7 +21785,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21009,7 +21917,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21102,7 +22010,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21195,7 +22103,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21319,7 +22227,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21453,7 +22361,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21557,7 +22465,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21698,7 +22606,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21803,7 +22711,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21842,7 +22750,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "put": {
         "operationId": "setAppBackups",
@@ -21954,7 +22872,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22047,7 +22965,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22212,7 +23130,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22261,7 +23179,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       },
       "get": {
         "operationId": "getUpdateAfterBackup",
@@ -22303,7 +23231,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22342,7 +23270,22 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          },
+          {
+            "token": [
+              "operate"
+            ]
+          }
+        ]
       },
       "delete": {
         "operationId": "forgetUpdateAfterBackup",
@@ -22377,7 +23320,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22468,7 +23411,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22550,7 +23493,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22636,7 +23579,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22696,7 +23639,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22777,7 +23720,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22839,7 +23782,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22891,7 +23834,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22972,7 +23915,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23034,7 +23977,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23142,7 +24085,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23273,7 +24216,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23354,7 +24297,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23468,7 +24411,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23569,7 +24512,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23641,7 +24584,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23660,7 +24603,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "token": [
+              "read"
+            ]
+          }
+        ]
       },
       "post": {
         "operationId": "createSpace",
@@ -23736,7 +24689,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23872,7 +24825,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23963,7 +24916,7 @@
             }
           },
           "403": {
-            "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
             "content": {
               "application/json": {
                 "schema": {
