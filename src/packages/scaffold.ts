@@ -38,7 +38,7 @@ metadata:
   description: One sentence about what it does
 release:
   revision: "1"              # raise it (2, 3, …) with every change: a higher one is an update
-  #minHarbor: "0.58.0"       # the oldest Harbor it works on; "access" and "hardening" below need this one
+  minHarbor: "0.58.0"        # the oldest Harbor it works on; "access" and "hardening" below need this one
 deployment:
   compose: compose.yaml
   multiInstance: true        # false if a machine may have only one copy
