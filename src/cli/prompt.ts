@@ -45,11 +45,19 @@ export function promptHidden(question: string): Promise<string> {
 }
 
 export function promptVisible(question: string): Promise<string> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
+    let answered = false;
     rl.question(question, (answer) => {
-      rl.close();
+      answered = true;
       resolve(answer.trim());
+      rl.close();
+    });
+    // the input ended without an answer (a script, or Ctrl-D): a command that was not answered did nothing, so it says so
+    rl.on('close', () => {
+      if (answered) return;
+      process.stderr.write('\n');
+      reject(new HarborError('INVALID_REQUEST', 'this asks a question first, and there was no answer; nothing was done', { nextAction: 'Run it in a terminal, or add --yes if the command has it.' }));
     });
   });
 }
@@ -65,3 +73,6 @@ export async function confirm(question: string): Promise<boolean> {
   const a = await promptVisible(`${question} [y/N] `);
   return /^y(es)?$/i.test(a);
 }
+
+/** The answer was no. */
+export const notDone = (): HarborError => new HarborError('INVALID_REQUEST', 'you did not say yes; nothing was done', { nextAction: 'Run it again and answer y, or add --yes.' });

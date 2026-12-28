@@ -839,8 +839,10 @@ export class ApplicationService {
     // same place. A session that repoints a channel must type the secret again, or "Test" would hand it to the new host.
     const stored = this.ctx.notifier.channels();
     const kept = (what: string) => new HarborError('INVALID_REQUEST', `type the ${what} again: the address changed, and a stored secret only goes where it went before`);
+    // The same destination first: removing a channel moves the ones after it.
+    const place = (c: NotificationChannelDto) => (c.kind === 'ntfy' ? [c.kind, c.server, c.topic] : c.kind === 'webhook' ? [c.kind, c.url] : [c.kind, c.smtp.host, c.smtp.port, c.smtp.user, c.to]).join('\n');
     const merged = channels.map((c, idx) => {
-      const prev = stored[idx];
+      const prev = [stored[idx], ...stored].find((x) => x && place(x) === place(c)) ?? stored[idx];
       if (c.kind === 'ntfy' && c.token === '••••') {
         if (prev?.kind !== 'ntfy' || prev.server !== c.server) throw kept('ntfy token');
         return { ...c, ...(prev.token !== undefined ? { token: prev.token } : {}) };

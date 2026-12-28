@@ -40,7 +40,7 @@ export async function setupCockpit(log: (m: string) => void, existing: { install
       installationState: 'installed',
       availability: 'unknown',
       observedAt: now,
-      note: `Existing Cockpit installation bound without changes. ${port ? `Listener on port ${port} as configured by the host.` : 'Listener port not detected; set it with `harbor tools bind cockpit --url`.'} Log in with an OS account.`,
+      note: `Existing Cockpit installation bound without changes. ${port ? `Listener on port ${port} as configured by the host.` : 'Listener port not detected; set it with `harbor tools bind cockpit --address <url>`.'} Log in with an OS account.`,
       resources: null,
     };
   }
@@ -95,7 +95,7 @@ export async function setupPortainer(log: (m: string) => void, installationId: s
   const labels = { [LABELS.installation]: installationId, [LABELS.platformTool]: 'portainer', [LABELS.kind]: 'platform' };
   if (!existing) {
     if (!(await loopbackPortFree(PORTAINER_PORT))) {
-      throw new HarborError('PORT_CONFLICT', `127.0.0.1:${PORTAINER_PORT} is already in use; Portainer was not deployed`, { nextAction: 'Free the port or bind an existing Portainer with `harbor tools bind portainer --url`.' });
+      throw new HarborError('PORT_CONFLICT', `127.0.0.1:${PORTAINER_PORT} is already in use; Portainer was not deployed`, { nextAction: 'Free the port or bind an existing Portainer with `harbor tools bind portainer --address <url>`.' });
     }
     const vol = await adapter.inspectVolume(volumeName);
     if (vol && vol.labels[LABELS.platformTool] !== 'portainer') throw new HarborError('OWNERSHIP_CONFLICT', `volume ${volumeName} exists and is not a Harbor platform volume`);

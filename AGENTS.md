@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **301**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **305**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -62,7 +62,8 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
               bootstrap/guard-apply.ts loads nft) + FAKE provider; geo.ts = DB-IP Lite; service.ts = list, counters, tags
   github/       GitHub accounts (decision 226): client.ts = GitHub's API + FAKE; accounts.ts = sign-in, repositories, check;
               seal.ts + relay-handler.ts are PURE (the getharbor.app Worker in relay/ runs relay-handler.ts)
-  cli/          commander CLI (mirrors every console action)
+  cli/          commander CLI (mirrors every console action): main.ts builds the program, commands/<group>.ts = one file
+                per command group, flow.ts = plan → approve → operation, args.ts + text.ts = shared options and wording
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
 web/src/        React 19 + Vite, plain CSS tokens, strict CSP; App.tsx, app/pages/*, app/icons.tsx,
                 mock/ fixtures for `pnpm dev:ui`
@@ -174,7 +175,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **301**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **305**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant

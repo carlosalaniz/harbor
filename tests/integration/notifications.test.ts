@@ -128,6 +128,18 @@ describe('notifications engine', () => {
     expect(test.results.every((x) => x.ok)).toBe(true);
   });
 
+  it('removing a channel keeps the secrets of the ones after it, each with its own', async () => {
+    const put = (channels: unknown[]) => h.api.expect<{ channels: Record<string, unknown>[] }>(200, 'PUT', '/v1/notifications/channels', { channels });
+    const ntfy = (topic: string, token: string) => ({ kind: 'ntfy', server: 'https://ntfy.example', topic, token, minSeverity: 'info' });
+    const before = await put([ntfy('first', 'first-token-FIXTURE'), ntfy('second', 'second-token-FIXTURE'), { kind: 'webhook', url: 'https://hooks.example/x', secret: 'hook-FIXTURE', minSeverity: 'info' }]);
+    await put(before.channels.slice(1));
+    h.notifyTransport.posts.length = 0;
+    await h.api.expect(200, 'POST', '/v1/notifications/channels/test', {});
+    expect(h.notifyTransport.posts.map((p) => p.url)).toHaveLength(2);
+    expect(h.notifyTransport.posts[0]!.headers['authorization']).toBe('Bearer second-token-FIXTURE');
+    expect(h.notifyTransport.posts[1]!.headers['x-harbor-signature']).toMatch(/^sha256=/);
+  });
+
   it('delivery failure becomes a console-only notification, never a loop', async () => {
     h.notifyTransport.failPosts = true;
     h.notifyTransport.posts.length = 0;

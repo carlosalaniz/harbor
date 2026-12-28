@@ -47,6 +47,14 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - An app's page shows its notes. Search finds more words, and there is a *Recommended* row.
 - *Install tested* now says when, and that it does not cover the features of the app.
 
+**The command line**
+
+- New: `harbor updates` (all apps at once, and automatic updates), `harbor notifications` and where they are sent,
+  `harbor drives`, `harbor recovery replace-key`, `harbor backup edit`, and folders under `harbor storage`.
+- For scripts: a wrong command or a missing file now ends with exit code 2 (it was 1), and with `--json` every error is
+  JSON. A command that asks a question and gets no answer ends with 2 (it was 0).
+- `harbor --help` lists the commands in groups. `harbor tools bind` takes `--address`.
+
 **Privacy**
 
 - A new Harbor downloads no wallpaper until you choose one.

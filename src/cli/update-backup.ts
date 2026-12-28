@@ -6,7 +6,8 @@ import { HarborError } from '../errors.js';
 
 // #53: `harbor update` backs the app up first, as the console's review does. The daemon starts the update by itself.
 
-const route = (plan: PlanDto): string => `/v1/instances/${plan.instanceId}/update-after-backup`;
+type Updating = Pick<PlanDto, 'instanceId' | 'name'>;
+const route = (plan: Updating): string => `/v1/instances/${plan.instanceId}/update-after-backup`;
 
 /** What the app's backups look like now, for the review. Null when the daemon cannot say. */
 export async function backupsBeforeUpdate(api: ApiClient, plan: PlanDto): Promise<BeforeUpdate | null> {
@@ -26,7 +27,7 @@ export function backupLines(b: BeforeUpdate | null, first: boolean): string {
 export const updateAfterBackup = (api: ApiClient, plan: PlanDto, body: Record<string, unknown>): Promise<UpdateAfterBackupDto> => api.post<UpdateAfterBackupDto>(route(plan), body);
 
 /** Wait until the update started and return its operation id; throws when the backup held it. */
-export async function waitForUpdateStart(api: ApiClient, plan: PlanDto, wait = 2000): Promise<string> {
+export async function waitForUpdateStart(api: ApiClient, plan: Updating, wait = 2000): Promise<string> {
   const again = `Look at its Backups tab, then run ${PRODUCT.cliName} update ${plan.name} again (add --no-backup to update without a backup).`;
   for (;;) {
     let u: UpdateAfterBackupDto;
