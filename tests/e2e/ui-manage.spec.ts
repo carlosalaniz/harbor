@@ -1,0 +1,1149 @@
+import { expect, test, type Locator } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
+import { ADMIN, approve, clearTray, dismissRecovery, installFromStore, login, tab, trayDone, withoutPassword } from './helpers.js';
+import { fakeControl, PORT_2 } from './halves.js';
+
+// Half 2 of the console's tests (halves.ts): permissions and options of an app, the queue, Tailscale and the VPN,
+// passwords, spaces, limits, who may connect, your own repositories. In order, on a daemon of its own that starts empty.
+test.describe.configure({ mode: 'serial' });
+
+test('a VPN-style app: the review lists its UDP port and permissions; Install waits for the permission box; the drawer shows the port to forward (decision 163)', async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const { createSocket } = await import('node:dgram');
+  const s = createSocket('udp4');
+  await new Promise<void>((r) => s.bind(0, '0.0.0.0', () => r()));
+  const port = s.address().port;
+  await new Promise<void>((r) => s.close(() => r()));
+  const manifest = `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: tunnel-e2e
+  name: Tunnel E2E
+  description: A VPN server
+release:
+  revision: "1"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+ports:
+  tunnel:
+    service: web
+    containerPort: 51820
+    hostPort: ${port}
+    protocol: udp
+    purpose: VPN tunnels
+permissions:
+  web: [net-admin, tun]
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+`;
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByLabel('Package zip file').setInputFiles({ name: 'tunnel-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'tunnel-e2e' }) });
+  await expect(dlg).toContainText('Tunnel E2E is in your App Store');
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Tunnel E2E' }).getByRole('button', { name: 'Install Tunnel E2E', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Install Tunnel E2E now' }).click();
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText(`UDP ${port} on every network`);
+  await expect(review.getByRole('group', { name: 'This app asks to' })).toContainText('create network tunnels');
+  await expect(review.getByRole('group', { name: 'This app asks to' })).toContainText('/dev/net/tun');
+  const install = review.getByRole('button', { name: 'Install', exact: true });
+  await expect(install).toBeDisabled();
+  await review.getByLabel('Allow Tunnel E2E to do this').check();
+  await expect(install).toBeEnabled();
+  await install.click();
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of tunnel-e2e' }).click();
+  const drawer = page.getByRole('dialog');
+  await tab(drawer, 'Access');
+  await expect(drawer.getByRole('heading', { name: 'Ports' })).toBeVisible();
+  await expect(drawer).toContainText(`forward UDP ${port} on your router`);
+});
+
+test('decision 179: an app that asks for the graphics card: the review names the card and Install waits for the box; the app page and Settings show it', async ({ page }) => {
+  // the e2e daemon's fake machine has an NVIDIA card (driver 595.99.02) with the toolkit (HARBOR_DEV_GPU=nvidia in playwright.config.ts)
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const manifest = `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: gpu-e2e
+  name: GPU E2E
+  description: A local model server
+release:
+  revision: "1"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+permissions:
+  web: [gpu]
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+`;
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByLabel('Package zip file').setInputFiles({ name: 'gpu-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'gpu-e2e' }) });
+  await expect(dlg).toContainText('GPU E2E is in your App Store');
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'GPU E2E' }).getByRole('button', { name: 'Install GPU E2E', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Install GPU E2E now' }).click();
+  const review = page.getByRole('dialog');
+  const asks = review.getByRole('group', { name: 'This app asks to' });
+  await expect(asks).toContainText("Use this machine's graphics card (GPU)");
+  await expect(asks).toContainText('This machine has an NVIDIA GeForce RTX 3090: the app uses it.');
+  const install = review.getByRole('button', { name: 'Install', exact: true });
+  await expect(install).toBeDisabled();
+  await review.getByLabel('Allow GPU E2E to do this', { exact: true }).check();
+  await expect(install).toBeEnabled();
+  await install.click();
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of gpu-e2e', exact: true }).click();
+  const drawer = page.getByRole('dialog');
+  await tab(drawer, 'Settings');
+  await expect(drawer.getByRole('heading', { name: 'Graphics card', exact: true })).toBeVisible();
+  // decision 181: a working NVIDIA card is named with its running driver (the review above stays short)
+  await expect(drawer).toContainText('NVIDIA GeForce RTX 3090 (driver 595.99.02, in use)');
+  await drawer.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(page.locator('.device-facts')).toContainText('Graphics card');
+  await expect(page.locator('.device-facts')).toContainText('NVIDIA GeForce RTX 3090 (driver 595.99.02)');
+});
+
+test('decision 180: app settings: the install review has Options; the app page lists Settings and Change… goes through a plan', async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const manifest = `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: tuning-e2e
+  name: Tuning E2E
+  description: A model server with settings
+release:
+  revision: "1"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+settings:
+  - id: context-length
+    label: "Context length (tokens)"
+    help: "How much text a model keeps in mind."
+    type: integer
+    default: 8192
+    min: 2048
+    max: 131072
+    bindings:
+      - {service: web, environment: OLLAMA_CONTEXT_LENGTH}
+  - id: flash-attention
+    label: "Flash attention"
+    type: boolean
+    default: false
+    bindings:
+      - {service: web, environment: OLLAMA_FLASH_ATTENTION}
+  - id: kv-cache
+    label: "Memory cache precision"
+    type: choice
+    default: f16
+    choices: [{value: f16, label: "Full"}, {value: q8_0, label: "Half"}]
+    bindings:
+      - {service: web, environment: OLLAMA_KV_CACHE_TYPE}
+`;
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByLabel('Package zip file').setInputFiles({ name: 'tuning-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'tuning-e2e' }) });
+  await expect(dlg).toContainText('Tuning E2E is in your App Store');
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Tuning E2E' }).getByRole('button', { name: 'Install Tuning E2E', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Install Tuning E2E now' }).click();
+  // the review: Options is collapsed, with the defaults filled in
+  const review = page.getByRole('dialog', { name: 'Review install' });
+  const options = review.locator('details.options');
+  await expect(options).toContainText('Options');
+  await expect(options).not.toHaveAttribute('open', '');
+  await options.locator('summary').click();
+  const context = review.getByLabel('Context length (tokens)', { exact: true });
+  await expect(context).toHaveValue('8192');
+  await expect(review.getByLabel('Flash attention', { exact: true })).not.toBeChecked();
+  const install = review.getByRole('button', { name: 'Install', exact: true });
+  await context.fill('100'); // below the minimum: Install waits
+  await expect(install).toBeDisabled();
+  await expect(options).toContainText('Use a whole number from 2048 to 131072.');
+  // the reason stays visible: the summary counts it, an alert names it, and Options does not collapse over it
+  await expect(options.locator('summary')).toContainText('1 to fix');
+  await expect(review.getByRole('alert')).toContainText('Fix an option first: Context length (tokens): a whole number from 2048 to 131072');
+  await options.locator('summary').click();
+  await expect(options).toHaveAttribute('open', '');
+  await context.fill('16384');
+  await review.getByLabel('Flash attention', { exact: true }).check();
+  await expect(options).toContainText('2 changed');
+  await expect(install).toBeEnabled();
+  await install.click();
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  // the app page: label, value, (default) marker
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of tuning-e2e', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Tuning E2E' });
+  await tab(drawer, 'Settings');
+  const list = drawer.getByRole('region', { name: 'App options' });
+  await expect(list).toContainText(/Context length \(tokens\)\s*16384/);
+  await expect(list).toContainText(/Flash attention\s*on/);
+  await expect(list).toContainText(/Memory cache precision\s*Full\s*default/);
+  // Change… → the form → Review → the normal review dialog → Apply
+  await drawer.getByRole('button', { name: 'Change the settings of tuning-e2e', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Settings of Tuning E2E' });
+  const reviewBtn = form.getByRole('button', { name: 'Review', exact: true });
+  await expect(reviewBtn).toBeDisabled(); // nothing changed yet
+  await form.getByLabel('Memory cache precision', { exact: true }).selectOption('q8_0');
+  await form.getByRole('button', { name: /^Reset to default .*Context length \(tokens\)$/ }).click();
+  await expect(form.getByLabel('Context length (tokens)', { exact: true })).toHaveValue('8192');
+  await reviewBtn.click();
+  const plan = page.getByRole('dialog', { name: 'Review new settings' });
+  await expect(plan).toContainText('Memory cache precision: Full → Half');
+  await expect(plan).toContainText('Context length (tokens): 16384 → 8192 (default)');
+  await plan.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /settings applied$/ })).toBeVisible({ timeout: 30_000 });
+  // the drawer closed when the review opened; the app page shows the new values
+  await page.getByRole('button', { name: 'Details of tuning-e2e', exact: true }).click();
+  await tab(drawer, 'Settings');
+  await expect(list).toContainText(/Memory cache precision\s*Half/, { timeout: 15_000 });
+  await expect(list).toContainText(/Context length \(tokens\)\s*8192\s*default/);
+  await drawer.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
+});
+
+test('decision 170: a one-copy app shows only Open once installed, on its card and its page', async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  const card = page.locator('.tile.store').filter({ hasText: 'Tunnel E2E' }); // installed by the VPN test above
+  await expect(card.getByRole('link', { name: 'Open Tunnel E2E', exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Install Tunnel E2E', exact: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Add another copy of Tunnel E2E', exact: true })).toHaveCount(0);
+  await card.getByRole('button', { name: /About Tunnel E2E$/ }).click();
+  const about = page.getByRole('dialog');
+  await expect(about).toContainText('runs as one copy per machine');
+  await expect(about.getByRole('link', { name: 'Open Tunnel E2E', exact: true })).toBeVisible();
+  await expect(about.getByRole('button', { name: 'Install Tunnel E2E now', exact: true })).toHaveCount(0);
+  await expect(about.getByRole('button', { name: 'Add another copy of Tunnel E2E', exact: true })).toHaveCount(0);
+  await about.getByRole('button', { name: 'Close', exact: true }).click();
+  // removed with its data kept: the card and the page bring that copy back (Reinstall…), never an Install
+  // the daemon would refuse
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of tunnel-e2e', exact: true }).click();
+  await tab(page.getByRole('dialog'), 'Settings');
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove tunnel-e2e', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Remove tunnel-e2e' }).getByRole('button', { name: 'Review removing tunnel-e2e', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove (keep data)' }).click();
+  await trayDone(page, 'Remove');
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  const removed = page.locator('.tile.store').filter({ hasText: 'Tunnel E2E' });
+  await expect(removed).toContainText('Removed · data kept');
+  await expect(removed.getByRole('button', { name: 'Reinstall Tunnel E2E', exact: true })).toBeVisible();
+  await expect(removed.getByRole('button', { name: 'Install Tunnel E2E', exact: true })).toHaveCount(0);
+  await removed.getByRole('button', { name: /About Tunnel E2E$/ }).click();
+  const page2 = page.getByRole('dialog');
+  await expect(page2).toContainText('your removed copy still keeps its data');
+  await expect(page2.getByRole('button', { name: 'Install Tunnel E2E now', exact: true })).toHaveCount(0);
+  await page2.getByRole('button', { name: 'Reinstall Tunnel E2E', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Reinstall tunnel-e2e', exact: true })).toBeVisible();
+});
+
+// Decision 183: the tray is the queue. A dev-only knob (HARBOR_DEV_FAKE_CONTROL, src/dev.ts) holds one image's fake
+// pull until the test releases it, so an install keeps running while the console queues more behind it.
+test.describe('queue', () => {
+  const control = fakeControl(PORT_2);
+  // holds every fake pull of a matching image until released (src/dev.ts re-reads the file while a pull waits)
+  const holdPulls = (match: string) => writeFileSync(control, JSON.stringify({ hold: true, match }));
+  const releasePulls = () => writeFileSync(control, '{}');
+  test.afterEach(() => releasePulls()); // a failed run never leaves the next test behind a held pull
+
+  test('nothing greys out while an app installs; a second install and a same-app action queue; Cancel takes a waiting one out', async ({ page }) => {
+    test.setTimeout(150_000);
+    await login(page);
+    // an app of this test's own, installed at normal speed
+    await installFromStore(page, 'n8n');
+    await approve(page, 'Install');
+    await trayDone(page, 'Install');
+    await dismissRecovery(page);
+
+    // Uptime Kuma's download is held: it keeps the queue's single runner busy while the rest happens
+    // (installed open: a card that shows a new password would stay after Clear finished)
+    holdPulls('louislam/uptime-kuma');
+    await installFromStore(page, 'Uptime Kuma', { open: true });
+    await approve(page, 'Install');
+    const tray = page.locator('aside.tray');
+    await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+    await expect(tray.getByRole('heading', { name: /^Queue · 1 running/ })).toBeVisible();
+    const waiting = tray.getByRole('list', { name: 'Waiting' });
+
+    // Home: the busy app says so; the other app's buttons and the busy app's own stay enabled
+    await page.getByRole('link', { name: 'Home' }).click();
+    await expect(page.locator('.icon-tile[data-instance="uptime-kuma"]')).toContainText('Installing…');
+    await page.getByRole('button', { name: 'Details of uptime-kuma', exact: true }).click();
+    let drawer = page.getByRole('dialog');
+    await expect(drawer.getByRole('status', { name: 'Queue for uptime-kuma' })).toContainText('Installing…');
+    // an installing app offers what makes sense after its install; each queues behind it
+    for (const name of ['Stop uptime-kuma', 'Restart uptime-kuma']) await expect(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
+    await tab(drawer, 'Settings');
+    await expect(drawer.getByRole('button', { name: 'Customize uptime-kuma', exact: true })).toBeEnabled();
+    await drawer.getByRole('button', { name: 'Remove uptime-kuma', exact: true }).click();
+    const removeKuma = page.getByRole('dialog', { name: 'Remove uptime-kuma' });
+    await removeKuma.getByRole('radio', { name: 'Delete everything', exact: true }).check();
+    await removeKuma.getByLabel('Type uptime-kuma to confirm', { exact: true }).fill('uptime-kuma');
+    await removeKuma.getByRole('button', { name: 'Uninstall uptime-kuma completely' }).click();
+    let ask = page.getByRole('dialog');
+    await expect(ask.getByRole('heading', { name: 'Queue: Uninstall Uptime Kuma', exact: true })).toBeVisible();
+    await expect(ask).toContainText('Harbor is installing Uptime Kuma right now. Harbor will uninstall it as soon as that finishes');
+    await ask.getByRole('button', { name: 'Queue uninstall', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Uninstall Uptime Kuma' })).toHaveCount(1);
+    // changed our mind: it never started, so it leaves the queue and the install goes on
+    await tray.getByRole('button', { name: 'Cancel uninstall Uptime Kuma', exact: true }).click();
+    await expect(tray.getByRole('list', { name: 'Waiting' })).toHaveCount(0);
+    await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Details of n8n', exact: true }).click();
+    drawer = page.getByRole('dialog');
+    for (const name of ['Stop n8n', 'Restart n8n']) await expect(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
+    await tab(drawer, 'Settings');
+    for (const name of ['Remove n8n', 'Customize n8n']) await expect(drawer.getByRole('button', { name, exact: true })).toBeEnabled();
+
+    // a reviewed plan for another app is approved at once and waits its turn
+    await drawer.getByRole('button', { name: 'Restart n8n', exact: true }).click();
+    await approve(page, 'Restart');
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Restart n8n' })).toHaveCount(1);
+    await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+    await expect(page.locator('.icon-tile[data-instance="n8n"]')).toContainText('Waiting…');
+
+    // n8n is busy now (its restart waits): Stop joins the queue without a plan, after one question
+    await page.getByRole('button', { name: 'Details of n8n', exact: true }).click();
+    drawer = page.getByRole('dialog');
+    await expect(drawer.getByRole('status', { name: 'Queue for n8n' })).toContainText('Restart waiting');
+    await drawer.getByRole('button', { name: 'Stop n8n', exact: true }).click();
+    ask = page.getByRole('dialog');
+    await expect(ask.getByRole('heading', { name: 'Queue: Stop n8n', exact: true })).toBeVisible();
+    await expect(ask).toContainText('n8n is waiting to restart first. Harbor will stop it as soon as that finishes, planning it then.');
+    await expect(ask.getByRole('button', { name: 'Queue stop', exact: true })).toBeEnabled();
+    await ask.getByRole('button', { name: 'Queue stop', exact: true }).dblclick(); // one idempotency key per dialog: queued once
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(1);
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toContainText('planned at its turn');
+    // a second Stop says it is already queued (with its Cancel) instead of queueing it twice
+    await page.getByRole('button', { name: 'Details of n8n', exact: true }).click();
+    drawer = page.getByRole('dialog');
+    // after the waiting Stop the app will be stopped: Start makes sense, Restart does not (R8)
+    await expect(drawer.getByRole('button', { name: 'Start n8n', exact: true })).toBeEnabled();
+    await expect(drawer.getByRole('button', { name: 'Restart n8n', exact: true })).toHaveCount(0);
+    await drawer.getByRole('button', { name: 'Stop n8n', exact: true }).click();
+    ask = page.getByRole('dialog');
+    await expect(ask.getByRole('heading', { name: 'Already queued: Stop n8n', exact: true })).toBeVisible();
+    await expect(ask.getByRole('button', { name: 'Cancel stop n8n', exact: true })).toBeVisible();
+    await ask.getByRole('button', { name: 'Keep it', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(1);
+
+    // a second app's install, approved while the first one still downloads
+    await page.getByRole('link', { name: 'App Store' }).click();
+    await expect(page.getByRole('button', { name: 'Install Immich', exact: true })).toBeEnabled();
+    await installFromStore(page, 'Immich');
+    await approve(page, 'Install');
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Install Immich' })).toHaveCount(1);
+    await expect(tray.getByRole('heading', { name: 'Queue · 1 running, 3 waiting', exact: true })).toBeVisible();
+    // run order: what was queued first runs first
+    await expect(waiting.getByRole('listitem')).toHaveText([/^Restart n8n/, /^Stop n8n/, /^Install Immich/]);
+
+    // cancel the waiting Stop: it leaves the queue, the rest stays
+    await tray.getByRole('button', { name: 'Cancel stop n8n', exact: true }).click();
+    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(0);
+    await expect(waiting.getByRole('listitem')).toHaveText([/^Restart n8n/, /^Install Immich/]);
+
+    // release the held download: it finishes, then the rest in order; each result stays in the tray
+    releasePulls();
+    await expect(tray.getByRole('heading', { name: 'Uptime Kuma is ready', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(tray.getByRole('heading', { name: 'n8n restarted', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(tray.getByRole('heading', { name: 'Immich is ready', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(tray.getByRole('list', { name: 'Waiting' })).toHaveCount(0);
+    await expect(tray.getByRole('heading', { name: /^Queue · \d+ done$/ })).toBeVisible();
+    await expect(tray.getByRole('link', { name: 'Open Uptime Kuma: launch uptime-kuma', exact: true })).toBeVisible();
+    // n8n was not stopped (its Stop was cancelled before it started)
+    await page.getByRole('link', { name: 'Home' }).click();
+    await expect(page.locator('.icon-tile[data-instance="n8n"]')).not.toContainText('Stopped');
+    // collapse to one line, open again, then Clear finished takes every plain result at once
+    await tray.getByRole('button', { name: /^Queue · / }).click();
+    await expect(tray.getByRole('heading', { name: 'n8n restarted', exact: true })).toHaveCount(0);
+    await tray.getByRole('button', { name: /^Queue · / }).click();
+    await tray.getByRole('button', { name: 'Clear finished', exact: true }).click();
+    await expect(tray.getByRole('heading', { name: 'n8n restarted', exact: true })).toHaveCount(0);
+    await expect(tray.getByRole('heading', { name: 'Uptime Kuma is ready', exact: true })).toHaveCount(0);
+    await dismissRecovery(page); // what showed a value once needs its own yes
+    await expect(tray).toHaveCount(0);
+  });
+});
+
+// #47 (UX-1): a failed first install is not a dead end.
+test('an install that failed says why in plain words; Try again works from the tray and from the app page', async ({ page }) => {
+  const control = fakeControl(PORT_2);
+  const offline = () => writeFileSync(control, JSON.stringify({ fail: 'dial tcp: lookup registry-1.docker.io: no such host', match: 'excalidraw/excalidraw' }));
+  try {
+    await login(page);
+    offline();
+    await installFromStore(page, 'Excalidraw');
+    await page.getByRole('dialog').getByRole('button', { name: 'Install', exact: true }).click();
+    const tray = page.locator('aside.tray');
+    const failed = tray.locator('section.tray-item.failed').first();
+    await expect(failed).toContainText('Harbor could not reach the internet to download this app.', { timeout: 30_000 });
+    await expect(failed.locator('p.error')).not.toContainText(/OPERATION_FAILED|dial tcp/);
+    await failed.getByText('Technical steps').click();
+    await expect(failed).toContainText('no such host');
+
+    // from the tray, still offline: it fails again and offers the same
+    await failed.getByRole('button', { name: /^Try again: excalidraw/ }).click();
+    const dlg = page.getByRole('dialog');
+    await expect(dlg.getByRole('heading', { name: 'Review: try again', exact: true })).toBeVisible();
+    await expect(dlg).toContainText('Harbor will try the install of Excalidraw');
+    await dlg.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(tray.locator('section.tray-item.failed')).toHaveCount(2, { timeout: 30_000 });
+    // only the newest result carries the button
+    await expect(tray.getByRole('button', { name: /^Try again: / })).toHaveCount(1);
+
+    // from the app page, back online: it finishes
+    writeFileSync(control, '{}');
+    const name = (await tray.getByRole('button', { name: /^Try again: / }).getAttribute('aria-label'))!.replace('Try again: ', '');
+    await page.getByRole('link', { name: 'Home' }).click();
+    await page.getByRole('button', { name: `Details of ${name}`, exact: true }).click();
+    const drawer = page.getByRole('dialog');
+    await expect(drawer).toContainText('It did not finish');
+    await drawer.getByRole('button', { name: `Try again: ${name}`, exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(tray.getByRole('heading', { name: /^Excalidraw.* is back$/ })).toBeVisible({ timeout: 30_000 });
+    await expect(tray.getByRole('button', { name: /^Try again: / })).toHaveCount(0);
+    await dismissRecovery(page);
+    await page.getByRole('button', { name: `Details of ${name}`, exact: true }).click();
+    await expect(page.getByRole('dialog')).not.toContainText('It did not finish');
+    await page.getByRole('dialog').getByRole('button', { name: `Stop ${name}`, exact: true }).waitFor();
+  } finally {
+    writeFileSync(control, '{}');
+  }
+});
+
+// Last on purpose: with the policy on, the daemon publishes apps on the tailnet in the background.
+test('decision 177: every app on Tailscale — the switch asks first, lists the apps; the drawer keeps one off; off withdraws nothing', async ({ page }) => {
+  await login(page);
+  await installFromStore(page, 'Excalidraw'); // at least one app, whatever ran before
+  await approve(page, 'Install');
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Publishing' }).click();
+  await expect(page.getByRole('heading', { name: 'Every app on Tailscale' })).toBeVisible();
+  const toggle = page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click(); // opens the review first; the box stays unticked until it is confirmed
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('Every app gets an address on your tailnet: any device on your tailnet can reach it.');
+  await expect(dlg).toContainText('never withdraws an address');
+  await expect(dlg.getByRole('list', { name: 'Apps that get a Tailscale address' })).toContainText('excalidraw');
+  await dlg.getByRole('button', { name: 'Give every app an address', exact: true }).click();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByText('Turning this off keeps every address it gave.', { exact: false })).toBeVisible();
+  // the drawer's own switch: off keeps that app off the tailnet
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: /^Details of / }).first().click();
+  await tab(page.getByRole('dialog'), 'Access');
+  const sw = page.getByRole('dialog').getByRole('checkbox', { name: /on Tailscale$/ });
+  await expect(sw).toBeChecked();
+  await page.keyboard.press('Escape');
+  // turning it off asks nothing and withdraws nothing
+  await page.getByRole('link', { name: 'Publishing' }).click();
+  await page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true })).not.toBeChecked();
+});
+
+test('decision 184: VPN and offline apps — add a VPN, an app that asks to be offline, change it in its drawer, every app through the VPN, remove', async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const { PROVIDER_CONF } = await import('../fixtures/wireguard.js');
+  const manifest = `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: quiet-e2e
+  name: Quiet E2E
+  description: An app that never needs the internet
+release:
+  revision: "1"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+network:
+  internet: offline
+`;
+  await login(page);
+  // Settings → VPN: a file that runs commands is refused, a provider's file connects; the key never comes back
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^VPN Send your apps/ }).click();
+  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'VPN', exact: true }) });
+  await card.getByRole('button', { name: 'Add VPN…', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Add a VPN' });
+  await add.getByLabel('WireGuard configuration', { exact: true }).fill(PROVIDER_CONF.replace('DNS = 10.64.0.1', 'DNS = 10.64.0.1\nPostUp = iptables -F'));
+  await add.getByRole('button', { name: 'Add VPN', exact: true }).click();
+  await expect(add.getByRole('alert')).toContainText('PostUp is not accepted');
+  await add.getByLabel('WireGuard configuration', { exact: true }).fill(PROVIDER_CONF);
+  await add.getByLabel('VPN name', { exact: true }).fill('E2E VPN');
+  await add.getByRole('button', { name: 'Add VPN', exact: true }).click();
+  await expect(add).toBeHidden();
+  await expect(card).toContainText('E2E VPN');
+  await expect(card).toContainText('connected');
+  await expect(card).toContainText('185.65.134.82:51820');
+  await expect(card).toContainText('10.64.0.1');
+  await expect(page.locator('body')).not.toContainText('FIXTURE'); // no key on the page
+  // an app whose package asks to be offline: the install page and the review say so
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const up = page.getByRole('dialog', { name: 'Your own app' });
+  await up.getByLabel('Package zip file').setInputFiles({ name: 'quiet-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'quiet-e2e' }) });
+  await expect(up).toContainText('Quiet E2E is in your App Store');
+  await up.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Quiet E2E' }).getByRole('button', { name: 'Install Quiet E2E', exact: true }).click();
+  const wiz = page.getByRole('dialog');
+  await expect(wiz).toContainText('Internet: Offline');
+  await expect(wiz).toContainText('what Quiet E2E asks for');
+  await wiz.getByRole('button', { name: 'Install Quiet E2E now' }).click();
+  const review = page.getByRole('dialog', { name: 'Review install' });
+  await expect(review).toContainText("Internet access: Offline (the app's default)");
+  await review.getByRole('button', { name: 'Install', exact: true }).click();
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  // the drawer: Internet → Change… → Through the VPN → a review that restarts nothing
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of quiet-e2e', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Quiet E2E' });
+  await tab(drawer, 'Network');
+  await expect(drawer.getByRole('heading', { name: 'Internet', exact: true })).toBeVisible();
+  await expect(drawer).toContainText('Offline');
+  await drawer.getByRole('button', { name: 'Change how Quiet E2E reaches the internet', exact: true }).click();
+  const pick = page.getByRole('dialog', { name: 'Internet for Quiet E2E' });
+  await expect(pick.getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
+  await pick.getByRole('radio', { name: /^Through the VPN/ }).check();
+  await pick.getByRole('button', { name: 'Review', exact: true }).click();
+  const plan = page.getByRole('dialog', { name: 'Review internet access' });
+  await expect(plan).toContainText('Internet access: Offline → Through the VPN (your choice). quiet-e2e restarts so its lookups follow too');
+  await plan.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /settings applied$/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Details of quiet-e2e', exact: true }).click();
+  await expect(drawer).toContainText('Through the VPN', { timeout: 15_000 });
+  await drawer.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
+  // every app through the VPN asks first; the Apps card lists who goes through it
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^VPN Send your apps/ }).click();
+  const apps = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) });
+  await expect(apps).toContainText('Through the VPN: quiet-e2e');
+  const all = apps.getByLabel('Send every app through the VPN', { exact: true });
+  await all.click(); // asks first: the box only ticks once the rules are loaded
+  const ask = page.getByRole('dialog', { name: 'Send every app through the VPN?' });
+  await ask.getByRole('button', { name: 'Send every app through it', exact: true }).click();
+  await expect(all).toBeChecked();
+  await all.click();
+  await expect(all).not.toBeChecked();
+  // remove: the dialog names the app that loses its internet
+  await card.getByRole('button', { name: 'Remove…', exact: true }).click();
+  const rm = page.getByRole('dialog', { name: 'Remove the VPN?' });
+  await expect(rm).toContainText('quiet-e2e goes through the VPN and will have no internet');
+  await rm.getByRole('button', { name: 'Remove VPN', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Add VPN…', exact: true })).toBeVisible();
+});
+
+// After decision 177's test (which turns the policy off again): the bulk list works on whatever apps exist.
+test('decision 186: Apps on Tailscale — select all, review, apply; select none withdraws; Also on Tailscale at install', async ({ page }) => {
+  test.setTimeout(240_000); // one operation per app, twice, then an install
+  await login(page);
+  await page.getByRole('link', { name: 'Publishing' }).click();
+  await expect(page.getByRole('heading', { name: 'Apps on Tailscale', exact: true })).toBeVisible();
+  const list = page.getByRole('list', { name: 'Apps on Tailscale', exact: true });
+  const boxes = list.getByRole('checkbox');
+  const links = () => list.getByRole('link').count();
+  const before = await links();
+  await page.getByRole('button', { name: 'Select all', exact: true }).click();
+  const n = await boxes.count();
+  for (let i = 0; i < n; i++) await expect(boxes.nth(i)).toBeChecked();
+  await page.getByRole('button', { name: /^Review \d+ changes?$/ }).click();
+  const dlg = page.getByRole('dialog', { name: 'Change Tailscale addresses?' });
+  const getting = dlg.getByRole('list', { name: 'Apps that get a Tailscale address' });
+  // the addresses are shown, as text: nothing answers there before Apply
+  await expect(getting).toContainText('https://harbor-test.tail1234.ts.net:');
+  await expect(dlg.getByRole('link')).toHaveCount(0);
+  const k = await getting.getByRole('listitem').count();
+  await dlg.getByRole('button', { name: /^Apply \d+ changes?$/ }).click();
+  await expect.poll(links, { timeout: 90_000 }).toBe(before + k);
+  await expect(page.getByRole('button', { name: 'No changes', exact: true })).toBeVisible();
+  await clearTray(page); // the finished items sit over the page's lower right corner
+  // select none: every address is withdrawn
+  await page.getByRole('button', { name: 'Select none', exact: true }).click();
+  await page.getByRole('button', { name: /^Review \d+ changes?$/ }).click();
+  await expect(dlg.getByRole('list', { name: 'Apps that lose their Tailscale address' }).getByRole('listitem')).toHaveCount(before + k);
+  await dlg.getByRole('button', { name: /^Apply \d+ changes?$/ }).click();
+  await expect.poll(links, { timeout: 90_000 }).toBe(0);
+  await clearTray(page);
+  // Also on Tailscale at install: unticked while the policy is off; ticked, the review says so and the app gets one
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Install Excalidraw', exact: true }).or(page.getByRole('button', { name: 'Add another copy of Excalidraw', exact: true })).click();
+  const wiz = page.getByRole('dialog');
+  await wiz.getByRole('button', { name: 'Change who can reach Excalidraw' }).click();
+  const also = wiz.getByRole('checkbox', { name: 'Also on Tailscale', exact: true });
+  await expect(also).not.toBeChecked();
+  await also.check();
+  await wiz.getByRole('button', { name: 'Install Excalidraw now' }).click();
+  await expect(page.getByRole('dialog')).toContainText('It also gets an address on your tailnet once it runs.');
+  await approve(page, 'Install');
+  await expect(page.locator('aside.tray').getByRole('heading', { name: /^Excalidraw \(excalidraw-\d+\) is ready$/ }).first()).toBeVisible({ timeout: 30_000 });
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Publishing' }).click();
+  await expect.poll(links, { timeout: 60_000 }).toBe(1);
+});
+
+test('decision 193: developer mode — turning it on asks for the password, a banner stays while it is on, off needs none', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/settings/access');
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Developer mode', exact: true }) });
+  const banner = page.locator('.devmode-banner');
+  await expect(banner).toHaveCount(0);
+  await card.getByRole('button', { name: 'Turn on…', exact: true }).click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('full control of this machine');
+  // (a wrong password is covered by tests/integration/developer-mode.test.ts: earlier specs here use up the login limits)
+  await expect(dlg.getByRole('button', { name: 'Turn on developer mode', exact: true })).toBeDisabled();
+  await dlg.getByLabel('Your password', { exact: true }).fill(ADMIN.password);
+  await dlg.getByRole('button', { name: 'Turn on developer mode', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(banner).toContainText('Developer mode is on.');
+  // the banner follows to every page and leads back here
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await expect(banner).toBeVisible();
+  await banner.getByRole('button', { name: 'Turn it off…', exact: true }).click();
+  await card.getByRole('button', { name: 'Turn off', exact: true }).click();
+  await expect(banner).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Turn on…', exact: true })).toBeVisible();
+});
+
+test("decision 194: Harbor's app login — turn it on with a generated password, show it with the Harbor password, turn it off", async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const manifest = `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: gate-e2e
+  name: Gate E2E
+  description: An app to put a login in front of
+release:
+  revision: "1"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+`;
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const up = page.getByRole('dialog', { name: 'Your own app' });
+  await up.getByLabel('Package zip file').setInputFiles({ name: 'gate-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'gate-e2e' }) });
+  await expect(up).toContainText('Gate E2E is in your App Store');
+  await up.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Gate E2E' }).getByRole('button', { name: 'Install Gate E2E', exact: true }).click();
+  await withoutPassword(page.getByRole('dialog'), 'Gate E2E');
+  await page.getByRole('dialog').getByRole('button', { name: 'Install Gate E2E now' }).click();
+  await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of gate-e2e', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Gate E2E' });
+  await tab(drawer, 'Access');
+  await expect(drawer.getByRole('heading', { name: 'Password', exact: true })).toBeVisible();
+  await expect(drawer).toContainText('Anyone who reaches its addresses can open it.');
+  await drawer.getByRole('button', { name: 'Turn on a password for Gate E2E', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Review login' });
+  await expect(review).toContainText("Ask for gate-e2e's password first");
+  await expect(review.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled(); // no password yet
+  await review.getByRole('button', { name: 'Generate', exact: true }).click();
+  const generated = await review.getByLabel('Value for harbor.login', { exact: true }).inputValue();
+  expect(generated).toMatch(/^[A-Za-z0-9]{24}$/);
+  await review.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /^Gate E2E.*settings applied$/ }).first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Details of gate-e2e', exact: true }).click();
+  await tab(drawer, 'Access');
+  await expect(drawer).toContainText('One password for this whole app', { timeout: 15_000 });
+  // Show password asks for the Harbor password first
+  await drawer.getByRole('button', { name: 'Show the password of Gate E2E', exact: true }).click();
+  const show = page.getByRole('dialog', { name: 'Password of Gate E2E' });
+  await show.getByLabel('Your Harbor password', { exact: true }).fill(ADMIN.password);
+  await show.getByRole('button', { name: 'Show', exact: true }).click();
+  await expect(show.getByLabel('Password', { exact: true })).toHaveText(generated);
+  await show.getByRole('button', { name: 'Done', exact: true }).click();
+  // off again: no password needed, the password is kept
+  await drawer.getByRole('button', { name: 'Turn off the password of Gate E2E', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Review login' }).getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Details of gate-e2e', exact: true }).click();
+  await tab(drawer, 'Access');
+  await expect(drawer).toContainText('Anyone who reaches its addresses can open it.', { timeout: 30_000 });
+});
+
+test('decision 199: a revealable generated secret is listed on the app page and shown after the Harbor password', async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const manifest = `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: reveal-e2e
+  name: Reveal E2E
+  description: An app with a saved password
+release:
+  revision: "1"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+secrets:
+  - id: admin-password
+    bytes: 32
+    encoding: hex
+    retention: retain
+    showOnce: Admin password
+    revealable: true
+    bindings:
+      - {service: web, environment: ADMIN_PASSWORD}
+`;
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const up = page.getByRole('dialog', { name: 'Your own app' });
+  await up.getByLabel('Package zip file').setInputFiles({ name: 'reveal-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }) });
+  await expect(up).toContainText('Reveal E2E is in your App Store');
+  await up.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Reveal E2E' }).getByRole('button', { name: 'Install Reveal E2E', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Install Reveal E2E now' }).click();
+  await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of reveal-e2e', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Reveal E2E' });
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+  await expect(drawer.getByRole('heading', { name: 'Saved passwords', exact: true })).toBeVisible();
+  await drawer.getByRole('button', { name: 'Show Admin password', exact: true }).click();
+  const show = page.getByRole('dialog', { name: 'Saved passwords of Reveal E2E' });
+  await show.getByLabel('Your Harbor password', { exact: true }).fill(ADMIN.password);
+  await show.getByRole('button', { name: 'Show', exact: true }).click();
+  await expect(show.getByLabel('Admin password', { exact: true })).toHaveText(/^[a-f0-9]{64}$/);
+  await show.getByRole('button', { name: 'Done', exact: true }).click();
+});
+
+test('decision 202: spaces — group two apps, share a network only after the warning is ticked, the app page lists its names, delete puts them back', async ({ page }) => {
+  await login(page);
+  const loose = page.locator('.icons[aria-label="Installed apps"] .icon-tile.instance');
+  await expect.poll(() => loose.count()).toBeGreaterThanOrEqual(2);
+  const before = await loose.count();
+  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  const dlg = page.getByRole('dialog', { name: 'New space' });
+  await dlg.getByLabel('Space name', { exact: true }).fill('Productivity');
+  const boxes = dlg.getByRole('group', { name: 'Apps' }).getByRole('checkbox');
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await dlg.getByRole('checkbox', { name: /Share a network/ }).check();
+  await expect(dlg.getByRole('note')).toContainText('databases included');
+  const create = dlg.getByRole('button', { name: 'Create space', exact: true });
+  await expect(create).toBeDisabled();
+  await dlg.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
+  await create.click();
+  await expect(dlg).toBeHidden();
+  const group = page.getByRole('region', { name: 'Productivity' });
+  await expect(group.getByText('Shared network', { exact: true })).toBeVisible();
+  const inSpace = page.getByRole('list', { name: 'Apps in Productivity' }).locator('.icon-tile.instance');
+  await expect(inSpace).toHaveCount(2);
+  await expect(loose).toHaveCount(before - 2);
+  // the app page: overview names the space, Access lists the names the other app uses
+  await inSpace.first().getByRole('button', { name: /^Details of / }).click();
+  await page.getByRole('button', { name: /^Space Productivity, shared network/ }).click();
+  const card = page.getByRole('region', { name: 'Space', exact: true });
+  await expect(card.locator('code').first()).toHaveText(/^http:\/\/[a-z][a-z0-9-]*:\d+$/);
+  await expect(card).toContainText('Shared network: not isolated');
+  await expect(page.getByRole('tab', { name: 'Network', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  // delete: the apps stay installed and go back to the main grid
+  await group.getByRole('button', { name: 'Edit space Productivity', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit Productivity' });
+  await edit.getByRole('button', { name: 'Delete space', exact: true }).click();
+  await edit.getByRole('button', { name: 'Delete Productivity? Apps stay installed', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Productivity' })).toHaveCount(0);
+  await expect(loose).toHaveCount(before);
+});
+
+test('decision 210: drag an app onto a space and back out; a drop into a shared space asks first', async ({ page }) => {
+  await login(page);
+  const loose = page.locator('.icons[aria-label="Installed apps"] .icon-tile.instance');
+  await expect.poll(() => loose.count()).toBeGreaterThanOrEqual(2);
+  // press, lift, and when the target is off screen hold the pointer at that edge until the page scrolls to it
+  const drag = async (from: Locator, to: Locator) => {
+    await from.scrollIntoViewIfNeeded();
+    const a = (await from.boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2 + 4, { steps: 3 });
+    const vh = page.viewportSize()!.height;
+    const inView = async () => {
+      const b = (await to.boundingBox())!;
+      return b.y + b.height / 2 > 80 && b.y + b.height / 2 < vh - 80;
+    };
+    if (!(await inView())) {
+      const below = (await to.boundingBox())!.y > vh / 2;
+      await page.mouse.move(a.x + a.width / 2, below ? vh - 4 : 4, { steps: 6 });
+      await expect.poll(inView, { timeout: 15_000 }).toBe(true);
+      // leave the edge so the page stops scrolling before the target is measured
+      await page.mouse.move(a.x + a.width / 2, vh / 2, { steps: 2 });
+    }
+    const b = (await to.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+    await page.mouse.up();
+  };
+  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  const dlg = page.getByRole('dialog', { name: 'New space' });
+  await dlg.getByLabel('Space name', { exact: true }).fill('Dragged');
+  await dlg.getByRole('button', { name: 'Create space', exact: true }).click();
+  await expect(dlg).toBeHidden();
+  const group = page.getByRole('region', { name: 'Dragged' });
+  await expect(group.getByText(/No apps here yet/)).toBeVisible();
+  const inSpace = page.getByRole('list', { name: 'Apps in Dragged' }).locator('.icon-tile.instance');
+  // into the space
+  const name = (await loose.first().getAttribute('data-instance'))!;
+  await drag(loose.first(), group);
+  await expect(inSpace).toHaveCount(1);
+  await expect(inSpace.first()).toHaveAttribute('data-instance', name);
+  expect(page.context().pages().length).toBe(1);
+  // survives a reload (the daemon has it)
+  await page.reload();
+  await login(page);
+  await expect(inSpace).toHaveCount(1);
+  // back out to the main grid
+  await drag(inSpace.first(), page.locator('.icons[aria-label="Installed apps"]'));
+  await expect(page.getByRole('list', { name: 'Apps in Dragged' })).toHaveCount(0);
+  await expect(page.locator(`.icons[aria-label="Installed apps"] .icon-tile[data-instance="${name}"]`)).toHaveCount(1);
+  // a shared space: the drop asks, Cancel leaves the app where it was, Move puts it in
+  await group.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit Dragged' });
+  await edit.getByRole('checkbox', { name: /Share a network/ }).check();
+  await edit.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(edit).toBeHidden();
+  const tile = page.locator(`.icons[aria-label="Installed apps"] .icon-tile[data-instance="${name}"]`);
+  await drag(tile, group);
+  const ask = page.getByRole('dialog', { name: `Move ${name} into Dragged?` });
+  await expect(ask.getByRole('note')).toContainText('databases included');
+  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(ask).toBeHidden();
+  await expect(tile).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'Apps in Dragged' })).toHaveCount(0);
+  await drag(tile, group);
+  await ask.getByRole('button', { name: 'Move into Dragged', exact: true }).click();
+  await expect(inSpace).toHaveCount(1);
+  // clean up: the app goes back to the main grid
+  await group.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
+  await edit.getByRole('button', { name: 'Delete space', exact: true }).click();
+  await edit.getByRole('button', { name: 'Delete Dragged? Apps stay installed', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Dragged' })).toHaveCount(0);
+});
+
+test('decision 205: CPU and memory — the app page shows the limits; background priority and a CPU limit apply without a restart', async ({ page }) => {
+  await login(page);
+  await installFromStore(page, 'FreshRSS');
+  await approve(page, 'Install');
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Details of freshrss', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: /FreshRSS/ }).first();
+  await tab(drawer, 'Settings');
+  const card = drawer.getByRole('region', { name: 'CPU and memory', exact: true });
+  await expect(card).toContainText('Normal priority · no CPU limit · no memory limit');
+  await card.getByRole('button', { name: 'Change CPU and memory of freshrss', exact: true }).click();
+  const pick = page.getByRole('dialog', { name: 'CPU and memory of FreshRSS' });
+  await expect(pick.getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
+  await pick.getByRole('radio', { name: /^Background/ }).check();
+  await pick.getByLabel('CPU cores', { exact: true }).fill('1');
+  await pick.getByRole('button', { name: 'Review', exact: true }).click();
+  const plan = page.getByRole('dialog', { name: 'Review new settings' });
+  await expect(plan).toContainText('CPU priority: normal → background');
+  await expect(plan).toContainText('CPU: no CPU limit → at most 1 core');
+  await expect(plan).toContainText('Applied to the running containers at once (no restart)');
+  await plan.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /settings applied$/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Details of freshrss', exact: true }).click();
+  await tab(drawer, 'Settings');
+  await expect(drawer.getByRole('region', { name: 'CPU and memory', exact: true })).toContainText('Background priority · at most 1 core · no memory limit', { timeout: 15_000 });
+  await drawer.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
+});
+
+test('decision 207: Allowed addresses — add one, a bad one is refused with a reason, turn the list on after the question, edit, remove, back to everyone', async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /^Allowed addresses Who can reach/ }).click();
+  const top = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Allowed addresses', exact: true }) });
+  const list = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Allowed', exact: true }) });
+  await expect(top.getByRole('radio', { name: 'Everyone', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(list).toContainText('Nobody yet. Add the addresses you connect from');
+  // a private address is refused with the reason
+  await list.getByRole('button', { name: 'Add address…', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Allow an address' });
+  await add.getByLabel('Address or range', { exact: true }).fill('192.168.1.20');
+  await add.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(add.getByRole('alert')).toContainText('is on your own network or the tailnet, which is never dropped');
+  await add.getByLabel('Address or range', { exact: true }).fill('2001:DB8:4A10::1/64');
+  await add.getByLabel('Label', { exact: true }).fill('Home IPv6');
+  await add.getByLabel('Tags', { exact: true }).fill('home, family');
+  await add.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(add).toBeHidden();
+  await expect(list).toContainText('2001:db8:4a10::/64');
+  await expect(list).toContainText('Home IPv6');
+  // on: the question names what happens, and the switch only moves once the list is loaded
+  await top.getByRole('radio', { name: 'Allowed list only', exact: true }).click();
+  const ask = page.getByRole('dialog', { name: 'Allow only the addresses on the list?' });
+  await expect(ask).toContainText('Only 1 allowed entry, your own network and the tailnet will reach your public apps');
+  await ask.getByRole('button', { name: 'Allow only the list', exact: true }).click();
+  await expect(top.getByRole('radio', { name: 'Allowed list only', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(top).toContainText('on');
+  // edit the label and give it an expiry
+  await list.getByRole('button', { name: 'Edit 2001:db8:4a10::/64', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit 2001:db8:4a10::/64' });
+  await edit.getByLabel('Label', { exact: true }).fill('Home');
+  await edit.getByLabel('Expires', { exact: true }).selectOption({ label: 'In 7 days' });
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect(list).toContainText('Home');
+  await expect(list).toContainText(/7 days left|168 h left|6 days left/);
+  // remove it, then back to everyone
+  await list.getByRole('button', { name: 'Remove 2001:db8:4a10::/64', exact: true }).click();
+  await expect(list).toContainText('Nobody yet: every connection from the internet is dropped.');
+  await top.getByRole('radio', { name: 'Everyone', exact: true }).click();
+  await expect(top.getByRole('radio', { name: 'Everyone', exact: true })).toHaveAttribute('aria-checked', 'true');
+});
+
+test('decision 211: a private repository — the sign-in refusal, a wrong token refused, the right one added; the token is replaced and removed', async ({ page }) => {
+  // the fake-mode daemon's demo repository (src/daemon.ts demoGit)
+  const repo = 'https://github.com/example/private-notes';
+  const token = 'tok-FIXTURE-demo-private-notes';
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'Other git host' }).click();
+  await dlg.getByLabel('Repository URL', { exact: true }).fill(repo);
+  const add = dlg.getByRole('button', { name: 'Add from the repository', exact: true });
+  await add.click();
+  await expect(dlg.getByRole('alert')).toContainText('the repository asked for a sign-in');
+  await expect(dlg.getByLabel('Access token', { exact: true })).toHaveAttribute('type', 'password');
+  await dlg.getByLabel('Access token', { exact: true }).fill('tok-FIXTURE-wrong-0000');
+  await add.click();
+  await expect(dlg.getByRole('alert')).toContainText('the repository refused the token');
+  await expect(dlg.getByRole('alert')).toContainText('Contents: read-only');
+  await dlg.getByLabel('Access token', { exact: true }).fill(token);
+  await add.click();
+  await expect(dlg).toContainText('Private Notes is in your App Store');
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  // Your repositories: marked private, the token never shown
+  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
+  const row = page.locator('.git-sources li').filter({ hasText: 'private-notes' });
+  await expect(row).toContainText('private (token stored)');
+  await expect(page.locator('body')).not.toContainText(token);
+  // replace: a wrong one is refused and kept out, the right one is accepted
+  await row.getByRole('button', { name: 'Access token for private-notes', exact: true }).click();
+  await row.getByLabel('New access token for private-notes', { exact: true }).fill('tok-FIXTURE-wrong-1111');
+  await row.getByRole('button', { name: 'Save token', exact: true }).click();
+  await expect(page.locator('.git-sources [role="alert"]')).toContainText('the repository refused the token');
+  await row.getByLabel('New access token for private-notes', { exact: true }).fill(token);
+  await row.getByRole('button', { name: 'Save token', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Save token', exact: true })).toBeHidden();
+  await expect(page.locator('.git-sources [role="alert"]')).toHaveCount(0);
+  // decision 222: follow another branch; the token stays
+  await row.getByRole('button', { name: 'Branch for private-notes', exact: true }).click();
+  await row.getByLabel('Branch of private-notes', { exact: true }).fill('missing');
+  await row.getByRole('button', { name: 'Follow branch', exact: true }).click();
+  await expect(page.locator('.git-sources [role="alert"]')).toContainText('branch missing not found');
+  await row.getByLabel('Branch of private-notes', { exact: true }).fill('next');
+  await row.getByRole('button', { name: 'Follow branch', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Follow branch', exact: true })).toBeHidden();
+  await expect(row).toContainText('· next ·');
+  await expect(row).toContainText('8888888888');
+  await expect(row).toContainText('private (token stored)');
+  // remove the token: the row is no longer private; then forget the source
+  await row.getByRole('button', { name: 'Access token for private-notes', exact: true }).click();
+  await row.getByRole('button', { name: 'Remove token', exact: true }).click();
+  await expect(row).not.toContainText('private (token stored)');
+  await row.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(page.locator('.git-sources li').filter({ hasText: 'private-notes' })).toHaveCount(0);
+});
+
+// Decision 226: add your own app from GitHub: sign in (GitHub's page through the relay, or a device code), pick repository and branch, Harbor checks the
+// branch for a harbor/ folder, Next imports it and opens the install page.
+test('your own app from GitHub: account, repository, branch, check, then the install page', async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('button', { name: 'Add your own app' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'GitHub', exact: true }).click();
+  // GitHub itself is never contacted: the new tab gets a stand-in page
+  await page.context().route('https://github.com/**', (r) => r.fulfill({ contentType: 'text/html', body: 'GitHub stand-in' }));
+  const opened = page.context().waitForEvent('page');
+  await dlg.getByRole('button', { name: 'Sign in with GitHub', exact: true }).click();
+  const tab = await opened;
+  await tab.waitForURL(/github\.com\/login\/oauth\/authorize/);
+  await expect(dlg.getByLabel('Code to compare')).toHaveText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/);
+  // back from the relay: Harbor's own page wakes this console and closes the tab
+  await tab.goto(`${new URL(page.url()).origin}/#/github-done`).catch(() => undefined);
+  await expect.poll(() => tab.isClosed()).toBe(true);
+  await dlg.getByRole('button', { name: 'Use a code instead', exact: true }).click();
+  await expect(dlg.getByLabel('Sign-in code')).toHaveText(/^ABCD-\d+$/);
+  await expect(dlg.getByRole('link', { name: 'Open GitHub ↗' })).toHaveAttribute('href', 'https://github.com/login/device');
+  // the fake GitHub says yes on the second look (one interval later)
+  await expect(dlg.getByRole('radio', { name: 'octo-demo', exact: true })).toBeChecked({ timeout: 10_000 });
+  // only repositories with a harbor/ folder are offered, and the single one is picked
+  const repo = dlg.getByRole('combobox', { name: 'Repository', exact: true });
+  await expect(repo).toHaveValue('example/private-notes');
+  await repo.click();
+  await expect(dlg.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  // Escape closes the list, not the dialog
+  await repo.press('Escape');
+  await expect(dlg.getByRole('listbox')).toHaveCount(0);
+  await expect(dlg).toBeVisible();
+  // every repository on request; one without a harbor/ folder is not installable
+  await dlg.getByLabel('Only Harbor apps').uncheck();
+  await repo.fill('web');
+  await expect(dlg.getByRole('listbox').getByRole('option')).toHaveCount(1);
+  await repo.press('Enter');
+  await expect(repo).toHaveValue('example/website');
+  await expect(dlg).toContainText('No Harbor app on this branch');
+  await expect(dlg.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+  await repo.fill('notes');
+  await dlg.getByRole('option', { name: /private-notes/ }).click();
+  await expect(dlg.getByLabel('Branch', { exact: true })).toHaveValue('main');
+  // the newer branch: the private-repository test above may have imported it, and Harbor never goes back to an older commit
+  await dlg.getByLabel('Branch', { exact: true }).selectOption('next');
+  await expect(dlg).toContainText('Private Notes');
+  await expect(dlg).toContainText('Ready');
+  await dlg.getByLabel('Redeploy on commit').check();
+  await dlg.getByRole('button', { name: 'Next', exact: true }).click();
+  // step 7: the app's install page
+  const wiz = page.getByRole('dialog');
+  await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  await expect(wiz).toContainText('Private Notes');
+  await wiz.getByRole('button', { name: 'Close dialog' }).first().click();
+  // the source reads through the account
+  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
+  const row = page.locator('.git-sources li').filter({ hasText: 'private-notes' });
+  await expect(row).toContainText('octo-demo');
+  await row.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(row).toHaveCount(0);
+});

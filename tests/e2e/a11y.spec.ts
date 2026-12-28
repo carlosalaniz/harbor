@@ -1,10 +1,11 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { SETUP_PORT } from './halves.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
-// everything, and the words before a decision are true. Runs after ui.spec.ts on the same daemon, or alone.
+// everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
 const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
-const SETUP_URL = `http://localhost:${Number(process.env['HARBOR_E2E_PORT'] ?? 18500) + 200}`;
+const SETUP_URL = `http://localhost:${SETUP_PORT}`;
 const APP = 'Uptime Kuma';
 const APP_ID = 'uptime-kuma';
 
@@ -85,7 +86,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
       await app.getByRole('button', { name: 'Close dialog' }).click();
       const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
       const openInstall = async () => {
         await page.goto('/#/store/jellyfin');
         const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
@@ -290,7 +291,7 @@ test('on a phone all five app tabs are on screen', async ({ page }) => {
 test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
   await login(page);
   const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
   const openInstall = async () => {
     await page.goto('/#/store/jellyfin');
     const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });

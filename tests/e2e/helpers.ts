@@ -1,0 +1,121 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+
+// Shared by ui.spec.ts and ui-manage.spec.ts.
+export const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
+
+export async function login(page: Page) {
+  trackOperations(page);
+  await page.goto('/#/home');
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
+  // the box is checked by default: untick for the ephemeral in-memory session
+  // the other tests rely on (reload asks for the password again).
+  await page.getByLabel(/Stay logged in/).uncheck();
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+  // The terminal, a restart, your own packages, an uninstall… ask for the password again, once per login: answer it
+  // wherever it shows up. A test about the question itself removes this handler.
+  await page.addLocatorHandler(passwordAgain(page), async (dlg) => {
+    await dlg.getByLabel('Your Harbor password').fill(ADMIN.password);
+    await dlg.getByRole('button', { name: 'Continue' }).click();
+  });
+}
+export const passwordAgain = (page: Page) => page.getByRole('dialog', { name: 'Type your password again', exact: true });
+
+// Every mutation goes through the same wizard: action → server plan review → approve → tray.
+export async function approve(page: Page, label: string | RegExp) {
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText(/^Review /);
+  await dlg.getByRole('button', { name: label }).click();
+}
+// Tray titles are human sentences; map the operation kind to the wording that proves success.
+const DONE_RE: Record<string, RegExp> = { Update: /is up to date$/, Install: /is ready$/, Start: /is running again$/, Stop: /is stopped$/, Remove: /was removed \(data kept\)$/, Reinstall: /is back$/, Purge: /was uninstalled completely$/, Expose: /is published$/, Unexpose: /address withdrawn$/, Restart: /restarted$/, Restore: /is restored$/ };
+// Every operation the console accepts on this page (POST /v1/operations answers with it), in order. login() starts it.
+const acceptedOps = new WeakMap<Page, { ids: string[]; waited: number }>();
+function trackOperations(page: Page) {
+  if (acceptedOps.has(page)) return;
+  const t = { ids: [] as string[], waited: 0 };
+  acceptedOps.set(page, t);
+  page.on('response', (r) => {
+    if (r.request().method() !== 'POST' || new URL(r.url()).pathname !== '/v1/operations' || !r.ok()) return;
+    void r.json().then(
+      (j: { operation?: { id?: string } }) => {
+        if (j.operation?.id) t.ids.push(j.operation.id);
+      },
+      () => undefined,
+    );
+  });
+}
+// Decision 183: finished items stay in the tray until dismissed (values shown once stay even after Clear finished), so
+// the wait is for the result of the operation it follows: the last one accepted since the previous wait, by its id
+// (FinishedItem's data-op). No older result, shown-once leftovers included, can satisfy it. Then plain ones are cleared.
+export async function clearTray(page: Page) {
+  const clear = page.locator('aside.tray').getByRole('button', { name: 'Clear finished', exact: true });
+  await expect.poll(async () => (await page.locator('aside.tray section.tray-item:not(.done)').count()) === 0, { timeout: 60_000 }).toBe(true);
+  if (await clear.count()) await clear.click();
+  // every operation accepted so far has finished: trayDone waits for the next one only
+  const t = acceptedOps.get(page);
+  if (t) t.waited = t.ids.length;
+}
+export async function trayDone(page: Page, kind: string) {
+  const t = acceptedOps.get(page);
+  if (!t) throw new Error('trayDone needs login(page) first (it tracks the accepted operations)');
+  await expect
+    .poll(
+      async () => {
+        await expect(page.locator('body')).toBeVisible(); // an assertion on the page lets login()'s password handler run
+        return t.ids.length > t.waited;
+      },
+      { message: `an operation accepted for ${kind}`, timeout: 10_000 },
+    )
+    .toBe(true);
+  const id = t.ids[t.ids.length - 1]!;
+  t.waited = t.ids.length;
+  const tray = page.locator('aside.tray');
+  await expect(tray.locator(`section.tray-item.done[data-op="${id}"]`).getByRole('heading', { name: DONE_RE[kind]! })).toBeVisible({ timeout: 30_000 });
+  const clear = tray.getByRole('button', { name: 'Clear finished', exact: true });
+  if (await clear.count()) await clear.click();
+}
+
+// A finished install may show recovery cards: the Harbor recovery key the
+// first time this installation encrypts anything, and the app's own 12 words
+// when the operator chose their own passphrase. Dismiss whatever is there so
+// nothing covers the launcher underneath.
+export async function dismissRecovery(page: Page) {
+  for (let i = 0; i < 2; i++) {
+    const gate = page.getByRole('button', { name: 'Dismiss recovery key' }).first();
+    if (!(await gate.count())) break;
+    await page.getByLabel('I wrote down the recovery key').first().check();
+    await gate.click();
+  }
+  // decision 183: the tray is the queue; every finished item has its own Dismiss
+  const plain = page.locator('aside.tray').getByRole('button', { name: /^Dismiss: / });
+  for (let n = await plain.count(); n > 0; n--) await plain.first().click();
+}
+
+// on the install page: untick Harbor's password, which a new install has by default (0.58.0)
+export async function withoutPassword(wiz: Locator, pkgName: string) {
+  await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
+  const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
+  await expect(ask).toBeChecked();
+  await ask.uncheck();
+  await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
+}
+
+// open: without Harbor's password in front
+export async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
+  // decision 170: once a copy is installed the card offers "Add another copy…" instead of Install
+  await page.getByRole('button', { name: `Install ${pkgName}`, exact: true }).or(page.getByRole('button', { name: `Add another copy of ${pkgName}`, exact: true })).click();
+  // Every install goes through the install page (decision 148: one Storage
+  // summary, defaults accepted) and continues to plan review.
+  const wiz = page.getByRole('dialog');
+  await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  if (opts.open) await withoutPassword(wiz, pkgName);
+  await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
+}
+
+// decision 198: the app page has four tabs
+export const tab = (scope: Locator, name: string) => scope.getByRole('tab', { name, exact: true }).click();

@@ -1,5 +1,5 @@
 # CI: lint, typecheck, unit (job verify), integration with the fake adapter (job integration, 4 shards), build + UI e2e
-# (job e2e); this commit against the
+# (job e2e, 2 halves); this commit against the
 # latest published official app catalog (job official-catalog, decision 159); advisories (job audit). Frozen lockfile.
 # Never touches a Docker socket and never reboots anything; live VM tests are run separately with pnpm test:vm.
 name: ci
@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   # The gate is split in parallel jobs (decision 229): the quick checks, the integration suite in 4 shards (each
-  # shard is its own machine, so the files still run one at a time inside it), and build + e2e. Same commands as
+  # shard is its own machine, so the files still run one at a time inside it), and build + e2e in 2 halves. Same commands as
   # before, about a third of the wall time. Release waits for all of them (release.yml, workflow_run).
   verify:
     runs-on: ubuntu-24.04
@@ -57,9 +57,16 @@ jobs:
       - run: pnpm test:integration --shard=${{ matrix.shard }}/4
         env:
           TMPDIR: /tmp/ram
+  # The browser tests in two halves of about the same length, each with its own daemons (tests/e2e/halves.ts): a failure
+  # in one does not hide the other.
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    name: e2e (${{ matrix.half }}/2)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -79,10 +86,11 @@ jobs:
       - run: pnpm test:e2e
         env:
           TMPDIR: /tmp/ram
+          HARBOR_E2E_HALF: ${{ matrix.half }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.half }}
           path: playwright-report
   # Known advisories in the packages a release ships: High or Critical fails, and with it the release. The way out is an
   # update of pnpm-lock.yaml.

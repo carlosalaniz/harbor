@@ -56,7 +56,7 @@ Write a test that fails first, then the smallest change that makes it pass.
 | Anything | `pnpm lint`, `pnpm typecheck` and `pnpm test` (the unit tests) |
 | The daemon, the API or the CLI | `pnpm test:integration tests/integration/<file>.test.ts`. Run the whole file: some tests need the ones before them |
 | An API route or its types | also `pnpm openapi`, which writes `docs/openapi.json` |
-| The console | `pnpm build`, then `pnpm test:e2e -g "<name of the test>"`. Once before that: `pnpm exec playwright install chromium` |
+| The console | `pnpm build`, then `pnpm test:e2e -g "<name of the test>"`. Once before that: `pnpm exec playwright install chromium`. Some tests need the ones before them: `HARBOR_E2E_HALF=1` (or `2`) `pnpm test:e2e` runs one half of the suite (`tests/e2e/halves.ts` lists what is in each) |
 | Before the pull request, if your computer is fast enough | `pnpm gate` runs what CI runs, about 5 minutes on a fast laptop. `pnpm gate --shards 2` is lighter |
 
 The tests use a pretend Docker too. They show that Harbor asks for the right things, not that a real machine does them.
@@ -100,5 +100,5 @@ Environment variables; none is needed. The first group is read by `pnpm dev`.
 | `HARBOR_DEV_DOCKER_SOCKET` | none | Uses a **real** Docker. Harbor then creates and deletes containers there |
 | `HARBOR_DEV_URL` | `http://localhost:18000` | For `pnpm dev:web`: the daemon to talk to |
 
-To run tests in two checkouts at once, give them different ports: `HARBOR_E2E_PORT` (default `18500`),
-`HARBOR_IT_FIXED_BASE` and `HARBOR_IT_PORT_BAND` (such as `9400-9799`), or `pnpm gate --slot 1`.
+To run tests in two checkouts at once, give them different ports: `HARBOR_E2E_PORT` (default `18500`, and the
+tests use the 459 ports above it), `HARBOR_IT_FIXED_BASE` and `HARBOR_IT_PORT_BAND` (such as `9400-9799`), or `pnpm gate --slot 1`.

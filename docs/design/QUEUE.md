@@ -180,6 +180,6 @@ not cancellable; restart (never-run → cancelled, app untouched; picked-but-not
 needs_action); shutdown while planning; fixed-port release on cancel and restart; same-kind dedupe; the generation
 guard; Update all queues busy apps; a waiting backup cold pass across a real restart; adopt cancelled then adopted
 again (`app-homes.test.ts`); a cancelled tailnet withdrawal leaves the policy alone (`tailnet-all.test.ts`).
-e2e (`ui.spec.ts` › queue): a held install (dev-only `HARBOR_DEV_FAKE_CONTROL` `{hold, match}`), buttons stay
+e2e (`ui-manage.spec.ts` › queue): a held install (dev-only `HARBOR_DEV_FAKE_CONTROL` `{hold, match}`), buttons stay
 enabled, the installing app's drawer queues *Uninstall completely* and it is cancelled, a second install and a
 same-app Stop queue in order, the duplicate Stop shows *Already queued*, Cancel, release, results, Clear finished.
