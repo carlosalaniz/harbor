@@ -3,6 +3,7 @@
 // work on whatever it leads to. So every part Harbor made below the drive's harbor-apps folder is looked at
 // without following links: harbor-apps/<package>/<app>, its volumes/ and each volumes/<claim>. What is above
 // harbor-apps (the mountpoint, the data folder) belongs to the machine and may be a link.
+import { closeSync, constants, fchmodSync, fstatSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { sealedDir } from './fscrypt.js';
@@ -45,9 +46,25 @@ export function ensureClaimFolder(home: string, claim: string): string {
   const dir = path.join(sealedDir(home), claim);
   try {
     ensureRealDir(sealedDir(home), 0o700);
+    const fresh = dirKind(dir) === 'missing';
     ensureRealDir(dir, 0o700);
+    if (fresh) letAppEnter(dir);
   } catch (e) {
     throw new HarborError('STATE_UNAVAILABLE', `cannot create app data folder ${dir}: ${(e as Error).message}`);
   }
   return dir;
+}
+
+/**
+ * The rights Docker gives the folder of a volume (0755), whatever the umask of the daemon. Many apps start as root and
+ * go on as a user of their own, who could not even enter a 0700 folder. Nobody else on the machine gets in: the
+ * home and its volumes/ above it stay 0700. A folder the app already took over is left as it is.
+ */
+export function letAppEnter(dir: string): void {
+  const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    if (fstatSync(fd).uid === process.getuid?.()) fchmodSync(fd, 0o755);
+  } finally {
+    closeSync(fd);
+  }
 }

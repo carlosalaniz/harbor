@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { assertHomeFolders, ensureClaimFolder, homeFolderProblem } from '../../src/storage/home-layout.js';
+import { assertHomeFolders, ensureClaimFolder, homeFolderProblem, letAppEnter } from '../../src/storage/home-layout.js';
 import { tempDir } from './helpers.js';
 
 function makeHome(): string {
@@ -52,5 +52,34 @@ describe('folders of an app home', () => {
     symlinkSync(elsewhere, path.join(bare, 'volumes'));
     expect(() => ensureClaimFolder(bare, 'data')).toThrowError(/not a plain folder/);
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  // Found on a real machine (Gitea): it starts as root, goes on as user 1000 and could not enter its own data
+  it('a new claim folder lets every user of the app in, like a volume of Docker, whatever the umask of the daemon', () => {
+    const home = makeHome();
+    const mode = (dir: string) => statSync(dir).mode & 0o777;
+    const before = process.umask(0o077);
+    try {
+      expect(mode(ensureClaimFolder(home, 'cache'))).toBe(0o755);
+      const bare = path.join(tempDir('harbor-layout-'), 'harbor-apps', 'memos', 'b');
+      mkdirSync(bare, { recursive: true });
+      ensureClaimFolder(bare, 'data');
+      expect(mode(path.join(bare, 'volumes'))).toBe(0o700); // nobody else on the machine gets through
+    } finally {
+      process.umask(before);
+    }
+  });
+
+  it('a folder that is there keeps its rights; Try again opens one that an older Harbor closed', () => {
+    const home = makeHome();
+    const data = path.join(home, 'volumes', 'data');
+    chmodSync(data, 0o700);
+    ensureClaimFolder(home, 'data');
+    expect(statSync(data).mode & 0o777).toBe(0o700);
+    letAppEnter(data);
+    expect(statSync(data).mode & 0o777).toBe(0o755);
+    const link = path.join(home, 'volumes', 'link');
+    symlinkSync(data, link);
+    expect(() => letAppEnter(link)).toThrowError();
   });
 });

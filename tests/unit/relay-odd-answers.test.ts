@@ -3,8 +3,9 @@
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LanHttpsServers } from '../../src/system/lan-https.js';
+import { freePorts } from './helpers.js';
 
-const RELAY = 28733;
+const [RELAY] = (await freePorts(1)) as [number];
 let app: Server;
 let answer = '';
 const relays = new LanHttpsServers(true);

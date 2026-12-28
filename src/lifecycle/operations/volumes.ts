@@ -4,12 +4,13 @@ import { LABELS } from '../../naming.js';
 import { ownedVolumeName, volumeLabels, type InstanceIdentity } from '../../planner/identity.js';
 import { checkHostDirectory } from '../../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../../storage/bind-marker.js';
-import { ensureClaimFolder } from '../../storage/home-layout.js';
+import { ensureClaimFolder, letAppEnter } from '../../storage/home-layout.js';
 import { remakeHomeVolume } from '../home-volumes.js';
 import type { LoadedPackage } from '../../contracts/types.js';
 import type { InstanceRow, OperationRow, PlanRow, ResourceRow } from '../../state/repo.js';
 import type { VolumeRef } from '../unfinished.js';
 import { sealedDir } from '../../storage/fscrypt.js';
+import { isRealDir } from '../../storage/real-dir.js';
 import type { OpRun } from '../op-run.js';
 
 // The data of an app: the volumes Harbor makes for it, and the operator's own folders.
@@ -34,7 +35,12 @@ export async function createOwnedVolumes(run: OpRun, op: OperationRow, pkg: Load
       run.event(op, 'preparing', `using your folder ${hostPath} for ${claim.purpose}${choice.readOnly ? ' (read-only)' : ''}`);
       continue;
     }
-    if (recorded.has(claim.composeVolume)) continue;
+    if (recorded.has(claim.composeVolume)) {
+      // a first try by an older Harbor (0.57) left it closed to an app that runs as a user of its own
+      const made = homeDir && retry ? path.join(sealedDir(homeDir), claim.composeVolume) : null;
+      if (made && isRealDir(made)) letAppEnter(made);
+      continue;
+    }
     const name = ownedVolumeName(identity, claim.composeVolume);
     const existing = await docker.inspectVolume(name);
     const token0 = existing?.labels[LABELS.token];

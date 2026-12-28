@@ -4,12 +4,13 @@ import { createServer, request, type IncomingHttpHeaders, type Server } from 'no
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LanHttpsServers } from '../../src/system/lan-https.js';
+import { freePorts } from './helpers.js';
 
 let upstream: Server;
 let upstreamPort = 0;
 let seen: IncomingHttpHeaders = {};
 const relays = new LanHttpsServers(true);
-const RELAY = 28731;
+const [RELAY, OTHER] = (await freePorts(2)) as [number, number];
 const KEY = Buffer.alloc(32, 7);
 const TAG = 'aaaaaaaa';
 
@@ -44,7 +45,7 @@ const NODE = 'harbor-test.tail1234.ts.net';
 describe('tailnet relay (decision 196)', () => {
   it('two reconciles at the same moment open a relay once; a failed one can be tried again', async () => {
     const own = new LanHttpsServers(true);
-    const port = RELAY + 1;
+    const port = OTHER;
     await Promise.all([own.ensureTailnetProxy(port, upstreamPort), own.ensureTailnetProxy(port, upstreamPort)]);
     expect(own.ports()).toEqual([port]);
     await expect(own.ensureTailnetProxy(RELAY, upstreamPort)).rejects.toThrow(/EADDRINUSE/); // `relays` holds it

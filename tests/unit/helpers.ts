@@ -1,5 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, cpSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { sha256Hex } from '../../src/packages/inventory.js';
 
@@ -7,6 +8,18 @@ export const REPO_CATALOG = path.resolve(import.meta.dirname, '../fixtures/catal
 
 export function tempDir(prefix = 'harbor-test-'): string {
   return mkdtempSync(path.join(tmpdir(), prefix));
+}
+
+/** Ports nobody uses now, each a different one: two test runs on one machine must not meet (#41). */
+export async function freePorts(count: number): Promise<number[]> {
+  const held = await Promise.all(Array.from({ length: count }, () => new Promise<ReturnType<typeof createServer>>((resolve, reject) => {
+    const s = createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => resolve(s));
+  })));
+  const ports = held.map((s) => (s.address() as AddressInfo).port);
+  await Promise.all(held.map((s) => new Promise((r) => s.close(r))));
+  return ports;
 }
 
 // Copy the real catalog into a temp dir so tests can mutate a package without touching the repo.

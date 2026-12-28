@@ -43,6 +43,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - Harbor does not restart, shut down or update itself in the middle of a change to an app, unless you insist.
 - Harbor copies its own database once a day. If the database breaks, the browser says so and names the command that
   goes back to a copy.
+- Encrypted apps that run as a user of their own (Gitea) can enter their data folder. Before, their install failed.
 - Harbor restarted while it installs an app: the app says *cut short* and *Try again*. Before, it showed Docker's raw text.
 - When the disk is full, Harbor says so, and you can still log in to make room.
 - If Harbor meets an unexpected error, it writes the reason in the journal, closes and starts again by itself.

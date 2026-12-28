@@ -77,7 +77,7 @@ echo "$*" >> '${log}'
 case "$*" in
   info*) echo '{"OSType":"linux","Architecture":"x86_64"}' ;;
   "image inspect"*) echo linux/amd64 ;;
-  *" up "*) echo $$ > '${bin}/up'; sleep 60 ;;
+  *" up "*) echo $$ > '${bin}/up'; exec sleep 60 ;; # exec: a shell between two commands can miss the signal
   "ps --all --filter label=io.harbor.try/run="*) sleep 0.3; [ -e '${bin}/gone' ] || echo "$*" | sed 's/.*run=\\([0-9a-f]*\\).*/harbor-try-\\1-stops-web-1/' ;;
   rm*) sleep 0.3; touch '${bin}/gone' ;;
 esac
