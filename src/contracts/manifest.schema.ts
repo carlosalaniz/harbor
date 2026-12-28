@@ -191,6 +191,15 @@ export const MANIFEST_SCHEMA = {
         requireVpn: { type: 'boolean' },
       },
     },
+    // Harbor 0.58.0: who can get in. ownLogin = what the app itself asks for (absent = Harbor assumes no login):
+    // account = always an account that already exists; first-visitor = always a login, but whoever opens it first creates
+    // the owner; optional = a login that is off until turned on; none = no login. keepPrivate = never on a public address.
+    access: {
+      type: 'object',
+      additionalProperties: false,
+      minProperties: 1,
+      properties: { ownLogin: { enum: ['account', 'first-visitor', 'optional', 'none'] }, keepPrivate: { type: 'boolean' } },
+    },
     // Decision 209 (Harbor 0.48.0): services this app offers to Harbor itself. ipLookup = Harbor asks this app about
     // an address (Settings → Allowed addresses → Ask online): GET http://127.0.0.1:<endpoint port><path>?ip=<address>,
     // answered with the documented JSON (docs/DEVELOPER_PACKAGES.md).

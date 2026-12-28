@@ -1,4 +1,4 @@
-import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, legacyLoginKeySecret, legacyLoginPasswordSecret } from '../planner/gate.js';
+import { gatedEndpoints, LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, legacyLoginKeySecret, legacyLoginPasswordSecret } from '../planner/gate.js';
 import { readChoice, type ResourceChoice } from '../planner/resources.js';
 import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
@@ -157,6 +157,15 @@ export function adoptLegacyLogin(secretsDir: string, manifest: Manifest): void {
     removeSecret(secretsDir, legacyLoginPasswordSecret(ep));
     removeSecret(secretsDir, legacyLoginKeySecret(ep));
   }
+}
+
+// Harbor's own calls to an app's page (a Home widget, an address lookup) pass its login the way a script does: basic auth
+// with the app's password. Nothing when no login is in front of that endpoint.
+export function gatePassHeader(stateDir: string, instanceId: string, manifest: Manifest, endpointId: string): Record<string, string> {
+  if (!gatedEndpoints(manifest, readLoginChoices(stateDir, instanceId)).includes(endpointId)) return {};
+  const secretsDir = path.join(instanceDir(stateDir, instanceId), 'secrets');
+  const id = loginSecretId(secretsDir, manifest);
+  return id ? { authorization: `Basic ${Buffer.from(`harbor:${readOperatorSecret(secretsDir, id)}`).toString('base64')}` } : {};
 }
 
 export function removeSecret(secretsDir: string, secretId: string): void {

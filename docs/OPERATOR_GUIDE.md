@@ -82,7 +82,7 @@ is typed on the terminal.
 
 **LAN mode** means the console (port 80) and every app port answer to any device on your local network,
 like Umbrel. Protect the console with a strong password and two-factor login (Settings → Account); apps
-without their own login are open to the LAN. It is chosen at install time (`bootstrap --lan`); apps
+without their own login are open to the LAN when you turn off the password Harbor puts in front of them. It is chosen at install time (`bootstrap --lan`); apps
 installed before it was turned on keep answering on the machine only until they are updated.
 If the machine runs **ufw** (Ubuntu's firewall), bootstrap allows what LAN mode needs — the console port,
 443, the app ports and their secure twins (port + 20000), and mDNS — from private networks only, on every
@@ -899,13 +899,18 @@ that wants the same one.
 ### One password in front of an app (since 0.41.0, one per app since 0.42.0)
 
 Many apps have no login of their own: anyone who can reach their address can use them. Harbor can put its own login
-page in front of any of them (decisions 194–195):
+page in front of any of them (decisions 194–195).
+
+Since 0.58.0 a **new install** does this on its own when the app has no login, when its login is off at first, or when
+its package does not say. The install page tells you why, and Harbor shows the password once when the install finishes.
+Untick **Ask for a password first** to leave the app open. Apps you already have are not changed.
+
+To turn it on for an app you already have:
 
 1. Open the app → **Access** → **Password** → **Turn on…**.
 2. Type a password, or press **Generate**, then **Apply** in the review.
 
-You can also tick **Ask for a password first** on the install page, or when you add a domain. Harbor then makes the
-password and shows it once.
+You can also tick **Ask for a password first** when you add a domain. Harbor then makes the password and shows it once.
 
 It is one password for the whole app. Every page of the app and every address (this machine, your network, Tailscale,
 the internet) first shows a Harbor page that asks for it. A browser stays signed in for 30 days. Scripts can send it as
@@ -920,7 +925,7 @@ a basic-auth password (`curl -u any:<password> …`).
 - **An app that had a different password per page before 0.42.0** keeps its main page's password. The others stop
   working at its next restart.
 - Command line: `harbor app-login <app>` (status), `on` / `off`, `--generate` or `--password-stdin` for a new password,
-  `--show` to print it. `harbor install <app> --app-password` turns it on at install.
+  `--show` to print it. `harbor install <app> --app-password` turns it on at install, `--no-app-password` leaves the app open.
 
 **Saved passwords** (Harbor 0.43.0, decision 199). Some apps keep a password Harbor generated viewable: the app page's **Settings** tab lists it under *Saved passwords*, and **Show…** shows it after you type your Harbor password. Packages choose which values; any other generated value is still shown only once.
 
@@ -1253,10 +1258,14 @@ Notes:
 
 - Apps that embed their base URL (n8n's editor and webhook URLs) follow the **primary** address.
   Changing it recreates their containers with the same volumes, secrets and ports; data is untouched.
-- Apps without their own login (Excalidraw, BentoPDF) get **basic-auth** protection on public
-  addresses unless you opt out; the credentials are shown once and retained as an instance secret
+- Apps without their own login (Excalidraw, BentoPDF), and apps whose package does not say, get **basic-auth** protection
+  on public addresses unless you opt out or Harbor's password is already in front; the credentials are shown once and retained as an instance secret
   (`/var/lib/harbor/instances/<uuid>/secrets/exposure-basic-<endpoint>`).
 - **One app, several domains** (decision 127): publish the same app again with another `--host`
+- **Some apps stay off the internet** (since 0.58.0): when a package says it is not safe there, Harbor refuses a domain
+  and an address on your own proxy. Your network and Tailscale still work.
+- **Create your account first** in an app where the first visitor becomes the owner, then add the domain. The review
+  reminds you.
   (console: **Add a domain…** again). Each domain gets its own Caddy route, its own
   Let's Encrypt certificate and its own protection; a domain is used by one app only. The app's hook
   (Nextcloud's trusted domains, `HARBOR_ADDRESSES`) gets all of them; the base URL apps embed is the

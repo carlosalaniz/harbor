@@ -8,7 +8,8 @@ import type { ComposeSourceService, LinkClaim, Manifest, ManifestPermission, Man
 import { appliesLive, effectiveResources, limitsOf, mainServiceOf, nextChoice, packageResources, resourceChangeLines, sameChoice, sameResources, type HostCapacity } from '../planner/resources.js';
 import { fixedPortClaim, fixedPortsOf, newPermissions, PERMISSION_LABEL, permissionDto, needsBinder, needsKvm, permissionsOf, untrustedPermissions } from '../planner/permissions.js';
 import { binderInstallHint } from '../system/kernel.js';
-import { appLoginOf, LOGIN_PASSWORD_SECRET, loginChoices, packageHasOwnLogin } from '../planner/gate.js';
+import { asksForOwnLogin, beforePublishing, noLoginSentence, openWarning, packageAccessOf, updateLogin } from '../planner/access.js';
+import { appLoginOf, LOGIN_PASSWORD_SECRET, loginChoices } from '../planner/gate.js';
 import { gpuChanges, gpuDto, gpuFromRendered, gpuServicesOf } from '../planner/gpu.js';
 import { linkAlias, linkNetworkName, linkValue } from '../planner/links.js';
 import { checkSubmittedSecrets, plannedSecrets } from '../planner/secrets.js';
@@ -52,11 +53,11 @@ import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
-import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
+import type { ExposureDto, ExposureVia, PackageAccessDto, PassphraseCheckDto, RecoveryKeyCheckDto } from '../contracts/api.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
-import { instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
+import { gatePassHeader, instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
 import { isNotificationKind } from '../notify/notifier.js';
@@ -89,6 +90,8 @@ export interface SubmitOptions {
   settings?: Record<string, SettingValue>;
   acceptPermissions?: boolean;
   adoptedHome?: { name: string; metadata: Record<string, unknown> };
+  // nobody read this plan (auto-update, update-all, redeploy on commit): what needs a person's review is refused
+  unattended?: boolean;
 }
 
 // Read paths and the plan/submit contract. Mutations of Docker resources live in the runner.
@@ -417,7 +420,7 @@ export class ApplicationService {
         this.setAutoTried(i.id, upd.revision);
         try {
           const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, 'git-source');
-          this.submit(plan.id, this.ctx.ids.uuid(), 'git-source');
+          this.submit(plan.id, this.ctx.ids.uuid(), 'git-source', { unattended: true });
           this.ctx.log.info('redeploy-on-commit submitted', { instanceId: i.id, to: upd.revision });
         } catch (e) {
           this.ctx.log.warn(`redeploy of ${i.name} could not start: ${(e as Error).message}`);
@@ -446,7 +449,8 @@ export class ApplicationService {
     const alloc = row.endpoints.find((e) => e.id === w!.endpoint);
     if (!alloc) return null;
     try {
-      const res = await fetch(`http://127.0.0.1:${alloc.hostPort}${w!.path}`, { signal: AbortSignal.timeout(2000), headers: { accept: 'application/json', connection: 'close' } });
+      const pass = gatePassHeader(this.ctx.config.stateDir, row.id, loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, row.id), 'release'), row.packageId).manifest, w!.endpoint);
+      const res = await fetch(`http://127.0.0.1:${alloc.hostPort}${w!.path}`, { signal: AbortSignal.timeout(2000), headers: { accept: 'application/json', connection: 'close', ...pass } });
       if (!res.ok) return null;
       const text = await res.text();
       if (text.length > 64 * 1024) return null;
@@ -670,7 +674,7 @@ export class ApplicationService {
           continue;
         }
         const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, actor);
-        const r = this.submit(plan.id, this.ctx.ids.uuid(), actor);
+        const r = this.submit(plan.id, this.ctx.ids.uuid(), actor, { unattended: true });
         started.push({ instanceId: i.id, name: i.name, operationId: r.operation.id });
       } catch (e) {
         skipped.push({ instanceId: i.id, name: i.name, reason: e instanceof Error ? e.message : String(e) });
@@ -697,7 +701,7 @@ export class ApplicationService {
       this.setAutoTried(i.id, upd.revision);
       try {
         const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, 'auto-update');
-        this.submit(plan.id, this.ctx.ids.uuid(), 'auto-update');
+        this.submit(plan.id, this.ctx.ids.uuid(), 'auto-update', { unattended: true });
         this.ctx.log.info('auto-update submitted', { instanceId: i.id, to: upd.revision });
       } catch (e) {
         this.ctx.log.warn(`auto-update of ${i.name} could not start: ${(e as Error).message}`);
@@ -877,7 +881,7 @@ export class ApplicationService {
       const login = appLoginOf(pkg.manifest, readLoginChoices(this.ctx.config.stateDir, row.id));
       if (!login) return null;
       const secrets = path.join(instanceDir(this.ctx.config.stateDir, row.id), 'secrets');
-      return { ...login, hasPassword: loginSecretId(secrets, pkg.manifest) !== null, ownLogin: packageHasOwnLogin(pkg.manifest) };
+      return { ...login, hasPassword: loginSecretId(secrets, pkg.manifest) !== null, ownLogin: asksForOwnLogin(pkg.manifest) };
     } catch {
       return null;
     }
@@ -1200,15 +1204,15 @@ export class ApplicationService {
     return this.packageMeta(i).primaryEndpoint;
   }
 
-  private packageMeta(i: InstanceRow): { version: string | null; name: string; primaryEndpoint: string; description: string; setup: { endpoint: string; instructions: string } | null; icon: string | null; category: string; defaultCredentials: CatalogItemDto['defaultCredentials']; widget: NonNullable<LoadedPackage['manifest']['presentation']>['widget'] | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null } {
-    const from = (pkg: LoadedPackage) => ({ mainService: mainServiceOf(pkg.manifest, pkg.compose), settings: pkg.manifest.settings ?? [], version: pkg.revision === i.revision ? packageVersionOf(pkg) : null, ports: fixedPortsOf(pkg.manifest), hideFromHome: pkg.manifest.presentation?.hideFromHome === true, apiOnly: pkg.manifest.endpoints[pkg.manifest.ui.primaryEndpoint]?.kind === 'api', name: pkg.manifest.metadata.name, primaryEndpoint: pkg.manifest.ui.primaryEndpoint, description: pkg.manifest.metadata.description, setup: pkg.manifest.setup ?? null, icon: pkg.manifest.presentation?.icon ?? null, category: pkg.manifest.presentation?.category ?? 'other', defaultCredentials: defaultCredentialsOf(pkg.manifest), widget: pkg.manifest.presentation?.widget ?? null, operatorSecrets: (pkg.manifest.secrets ?? []).filter((x) => x.source === 'operator'), revealableSecrets: revealableOf(pkg), links: pkg.manifest.links ?? [] });
+  private packageMeta(i: InstanceRow): { access: PackageAccessDto | null; version: string | null; name: string; primaryEndpoint: string; description: string; setup: { endpoint: string; instructions: string } | null; icon: string | null; category: string; defaultCredentials: CatalogItemDto['defaultCredentials']; widget: NonNullable<LoadedPackage['manifest']['presentation']>['widget'] | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null } {
+    const from = (pkg: LoadedPackage) => ({ access: packageAccessOf(pkg.manifest), mainService: mainServiceOf(pkg.manifest, pkg.compose), settings: pkg.manifest.settings ?? [], version: pkg.revision === i.revision ? packageVersionOf(pkg) : null, ports: fixedPortsOf(pkg.manifest), hideFromHome: pkg.manifest.presentation?.hideFromHome === true, apiOnly: pkg.manifest.endpoints[pkg.manifest.ui.primaryEndpoint]?.kind === 'api', name: pkg.manifest.metadata.name, primaryEndpoint: pkg.manifest.ui.primaryEndpoint, description: pkg.manifest.metadata.description, setup: pkg.manifest.setup ?? null, icon: pkg.manifest.presentation?.icon ?? null, category: pkg.manifest.presentation?.category ?? 'other', defaultCredentials: defaultCredentialsOf(pkg.manifest), widget: pkg.manifest.presentation?.widget ?? null, operatorSecrets: (pkg.manifest.secrets ?? []).filter((x) => x.source === 'operator'), revealableSecrets: revealableOf(pkg), links: pkg.manifest.links ?? [] });
     try {
       return from(loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, i.id), 'release'), i.packageId));
     } catch {
       try {
         return from(this.ctx.packages.load(i.packageId));
       } catch {
-        return { version: null, name: i.packageId, primaryEndpoint: i.endpoints[0]?.id ?? 'web', description: '', setup: null, icon: null, category: 'other', defaultCredentials: null, widget: null, operatorSecrets: [], revealableSecrets: [], links: [], settings: [], hideFromHome: false, apiOnly: false, ports: [], mainService: null };
+        return { access: null, version: null, name: i.packageId, primaryEndpoint: i.endpoints[0]?.id ?? 'web', description: '', setup: null, icon: null, category: 'other', defaultCredentials: null, widget: null, operatorSecrets: [], revealableSecrets: [], links: [], settings: [], hideFromHome: false, apiOnly: false, ports: [], mainService: null };
       }
     }
   }
@@ -1245,12 +1249,12 @@ export class ApplicationService {
 
   // Read-time look that is not a column: links, operator secrets and Hide from Home (decision 131: the
   // operator's per-app choice in the `home.hidden` setting wins over the package's suggestion).
-  private extraLook(i: InstanceRow, meta: { version: string | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null }): ReturnType<ApplicationService['linkLook']> & { version: string | null; hiddenFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; settings: NonNullable<InstanceSummary['settings']>; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits'] } {
+  private extraLook(i: InstanceRow, meta: { access: PackageAccessDto | null; version: string | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null }): ReturnType<ApplicationService['linkLook']> & { version: string | null; hiddenFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; settings: NonNullable<InstanceSummary['settings']>; access?: PackageAccessDto; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits'] } {
     const choice = this.ctx.repo.setting<Record<string, boolean>>('home.hidden')?.[i.id];
     // decision 180: effective values (the operator's overrides, else the installed release's defaults)
     const settings = meta.settings.length ? settingDtos({ settings: meta.settings }, readSettingOverrides(this.ctx.config.stateDir, i.id)) : [];
     const login = i.installState === 'retained' ? null : this.appLogin(i);
-    return { ...this.linkLook(i, meta), version: meta.version, hiddenFromHome: choice ?? meta.hideFromHome, apiOnly: meta.apiOnly, ports: meta.ports, settings, ...(login ? { login } : {}), ...(this.ctx.egress ? { internet: this.ctx.egress.internetDto(i) } : {}), ...(this.ctx.advertise && i.installState !== 'retained' ? { announce: this.ctx.advertise.statusFor(i) } : {}), ...(meta.mainService ? { limits: this.resourcesDto(i, meta.mainService) } : {}) };
+    return { ...this.linkLook(i, meta), version: meta.version, hiddenFromHome: choice ?? meta.hideFromHome, apiOnly: meta.apiOnly, ports: meta.ports, settings, ...(login ? { login } : {}), ...(meta.access && i.installState !== 'retained' ? { access: meta.access } : {}), ...(this.ctx.egress ? { internet: this.ctx.egress.internetDto(i) } : {}), ...(this.ctx.advertise && i.installState !== 'retained' ? { announce: this.ctx.advertise.statusFor(i) } : {}), ...(meta.mainService ? { limits: this.resourcesDto(i, meta.mainService) } : {}) };
   }
 
   // Decision 205: this machine's size; CPU and memory limits are bounded by it.
@@ -2019,6 +2023,8 @@ export class ApplicationService {
       const permissions = permissionsOf(pkg.manifest);
       const gpu = await this.planGpu(pkg.manifest);
       const storage = this.resolveStorage(pkg, identity, {}, instances);
+      // the choice made on the other machine is not on the drive: the same default as a new install
+      const adoptLogin = packageAccessOf(pkg.manifest).askByDefault ? this.generatedLogin(pkg.manifest, pkg.manifest.metadata.name, {}) : null;
       const now = this.ctx.clock.now();
       const expiresAt = rfc3339(addSeconds(now, this.ctx.config.planTtlSeconds));
       const proposal: PlanProposal = {
@@ -2031,6 +2037,7 @@ export class ApplicationService {
         permissions,
         ...(gpu ? { gpu } : {}),
         storage,
+        ...(adoptLogin ? { login: adoptLogin.proposal } : {}),
         // Nested layout: the home is <candidate>/<packageId>/<instanceName>;
         // the location dir is the package dir (strip one segment).
         location: { dir: home.replace(/\/[^/]+$/, '') },
@@ -2041,6 +2048,7 @@ export class ApplicationService {
           `Create Compose project ${identity.project} with a private bridge network`,
           ...endpoints.map((e) => `Publish endpoint ${e.id}: 127.0.0.1:${e.hostPort} -> ${e.service}:${e.containerPort}`),
           ...requiredLoginChanges(pkg.manifest),
+          ...(adoptLogin?.changes ?? []),
           ...this.fixedPortChanges(fixedPorts, permissions),
           ...(gpu ? gpuChanges(pkg.manifest, gpu) : []),
           ...storage.map((s) => `Use the drive's data at ${home}/volumes/${s.composeVolume} (${s.purpose})`),
@@ -2237,7 +2245,7 @@ export class ApplicationService {
       repo.transaction(() => {
         const cur = repo.operation(op.id);
         if (!cur || cur.state !== 'queued' || cur.planId !== null) throw new HarborError('STATE_CHANGED', 'this queued item changed while it was planned');
-        this.acceptPlan(plan, op.id, {}, op.id);
+        this.acceptPlan(plan, op.id, { unattended: true }, op.id);
         repo.attachPlan(op.id, plan.id);
         repo.consumePlan(plan.id, op.id);
         repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'queued', message: `${op.kind} planned at its turn for ${plan.proposal.name}: ${plan.proposal.changes.join('; ')}` });
@@ -2472,9 +2480,13 @@ export class ApplicationService {
       // mode — HTTPS LAN, the tailnet or a domain. Refused here, before anything is pulled.
       const mainEndpoint = endpoints.find((e) => e.id === pkg.manifest.ui.primaryEndpoint) ?? endpoints[0]!;
       const mainWarnings: string[] = [];
+      // Harbor's password goes in front of an app that does not always ask itself, unless the request says no
+      const appLogin = appLoginOf(pkg.manifest, {});
+      const wantsLogin = req.login ?? packageAccessOf(pkg.manifest).askByDefault;
+      const gatedHere = (endpointId: string): boolean => Boolean(appLogin && (wantsLogin || appLogin.locked === 'required') && appLogin.endpoints.includes(endpointId));
       let mainExposure: PlanProposal['exposure'];
       if (req.main) {
-        const t = await this.exposureTarget(req.main.via, mainEndpoint, pkg, pkg.manifest.metadata.name, req.main.via === 'public' ? { hostname: req.main.hostname, gated: req.login === true || appLoginOf(pkg.manifest, {})?.locked === 'required' } : {}, mainWarnings, endpoints.map((e) => e.hostPort));
+        const t = await this.exposureTarget(req.main.via, mainEndpoint, pkg, pkg.manifest.metadata.name, { ...(req.main.via === 'public' ? { hostname: req.main.hostname } : {}), gated: gatedHere(mainEndpoint.id), installing: true }, mainWarnings, endpoints.map((e) => e.hostPort));
         if (repo.exposureByAddress(req.main.via, t.hostname, t.port)) throw new HarborError('NAME_CONFLICT', `${exposureUrl({ via: req.main.via, hostname: t.hostname, port: t.port })} is already used by another app`);
         mainExposure = { endpointId: mainEndpoint.id, via: req.main.via, hostname: t.hostname, port: t.port, protection: t.protection, makePrimary: true };
       } else if (requiresHttps(pkg) && this.ctx.config.lan.enabled && !this.httpsEnabled()) {
@@ -2484,7 +2496,10 @@ export class ApplicationService {
       const alsoTailnet = mainExposure?.via === 'tailnet' ? undefined : req.tailnet;
       const tailnet = await this.tailnetAll.installNote(alsoTailnet);
       const internetPlan = plannedInstallInternet(pkg.manifest, proposed.name, req.internet, this.internetContext());
-      const installLogin = req.login ? this.generatedLogin(pkg.manifest, pkg.manifest.metadata.name, {}) : null;
+      const installLogin = wantsLogin ? this.generatedLogin(pkg.manifest, pkg.manifest.metadata.name, {}) : null;
+      const appName = pkg.manifest.metadata.name;
+      const own = packageAccessOf(pkg.manifest).ownLogin;
+      const openPage = gatedHere(mainEndpoint.id) ? null : openWarning(pkg.manifest, appName);
       const proposal: PlanProposal = {
         packageId: pkg.id,
         revision: pkg.revision,
@@ -2528,6 +2543,8 @@ export class ApplicationService {
         ],
         warnings: [
           ...mainWarnings,
+          // a public address already said it, with its host name
+          ...(openPage && mainExposure?.via !== 'public' ? [openPage] : []),
           ...internetPlan.warnings,
           ...(Object.keys(pkg.release.builds ?? {}).length ? ['Parts of this app are built from source on this machine; their provenance is the git commit, not a registry digest.'] : []),
           ...(pkg.release.qualification.status !== 'passed' ? [pkg.origin === 'local' ? 'This is your own uploaded app; Harbor has not checked it on a real machine the way it checks the built-in catalog.' : `Package qualification is ${pkg.release.qualification.status}`] : []),
@@ -2536,7 +2553,7 @@ export class ApplicationService {
           ...(location && !location.defaultKey ? ['Lose both its passphrase and your Harbor recovery key and the data is gone.'] : []),
           ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
           // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
-          ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && (pkg.manifest.setup || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${pkg.manifest.metadata.name}'s ${pkg.manifest.setup ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${pkg.manifest.setup ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
+          ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && !gatedHere(mainEndpoint.id) && (own === 'first-visitor' || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${appName}'s ${own === 'first-visitor' ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${own === 'first-visitor' ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
         ],
         // decision 157: the plain facts (how it opens, what happens next) read as notes, not amber warnings
         notes: [
@@ -2548,7 +2565,9 @@ export class ApplicationService {
                 ...(locationOnDrive ? ['Unplug the drive and the app pauses until it is back.'] : []),
               ]
             : []),
-          ...(pkg.manifest.setup ? [`After install you'll create your ${pkg.manifest.metadata.name} account; Harbor does not create it.`] : []),
+          ...(installLogin && noLoginSentence(pkg.manifest, appName) ? [`${noLoginSentence(pkg.manifest, appName)} So Harbor asks for a password in front of it.`] : []),
+          ...(own === 'first-visitor' ? [`After install you'll create your ${appName} account; Harbor does not create it.`] : pkg.manifest.setup ? [`After install, finish the first-run steps inside ${appName}.`] : []),
+          ...(pkg.manifest.access?.keepPrivate ? [`${appName}'s package says to keep it off the internet: Harbor will not give it a public address.`] : []),
           // decision 177: the every-app Tailscale policy publishes it after it starts (through its own plan)
           ...(mainExposure?.via === 'tailnet' ? [] : [tailnet.note].filter((n): n is string => n !== null)),
         ],
@@ -2738,6 +2757,9 @@ export class ApplicationService {
     const settingPlan = plannedUpdateSettings(current.manifest, next.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id));
     // decision 184: an app that follows its package's default moves with it
     const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, this.ctx.egress?.choice(inst.id) ?? null, inst.name, this.internetContext());
+    // Harbor's password: an update never opens an app that asked for one, and never locks one unread
+    const loginPlan = updateLogin(current.manifest, next.manifest, readLoginChoices(this.ctx.config.stateDir, inst.id), inst.name);
+    const onInternet = next.manifest.access?.keepPrivate ? repo.exposures(inst.id).filter((e) => e.via !== 'tailnet').map((e) => exposureUrl(e)) : [];
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: next.revision,
@@ -2754,6 +2776,8 @@ export class ApplicationService {
       links,
       ...(settingPlan.settings.length ? { settings: settingPlan.settings } : {}),
       ...(internetPlan ? { internet: internetPlan.internet } : {}),
+      ...(loginPlan.choices ? { login: { choices: loginPlan.choices, newPassword: false } } : {}),
+      ...(loginPlan.needsReview ? { loginReview: true } : {}),
       changes: [
         `Update ${pkgName} "${inst.name}" from revision ${inst.revision}${fromVersion ? ` (${fromVersion})` : ''} to revision ${next.revision}${toVersion ? ` (${toVersion})` : ''}`,
         'Keep the name, addresses, ports, data volumes, your folders and secrets',
@@ -2765,6 +2789,7 @@ export class ApplicationService {
         ...droppedLinks.map((l) => `Remove link ${l.linkId} (this release no longer uses it) and its network ${l.networkName}`),
         ...settingPlan.changes,
         ...(internetPlan?.changes ?? []),
+        ...loginPlan.changes,
         ...fresh.map((e) => `Publish new endpoint ${e.id}: 127.0.0.1:${e.hostPort} -> ${e.service}:${e.containerPort}`),
         ...this.fixedPortChanges(fixedPorts.filter((p) => !heldPorts.has(p.hostPort)), addedPermissions),
         ...(gpu ? gpuChanges(next.manifest, gpu) : []),
@@ -2775,6 +2800,7 @@ export class ApplicationService {
       warnings: [
         ...(next.origin === 'local' ? ['This is your own uploaded package; Harbor has not checked it on a real machine.'] : []),
         ...(internetPlan?.warnings ?? []),
+        ...(onInternet.length ? [`This release says to keep ${pkgName} off the internet, and it is published at ${onInternet.join(', ')}. The update leaves that address as it is; withdraw it on the app page.`] : []),
         'Apps usually migrate their own data forward on first start. Going back to the old release afterwards is only as safe as the app makes it; Harbor keeps your data as it is.',
         ...(next.manifest.presentation?.releaseNotes ? [`Release notes: ${next.manifest.presentation.releaseNotes}`] : []),
       ],
@@ -2938,11 +2964,16 @@ export class ApplicationService {
 
   // Where a tailnet / public exposure of `alloc` would live, after checking the provider is ready
   // (shared by Publish and by install with a chosen main address, decision 116). Pushes plan warnings.
-  private async exposureTarget(via: ExposureVia, alloc: EndpointAllocation, pkg: LoadedPackage, pkgName: string, req: { hostname?: string; protection?: 'none' | 'basic'; proxyFrom?: string; gated?: boolean }, warnings: string[], reserved: number[] = []): Promise<{ hostname: string; port: number; protection: 'none' | 'basic' }> {
+  private async exposureTarget(via: ExposureVia, alloc: EndpointAllocation, pkg: LoadedPackage, pkgName: string, req: { hostname?: string; protection?: 'none' | 'basic'; proxyFrom?: string; gated?: boolean; installing?: boolean }, warnings: string[], reserved: number[] = []): Promise<{ hostname: string; port: number; protection: 'none' | 'basic' }> {
     const { repo } = this.ctx;
     let hostname: string;
     let port: number;
     let protection: 'none' | 'basic';
+    if (via !== 'tailnet') {
+      if (pkg.manifest.access?.keepPrivate) throw new HarborError('INVALID_STATE', `${pkgName} must stay off public addresses: its package says it is not safe on the internet`, { nextAction: 'Use it at home, or from elsewhere over Tailscale (Settings → Remote access).' });
+      if (req.gated !== true && !req.installing) warnings.push(...beforePublishing(pkg.manifest, pkgName));
+      if (req.gated !== true && req.installing && packageAccessOf(pkg.manifest).ownLogin === 'first-visitor') warnings.push(`Whoever opens ${pkgName} first becomes its owner, and it is on the internet as soon as it runs. Safer: install it for your own network, create your account, then add the domain.`);
+    }
     if (via === 'proxy') {
       // Decision 118: your own reverse proxy (Nginx Proxy Manager, Traefik, …) terminates TLS and forwards to
       // this machine's LAN port. Harbor only records the hostname and which address may forward headers.
@@ -2952,6 +2983,8 @@ export class ApplicationService {
       if (!isProxyAddress(from)) throw new HarborError('INVALID_REQUEST', 'needs the LAN address your proxy connects from (an IPv4/IPv6 address, e.g. 192.168.0.20)', { nextAction: 'Use the IP of the machine running your proxy, not a hostname or 127.0.0.1.' });
       const lanIp = lanNames().find((n) => /^\d+\.\d+\.\d+\.\d+$/.test(n)) ?? '<this machine>';
       warnings.push(`In your proxy, forward https://${req.hostname}/ to http://${lanIp}:${alloc.hostPort} (WebSockets on). Harbor runs nothing for this address: the certificate and the DNS record are your proxy's.`);
+      const open = req.gated === true ? null : openWarning(pkg.manifest, pkgName, req.hostname);
+      if (open) warnings.push(open);
       return { hostname: req.hostname, port: 443, protection: 'none' };
     }
     if (via === 'tailnet') {
@@ -2971,11 +3004,10 @@ export class ApplicationService {
       if (!req.hostname || !HOSTNAME_RE.test(req.hostname)) throw new HarborError('INVALID_REQUEST', 'public exposure needs a fully qualified hostname you control (e.g. n8n.example.com)');
       hostname = req.hostname;
       port = 443;
-      // packages with their own onboarding or a Harbor-provisioned admin manage their own accounts (n8n, Nextcloud)
-      // decision 194: an endpoint behind Harbor's app login has one too
-      const packageHasOwnAuth = packageHasOwnLogin(pkg.manifest) || req.gated === true;
-      protection = req.protection ?? (packageHasOwnAuth ? 'none' : 'basic');
-      if (protection === 'none' && !packageHasOwnAuth) warnings.push(`${pkgName} has no login of its own; without basic-auth protection anyone who reaches ${hostname} can use it.`);
+      // an app that always asks for its own login, or an endpoint behind Harbor's (decision 194), needs no basic auth
+      const asks = asksForOwnLogin(pkg.manifest) || req.gated === true;
+      protection = req.protection ?? (asks ? 'none' : 'basic');
+      if (protection === 'none' && !asks) warnings.push(openWarning(pkg.manifest, pkgName, hostname)!);
       const known = repo.domain(hostname);
       if (known?.dnsState === 'points_here') warnings.push(`${hostname} points at this machine (checked ${known.checkedAt ?? 'recently'}); the certificate is requested from Let's Encrypt automatically once published.`);
       else if (known) warnings.push(`${hostname} does not point at this machine yet (${known.dnsState.replace('_', ' ')}${known.note ? `: ${known.note}` : ''}); the certificate cannot be issued until it does.`);
@@ -3689,6 +3721,7 @@ export class ApplicationService {
       const origin = this.ctx.packages.originOf(plan.proposal.packageId);
       if (origin) this.refuseUntrusted(this.ctx.packages.load(plan.proposal.packageId).manifest, origin, plan.proposal.name, {});
     }
+    if (opts.unattended && plan.proposal.loginReview) throw new HarborError('REVIEW_NEEDED', `this update of ${plan.proposal.name} changes whether it asks for a password`, { nextAction: 'Update it from the app page and read the review first.' });
     const asked = plan.proposal.permissions ?? [];
     const opened = plan.proposal.opensPorts ?? [];
     if ((asked.length || opened.length) && opts.acceptPermissions !== true) {

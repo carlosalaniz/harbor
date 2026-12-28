@@ -1,4 +1,5 @@
-import { appLoginOf, packageHasOwnLogin } from '../planner/gate.js';
+import { appLoginOf } from '../planner/gate.js';
+import { asksForOwnLogin, packageAccessOf, type PackageAccess } from '../planner/access.js';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { CATALOG_INDEX_SCHEMA, RELEASE_FILES } from '../contracts/release.schema.js';
@@ -128,6 +129,7 @@ export interface CatalogItem {
   qualification: 'passed' | 'blocked' | 'pending' | 'invalid';
   requiresHttps: boolean;
   login: { locked: 'required' | 'never' | null; ownLogin: boolean } | null;
+  access?: PackageAccess;
   presentation: { tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
   defaultCredentials: { username: string; password: string; note: string | null } | null;
   setup: boolean;
@@ -166,6 +168,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         qualification: pkg.release.qualification.status,
         requiresHttps: pkg.manifest.endpoints[pkg.manifest.ui.primaryEndpoint]?.httpsRequired === true,
         login: catalogLogin(pkg.manifest),
+        access: packageAccessOf(pkg.manifest),
         presentation: presentationOf(pkg),
         defaultCredentials: defaultCredentialsOf(pkg.manifest),
         setup: Boolean(pkg.manifest.setup),
@@ -227,5 +230,5 @@ export function defaultCredentialsOf(m: Manifest): CatalogItem['defaultCredentia
 // decision 195: what the install page says about the app's one login
 function catalogLogin(manifest: Manifest): { locked: 'required' | 'never' | null; ownLogin: boolean } | null {
   const login = appLoginOf(manifest, {});
-  return login ? { locked: login.locked, ownLogin: packageHasOwnLogin(manifest) } : null;
+  return login ? { locked: login.locked, ownLogin: asksForOwnLogin(manifest) } : null;
 }

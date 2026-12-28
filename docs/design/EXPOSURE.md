@@ -135,7 +135,7 @@ ordinary `expose` plan `{ via: 'tailnet', makePrimary: false }` with actor `tail
   are dropped from `except` (when the observer's check or a write next runs; reads filter them); a retained
   one keeps its entry so Reinstall honours it.
 - Off never withdraws anything. Install plans carry a note while the policy is on, and a warning when the
-  app has `setup` or `defaultCredentials` (its first-run page is reachable from the tailnet as soon as it
+  app says `access.ownLogin: first-visitor` or has `defaultCredentials` and no Harbor password in front (its first-run page is reachable from the tailnet as soon as it
   answers; Harbor cannot tell when setup is done).
 - Isolated since 0.42.0 (decision 196): `tailscale serve` targets a loopback relay on `hostPort + 10000` with the decision-167 cookie firewall and cross-app Origin checks; headers pass untouched. A new Harbor starts with the policy on, an existing one is asked once (decision 197).
 - API: `GET`/`PUT /v1/exposures/tailnet-all` (`TailnetAllDto`: enabled, status off|waiting|on, reason,

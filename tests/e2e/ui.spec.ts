@@ -81,7 +81,8 @@ async function dismissRecovery(page: Page) {
   for (let n = await plain.count(); n > 0; n--) await plain.first().click();
 }
 
-async function installFromStore(page: Page, pkgName: string) {
+// open: without Harbor's password in front, which a new install has by default (0.58.0)
+async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
   // decision 170: once a copy is installed the card offers "Add another copy…" instead of Install
@@ -90,6 +91,13 @@ async function installFromStore(page: Page, pkgName: string) {
   // summary, defaults accepted) and continues to plan review.
   const wiz = page.getByRole('dialog');
   await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+  if (opts.open) {
+    await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
+    const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
+    await expect(ask).toBeChecked();
+    await ask.uncheck();
+    await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
+  }
   await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
 }
 
@@ -215,6 +223,9 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await about.getByRole('button', { name: 'Install Excalidraw now' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Review install');
+  // CAT-3: the package does not say it has a login, so Harbor's password is on and the reason is there
+  await expect(about.getByRole('checkbox', { name: 'Ask for a password first', exact: true })).toBeChecked();
+  await expect(about).toContainText('does not say whether Excalidraw has a login of its own');
   // decision 157: the review says what the install page said — no localhost-only claim, no path up front
   await expect(dialog).toContainText('Harbor will install Excalidraw on this machine, encrypted');
   await expect(dialog).toContainText('Only you, on this machine');
@@ -385,7 +396,7 @@ test('logout returns to login and the API rejects the old token', async ({ page 
 
 test('publishing: the Tailscale switch of an app; Add a domain asks for its one password; several domains; withdraw', async ({ page }) => {
   await login(page);
-  await installFromStore(page, 'Excalidraw'); // fresh instance for this test → excalidraw-2
+  await installFromStore(page, 'Excalidraw', { open: true }); // fresh instance for this test → excalidraw-2
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);

@@ -59,7 +59,8 @@ endpoints:
                                  # generated, shown once, changeable in the drawer; the operator cannot turn it off):
                                  # for an app with no login of its own that must never be open. never = the operator
                                  # cannot turn it on: the app's own clients send their own Authorization header (sync
-                                 # clients, WebDAV, mobile apps). Absent = the operator's switch, off by default. Not
+                                 # clients, WebDAV, mobile apps). Absent = the operator's switch; since Harbor 0.58.0 it
+                                 # is on for a new install unless access.ownLogin says the app always asks. Not
                                  # allowed with kind: api (API endpoints are never gated). See "Harbor's app login".
     # cookies: shared            # optional (Harbor 0.32.0, decision 167): writing the key at all needs
                                  # release.minHarbor: "0.32.0" (older Harbors refuse unknown keys).
@@ -220,7 +221,11 @@ hooks:                           # optional: apps that check the Host they are r
                                  # domains), HARBOR_PROXIES (where Harbor's proxies connect from — trust
                                  # forwarded headers only from these), HARBOR_URL (the main address).
                                  # Must be idempotent: it runs again on every address change.
-setup:                           # optional: tell people what to do on first open
+access:                          # optional, Harbor >= 0.58.0 (declare release.minHarbor: "0.58.0"): who can get in
+  ownLogin: first-visitor        # account | first-visitor | optional | none. Leave it out only if you do not know:
+                                 # Harbor then treats the app as having no login (see "Say whether your app has a login")
+  keepPrivate: true              # optional: Harbor never gives the app a public address
+setup:                           # optional: tell people what to do on first open (says nothing about a login)
   endpoint: web
   instructions: Create the first account; it becomes the administrator.
 defaultCredentials:              # optional: ONLY if the image ships a fixed login; shown with a "change it" warning
@@ -312,7 +317,27 @@ script signed in with basic auth), plus `X-Forwarded-For/-Proto/-Host`. Harbor's
   Do not ship your own auth proxy for it.
 - An app whose **own clients** cannot show a web page (Nextcloud's sync clients, WebDAV, an app's mobile API on the same
   endpoint): `login: never`.
-- Everything else: leave it out; the operator decides.
+- Everything else: leave it out and say in `access.ownLogin` what the app does itself; the operator decides.
+
+**Say whether your app has a login** (Harbor 0.58.0; set `release.minHarbor: "0.58.0"`). `access.ownLogin` answers one
+question: what happens when a stranger opens the app's address?
+
+| Value | The stranger sees | A new install |
+|---|---|---|
+| `account` | a login page, always; the account already exists (Harbor or the image made it) | no second password |
+| `first-visitor` | a page to create the first account; whoever is first owns the app | no second password; Harbor warns to create the account before publishing |
+| `optional` | the app itself: its login is off until someone turns it on inside | Harbor's password is on |
+| `none` | the app itself: it has no login | Harbor's password is on |
+| not written | Harbor does not know | Harbor's password is on, and the install page says why |
+
+- The person installing can untick the password, and then reads that anyone who can reach the address can use the app.
+- `setup`, `defaultCredentials` and `provisionedCredentials` do not count as a login: many open only a part of the app.
+  If they are the app's real login, also write `ownLogin: account`.
+- An update never changes this for an installed app: a password that is up stays up, and an open app stays open. Only
+  `login: required` or `login: never` in a new release can, and such an update waits for a person's review.
+- `keepPrivate: true` is for an app that is not safe on the internet. Harbor refuses a domain and an address on the
+  operator's own proxy, also with a password in front. Your network and Tailscale still work. An address the app
+  already has stays after the update; the review says so.
 
 **Trusted-only permissions** (Harbor 0.40.0, decision 193; set `release.minHarbor: "0.40.0"`). Two permissions are
 granted only to apps from the official catalog (carlosalaniz/harbor-apps, signed); an uploaded zip or a git source

@@ -320,6 +320,7 @@ catalogCmd
     if (s.source && s.error) process.exitCode = 1;
   });
 
+
 program
   .command('list')
   .description('list instances including retained records')
@@ -537,7 +538,8 @@ program
   .option('--internet <direct|vpn|offline>', 'internet access instead of the app\'s default: straight out, only through the VPN (harbor vpn), or none at all (decision 184)')
   .option('--tailnet', 'also give it an address on your tailnet once it runs (not its main address; decision 186)')
   .option('--no-tailnet', 'keep it off your tailnet even while every-app Tailscale addresses are on')
-  .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195)")
+  .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195); already the default for an app that does not always ask for its own login")
+  .option('--no-app-password', 'leave the app open to anyone who can reach its address, even if it has no login of its own')
   .option('--credentials-file <path>', 'write one-time values (admin login, shown-once secrets) to this new file (0600) instead of the terminal')
   .option('--yes', 'approve the shown plan non-interactively', false)
   .option('--no-wait', 'return the operation ID instead of waiting')
@@ -562,7 +564,7 @@ program
     const settings = readSetFlags(opts.set);
     if (opts.internet !== undefined) extra['internet'] = internetFlag(opts.internet, false);
     if (opts.tailnet !== undefined) extra['tailnet'] = opts.tailnet;
-    if (opts.appPassword) extra['login'] = true;
+    if (opts.appPassword !== undefined) extra['login'] = opts.appPassword;
     const plan = await createPlan(api, 'install', pkg, opts.name, extra);
     await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, passphrase, secrets, settings, ...(opts.credentialsFile ? { credentialsFile: opts.credentialsFile } : {}) });
   });
@@ -1721,7 +1723,7 @@ program
   .option('--proxy-from <ip>', 'via proxy: the LAN address your reverse proxy connects from')
   .option('--endpoint <id>', 'endpoint id (default: the package primary endpoint)')
   .option('--host <fqdn>', 'public hostname (public/proxy); run again with another --host to add a second public name')
-  .option('--protect <none|basic>', 'basic-auth protection (public only; default basic for apps without their own login)')
+  .option('--protect <none|basic>', 'basic-auth protection (public only; default basic for an app that does not always ask for its own login)')
   .option('--primary', 'make this the primary address (re-renders apps that embed their base URL)', false)
   .option('--ui', 'expose the Harbor UI itself on the tailnet (never public)', false)
   .option('--credentials-file <path>', 'write the one-time basic-auth login to this new file (0600) instead of the terminal')
