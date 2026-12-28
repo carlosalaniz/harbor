@@ -226,9 +226,9 @@ export async function startUnitBounded(unit: string, timeoutMs: number, ctl: Uni
   }
 }
 
-function systemctl(args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+function systemctl(spawnFn: typeof spawn, args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('/usr/bin/systemctl', args, { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    const child = spawnFn('/usr/bin/systemctl', args, { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -253,23 +253,25 @@ function systemctl(args: string[], timeoutMs: number): Promise<{ code: number | 
   });
 }
 
-export const systemctlControl: UnitControl = {
+// `spawnFn` is a fake in the unit tests.
+export const systemctlControlWith = (spawnFn: typeof spawn): UnitControl => ({
   async start(unit, timeoutMs) {
-    const r = await systemctl(['start', unit], timeoutMs);
+    const r = await systemctl(spawnFn, ['start', unit], timeoutMs);
     if (r.timedOut) return 'timeout';
     if (r.code === 0) return 'done';
     throw new Error(r.stderr.trim() || `systemctl start ${unit} exited ${r.code}`);
   },
   async stop(unit, timeoutMs) {
-    const r = await systemctl(['stop', unit], timeoutMs);
+    const r = await systemctl(spawnFn, ['stop', unit], timeoutMs);
     if (r.timedOut) throw new Error(`systemctl stop ${unit} did not return within ${Math.round(timeoutMs / 1000)}s`);
     if (r.code !== 0) throw new Error(r.stderr.trim() || `systemctl stop ${unit} exited ${r.code}`);
   },
   async activeState(unit) {
     // is-active exits non-zero for anything but active; the state is on stdout either way
-    return (await systemctl(['is-active', unit], 10_000)).stdout.trim() || 'unknown';
+    return (await systemctl(spawnFn, ['is-active', unit], 10_000)).stdout.trim() || 'unknown';
   },
-};
+});
+export const systemctlControl: UnitControl = systemctlControlWith(spawn);
 
 // `systemctl start <unit>` WITHOUT --no-block: returns when the oneshot finished, non-zero when it failed. polkit
 // allows the harbor user to start (and stop) harbor-app-crypto@* (bootstrap rule); no root, no prompt. A timeout

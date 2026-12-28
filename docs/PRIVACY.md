@@ -57,7 +57,8 @@ devices find them. These announcements do not leave the network.
 ## The console
 
 The page in your browser talks only to your Harbor; the browser is told to refuse anything else (Content Security
-Policy). Links to GitHub, app websites or Tailscale open only when you click them.
+Policy). Links to GitHub, app websites or Tailscale open only when you click them. A link to the guide names your Harbor
+version, so that GitHub shows the guide for it. *Settings → Help* also has the guide as plain text from your own machine.
 
 ## getharbor.app
 

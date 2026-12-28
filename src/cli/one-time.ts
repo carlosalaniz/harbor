@@ -1,6 +1,7 @@
 // Decision 138: values an operation shows once (a provisioned login, basic-auth, recovery words, values a package
 // marks showOnce). With --credentials-file they go to a 0600 file and the terminal only says where.
-import { existsSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type { OperationDto, OperationResultDto } from '../contracts/api.js';
 import { HarborError } from '../errors.js';
 import { ONE_TIME_RESULT_KEYS } from '../state/one-time.js';
@@ -24,7 +25,14 @@ export function oneTimeValues(o: OperationDto): string[] {
 
 /** Checked before the operation is submitted: afterwards there is nowhere left to put the values. */
 export function refuseExistingFile(file: string | undefined): void {
-  if (file && existsSync(file)) throw new HarborError('INVALID_REQUEST', `${file} already exists`, { nextAction: 'Name a new file: one-time values are never written over another file.' });
+  if (!file) return;
+  if (existsSync(file)) throw new HarborError('INVALID_REQUEST', `${file} already exists`, { nextAction: 'Name a new file: one-time values are never written over another file.' });
+  const folder = path.dirname(path.resolve(file));
+  try {
+    accessSync(folder, constants.W_OK | constants.X_OK);
+  } catch {
+    throw new HarborError('INVALID_REQUEST', `cannot write ${file}: ${existsSync(folder) ? `you may not write in ${folder}` : `there is no folder ${folder}`}`, { nextAction: 'Name a file in a folder you can write to; nothing was changed.' });
+  }
 }
 
 /** Writes the file when there is something to write, and the operation as --json may show it: without what the file holds. */

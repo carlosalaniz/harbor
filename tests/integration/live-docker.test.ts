@@ -22,6 +22,8 @@ import { ComposeCli } from '../../src/docker/compose-cli.js';
 const SOCKET = process.env['HARBOR_LIVE_DOCKER_SOCKET'];
 const PLUGIN_DIRS = [path.join(homedir(), '.docker', 'cli-plugins')].filter((d) => existsSync(d));
 const enabled = Boolean(SOCKET && existsSync(SOCKET) && findDockerBinary());
+// asked for but not possible is a failure, not a skip: the live-docker workflow must never be green without running
+if (SOCKET && !enabled) throw new Error(`HARBOR_LIVE_DOCKER_SOCKET=${SOCKET}: no such socket, or no docker CLI`);
 if (!enabled) console.warn('live-docker tests SKIPPED: set HARBOR_LIVE_DOCKER_SOCKET=/path/to/docker.sock (explicit opt-in) and have the docker CLI installed');
 
 describe.skipIf(!enabled)('live Docker (explicit opt-in engine)', () => {

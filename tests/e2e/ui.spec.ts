@@ -522,7 +522,7 @@ test('network: secure addresses card is off by default and explains LAN mode', a
   await expect(page.getByRole('heading', { name: 'Secure addresses' })).toBeVisible();
   await expect(page.getByLabel('Secure addresses on the home network')).not.toBeChecked();
   // e2e runs without LAN mode: the card says so and the toggle stays disabled
-  await expect(page.getByText(/LAN mode is off/)).toBeVisible();
+  await expect(page.getByText(/Other devices in your home cannot open Harbor yet/)).toBeVisible();
   await expect(page.getByLabel('Secure addresses on the home network')).toBeDisabled();
   // decision 167: the HTTPS-only switch only appears once secure addresses are on
   await expect(page.getByRole('heading', { name: 'HTTPS only', exact: true })).toHaveCount(0);

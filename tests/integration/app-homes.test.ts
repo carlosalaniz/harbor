@@ -11,6 +11,7 @@ import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { unsealMachineKey } from '../../src/auth/machine-key.js';
 import { generateRecoveryKey } from '../../src/storage/app-home.js';
+import { Cli } from './cli-run.js';
 import { ADMIN, startHarness, type Harness } from './harness.js';
 
 // Whole-app install locations: the app (including its database) lives
@@ -804,7 +805,11 @@ ui:
       db.close();
     }
 
-    const adopted = await other.api.expect<InstanceSummary>(201, 'POST', '/v1/found-apps/adopt', { home, passphrase: PASS, acceptPermissions: true });
+    // with the CLI, which waits for the end; --accept-permissions counts before and after the command (issue #72)
+    const cli = new Cli(other.baseUrl, other.api.token);
+    expect(await cli.json(['adopt', home, '--passphrase-stdin'], `${PASS}\n`)).toMatchObject({ code: 3, body: { error: { code: 'PERMISSION_REQUIRED' } } });
+    const { body: adopted } = await cli.json<InstanceSummary>(['adopt', home, '--passphrase-stdin', '--accept-permissions'], `${PASS}\n`);
+    cli.close();
     expect(adopted.packageId).toBe('gpullm');
     const op = await other.api.waitOperation(adopted.operationId!);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');

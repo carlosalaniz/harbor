@@ -10,10 +10,10 @@ export interface ExecResult {
 const MAX_OUTPUT = 512 * 1024;
 
 // Spawn an approved executable with an argument array, explicit environment, timeout and bounded
-// output. Never shell: true. Used only by bootstrap (root) for OS/package/systemd actions.
-export function exec(file: string, args: string[], opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string; cwd?: string } = {}): Promise<ExecResult> {
+// output. Never shell: true. Used only by bootstrap (root) for OS/package/systemd actions. `spawnFn` is a fake in the unit tests.
+export function exec(file: string, args: string[], opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string; cwd?: string } = {}, spawnFn: typeof spawn = spawn): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, {
+    const child = spawnFn(file, args, {
       cwd: opts.cwd ?? '/',
       env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', DEBIAN_FRONTEND: 'noninteractive', ...(opts.env ?? {}) },
       stdio: [opts.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],

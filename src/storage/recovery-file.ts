@@ -99,7 +99,7 @@ export async function importRecoveryFile(stateDir: string, file: string, passphr
   try {
     bytes = readFileSync(file);
   } catch {
-    throw new HarborError('DATA_MISSING', `cannot read recovery file ${file}`);
+    throw new HarborError('INVALID_REQUEST', `cannot read recovery file ${file}`, { nextAction: 'Check the path of the .harbor-recovery file; nothing was changed.' });
   }
   // The folder may be gone (someone moved it away first): the lock lives inside it.
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });

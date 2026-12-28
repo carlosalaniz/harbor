@@ -194,7 +194,7 @@ export async function startHarness(opts: { catalogDir?: string; overrides?: Daem
     const fits = (r: { from: number; to: number }) => r.to <= 65_000 && !reserved.some((p) => p >= r.from && p <= r.to);
     let seed = base;
     while (!fits(range)) {
-      seed = seed > 60_000 ? 20_000 + (seed % 10_000) : seed + 41;
+      seed = seed > 60_000 ? 34_000 + (seed % 5_000) : seed + 41; // clear of every gate slot's ports (scripts/gate.mjs), also +20000
       range = { from: seed + 1, to: seed + 40 };
     }
   }

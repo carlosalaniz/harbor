@@ -26,6 +26,14 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - When the disk is full, Harbor says so, and you can still log in to make room.
 - Before an app with its data on a drive starts, Harbor checks that the drive and the folder are the right ones.
 
+**Finding things and getting help**
+
+- Search finds every page and setting, also by common words such as *wifi* or *password*, and works on a phone.
+- Settings → Help opens the guide for your version, has it as plain text without internet, and says where to ask.
+- Settings → *Who can reach my apps* shows every app and every way in on one page.
+- When Harbor does not answer, the console says so, keeps what it shows and comes back by itself.
+- The queue takes one line on a phone and its own column on a wide screen, so you can reach every app under it.
+
 **Passwords and recovery**
 
 - After a password reset, the 12 recovery words connect your encrypted apps and backups again.
@@ -46,6 +54,14 @@ What changed in Harbor, for the people who use it. The newest release is first. 
   the internet, because they are not safe there.
 - An app's page shows its notes. Search finds more words, and there is a *Recommended* row.
 - *Install tested* now says when, and that it does not cover the features of the app.
+
+**The command line**
+
+- New: `harbor updates` (all apps at once, and automatic updates), `harbor notifications` and where they are sent,
+  `harbor drives`, `harbor recovery replace-key`, `harbor backup edit`, and folders under `harbor storage`.
+- For scripts: a wrong command or a missing file now ends with exit code 2 (it was 1), and with `--json` every error is
+  JSON. A command that asks a question and gets no answer ends with 2 (it was 0).
+- `harbor --help` lists the commands in groups. `harbor tools bind` takes `--address`.
 
 **Privacy**
 

@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { PlatformToolDto } from '../../../../src/contracts/api';
 import { api, ApiError } from '../../api';
 import { Dialog, Pill } from '../components';
 import { fmtTime } from '../format';
 import type { Console } from '../store';
+import { Technical } from '../help';
 import { isRunning, opTitle, whoOf } from '../queue';
+import { toolFacts, toolStatus } from '../tool-text';
 
 // decision 183: what runs now and how much waits ("Updating Immich… · 2 waiting")
 function queueLine(c: Console): string {
@@ -54,24 +56,39 @@ export function Platform({ c }: { c: Console }) {
         {data.system ? (
           <dl className="kv">
             <dt>Version</dt>
-            <dd>
-              {data.system.version} · {data.system.profile}
-            </dd>
+            <dd>{data.system.version}</dd>
             <dt>Docker Engine</dt>
             <dd>
-              <Pill tone={data.system.docker.available ? 'ok' : 'bad'}>{data.system.docker.available ? `available ${data.system.docker.version ?? ''}` : 'unavailable'}</Pill>
-              <span className="muted small"> observed {fmtTime(data.system.docker.observedAt)}</span>
-              {data.system.docker.error && <span className="error small"> {data.system.docker.error}</span>}
+              <Pill tone={data.system.docker.available ? 'ok' : 'bad'}>{data.system.docker.available ? 'Running' : 'Not answering'}</Pill>{' '}
+              <span className="muted small">{data.system.docker.available ? 'It runs your apps.' : 'Your apps cannot start or stop until it answers.'}</span>
             </dd>
             <dt>Queue</dt>
             <dd>{queueLine(c)}</dd>
-            <dt>Installation</dt>
-            <dd>
-              <code>{data.system.installationId}</code>
-            </dd>
           </dl>
         ) : (
           <p className="muted">Loading…</p>
+        )}
+        {data.system && (
+          <Technical>
+            <dl className="kv">
+              <dt>Docker version</dt>
+              <dd>{data.system.docker.version ?? '—'}</dd>
+              {data.system.docker.error && (
+                <>
+                  <dt>Docker said</dt>
+                  <dd>{data.system.docker.error}</dd>
+                </>
+              )}
+              <dt>Checked</dt>
+              <dd>{fmtTime(data.system.docker.observedAt)}</dd>
+              <dt>Profile</dt>
+              <dd>{data.system.profile}</dd>
+              <dt>Installation</dt>
+              <dd>
+                <code>{data.system.installationId}</code>
+              </dd>
+            </dl>
+          </Technical>
         )}
       </section>
       <section className="card" aria-labelledby="tools-h">
@@ -109,8 +126,8 @@ function ToolCard({ t }: { t: PlatformToolDto }) {
   const [confirm, setConfirm] = useState(false);
   const installing = t.install && (t.install.state === 'requested' || t.install.state === 'installing');
   const installable = (t.id === 'cockpit' || t.id === 'portainer') && (t.mode === 'absent' || t.installationState === 'not_installed') && !installing;
-  const tone = t.installationState === 'installed' ? (t.availability === 'reachable' ? 'ok' : t.availability === 'unreachable' ? 'bad' : 'muted') : t.installationState === 'setup_required' ? 'warn' : 'muted';
-  const label = installing ? 'Installing…' : t.installationState === 'installed' ? (t.availability === 'reachable' ? 'Ready' : t.availability === 'unreachable' ? 'Not reachable' : 'Installed') : t.installationState === 'setup_required' ? 'Setup required' : t.installationState === 'not_installed' ? 'Not set up' : 'Unknown';
+  const st = toolStatus(t);
+  const facts = toolFacts(t.facts);
   const install = async () => {
     setBusy(true);
     setError(null);
@@ -128,21 +145,30 @@ function ToolCard({ t }: { t: PlatformToolDto }) {
         <div>
           <h3>{t.name}</h3>
           <p className="muted small">{BLURB[t.id] ?? ''}</p>
-          <Pill tone={tone}>
+          <Pill tone={installing ? 'busy' : st.tone}>
             <span className="dot" aria-hidden="true" />
-            {label}
-          </Pill>{' '}
-          <span className="muted small">{t.mode !== 'absent' ? t.mode : ''}</span>
-          {t.note && <p className="small note">{t.note}</p>}
-          {t.facts && Object.keys(t.facts).length > 0 && (
-            <p className="muted small">
-              {Object.entries(t.facts)
-                .filter(([, v]) => v !== null && v !== '')
-                .map(([k, v]) => `${k}: ${String(v)}`)
-                .join(' · ')}
-            </p>
-          )}
-          <p className="muted small">observed {fmtTime(t.observedAt)}</p>
+            {installing ? 'Installing…' : st.label}
+          </Pill>
+          {!installing && st.text && <p className="small">{st.text}</p>}
+          <Technical>
+            {t.note && <p className="small note">{t.note}</p>}
+            <dl className="kv">
+              {facts.map(([k, v]) => (
+                <Fragment key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </Fragment>
+              ))}
+              {t.mode !== 'absent' && (
+                <>
+                  <dt>Set up by</dt>
+                  <dd>{t.mode === 'managed' ? 'Harbor' : 'You'}</dd>
+                </>
+              )}
+              <dt>Checked</dt>
+              <dd>{fmtTime(t.observedAt)}</dd>
+            </dl>
+          </Technical>
         </div>
       </div>
       {installable && (

@@ -86,6 +86,8 @@ export default defineConfig({
     { name: 'chromium', use: { browserName: 'chromium' }, testMatch: /ui\.spec\.ts/ },
     // issue #61: axe, keyboard and wording checks; between the two so the setup daemon still has no administrator
     { name: 'a11y', use: { browserName: 'chromium' }, testMatch: /a11y\.spec\.ts/ },
+    // issue #62: search, help, a stopped daemon, who can reach an app
+    { name: 'help', use: { browserName: 'chromium' }, testMatch: /help\.spec\.ts/ },
     { name: 'setup', use: { browserName: 'chromium', baseURL: `http://localhost:${SETUP_PORT}` }, testMatch: /setup\.spec\.ts/ },
   ],
 });

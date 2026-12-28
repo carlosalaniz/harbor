@@ -63,6 +63,11 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
 
   return (
     <>
+      <p className="reach-hint">
+        <a className="btn on-wallpaper small" href="#/settings/reach">
+          Who can reach my apps?
+        </a>
+      </p>
       <section className="card" aria-label="Tailscale">
         <EveryAppOnTailscale c={c} />
       </section>
@@ -73,7 +78,7 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
             Domains
           </a>
         </div>
-        <p className="muted small">Public HTTPS addresses. The apps themselves keep listening on 127.0.0.1.</p>
+        <p className="muted small">Anyone can open these, wherever they are.</p>
         {apps.length === 0 ? (
           <Empty title="Nothing on the internet" hint="Publish an app on a domain you own and Harbor gets its HTTPS certificate." />
         ) : (

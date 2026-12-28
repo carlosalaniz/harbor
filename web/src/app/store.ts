@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InternetMode, LinkChoice, LoginChange, ResourceChangeRequest, SettingValue } from '../../../src/contracts/api';
 import type { AppearanceDto, CatalogItemDto, InstallMainAddress, ExposureDto, InstanceSummary, NotificationsDto, OperationDto, OperationQueueDto, PlanDto, PlanRequest, PlatformToolDto, QueueableKind, SpaceDto, SystemDto, SystemMetricsDto, UiExposureDto } from '../../../src/contracts/api';
 import { assertNever } from '../../../src/assert-never';
-import { ApiError, api, newIdempotencyKey } from '../api';
+import { ApiError, api, harborAnswers, isNoAnswer, newIdempotencyKey } from '../api';
+import { expectRestart } from './connection';
 import { REFRESH_MS, alreadyQueued, clearFinished as withoutPlainFinished, isFinal, isQueueable, keepFinished, queuePollMs, reviewHasValues } from './queue';
+
+const SILENT_MS = 8000;
+const DOWN_CHECK_MS = 2500;
 
 export interface Data {
   system: SystemDto | null;
@@ -86,6 +90,8 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   const [data, setData] = useState<Data>({ system: null, metrics: null, catalog: [], instances: [], tools: [], exposures: [], uiExposure: null, appearance: null, notifications: null, spaces: [] });
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // #62: Harbor does not answer. What was loaded stays on screen; a small check runs until it is back.
+  const [down, setDown] = useState(false);
   const [pending, setPending] = useState<Action | null>(null);
   const [plan, setPlan] = useState<PlanDto | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
@@ -109,7 +115,8 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   // decision 183: the queue, and the finished operations this console saw (approved here or seen active)
   const [queue, setQueue] = useState<OperationQueueDto>({ active: [], recent: [] });
   const [finished, setFinished] = useState<OperationDto[]>([]);
-  const [trayCollapsed, setTrayCollapsed] = useState(false);
+  // null = by itself: open, except on a narrow screen while there is nothing to read (#62)
+  const [trayCollapsed, setTrayCollapsed] = useState<boolean | null>(null);
   const tracked = useRef(new Set<string>());
   // accepted from this console: their results stay in the tray until dismissed, whatever the outcome
   const acceptedHere = useRef(new Set<string>());
@@ -119,6 +126,8 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   const pollAgain = useRef(false);
 
   const refresh = useCallback(async () => {
+    // a machine that is off or restarting often leaves a request hanging instead of refusing it
+    const silent = setTimeout(() => void harborAnswers().then((ok) => !ok && setDown(true)), SILENT_MS);
     try {
       // Platform tools probe Tailscale and Caddy, which can be slow (a wedged Caddy took 15 s): they fill in
       // on their own and never hold back Home's app list.
@@ -129,10 +138,17 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       const [system, catalog, instances, exp, metrics, appearance, notifications, spaces] = await Promise.all([api.system(), api.catalog(), api.instances(), api.exposures(), api.metrics().catch(() => null), api.appearance().catch(() => null), api.notifications().catch(() => null), api.spaces().catch(() => null)]);
       setData((prev) => ({ ...prev, system, metrics, catalog, instances, exposures: exp.items, uiExposure: exp.ui, appearance: appearance ?? prev.appearance, notifications: notifications ?? prev.notifications, spaces: spaces?.items ?? prev.spaces }));
       setLoadError(null);
+      setDown(false);
       setLoaded(true);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) onAuthLost();
-      else setLoadError(e instanceof Error ? e.message : String(e));
+      else if (isNoAnswer(e)) setDown(true);
+      else {
+        setLoadError(e instanceof ApiError && e.nextAction ? `${e.message}. ${e.nextAction}` : e instanceof Error ? e.message : String(e));
+        setDown(false); // it answered, with a reason
+      }
+    } finally {
+      clearTimeout(silent);
     }
   }, [onAuthLost]);
 
@@ -154,6 +170,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       q = await api.queue(10);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onAuthLost();
+      if (isNoAnswer(e)) return; // the queue stays as it was
       // no list: the tracked operations below still keep the tray honest
     }
     for (const op of q?.active ?? []) tracked.current.add(op.id);
@@ -203,10 +220,26 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   // operation that finishes refreshes at once (pollQueueOnce).
   const anyActive = queue.active.length > 0 || data.instances.some((i) => i.updateAfterBackup?.state === 'backing-up');
   useEffect(() => {
+    if (down) {
+      let over = false;
+      let t: ReturnType<typeof setTimeout>;
+      const check = async () => {
+        const ok = await harborAnswers(4000, true);
+        if (over) return;
+        if (ok) await refresh(); // clears `down` when everything answers
+        if (!over) t = setTimeout(() => void check(), DOWN_CHECK_MS);
+      };
+      t = setTimeout(() => void check(), DOWN_CHECK_MS);
+      return () => {
+        over = true;
+        clearTimeout(t);
+        expectRestart(null); // it is back: a restart explains one outage
+      };
+    }
     void refresh();
     const t = setInterval(() => void refresh(), REFRESH_MS);
     return () => clearInterval(t);
-  }, [refresh]);
+  }, [refresh, down]);
   useEffect(() => {
     void pollRef.current();
     const t = setInterval(() => void pollRef.current(), queuePollMs(anyActive));
@@ -222,7 +255,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
     tracked.current.add(op.id);
     acceptedHere.current.add(op.id);
     setQueue((q) => (q.active.some((x) => x.id === op.id) ? q : { ...q, active: [...q.active, op] }));
-    setTrayCollapsed(false);
+    setTrayCollapsed(null);
     void pollQueue();
     // the app list too: an Update that started clears its "update available" without waiting for the 10 s refresh
     void refresh();
@@ -234,7 +267,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       setPlanError(null);
       return;
     }
-    setPlanError(e instanceof ApiError ? `${e.message} ${e.nextAction}` : String(e));
+    setPlanError(e instanceof ApiError ? (isNoAnswer(e) ? `${e.message}. ${e.nextAction}` : `${e.message} ${e.nextAction}`) : String(e));
   };
 
   // Resolves when operation `id` has finished, or false when the review was cancelled or replaced meanwhile.
@@ -449,7 +482,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       for (const p of prev) if (!left.includes(p)) acceptedHere.current.delete(p.id);
       return left;
     });
-  return { data, loaded, loadError, pending, plan, planError, waitingFor, queuedBehind, duplicate, cancelDuplicate, clearFinished, locked, unlockAndRetry, queue, activeFor, finished, dismiss, cancelOperation, trayCollapsed, setTrayCollapsed, start, approve, cancel, refresh, patchData, accepted };
+  return { data, loaded, loadError, down, pending, plan, planError, waitingFor, queuedBehind, duplicate, cancelDuplicate, clearFinished, locked, unlockAndRetry, queue, activeFor, finished, dismiss, cancelOperation, trayCollapsed, setTrayCollapsed, start, approve, cancel, refresh, patchData, accepted };
 }
 
 export type Console = ReturnType<typeof useConsole>;

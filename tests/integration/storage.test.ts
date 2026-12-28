@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { InstanceDetail, InstanceSummary } from '../../src/contracts/api.js';
 import { DIGEST_B, MINIMAL_MANIFEST, writePackage } from '../unit/helpers.js';
+import { Cli } from './cli-run.js';
 import { startHarness, type Harness } from './harness.js';
 
 // "Bring your own folder": a package marks storage claims as external; the operator may bind them to
@@ -209,7 +210,9 @@ describe('external storage', () => {
     }
     renameSync(path.join(root, 'photos'), path.join(root, 'photos-repl'));
     renameSync(path.join(root, 'photos-orig'), path.join(root, 'photos'));
-    await h.api.expect<InstanceSummary>(200, 'POST', `/v1/instances/${inst.id}/adopt-drive`, { storageId: 'library' });
+    const cli = new Cli(h.baseUrl, h.api.token); // the same from the terminal (issue #72)
+    expect(await cli.ok(['storage', 'accept-folder', inst.name, 'library'])).toContain(`${inst.name} uses ${path.join(root, 'photos')} as it is now.`);
+    cli.close();
     renameSync(path.join(root, 'photos-repl'), path.join(root, 'photos-tmp'));
     const { rmSync } = await import('node:fs');
     rmSync(path.join(root, 'photos-tmp'), { recursive: true, force: true });

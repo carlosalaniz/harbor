@@ -335,15 +335,21 @@ export async function runEgressStep(action: EgressAction, stateDir: string, log:
 // a reboot forgets). The firewall alone already refuses everything a VPN app sends outside the tunnel.
 export async function egressBoot(log: Log): Promise<void> {
   requireRoot('egress-boot');
-  if (!existsSync(EGRESS_ROOT_FILES.rules)) return;
-  const t = readTunnel(EGRESS_HOST);
-  await setRouting(EGRESS_HOST, t?.dnsServer ?? null, log);
+  await runEgressBoot(log);
+}
+// The two boot steps after their root check (exported for the unit tests, issue #16).
+export async function runEgressBoot(log: Log, h: EgressHost = EGRESS_HOST): Promise<void> {
+  if (!existsSync(egressRootFiles(h.rootDir).rules)) return;
+  const t = readTunnel(h);
+  await setRouting(h, t?.dnsServer ?? null, log);
 }
 
 // harbor-vpn.service (after the network is online, retried by systemd until it works): bring the tunnel up.
 export async function egressTunnelUp(log: Log): Promise<void> {
   requireRoot('egress-tunnel-up');
-  const h = EGRESS_HOST;
+  await runEgressTunnelUp(log);
+}
+export async function runEgressTunnelUp(log: Log, h: EgressHost = EGRESS_HOST): Promise<void> {
   const t = readTunnel(h);
   if (!t) return;
   if (interfacePresent(h)) {
@@ -357,12 +363,11 @@ export async function egressTunnelUp(log: Log): Promise<void> {
 }
 
 // Uninstall: everything Harbor added to the host's networking, and its root files.
-export async function removeEgress(log: Log): Promise<void> {
-  const h = EGRESS_HOST;
+export async function removeEgress(log: Log, h: EgressHost = EGRESS_HOST): Promise<void> {
   await deleteInterface(h).catch(() => undefined);
   if (h.exists(NFT_BIN) && (await tableLoaded(h).catch(() => false))) await nftLoad(h, nftDeleteScript()).catch(() => undefined);
   if (h.exists(IP_BIN)) await clearRouting(h).catch(() => undefined);
-  rmSync(EGRESS_ROOT_DIR, { recursive: true, force: true });
+  rmSync(h.rootDir, { recursive: true, force: true });
   log('removed Harbor\'s VPN tunnel, firewall table and routing rules');
 }
 

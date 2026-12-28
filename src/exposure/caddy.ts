@@ -171,13 +171,14 @@ export class CaddyAdminClient implements CaddyAdmin {
     private readonly host = '127.0.0.1',
     private readonly port = 2019,
     private readonly ours: () => boolean = () => true,
+    private readonly request: typeof httpRequest = httpRequest,
   ) {
     this.description = `caddy admin http://${host}:${port}`;
   }
 
   private call(method: string, path: string, body?: string, timeoutMs = 15_000): Promise<{ status: number; body: string }> {
     return new Promise((resolve, reject) => {
-      const req = httpRequest({ host: this.host, port: this.port, path, method, timeout: timeoutMs, headers: body ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {} }, (res) => {
+      const req = this.request({ host: this.host, port: this.port, path, method, timeout: timeoutMs, headers: body ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {} }, (res) => {
         let data = '';
         res.on('data', (c: Buffer) => (data += c.toString()));
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body: data }));

@@ -15,6 +15,8 @@
     "backup-run-finishes.test.ts": 5,
     "backups.test.ts": 6,
     "catalog-updates.test.ts": 4,
+    "cli-process.test.ts": 5,
+    "cli.test.ts": 40,
     "cookie-firewall.test.ts": 1,
     "developer-mode.test.ts": 2,
     "diagnostics.test.ts": 2,
