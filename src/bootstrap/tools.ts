@@ -23,15 +23,26 @@ export const PORTAINER_PORT = 9443;
 
 export type ToolRecord = Omit<PlatformToolRow, 'updatedAt'>;
 
+// The host a recipe acts on (issue #16). `root` goes in front of the files a recipe writes itself ('' = the machine; a
+// temp folder in the unit tests), never into what a command is given.
+export interface ToolHost {
+  exec: typeof exec;
+  execOk: typeof execOk;
+  get: typeof fetch;
+  httpStatus: typeof httpGetStatus;
+  root: string;
+}
+const TOOL_HOST: ToolHost = { exec, execOk, get: fetch, httpStatus: httpGetStatus, root: '' };
+
 export function cockpitPreview(existing: boolean): string[] {
   return existing
     ? ['Cockpit is already installed: keep its current listener and settings, record its address (bind without taking ownership)']
     : ['apt-get install -y cockpit (Ubuntu repositories)', `restrict cockpit.socket to 127.0.0.1:${COCKPIT_PORT} via a systemd drop-in`, 'systemctl daemon-reload && systemctl restart cockpit.socket', `record https://localhost:${COCKPIT_PORT}/ (self-signed certificate; log in with an OS account)`];
 }
 
-export async function setupCockpit(log: (m: string) => void, existing: { installed: boolean; socketActive: boolean }, now: string): Promise<ToolRecord> {
+export async function setupCockpit(log: (m: string) => void, existing: { installed: boolean; socketActive: boolean }, now: string, h: ToolHost = TOOL_HOST): Promise<ToolRecord> {
   if (existing.installed) {
-    const port = await detectCockpitPort();
+    const port = await detectCockpitPort(h);
     log(`Cockpit already installed (listener ${port ? `port ${port}` : 'unknown'}); not reconfigured`);
     return {
       id: 'cockpit',
@@ -45,15 +56,15 @@ export async function setupCockpit(log: (m: string) => void, existing: { install
     };
   }
   log('apt-get install cockpit');
-  await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000 });
-  await aptGet(log, ['install', '-y', '-q', '--no-install-recommends', 'cockpit'], { timeoutMs: 20 * 60_000 });
+  await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000, run: h.exec });
+  await aptGet(log, ['install', '-y', '-q', '--no-install-recommends', 'cockpit'], { timeoutMs: 20 * 60_000, run: h.exec });
   const dropDir = '/etc/systemd/system/cockpit.socket.d';
-  mkdirSync(dropDir, { recursive: true, mode: 0o755 });
-  writeFileSync(path.join(dropDir, 'harbor-loopback.conf'), cockpitSocketDropIn(COCKPIT_PORT), { mode: 0o644 });
-  await execOk('/usr/bin/systemctl', ['daemon-reload'], { timeoutMs: 60_000 });
-  await execOk('/usr/bin/systemctl', ['enable', '--now', 'cockpit.socket'], { timeoutMs: 60_000 });
-  await execOk('/usr/bin/systemctl', ['restart', 'cockpit.socket'], { timeoutMs: 60_000 });
-  const listen = await exec('/usr/bin/systemctl', ['show', 'cockpit.socket', '-p', 'Listen'], { timeoutMs: 10_000 });
+  mkdirSync(h.root + dropDir, { recursive: true, mode: 0o755 });
+  writeFileSync(path.join(h.root + dropDir, 'harbor-loopback.conf'), cockpitSocketDropIn(COCKPIT_PORT), { mode: 0o644 });
+  await h.execOk('/usr/bin/systemctl', ['daemon-reload'], { timeoutMs: 60_000 });
+  await h.execOk('/usr/bin/systemctl', ['enable', '--now', 'cockpit.socket'], { timeoutMs: 60_000 });
+  await h.execOk('/usr/bin/systemctl', ['restart', 'cockpit.socket'], { timeoutMs: 60_000 });
+  const listen = await h.exec('/usr/bin/systemctl', ['show', 'cockpit.socket', '-p', 'Listen'], { timeoutMs: 10_000 });
   if (!listen.stdout.includes(`127.0.0.1:${COCKPIT_PORT}`)) throw new HarborError('OPERATION_FAILED', `cockpit.socket is not bound to 127.0.0.1:${COCKPIT_PORT}: ${listen.stdout.trim()}`);
   log(`Cockpit listening on 127.0.0.1:${COCKPIT_PORT}`);
   return {
@@ -68,8 +79,8 @@ export async function setupCockpit(log: (m: string) => void, existing: { install
   };
 }
 
-async function detectCockpitPort(): Promise<number | null> {
-  const r = await exec('/usr/bin/systemctl', ['show', 'cockpit.socket', '-p', 'Listen'], { timeoutMs: 10_000 });
+async function detectCockpitPort(h: ToolHost): Promise<number | null> {
+  const r = await h.exec('/usr/bin/systemctl', ['show', 'cockpit.socket', '-p', 'Listen'], { timeoutMs: 10_000 });
   const m = /:(\d+) \(Stream\)/.exec(r.stdout);
   return m ? Number(m[1]) : null;
 }
@@ -194,20 +205,20 @@ export function tailscalePreview(existing: { installed: boolean; backendState: s
   ];
 }
 
-export async function setupTailscale(log: (m: string) => void, existing: { installed: boolean; backendState: string | null }, authKey: string | null, now: string, aptRepo: { family: string; codename: string }): Promise<ToolRecord> {
+export async function setupTailscale(log: (m: string) => void, existing: { installed: boolean; backendState: string | null }, authKey: string | null, now: string, aptRepo: { family: string; codename: string }, h: ToolHost = TOOL_HOST): Promise<ToolRecord> {
   if (!existing.installed) {
     const repo = tailscaleAptRepo(aptRepo);
     log(`installing tailscale from pkgs.tailscale.com (${repo.suite})`);
-    writeFileSync(TS_KEYRING, await download(repo.keyUrl, "Tailscale's signing key"), { mode: 0o644 });
-    const listText = (await download(repo.listUrl, "Tailscale's package list")).toString('utf8');
+    writeFileSync(h.root + TS_KEYRING, await download(repo.keyUrl, "Tailscale's signing key", h.get), { mode: 0o644 });
+    const listText = (await download(repo.listUrl, "Tailscale's package list", h.get)).toString('utf8');
     if (!listText.includes('pkgs.tailscale.com') || !listText.includes(TS_KEYRING)) throw new HarborError('OPERATION_FAILED', 'unexpected tailscale apt list content');
-    writeFileSync(TS_LIST, listText, { mode: 0o644 });
-    await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000 });
-    await aptGet(log, ['install', '-y', '-q', 'tailscale'], { timeoutMs: 20 * 60_000 });
-    await execOk('/usr/bin/systemctl', ['enable', '--now', 'tailscaled'], { timeoutMs: 60_000 });
+    writeFileSync(h.root + TS_LIST, listText, { mode: 0o644 });
+    await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000, run: h.exec });
+    await aptGet(log, ['install', '-y', '-q', 'tailscale'], { timeoutMs: 20 * 60_000, run: h.exec });
+    await h.execOk('/usr/bin/systemctl', ['enable', '--now', 'tailscaled'], { timeoutMs: 60_000 });
   }
   // the operator grant first: `tailscale up` below must mention it (the CLI insists on all non-default flags)
-  await execOk('/usr/bin/tailscale', ['set', `--operator=${PRODUCT.serviceUser}`], { timeoutMs: 30_000 });
+  await h.execOk('/usr/bin/tailscale', ['set', `--operator=${PRODUCT.serviceUser}`], { timeoutMs: 30_000 });
   const upBase = ['--ssh=false', `--operator=${PRODUCT.serviceUser}`];
   let state = existing.backendState;
   if (tailnetStateOf(state) !== 'running') {
@@ -216,25 +227,25 @@ export async function setupTailscale(log: (m: string) => void, existing: { insta
       // never as a command-line argument (visible in `ps`) and never in logs. Live run 12 showed the CLI does
       // not understand an `env:` prefix: it treated the literal string as the key.
       const keyFile = '/run/harbor-tailscale-authkey';
-      writeFileSync(keyFile, authKey.trim() + '\n', { mode: 0o600 });
+      writeFileSync(h.root + keyFile, authKey.trim() + '\n', { mode: 0o600 });
       let r;
       try {
-        r = await exec('/usr/bin/tailscale', ['up', `--auth-key=file:${keyFile}`, ...upBase, '--timeout=120s'], { timeoutMs: 180_000 });
+        r = await h.exec('/usr/bin/tailscale', ['up', `--auth-key=file:${keyFile}`, ...upBase, '--timeout=120s'], { timeoutMs: 180_000 });
         const again = suggestedUpArgs(r.stderr + r.stdout);
-        if (r.code !== 0 && again) r = await exec('/usr/bin/tailscale', ['up', `--auth-key=file:${keyFile}`, ...again, '--timeout=120s'], { timeoutMs: 180_000 });
+        if (r.code !== 0 && again) r = await h.exec('/usr/bin/tailscale', ['up', `--auth-key=file:${keyFile}`, ...again, '--timeout=120s'], { timeoutMs: 180_000 });
       } finally {
-        rmSync(keyFile, { force: true });
+        rmSync(h.root + keyFile, { force: true });
       }
       if (r.code !== 0) throw new HarborError('OPERATION_FAILED', `tailscale up failed: ${(r.stderr || r.stdout).trim().replace(/tskey-[A-Za-z0-9-]+/g, '<key>').slice(0, 300)}`);
       state = 'Running';
       log('tailscale node logged in with the provided auth key');
     } else {
-      const r = await exec('/usr/bin/tailscale', ['up', ...upBase, '--timeout=25s'], { timeoutMs: 40_000 });
+      const r = await h.exec('/usr/bin/tailscale', ['up', ...upBase, '--timeout=25s'], { timeoutMs: 40_000 });
       const url = /(https:\/\/login\.tailscale\.com\/\S+)/.exec(r.stdout + r.stderr)?.[1] ?? null;
       log(url ? `tailscale login required: open ${url} in a browser, then re-run bootstrap --with-tailscale (or run: sudo tailscale up)` : 'tailscale login required: run `sudo tailscale up` and approve the URL it prints');
     }
   }
-  const st = await exec('/usr/bin/tailscale', ['status', '--json'], { timeoutMs: 15_000 });
+  const st = await h.exec('/usr/bin/tailscale', ['status', '--json'], { timeoutMs: 15_000 });
   let dnsName: string | null = null;
   let httpsEnabled = false;
   try {
@@ -275,41 +286,41 @@ export function caddyPreview(existing: { installed: boolean; harborConfig: boole
   ];
 }
 
-export async function setupCaddy(log: (m: string) => void, existing: { installed: boolean; harborConfig: boolean }, now: string, stopHarbor: () => Promise<void>): Promise<ToolRecord> {
+export async function setupCaddy(log: (m: string) => void, existing: { installed: boolean; harborConfig: boolean }, now: string, stopHarbor: () => Promise<void>, h: ToolHost = TOOL_HOST): Promise<ToolRecord> {
   if (!existing.installed) {
     log('installing caddy from cloudsmith stable repository');
-    const armored = (await download('https://dl.cloudsmith.io/public/caddy/stable/gpg.key', "Caddy's signing key")).toString('utf8');
+    const armored = (await download('https://dl.cloudsmith.io/public/caddy/stable/gpg.key', "Caddy's signing key", h.get)).toString('utf8');
     if (!armored.includes('BEGIN PGP PUBLIC KEY BLOCK')) throw new HarborError('OPERATION_FAILED', 'downloaded caddy key is not an OpenPGP public key');
     const tmp = '/tmp/caddy-stable.gpg.asc';
-    writeFileSync(tmp, armored, { mode: 0o644 });
-    await execOk('/usr/bin/gpg', ['--dearmor', '--yes', '-o', CADDY_KEYRING, tmp], { timeoutMs: 30_000 });
-    writeFileSync(CADDY_LIST, await download('https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt', "Caddy's package list"), { mode: 0o644 });
-    await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000 });
+    writeFileSync(h.root + tmp, armored, { mode: 0o644 });
+    await h.execOk('/usr/bin/gpg', ['--dearmor', '--yes', '-o', CADDY_KEYRING, tmp], { timeoutMs: 30_000 });
+    writeFileSync(h.root + CADDY_LIST, await download('https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt', "Caddy's package list", h.get), { mode: 0o644 });
+    await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000, run: h.exec });
     // Download first, so Harbor is stopped for seconds, not for the whole download.
-    await aptGet(log, ['install', '-y', '-q', '--download-only', 'caddy'], { timeoutMs: 20 * 60_000 });
+    await aptGet(log, ['install', '-y', '-q', '--download-only', 'caddy'], { timeoutMs: 20 * 60_000, run: h.exec });
   }
   // Caddy must get ports 80 and 443 before Harbor does: with Caddy there, Harbor's LAN page is served through it.
   await stopHarbor();
-  if (!existing.installed) await aptGet(log, ['install', '-y', '-q', 'caddy'], { timeoutMs: 20 * 60_000 });
+  if (!existing.installed) await aptGet(log, ['install', '-y', '-q', 'caddy'], { timeoutMs: 20 * 60_000, run: h.exec });
   // Caddy terminates TLS for the LAN hostnames using the Harbor-minted cert (decision 109 + Caddy-owns-443
   // fix): the server cert/key are group-readable by the `harbor` group, so the caddy user must be in it.
   // Idempotent: `usermod -aG` is a no-op when the user is already a member. Bare name: the binary moves
   // between /usr/bin and /usr/sbin across distros; exec resolves it through a pinned PATH (decision 113).
-  await execOk('usermod', ['-aG', PRODUCT.serviceUser, 'caddy'], { timeoutMs: 30_000 });
+  await h.execOk('usermod', ['-aG', PRODUCT.serviceUser, 'caddy'], { timeoutMs: 30_000 });
   if (!existing.harborConfig) {
-    mkdirSync('/etc/caddy', { recursive: true, mode: 0o755 });
-    writeFileSync(CADDY_CONFIG, JSON.stringify({ admin: { listen: '127.0.0.1:2019' }, apps: { http: { servers: { harbor: { '@id': 'harbor-managed', listen: [':443'], routes: [] } } } } }, null, 2) + '\n', { mode: 0o644 });
+    mkdirSync(`${h.root}/etc/caddy`, { recursive: true, mode: 0o755 });
+    writeFileSync(h.root + CADDY_CONFIG, JSON.stringify({ admin: { listen: '127.0.0.1:2019' }, apps: { http: { servers: { harbor: { '@id': 'harbor-managed', listen: [':443'], routes: [] } } } } }, null, 2) + '\n', { mode: 0o644 });
     const dropDir = '/etc/systemd/system/caddy.service.d';
-    mkdirSync(dropDir, { recursive: true, mode: 0o755 });
-    writeFileSync(path.join(dropDir, 'harbor.conf'), `# managed-by: ${PRODUCT.codename}-bootstrap\n[Service]\nExecStart=\nExecStart=/usr/bin/caddy run --environ --resume --config ${CADDY_CONFIG}\nExecReload=\nExecReload=/usr/bin/caddy reload --config ${CADDY_CONFIG} --force\n`, { mode: 0o644 });
-    await execOk('/usr/bin/systemctl', ['daemon-reload'], { timeoutMs: 60_000 });
+    mkdirSync(h.root + dropDir, { recursive: true, mode: 0o755 });
+    writeFileSync(path.join(h.root + dropDir, 'harbor.conf'), `# managed-by: ${PRODUCT.codename}-bootstrap\n[Service]\nExecStart=\nExecStart=/usr/bin/caddy run --environ --resume --config ${CADDY_CONFIG}\nExecReload=\nExecReload=/usr/bin/caddy reload --config ${CADDY_CONFIG} --force\n`, { mode: 0o644 });
+    await h.execOk('/usr/bin/systemctl', ['daemon-reload'], { timeoutMs: 60_000 });
     log(`wrote ${CADDY_CONFIG} and the caddy unit drop-in`);
   }
-  await execOk('/usr/bin/systemctl', ['enable', '--now', 'caddy'], { timeoutMs: 120_000 });
-  await execOk('/usr/bin/systemctl', ['restart', 'caddy'], { timeoutMs: 120_000 });
+  await h.execOk('/usr/bin/systemctl', ['enable', '--now', 'caddy'], { timeoutMs: 120_000 });
+  await h.execOk('/usr/bin/systemctl', ['restart', 'caddy'], { timeoutMs: 120_000 });
   let reachable = false;
   for (let i = 0; i < 20 && !reachable; i++) {
-    reachable = (await httpGetStatus('127.0.0.1', 2019, '/config/')) === 200;
+    reachable = (await h.httpStatus('127.0.0.1', 2019, '/config/')) === 200;
     if (!reachable) await new Promise((r) => setTimeout(r, 1000));
   }
   if (!reachable) throw new HarborError('OPERATION_FAILED', 'caddy admin API did not become reachable on 127.0.0.1:2019', { nextAction: 'Check `systemctl status caddy` and `journalctl -u caddy`.' });
