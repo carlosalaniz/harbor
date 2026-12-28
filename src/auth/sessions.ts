@@ -174,7 +174,7 @@ export class SessionService {
     // Same bearer mechanics, same revocation; only the expiry differs.
     const ttl = opts.remember ? 30 * 24 * 3600 : this.ttlSeconds;
     const expiresAt = rfc3339(addSeconds(this.clock.now(), ttl));
-    this.repo.insertSession(hashToken(token), username, expiresAt, opts.remember ? 'remember' : 'session');
+    this.repo.withRoom(() => this.repo.insertSession(hashToken(token), username, expiresAt, opts.remember ? 'remember' : 'session'));
     await this.unlockMachineKey(password);
     const id = known ?? this.ids.token(16).toString('base64url');
     return { token, expiresAt, device: `${id}.${this.deviceMac(id, admin.passwordHash)}` };
@@ -187,7 +187,7 @@ export class SessionService {
     const step = verifyTotp(totp.secret, code, nowMs);
     if (step === null) return 'invalid two-factor code';
     if (totp.lastStep !== undefined && step <= totp.lastStep) return 'that two-factor code was already used';
-    this.repo.setSetting('security.totp', { ...totp, lastStep: step });
+    this.repo.withRoom(() => this.repo.setSetting('security.totp', { ...totp, lastStep: step }));
     return null;
   }
 

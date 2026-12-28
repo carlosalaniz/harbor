@@ -1,4 +1,5 @@
 import type { Db } from './db.js';
+import { isNoSpace } from './no-space.js';
 import { rfc3339, type Clock } from '../util.js';
 import type { GpuDto, PlanInternetDto, PlanSettingDto, ResourceLimitsDto, SettingValue } from '../contracts/api.js';
 import type { ResourceChoice } from '../planner/resources.js';
@@ -466,6 +467,18 @@ export class Repo {
     readonly db: Db,
     readonly clock: Clock,
   ) {}
+
+  // REL-16: frees Harbor's disk reserve (state/reserve.ts); true when that gave room. Set by the daemon.
+  makeRoom: () => boolean = () => false;
+  /** One write a full disk must not stop (a login): when there is no room, free the reserve and try once more. */
+  withRoom<T>(write: () => T): T {
+    try {
+      return write();
+    } catch (e) {
+      if (!isNoSpace(e) || !this.makeRoom()) throw e;
+      return write();
+    }
+  }
 
   now(): string {
     return rfc3339(this.clock.now());

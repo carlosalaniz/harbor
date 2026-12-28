@@ -1,8 +1,9 @@
 import Database from 'better-sqlite3';
-import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { rfc3339, type Clock, type Ids } from '../util.js';
+import { freeBytes, isNoSpace, noSpaceError } from './no-space.js';
 import { splitOneTime } from './one-time.js';
 
 export const SCHEMA_VERSION = 13;
@@ -240,6 +241,23 @@ export function dbPath(stateDir: string): string {
   return path.join(stateDir, 'harbor.db');
 }
 
+// The daily copies of harbor.db (copies.ts).
+export const DB_COPIES_DIR = 'db-copies';
+function hasCopies(stateDir: string): boolean {
+  const dir = path.join(stateDir, DB_COPIES_DIR);
+  return existsSync(dir) && readdirSync(dir).some((f) => f.startsWith('harbor-'));
+}
+
+// REL-15: the one message for a database that cannot be used, wherever it is met (daemon, CLI, installer).
+export const RESTORE_COPY_COMMAND = 'sudo /opt/harbor/bin/harbor recovery restore-copy';
+function damagedError(what: string): HarborError {
+  return new HarborError('STATE_UNAVAILABLE', `Harbor's database ${what}. Your apps keep running, but Harbor cannot start`, {
+    reason: 'database-damaged',
+    nextAction: `On this machine, run: ${RESTORE_COPY_COMMAND} (it shows the daily copies Harbor kept, says what you lose, and asks before it changes anything).`,
+  });
+}
+const DAMAGE = /^SQLITE_(CORRUPT|NOTADB|IOERR_READ|IOERR_SHORT_READ|IOERR_CORRUPTFS)/;
+
 function applyPragmas(db: Db): void {
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = FULL');
@@ -254,6 +272,8 @@ export function initializeState(stateDir: string, opts: { clock: Clock; ids: Ids
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const file = dbPath(stateDir);
   if (existsSync(file)) throw new HarborError('STATE_UNAVAILABLE', `state already initialized at ${file}`, { nextAction: 'Use the existing state; initialization never overwrites.' });
+  // A Harbor that lost its database is not a new one: an empty one here would hide the copies.
+  if (hasCopies(stateDir)) throw damagedError(`is missing (${file}), but there are copies of it`);
   for (const sub of ['instances', 'platform']) mkdirSync(path.join(stateDir, sub), { recursive: true, mode: 0o700 });
   const db = new Database(file, { fileMustExist: false });
   try {
@@ -281,15 +301,24 @@ export function openState(stateDir: string, opts: { readonly?: boolean } = {}): 
   const file = dbPath(stateDir);
   const st = statSync(file, { throwIfNoEntry: false });
   if (!st?.isFile()) {
+    if (hasCopies(stateDir)) throw damagedError(`is missing (${file})`);
     throw new HarborError('STATE_UNAVAILABLE', `state not initialized: ${file} does not exist`, {
       nextAction: 'Run the explicit initialization (bootstrap or `harbor init`). Harbor never creates state implicitly.',
     });
   }
+  if (st.size === 0) throw damagedError(`is empty (${file})`); // SQLite would quietly make a new one of it
+  const failed = (e: unknown, what: string): HarborError => {
+    const code = (e as { code?: string }).code ?? '';
+    // on a full disk SQLite may also call it an I/O error (it cannot make its side files): that is not damage
+    if (isNoSpace(e) || (code.startsWith('SQLITE_IOERR') && (freeBytes(stateDir) ?? Infinity) < 1024 * 1024)) return noSpaceError();
+    if (DAMAGE.test(code)) return damagedError(`is damaged (${file}: ${(e as Error).message})`);
+    return new HarborError('STATE_UNAVAILABLE', `${what}: ${(e as Error).message}`);
+  };
   let db: Db;
   try {
     db = new Database(file, { fileMustExist: true, readonly: opts.readonly ?? false });
   } catch (e) {
-    throw new HarborError('STATE_UNAVAILABLE', `cannot open state database: ${(e as Error).message}`);
+    throw failed(e, 'cannot open state database');
   }
   try {
     if (!opts.readonly) {
@@ -297,8 +326,9 @@ export function openState(stateDir: string, opts: { readonly?: boolean } = {}): 
       for (const suffix of ['', '-wal', '-shm']) if (existsSync(file + suffix)) chmodSync(file + suffix, 0o600);
     } else db.pragma('foreign_keys = ON');
     const check = db.pragma('quick_check', { simple: true }) as string;
-    if (check !== 'ok') throw new HarborError('STATE_UNAVAILABLE', `state database integrity check failed: ${check}`);
+    if (check !== 'ok') throw damagedError(`is damaged (${file}: ${check.split('\n')[0]})`);
     let version = db.pragma('user_version', { simple: true }) as number;
+    if (version === 0) throw damagedError(`has nothing in it (${file})`);
     if (version < SCHEMA_VERSION && version >= 1 && !opts.readonly) {
       db.pragma('foreign_keys = OFF'); // table rebuilds below; re-enabled right after
       try {
@@ -354,14 +384,14 @@ export function openState(stateDir: string, opts: { readonly?: boolean } = {}): 
         db.pragma('foreign_keys = ON');
       }
     }
-    if (version !== SCHEMA_VERSION) throw new HarborError('STATE_UNAVAILABLE', `state schema version ${version} is not supported (expected ${SCHEMA_VERSION})`);
+    if (version !== SCHEMA_VERSION) throw new HarborError('STATE_UNAVAILABLE', `state schema version ${version} is not supported (expected ${SCHEMA_VERSION})`, version > SCHEMA_VERSION ? { nextAction: 'A newer Harbor wrote this database. Nothing was changed: install that Harbor version or a newer one.' } : {});
     const inst = db.prepare('SELECT COUNT(*) AS n FROM installation').get() as { n: number };
     if (inst.n !== 1) throw new HarborError('STATE_UNAVAILABLE', `state database has ${inst.n} installation rows (expected 1)`);
     return db;
   } catch (e) {
     db.close();
     if (e instanceof HarborError) throw e;
-    throw new HarborError('STATE_UNAVAILABLE', `state database unusable: ${(e as Error).message}`);
+    throw failed(e, 'state database unusable');
   }
 }
 

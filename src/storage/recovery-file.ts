@@ -12,7 +12,7 @@ import { chownTree, type ChownStep, type Owner } from '../bootstrap/safe-write.j
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { SETTINGS_FILE } from '../lifecycle/instance-dir.js';
-import { openState } from '../state/db.js';
+import { DB_COPIES_DIR, openState, type Db } from '../state/db.js';
 import { acquireLock } from '../state/lock.js';
 import { Repo } from '../state/repo.js';
 import { systemClock } from '../util.js';
@@ -128,7 +128,7 @@ export function refuseUsedState(stateDir: string): void {
 
 // root runs the import, the daemon is the harbor user: files go to the owner of the state folder, or to the harbor
 // user when that folder is root's (it was just made again).
-function defaultOwner(stateDir: string): Owner | null {
+export function defaultOwner(stateDir: string): Owner | null {
   if (process.getuid?.() !== 0) return null;
   const st = statSync(stateDir);
   if (st.uid !== 0) return { uid: st.uid, gid: st.gid };
@@ -143,7 +143,7 @@ function defaultOwner(stateDir: string): Owner | null {
 
 const PLACED_TOP = ['instances', 'packages', 'tls', 'icons', 'guard'];
 const SINGLES = new Set(RECOVERY_SINGLE_FILES);
-const DB_FILES = ['harbor.db', 'harbor.db-wal', 'harbor.db-shm'];
+export const DB_FILES = ['harbor.db', 'harbor.db-wal', 'harbor.db-shm'];
 
 function destinationOk(rel: string): boolean {
   if (DB_FILES.includes(rel) || SINGLES.has(rel)) return true;
@@ -183,7 +183,13 @@ export function placeRecoveryFiles(stateDir: string, files: Map<string, Buffer>,
     // Opens (integrity check), migrates an older one and folds the WAL in. A file from a newer Harbor is refused here,
     // while nothing on this machine has changed yet.
     let apps: { id: string; label: string }[];
-    const db = openState(stage);
+    let db: Db;
+    try {
+      db = openState(stage);
+    } catch (e) {
+      if (HarborError.is(e) && e.reason === 'database-damaged') throw new HarborError('INVALID_PACKAGE', 'the database inside this recovery file is damaged', { nextAction: 'Nothing was changed. Use another recovery file.' });
+      throw e;
+    }
     try {
       apps = new Repo(db, systemClock).listInstances().filter((i) => !i.purgedAt).map((i) => ({ id: i.id, label: i.displayName ?? i.name }));
     } finally {
@@ -217,8 +223,10 @@ export function placeRecoveryFiles(stateDir: string, files: Map<string, Buffer>,
 // What the import replaces goes into one folder, never deleted. Everything else (the downloaded catalog, status files of
 // the root helpers, Cockpit and Portainer) belongs to this machine and stays. The setup code goes too: the restored
 // Harbor has its administrator.
-function moveAside(stateDir: string, owner: Owner | null, chown?: ChownStep): string | null {
-  const names = [...DB_FILES, ...PLACED_TOP.filter((n) => n !== 'guard'), ...RECOVERY_SINGLE_FILES, 'setup-code'].filter((n) => existsSync(path.join(stateDir, n)));
+// (The daily copies go too: they are copies of the state this import replaces.)
+const REPLACED = [...DB_FILES, DB_COPIES_DIR, ...PLACED_TOP.filter((n) => n !== 'guard'), ...RECOVERY_SINGLE_FILES, 'setup-code'];
+export function moveAside(stateDir: string, owner: Owner | null, chown?: ChownStep, replaced: readonly string[] = REPLACED): string | null {
+  const names = replaced.filter((n) => existsSync(path.join(stateDir, n)));
   if (!names.length) return null;
   const aside = path.join(stateDir, `before-recovery-${new Date().toISOString().replace(/[:.]/g, '-')}`);
   mkdirSync(aside, { mode: 0o700 });

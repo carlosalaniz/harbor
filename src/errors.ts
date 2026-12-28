@@ -128,6 +128,8 @@ export const ERROR_REASONS = [
   'folder-missing', // a host folder given for an app does not exist
   'checksum-mismatch', // a downloaded catalog archive does not match its catalog.json
   'home-locked', // the app's encrypted home is locked (its passphrase, or a login, opens it)
+  'database-damaged', // harbor.db is broken or gone; `harbor recovery restore-copy` puts a daily copy back
+  'disk-full', // a write failed because the disk is full
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 export function isErrorReason(v: unknown): v is ErrorReason {
@@ -196,7 +198,7 @@ function defaultNextAction(code: ErrorCode): string {
     case 'SETTING_INVALID': return 'Choose a value the setting allows (the app page and `harbor settings <app>` list each one).';
     case 'READINESS_TIMEOUT': return 'Inspect the instance; resources were kept. Use remove to clean up.';
     case 'DOCKER_UNAVAILABLE': return 'Start Docker Engine and retry.';
-    case 'STATE_UNAVAILABLE': return 'Repair the state directory; Harbor never replaces a corrupt database.';
+    case 'STATE_UNAVAILABLE': return 'See why: sudo journalctl -u harbor -n 50. Harbor never replaces its database on its own.';
     case 'MALFORMED_JSON': return 'Send a valid JSON body.';
     case 'INVALID_REQUEST': return 'Correct the request and retry.';
     case 'TOTP_REQUIRED': return 'Enter the 6-digit code from your authenticator app.';

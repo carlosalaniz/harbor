@@ -3894,6 +3894,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'guard-expiring':
     case 'egress-out-of-sync':
     case 'guard-book-unreadable':
+    case 'database-damaged':
       return [];
     case 'internet-unreadable':
       return app('Open app', 'open-app');

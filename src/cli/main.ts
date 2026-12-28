@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js';
 import { exitAfterFlush } from './exit.js';
 import { LOCAL_CONFIG, loadLocalConfig } from './local-config.js';
+import { registerCopyCommands } from './db-copies.js';
 import { gpuFact, planSummary } from './plan-summary.js';
 import { busyQuestion, canQueueAction, queueStatusLine, queueText } from './queue-view.js';
 import { gpuStatusLine } from '../planner/gpu.js';
@@ -2567,6 +2568,7 @@ recoveryCmd
       ].join('\n'),
     );
   });
+registerCopyCommands(recoveryCmd, out);
 
 function catalogStatusText(s: CatalogStatusDto): string {
   const built = s.createdAt ? ` from ${s.createdAt.slice(0, 10)}` : '';

@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { DaemonConfig } from '../config.js';
 import { managementOrigin } from '../config.js';
 import { HarborError } from '../errors.js';
+import { isNoSpace, noSpaceError } from '../state/no-space.js';
 import { sessionLimit, type SessionService } from '../auth/sessions.js';
 import type { ApplicationService } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
@@ -60,6 +61,7 @@ export interface ApiDeps {
   guard?: GuardService | null;
   // decision 202: spaces (named groups of apps, optional shared network)
   spaces?: SpacesService | null;
+  makeRoom?: () => boolean;
 }
 
 declare module 'fastify' {
@@ -228,6 +230,12 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     }
     if (e.statusCode === 400 || err instanceof SyntaxError) {
       return reply.status(400).send(new HarborError('MALFORMED_JSON', 'request body is not valid JSON').toBody());
+    }
+    // The disk is full: say so, and free Harbor's reserve so that the next try (cleaning up) has room.
+    if (isNoSpace(err)) {
+      const full = noSpaceError({ freed: deps.makeRoom?.() ?? false });
+      log.error(`${req.method} ${req.url} failed: ${full.message}`);
+      return reply.status(full.httpStatus).send(full.toBody());
     }
     log.error(`unhandled error on ${req.method} ${req.url}: ${e.message ?? String(err)}`);
     return reply.status(500).send(new HarborError('INTERNAL', 'internal error').toBody());
