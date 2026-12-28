@@ -27,7 +27,8 @@ Engine and Compose versions installed by `--install-docker` on the date of quali
 24.24.0 bundled since 0.58.0 (the December 2026 Node.js security release; the last fresh-host qualification ran
 with 24.12.0).
 
-The licences of the software inside Harbor are in `/opt/harbor/THIRD_PARTY_NOTICES`.
+Harbor is free software under the AGPL-3.0-or-later (`/opt/harbor/LICENSE`). The licences of the software inside it are in
+`/opt/harbor/THIRD_PARTY_NOTICES`; each app in the App Store has its own licence.
 
 ## 2. Install
 

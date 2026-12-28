@@ -70,6 +70,8 @@ Say in the pull request if you also tried a real one. Never point Harbor at a Do
 - **Keep the manuals true:** if your change makes a line in `docs/OPERATOR_GUIDE.md` or `docs/DEVELOPER_PACKAGES.md`
   false, change that line. A new address that Harbor calls goes into `docs/PRIVACY.md`.
 - **No secrets, private addresses or machine names**, also not in tests. Invented keys look like `tskey-fixture-…`.
+- **The licence:** Harbor is under the [AGPL-3.0-or-later](LICENSE). By opening a pull request you say that you wrote the
+  change or may pass it on, and that it goes in under that same licence. You keep the copyright on what you wrote.
 - **AI tools are welcome.** Read what they wrote before you send it: you answer for it.
 
 [AGENTS.md](AGENTS.md) has the rules of the code (section 3 says why they exist), and
