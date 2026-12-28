@@ -244,6 +244,8 @@ describe('a power cut while an app is restored in place (REL-4)', () => {
     for (let n = 1; ; n++) {
       if ((await backupsOf(lostApp.id)).previous) await h.api.expect(200, 'DELETE', `/v1/instances/${lostApp.id}/backups/previous`);
       rmSync(dir, { recursive: true, force: true });
+      // Harbor stops an app whose data is gone by itself: wait for that, or it lands between the plan and its run (409)
+      await until(async () => (await byId(lostApp.id)).runtime !== 'running' && !h.daemon.ctx.repo.instance(lostApp.id)!.activeOperationId, 'the stop of an app whose data is gone');
       const cut = await runCut(h, crypto, (await h.api.plan({ kind: 'restore', instanceId: lostApp.id, runId: run })).id, n, { backup: engine, events: true });
       const where = `lost, cut ${n}, after ${cut.after}`;
       if (cut.after) {
