@@ -2,6 +2,7 @@
 // that names the app, and the button that settles it. The same words are on the app page, in the tray and in the
 // notification, so `nextAction` always names the first button `recoveryOf` (recovery.ts) offers.
 import type { Repo } from '../state/repo.js';
+import { homeRowOf } from './home-guard.js';
 import { isSwap, unfinishedOf } from './unfinished.js';
 
 const WHY = 'Harbor stopped (a restart or a power cut)';
@@ -47,6 +48,9 @@ export function cutAdvice(repo: Repo, inst: { id: string; name: string; revision
       if (!inst.everInstalled) return { message: `The install of ${name} did not finish: ${WHY} while it was running`, nextAction: press('Try again', ': it goes on from there.') };
       break;
     case 'seal':
+      if (u?.stage !== 'switched' && homeRowOf(repo.resources(inst.id))) {
+        return { message: `Part of the data of ${name} is still not encrypted: Harbor stopped before its copy was complete. Nothing was lost`, nextAction: `Open ${name} and choose Repair: it runs as before. Then encrypt the rest again.` };
+      }
       return u?.stage === 'switched'
         ? { message: `${name} is encrypted, but Harbor stopped before it finished; the old unencrypted copy of its data is still on this disk`, nextAction: `Open ${name} and choose Repair: it starts on the encrypted data and the old copy is deleted.` }
         : { message: `${name} was not encrypted: Harbor stopped before the copy was complete. Its original data was not changed`, nextAction: `Open ${name} and choose Repair: it runs unencrypted as before. Then encrypt it again.` };

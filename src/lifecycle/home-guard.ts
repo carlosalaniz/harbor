@@ -11,6 +11,16 @@ export function homeRowOf(resources: readonly ResourceRow[]): ResourceRow | unde
   return resources.find((r) => r.kind === 'volume' && r.role === '__home__');
 }
 
+/** Harbor volumes that hold their own data, outside an encrypted home: all of them in an app that is not encrypted. */
+export function plainPartsOf(resources: readonly ResourceRow[]): ResourceRow[] {
+  return resources.filter((r) => r.kind === 'volume' && r.role !== '__home__' && !r.metadata?.['homePath']).sort((a, b) => a.role.localeCompare(b.role));
+}
+
+/** The parts of an encrypted app that are not (an update by a Harbor before 0.58 made them): no backup holds them. */
+export function notEncryptedParts(resources: readonly ResourceRow[]): string[] {
+  return homeRowOf(resources) ? plainPartsOf(resources).map((r) => r.role) : [];
+}
+
 function claimsOf(home: string, resources: readonly ResourceRow[]): string[] {
   const out: string[] = [];
   for (const r of resources) {

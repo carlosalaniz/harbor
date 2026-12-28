@@ -63,7 +63,10 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
 import { isSwap, leftoverChange, leftoverLines, unfinishedOf, WORD, type Unfinished } from './unfinished.js';
+import { notEncryptedParts, plainPartsOf } from './home-guard.js';
+import { sealedDir } from '../storage/fscrypt.js';
 import { recoveryOf } from './recovery.js';
+import { keptCopyMoveWarnings, keptCopyPurgeLines } from './kept-copy.js';
 import { releaseDirToRun, repairLines } from './cut-repair.js';
 import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
 import { gatePassHeader, instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
@@ -1533,7 +1536,8 @@ export class ApplicationService {
         }
       }
       const silentUnlock = home.metadata?.['machineWrapped'] !== undefined;
-      return { path: home.name, encrypted: true, state, sealed, silentUnlock, ...(defaultKey ? { defaultKey: true as const } : {}) };
+      const notEncrypted = notEncryptedParts(this.ctx.repo.resources(instanceId));
+      return { path: home.name, encrypted: true, state, sealed, silentUnlock, ...(defaultKey ? { defaultKey: true as const } : {}), ...(notEncrypted.length ? { notEncrypted } : {}) };
     } catch {
       return null;
     }
@@ -2733,6 +2737,7 @@ export class ApplicationService {
           ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
           ...this.linkRemovalNotes(inst).changes,
           ...leftoverLines(unfinishedOf(repo, inst.id)),
+          ...keptCopyPurgeLines(this.ctx, inst.id).changes,
           `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
           'Delete its secrets, settings and stored release',
           `Free the name "${inst.name}" and its ports`,
@@ -2766,7 +2771,7 @@ export class ApplicationService {
         req.kind === 'remove'
           ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' && leftoverLines(unfinishedOf(repo, inst.id)).length ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
           : req.kind === 'purge'
-            ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
+            ? [`This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...keptCopyPurgeLines(this.ctx, inst.id).warnings, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
             : [],
       releaseHashes: inst.releaseHashes,
     };
@@ -2965,11 +2970,14 @@ export class ApplicationService {
     const resources = repo.resources(inst.id);
     // storage: existing claims keep their volume/folder; new claims are resolved like an install
     const existingClaims = new Set((current.manifest.storage ?? []).map((c) => c.composeVolume));
-    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume));
-    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances);
+    // a claim an earlier release dropped still has its data: it comes back with it
+    const stillThere = (c: { id: string; composeVolume: string }) => !req.storage?.[c.id] && resources.some((r) => (r.kind === 'volume' || r.kind === 'bind') && r.role === c.composeVolume);
+    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume) && !stillThere(c));
+    const home = this.homeRow(inst.id)?.name;
+    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances).map((s) => (home && !s.hostPath ? { ...s, homePath: path.join(sealedDir(home), s.composeVolume) } : s));
     const keptStorage: PlanProposal['storage'] = resources
       .filter((r) => (r.kind === 'volume' || r.kind === 'bind') && (next.manifest.storage ?? []).some((c) => c.composeVolume === r.role))
-      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '' }));
+      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '', ...(typeof r.metadata?.['homePath'] === 'string' ? { homePath: r.metadata['homePath'] } : {}) }));
     // '__home__' is the encrypted folder that holds all the app's data, not a volume the release names (SDK-2)
     const droppedVolumes = resources.filter((r) => r.kind === 'volume' && r.role !== '__home__' && !(next.manifest.storage ?? []).some((c) => c.composeVolume === r.role)).map((r) => r.name);
     // endpoints: keep allocations for ids that still exist (container port may change), allocate the new ones
@@ -3025,7 +3033,7 @@ export class ApplicationService {
         'Keep the name, addresses, ports, data volumes, your folders and secrets',
         'Stop and delete the current containers (the previous release is kept for an automatic rollback)',
         ...images.map((i) => `Image ${i.service}: ${i.from} -> ${i.to}`),
-        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
+        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : s.homePath ? `Create a folder for ${s.purpose} in the app's encrypted home (${s.homePath})` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
         ...newSecrets.map((id) => ((next.manifest.secrets ?? []).find((s) => s.id === id)?.source === 'operator' ? `Store the value you provide for the new secret ${id}` : `Generate retained secret ${id}`)),
         ...this.linkChanges(links, pkgName),
         ...droppedLinks.map((l) => `Remove link ${l.linkId} (this release no longer uses it) and its network ${l.networkName}`),
@@ -3280,6 +3288,7 @@ export class ApplicationService {
     const cand = this.installCandidates().find((c) => dir.startsWith(c.dir + '/'));
     if (cand && cand.fsType !== 'unknown' && !['ext4', 'f2fs'].includes(cand.fsType.toLowerCase())) throw new HarborError('INVALID_STATE', `${cand.label} uses ${cand.fsType}, which cannot seal apps (needs ext4)`, { nextAction: 'Format the drive as ext4 in Settings → Storage, then move the app.' });
     const toDrive = !this.isDataFolderLocation(dir);
+    const plain = plainPartsOf(repo.resources(inst.id));
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: inst.revision,
@@ -3294,6 +3303,7 @@ export class ApplicationService {
         `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
         `Create a sealed home at ${target}/ with the same app key (its passphrase, own words and your Harbor recovery key keep working)`,
         `Copy its data from ${home.name} as root: decrypted only inside the kernel, written sealed at the target, verified by entry counts and bytes`,
+        ...plain.map((r) => `Copy volume ${r.name}, which is not encrypted yet, into the new home too; the plain volume is deleted with the old home`),
         `Start ${pkgName} from the new place and check it answers (same name, ports, addresses, links and secrets)`,
         `Only then delete the old home ${home.name}; any failure before that puts the app back where it was`,
       ],
@@ -3301,6 +3311,7 @@ export class ApplicationService {
         `${pkgName} is down while its data is copied.`,
         `Needs free space for a full copy at ${dir}.`,
         ...(toDrive ? ['On a drive the app stops when the drive is unplugged and starts again when it is back.'] : []),
+        ...keptCopyMoveWarnings(this.ctx, inst.id),
       ],
       releaseHashes: inst.releaseHashes,
     };
@@ -3354,6 +3365,8 @@ export class ApplicationService {
     const lost = again || !existsSync(home.name);
     if (lost) this.resolveInstallLocation(path.dirname(home.name), repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
     const point = backups.resolvePoint(inst.id, runId, targetId);
+    const parts = notEncryptedParts(repo.resources(inst.id));
+    const notIn = parts.length ? [`${parts.join(', ')} of ${pkgName} is not encrypted, so it is not in this backup: it stays as it is now.`] : [];
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: inst.revision,
@@ -3369,7 +3382,7 @@ export class ApplicationService {
         `Create a fresh sealed home at ${home.name} with the same key and restore the data of ${point.snapshot.time} from ${point.target.name} into it`,
         `Put back its secrets, settings and release as they were then, start it and check it answers (same name, ports, addresses and links)`,
       ],
-      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`] : [`Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
+      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`, ...notIn] : [...notIn, `Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
       releaseHashes: inst.releaseHashes,
       restore: { runId, targetId: point.target.id, snapshotId: point.snapshot.id, sourceHome: point.home, sourceStage: point.stage, time: point.snapshot.time },
     };
@@ -3474,12 +3487,16 @@ export class ApplicationService {
     const cut = this.cutCopy(inst, 'seal');
     if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `sealing needs an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Repair it first (harbor repair).' });
     const resources = repo.resources(inst.id);
-    if (resources.some((r) => r.kind === 'volume' && r.role === '__home__')) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
-    const plain = resources.filter((r) => r.kind === 'volume' && !r.metadata?.['homePath']).sort((a, b) => a.role.localeCompare(b.role));
+    const has = this.homeRow(inst.id); // an encrypted app can still have a part that is not (home-guard.ts)
+    const plain = plainPartsOf(resources);
+    if (has && !plain.length) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
+    if (has && this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before the rest of it can be encrypted`);
+    if (has) this.refuseUnreachableHome(inst, 'encrypt');
     const folders = resources.filter((r) => r.kind === 'bind');
     if (!plain.length) throw new HarborError('INVALID_STATE', `${inst.name} keeps no data in Harbor volumes${folders.length ? ' (only in your own folders, which Harbor never moves)' : ''}; there is nothing to seal`);
-    if (!this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-    const dir = this.resolveInstallLocation(path.posix.join(this.ctx.config.userDataDir, 'harbor-apps', inst.packageId), repo.listInstances(), inst.packageId);
+    if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
+    const dir = has ? path.posix.dirname(has.name) : this.resolveInstallLocation(path.posix.join(this.ctx.config.userDataDir, 'harbor-apps', inst.packageId), repo.listInstances(), inst.packageId);
+    const home = has?.name ?? `${dir}/${inst.name}`;
     const proposal: PlanProposal = {
       packageId: inst.packageId,
       revision: inst.revision,
@@ -3487,19 +3504,19 @@ export class ApplicationService {
       project: inst.project,
       endpoints: inst.endpoints,
       storage: [],
-      location: { dir, defaultKey: true },
+      location: has ? { dir } : { dir, defaultKey: true },
       secrets: inst.secrets.map((s) => ({ id: s.id })),
       changes: [
         ...(cut ? [leftoverChange(cut)] : []),
         `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
-        `Create a sealed home at ${dir}/${inst.name}/ with Harbor's own key; this machine unlocks it when you log in`,
-        ...plain.map((r) => `Copy volume ${r.name} into the sealed home as root and verify entry counts and bytes`),
+        ...(has ? [] : [`Create a sealed home at ${home}/ with Harbor's own key; this machine unlocks it when you log in`]),
+        ...plain.map((r) => `Copy volume ${r.name} into the sealed home${has ? ` the app already has (${home})` : ''} as root and verify entry counts and bytes`),
         `Start ${pkgName} on the sealed copies and check it answers (same name, ports, addresses, links and secrets)`,
         `Only then delete the plain volume${plain.length === 1 ? '' : 's'} ${plain.map((r) => r.name).join(', ')}; any failure before that puts the app back on them`,
       ],
       warnings: [
         `${pkgName} is down while its data is copied.`,
-        'Needs free space for one extra copy of the data on the system disk.',
+        has ? `Needs free space at ${home} for one extra copy of that part.` : 'Needs free space for one extra copy of the data on the system disk.',
         'Old blocks of the plain volumes cannot be scrubbed from the disk: they may stay recoverable until overwritten.',
         ...(folders.length ? [`Your own folder${folders.length === 1 ? '' : 's'} ${folders.map((f) => f.name).join(', ')} stay${folders.length === 1 ? 's' : ''} as ${folders.length === 1 ? 'it is' : 'they are'} (not encrypted).`] : []),
       ],

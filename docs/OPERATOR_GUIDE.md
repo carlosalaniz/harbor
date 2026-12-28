@@ -444,7 +444,8 @@ queued items would read as Harbor's own and could not be cancelled.
 uninstall: in the console open the app's details, expand *Uninstall completely…*, type the app's name,
 confirm; or `harbor purge <instance>` (asks you to type the name unless `--yes`). It deletes the
 containers, the data volumes Harbor created for that app (after checking they really are Harbor's),
-its secrets and stored release, and frees the name and ports. Folders of yours are never touched.
+its secrets and stored release, and frees the name and ports. The copy a restore kept aside goes too (when its
+drive is not connected, Harbor goes on and says where that copy still is). Folders of yours are never touched.
 There is no undo.
 
 ### Data retention
@@ -591,7 +592,8 @@ or an ext4 drive). An app on plain Docker volumes says *Not encrypted* in its Ba
 first (*Encrypt* in its window, or `harbor seal <app>`). Folders of your own (bring your own folder) are
 not included: Harbor never owns them, back them up with your own tool. Such an app never shows a plain *Up to
 date*: Settings → Backups, its own window, `harbor backup` and the install review name each folder that is
-not in the backup.
+not in the backup. The same goes for a part of an app that is not encrypted yet (see *An encrypted app with a part
+that is not* below).
 
 **Privacy.** Everything is encrypted on this machine before it leaves (restic: AES-256). The place only
 stores pieces it cannot read. It does see sizes and times, the IP address of your connection, and the names of this
@@ -657,7 +659,8 @@ skipped, never forced open.
 moves its current data aside to `<home>.before-restore-<time>`, puts back the data, secrets and
 release of that moment, and starts it. Anything that fails puts it back exactly as it was; after a power
 cut in the middle, press **Put it back** (see *Failure states* above). The copy
-kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`), so a wrong
+kept aside stays until you press *Delete it* (or `harbor backup forget-previous <app>`) or uninstall the app
+completely, so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 
 **4. Restore on a new machine.** Install Harbor, then Settings → Backups → *Add a place* with the same
@@ -922,6 +925,11 @@ in). The app is down while the data is copied (as root, verified per volume), it
 one extra copy, and the plain volumes are deleted only after the sealed app has started; any failure
 before that leaves it running unencrypted as before. Old blocks of the plain volumes cannot be scrubbed
 and may stay recoverable on the disk until overwritten. Folders of your own are never moved.
+
+**An encrypted app with a part that is not.** Before 0.58, an update that added a new data volume to an encrypted
+app put it in a plain Docker volume: readable on disk, and in no backup. Harbor names such a part on the app's page
+(*Data*), in its backups and in `harbor inspect <app>`. *Encrypt the rest…* there, or `harbor seal <app>`, copies it
+into the encrypted folder the app already has, with the same steps as above. *Move to…* takes it along too.
 
 **Move an app** (decision 145): app details → *Move to…*, or `harbor move <app> --location
 /mnt/photos/harbor-apps` — between the Harbor data folder and an ext4 drive, or drive to drive. It is the

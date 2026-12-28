@@ -652,6 +652,9 @@ export interface AppHomeDto {
   // false only for homes installed before sealing worked: the next Start
   // seals their data in place (one-time migration).
   sealed: boolean;
+  // parts of its data that are still in plain Docker volumes: not encrypted, in no backup (an update by a Harbor before
+  // 0.58 made them). A `seal` plan moves them into the home. Absent when there are none
+  notEncrypted?: string[];
 }
 
 export interface StorageClaimDto {
@@ -1367,6 +1370,8 @@ export interface BackupAppDto {
   lastSuccessAt: string | null;
   // folders of your own this app uses (bring your own folder): no backup holds them. Absent when it uses none
   notIncluded?: string[];
+  // parts of an encrypted app that are not encrypted (AppHomeDto.notEncrypted): no backup holds them either
+  notEncrypted?: string[];
 }
 export interface BackupActivityDto {
   instanceId: string;

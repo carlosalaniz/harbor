@@ -2,11 +2,11 @@
 // best-effort). Pins the readiness sequence (findmnt → tune2fs → fscrypt setup), the seal itself (fscrypt
 // encrypt with a raw key file that is shredded afterwards, then a status check), and that every failure along the
 // way throws instead of leaving a plaintext folder the UI would call sealed.
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encryptEmptyDir, lockDir, prepareFilesystemForSealing, unlockDir, type CryptoHost } from '../../src/bootstrap/app-crypto-apply.js';
+import { encryptEmptyDir, importVolumes, lockDir, prepareFilesystemForSealing, unlockDir, type CryptoHost } from '../../src/bootstrap/app-crypto-apply.js';
 import { FINDMNT_BIN, FSCRYPT_BIN, TUNE2FS_BIN } from '../../src/storage/fscrypt.js';
 import { HarborError } from '../../src/errors.js';
 import { fakeRootExec, type ExecCall } from './fake-transport.js';
@@ -179,6 +179,40 @@ describe('encryptEmptyDir (seal)', () => {
     const { fake, h } = sealHost();
     expect((await harborError(encryptEmptyDir(h, dir, 'harbor-app-12345678', KEY, () => undefined))).code).toBe('INVALID_STATE');
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe('importVolumes (seal, move)', () => {
+  const id = '11111111-2222-4333-8444-555555555555';
+  function setUp() {
+    const root = tmp();
+    const home = path.join(root, 'harbor-apps', 'notes', 'notes');
+    const from = path.join(root, 'volumes', `hb_${id.replace(/-/g, '')}_cache`, '_data');
+    mkdirSync(path.join(home, 'volumes', 'cache'), { recursive: true });
+    mkdirSync(path.join(home, 'volumes', 'data'));
+    mkdirSync(from, { recursive: true });
+    writeFileSync(path.join(from, 'now.txt'), 'what the app runs on');
+    writeFileSync(path.join(home, 'volumes', 'cache', 'half.txt'), 'left by a copy that failed');
+    writeFileSync(path.join(home, 'volumes', 'data', 'note.txt'), 'keep me');
+    const { h } = host((file, args) => {
+      if (file.endsWith('/cp')) cpSync(args[2]!, args[3]!, { recursive: true });
+      return args[0] === 'status' ? dirStatus('Yes') : undefined;
+    });
+    const run = (replace?: true) => importVolumes(h, id, home, path.join(home, 'volumes'), [{ from, claim: 'cache', ...(replace ? { replace } : {}) }], () => undefined);
+    return { home, run };
+  }
+
+  it('refuses a claim folder that holds something', async () => {
+    const { home, run } = setUp();
+    expect((await harborError(run())).message).toMatch(/not empty; refusing to mix data/);
+    expect(readdirSync(path.join(home, 'volumes', 'cache'))).toEqual(['half.txt']);
+  });
+
+  it('`replace` empties that claim folder first, and only that one', async () => {
+    const { home, run } = setUp();
+    await run(true);
+    expect(readdirSync(path.join(home, 'volumes', 'cache'))).toEqual(['now.txt']);
+    expect(readdirSync(path.join(home, 'volumes', 'data'))).toEqual(['note.txt']);
   });
 });
 

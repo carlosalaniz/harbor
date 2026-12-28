@@ -428,7 +428,8 @@ storage only for what is real data.
 **Update** (app drawer, the Home *updates* card, or `harbor update <name>`) keeps the instance name,
 ports, published addresses, data volumes, your folders and secrets. It stops and deletes the current
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
-release dropped are kept, never deleted), pulls the new images by digest, starts, and checks health.
+release dropped are kept, never deleted, and used again if a later release declares them again; in an encrypted
+app a new volume is a folder in its encrypted home, like at install), pulls the new images by digest, starts, and checks health.
 If the new release does not start or answer, Harbor puts the previous release back and starts it again;
 the operation fails with a clear message and the app runs the previous release. Data migrations are the
 app's own business: Harbor never touches the contents of a volume, so what the new release already changed

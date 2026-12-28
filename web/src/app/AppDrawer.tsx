@@ -380,8 +380,8 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         )}
         <SummaryLink label="Internet" value={internetSummary(inst.internet).label} onGo={() => setTab('network')} />
         {spaceLabel && <SummaryLink label="Space" value={spaceLabel} onGo={() => setTab('network')} />}
-        <SummaryLink label="Encrypted" value={home ? (home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} onGo={() => setTab('data')} />
-        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}${backups.notIncluded ? ', without your own folder' : ''}` : 'Off') : '…'} warn={backups?.eligible === true && (!backups.policy.enabled || Boolean(backups.notIncluded))} onGo={() => setTab('data')} />
+        <SummaryLink label="Encrypted" value={home ? (home.notEncrypted ? `Yes, except ${home.notEncrypted.join(', ')}` : home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} warn={Boolean(home?.notEncrypted)} onGo={() => setTab('data')} />
+        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}${backups.notIncluded ? ', without your own folder' : ''}${backups.notEncrypted ? ', not all of it' : ''}` : 'Off') : '…'} warn={backups?.eligible === true && (!backups.policy.enabled || Boolean(backups.notIncluded ?? backups.notEncrypted))} onGo={() => setTab('data')} />
         <SummaryLink label="Updates" value={autoUpdate ? 'Automatic' : 'Manual'} onGo={() => setTab('settings')} />
       </div>
     </>
@@ -692,6 +692,15 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             {inst.installState === 'installed' && (
               <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt this app: ${inst.name}`} title="Move its data into a sealed home on this machine (Harbor's own key, unlocks when you log in)">
                 Encrypt this app…
+              </button>
+            )}
+          </Row>
+        )}
+        {home?.notEncrypted && (
+          <Row title={`Not encrypted: ${home.notEncrypted.join(', ')}`} sub="An update by an older Harbor put this part of its data in a plain Docker volume: readable on disk, and in no backup.">
+            {inst.installState === 'installed' && !locked && (
+              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt the rest of ${inst.name}`} title="Move it into the encrypted folder the app already has">
+                Encrypt the rest…
               </button>
             )}
           </Row>

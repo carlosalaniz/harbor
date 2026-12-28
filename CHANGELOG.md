@@ -47,6 +47,9 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - *Back up first* in the review of an app update makes a backup before the update.
 - Harbor says when a backup is not complete, and names your own folders that are not in it.
 - For a backup to another disk, you pick the disk and the folder from a list.
+- An update that adds new storage to an encrypted app now keeps it encrypted and in the backup. For an app where an older
+  Harbor did not, the app's page names that part and *Encrypt the rest…* moves it in. Harbor 0.57 and older lose that part
+  when they move the app to another place, so update Harbor before you use *Move to…*.
 
 **Apps and the App Store**
 
