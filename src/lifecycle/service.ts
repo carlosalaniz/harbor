@@ -1,25 +1,21 @@
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
-import { spaceOfInstance } from './space-members.js';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { UUID_RE } from '../contracts/patterns.js';
-import { tagValue } from '../backups/restic.js';
-import { INTERNAL_ACTORS, QUEUEABLE_KINDS, type AppLinkDto, type FixedPortDto, type LinkChoice, type LinkDto, type QueueableKind } from '../contracts/api.js';
-import type { ComposeSourceService, LinkClaim, Manifest, ManifestPermission, ManifestSetting, SecretClaim, SettingValue } from '../contracts/types.js';
-import { appliesLive, effectiveResources, limitsOf, mainServiceOf, nextChoice, packageResources, resourceChangeLines, sameChoice, sameResources, type HostCapacity } from '../planner/resources.js';
-import { fixedPortClaim, fixedPortsOf, newPermissions, PERMISSION_LABEL, permissionDto, needsBinder, needsKvm, permissionsOf, untrustedPermissions } from '../planner/permissions.js';
+import { INTERNAL_ACTORS, QUEUEABLE_KINDS, type AppLinkDto, type FixedPortDto, type LinkDto, type QueueableKind } from '../contracts/api.js';
+import type { ComposeSourceService, LinkClaim, Manifest, ManifestSetting, SecretClaim, SettingValue } from '../contracts/types.js';
+import { effectiveResources, limitsOf, mainServiceOf, packageResources, type HostCapacity } from '../planner/resources.js';
+import { fixedPortClaim, fixedPortsOf, permissionDto, needsBinder, needsKvm, permissionsOf, untrustedPermissions } from '../planner/permissions.js';
 import { binderInstallHint } from '../system/kernel.js';
-import { asksForOwnLogin, beforePublishing, noLoginSentence, openWarning, packageAccessOf, updateLogin } from '../planner/access.js';
-import { appLoginOf, LOGIN_PASSWORD_SECRET, loginChoices } from '../planner/gate.js';
+import { asksForOwnLogin, packageAccessOf } from '../planner/access.js';
+import { appLoginOf } from '../planner/gate.js';
 import { gpuChanges, gpuDto, gpuFromRendered, gpuServicesOf } from '../planner/gpu.js';
 import { linkAlias, linkNetworkName, linkValue } from '../planner/links.js';
-import { checkSubmittedSecrets, plannedSecrets } from '../planner/secrets.js';
-import { checkSubmittedSettings, formatSettingValue, installSettingChanges, plannedConfigureSettings, plannedInstallSettings, plannedUpdateSettings, settingDtos } from '../planner/settings.js';
+import { checkSubmittedSecrets } from '../planner/secrets.js';
+import { checkSubmittedSettings, formatSettingValue, settingDtos } from '../planner/settings.js';
 import { widgetAnswer } from '../system/app-answer.js';
-import { plannedConfigureInternet, plannedInstallInternet, plannedUpdateInternet, packageInternet, packageRequiresVpn } from '../planner/internet.js';
-import type { LinkRow, PlannedLink, PlannedSecret } from '../state/repo.js';
-import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, LoginChange, StorageUsageDto, SystemDto, SystemMetricsDto, UpdateAfterBackupDto, WidgetDto } from '../contracts/api.js';
+import type { PlannedSecret } from '../state/repo.js';
+import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, StorageUsageDto, SystemDto, SystemMetricsDto, UpdateAfterBackupDto, WidgetDto } from '../contracts/api.js';
 import { journalTail } from '../system/logs.js';
-import { lanAppHost, lanNames, lanUrl } from '../system/lan.js';
+import { lanAppHost, lanUrl } from '../system/lan.js';
 import { caPem, ensureTlsCerts, HTTPS_ONLY_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileLanHttps, runtimeLanAccess } from '../system/lan-https.js';
 import { hostname } from 'node:os';
 import { hostCapacity } from '../system/capacity.js';
@@ -27,65 +23,59 @@ import { defaultCredentialsOf } from '../packages/catalog.js';
 import { dnsState } from '../system/net.js';
 import { sampleMetrics } from '../system/metrics.js';
 import type { LoadedPackage } from '../contracts/types.js';
-import { compareRevisions, type LoadedPackageWithOrigin, type PackageStore } from '../packages/store.js';
+import { compareRevisions, type PackageStore } from '../packages/store.js';
 import { browserUrlFor, managementOrigin } from '../config.js';
-import { HarborError, personCanResolve } from '../errors.js';
-import { LABELS } from '../naming.js';
-import { copyNote, identityFor, oneCopyNextAction, ownedVolumeName, proposeName, type InstanceIdentity } from '../planner/identity.js';
-import { allocateEndpoints } from '../planner/ports.js';
-import { renderCompose } from '../planner/render.js';
-import { checkHostDirectory, checkOwnFolder, hostPathsOverlap, normalizeHostPath, type HostPathCheck } from '../storage/host-path.js';
+import { HarborError } from '../errors.js';
+import { identityFor, proposeName } from '../planner/identity.js';
+import { checkHostDirectory, checkOwnFolder, type HostPathCheck } from '../storage/host-path.js';
 import { isRealDir } from '../storage/real-dir.js';
 import { assertHomeFolders } from '../storage/home-layout.js';
-import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
-import { defaultInstallLocation, installCandidates } from '../storage/install-location.js';
-import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
-import { verifyPassword } from '../auth/password.js';
-import { zeroMachineKey } from '../auth/machine-key.js';
-import { protectorFor, type AppHomeRef } from '../storage/crypto-provider.js';
-import { INSTALLATION_RECOVERY_SETTING, newInstallationRecoveryKey, openInstallationRecovery, sealInstallationRecovery, type StoredInstallationRecovery } from '../storage/installation-recovery.js';
+import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
+import { installCandidates } from '../storage/install-location.js';
+import { describeAppHome, scanAppHomes, unlockAppHome, zeroKey } from '../storage/app-home.js';
 import { stampInstallationRecovery } from '../storage/app-home.js';
-import type { ResourceRow } from '../state/repo.js';
 import { listMounts } from '../system/host-storage.js';
-import { FINAL_OPERATION_STATES, type BackupRunRow, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PackageSourceRow, type PlanProposal, type PlanRow } from '../state/repo.js';
+import { FINAL_OPERATION_STATES, type BackupRunRow, type FinalOperationState, type InstanceRow, type OperationRow, type PlanProposal, type PlanRow } from '../state/repo.js';
 import { addSeconds, rfc3339 } from '../util.js';
-import { repoFullNameOf } from '../github/client.js';
-import { credentialLost, isCredentialLost, sourceRefused, validateGitSourceInput, validateGitToken, type GitAuth, type GitHead } from '../packages/git.js';
-import { afterManualUnlock, confirmRecoveryKey, keepHomeKeyFromCard, reconnectRecoveryKey, recoveryStatus, recoveryWordsNeeded, showRecoveryKey } from './recovery-words.js';
-import { unwrapSecretForMachine, wrapSecretForMachine } from '../storage/app-home.js';
-import { ComposeError } from '../docker/adapter.js';
+import { recoveryStatus } from './recovery-words.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
-import type { ExposureDto, ExposureVia, PackageAccessDto, PackageReadmeDto, PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../contracts/api.js';
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
-import { retainedExposures } from './retained-exposures.js';
-import { driveUnplugged, HOME_PURPOSE, homeAway, homeProblem } from './drive-guard.js';
-import { isSwap, leftoverChange, leftoverLines, unfinishedOf, WORD, type Unfinished } from './unfinished.js';
-import { notEncryptedParts, plainPartsOf } from './home-guard.js';
-import { sealedDir } from '../storage/fscrypt.js';
+import type { ExposureDto, PackageAccessDto, PackageReadmeDto, PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../contracts/api.js';
+import { HOSTNAME_RE } from '../exposure/urls.js';
+import { driveUnplugged, HOME_PURPOSE, homeProblem } from './drive-guard.js';
 import { recoveryOf } from './recovery.js';
-import { keptCopyMoveWarnings, keptCopyPurgeLines } from './kept-copy.js';
-import { releaseDirToRun, repairLines } from './cut-repair.js';
-import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
+import { PASSPHRASE_SECRET } from './retry-install.js';
 import { gatePassHeader, instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
 import { tokenNameOf } from '../contracts/api.js';
 import { personOnly, TokenPlans } from './token-plans.js';
 import { isNotificationKind } from '../notify/notifier.js';
-
-// decision 233: wrong recovery-key / passphrase checks allowed per window
-const SECRET_CHECK_LIMIT = 10;
-const SECRET_CHECK_WINDOW_MS = 10 * 60_000;
-// constant-time equality of two secrets of any length
-function sameSecret(a: string, b: string): boolean {
-  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
-}
 // Decision 176: after a failed backup an automatic update tries again this much later.
 const AUTO_UPDATE_BACKUP_RETRY_MS = 4 * 60 * 60_000;
+import { AppKeys } from './app-keys.js';
+export { NOT_ENCRYPTED_WARNING } from './plans/location.js';
+import { RecoveryKey } from './recovery-key.js';
+import { PackageSources } from './package-sources.js';
+import { requiresHttps } from './plans/address.js';
+import { backupPlan } from './plans/backup.js';
+import { basicPlan } from './plans/basic.js';
+import { configurePlan } from './plans/configure.js';
+import { exposurePlan } from './plans/exposure.js';
+import { installPlan } from './plans/install.js';
+import { isDataFolderLocation } from './plans/location.js';
+import { generatedLogin, requiredLoginChanges } from './plans/login.js';
+import { movePlan } from './plans/move.js';
+import { planGpu, validateProspective } from './plans/package-checks.js';
+import { tailnetPort, allocatePorts, checkFixedPorts, fixedPortChanges } from './plans/ports.js';
+import { relinkPlan } from './plans/relink.js';
+import { restorePlan, restoreAppPlan } from './plans/restore.js';
+import { sealPlan } from './plans/seal.js';
+import { spacePlan } from './plans/space.js';
+import { resolveStorage } from './plans/storage.js';
+import { updatePlan } from './plans/update.js';
 import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
 import { askForBackup, backupAfter, UPDATE_BACKUP_DEADLINE_MS, UpdatesAfterBackup, whyNot } from './update-after-backup.js';
 
@@ -110,10 +100,6 @@ export interface SubmitOptions {
 }
 
 // Read paths and the plan/submit contract. Mutations of Docker resources live in the runner.
-// Decision 130: an install that is not encrypted (location: null) is said plainly, wherever it comes from.
-export const NOT_ENCRYPTED_WARNING = 'Not encrypted: the app keeps its data on plain Docker volumes, readable on disk, and starts on its own after a reboot before anyone logs in.';
-
-const ACCOUNT_REFUSED_PREFIX = 'GitHub refused the sign-in of ';
 const revealableOf = (pkg: LoadedPackage): SecretClaim[] => (pkg.manifest.secrets ?? []).filter((s) => s.revealable === true && s.showOnce !== undefined && s.source !== 'operator');
 
 export class ApplicationService {
@@ -130,11 +116,17 @@ export class ApplicationService {
   readonly updatesAfterBackup: UpdatesAfterBackup;
   // issue #71: plans made with an API token, and the ones that wait for a person
   readonly tokenPlans: TokenPlans;
+  private readonly sources: PackageSources;
+  readonly keys: AppKeys;
+  private readonly recoveryKey: RecoveryKey;
 
   constructor(readonly ctx: Ctx) {
     this.tailnetAll = new TailnetAllPolicy(ctx, this);
     this.updatesAfterBackup = new UpdatesAfterBackup(ctx, this);
     this.tokenPlans = new TokenPlans(ctx, this);
+    this.sources = new PackageSources(ctx, this);
+    this.keys = new AppKeys(ctx, this);
+    this.recoveryKey = new RecoveryKey(ctx, this, this.keys);
   }
 
   onSubmit(wake: () => void): void {
@@ -150,311 +142,33 @@ export class ApplicationService {
     else this.usageCache.set(instanceId, { ...usage, sampledAt: rfc3339(this.ctx.clock.now()) });
   }
 
-  // ---- git package sources (decision 80)
-  private sourceDto(s: PackageSourceRow): PackageSourceDto {
-    return {
-      id: s.id,
-      kind: s.kind,
-      url: s.url,
-      ref: s.ref,
-      subpath: s.subpath,
-      packageId: s.packageId,
-      pinnedCommit: s.pinnedCommit,
-      lastSeenCommit: s.lastSeenCommit,
-      autoRedeploy: s.autoRedeploy,
-      createdAt: s.createdAt,
-      checkedAt: s.checkedAt,
-      note: s.note,
-      updateAvailable: Boolean(s.lastSeenCommit && s.pinnedCommit && s.lastSeenCommit !== s.pinnedCommit),
-      hasToken: s.id in this.sourceTokens(),
-      account: this.ctx.github?.accountOfSource(s.id) ?? null,
-    };
-  }
-
-  // Decision 211: a private repository's access token, wrapped under the machine key (AES-256-GCM, like the backup
-  // key) in the `sources.tokens` setting, keyed by source id. Only this process ever holds it in clear, for one git
-  // command at a time; it is never in the source row, a DTO, a log line, an event or an error.
-  private static readonly SOURCE_TOKENS = 'sources.tokens';
-  private sourceTokens(): Record<string, MachineWrappedKey> {
-    return this.ctx.repo.setting<Record<string, MachineWrappedKey>>(ApplicationService.SOURCE_TOKENS) ?? {};
-  }
-  private sourceKeyLocked(): HarborError {
-    return new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so it cannot reach this repository\'s access token', { nextAction: 'Type your password to unlock this machine\'s key (log in again, or run harbor account unlock); checks of private repositories resume on their own.' });
-  }
-  private storeSourceToken(id: string, token: string | null): void {
-    const all = this.sourceTokens();
-    if (token === null) {
-      if (!(id in all)) return;
-      delete all[id];
-    } else {
-      const mk = this.ctx.machineKey.take();
-      if (!mk) throw this.sourceKeyLocked();
-      try {
-        all[id] = wrapSecretForMachine(Buffer.from(token, 'utf8'), mk);
-      } finally {
-        zeroMachineKey(mk);
-      }
-    }
-    if (Object.keys(all).length) this.ctx.repo.setSetting(ApplicationService.SOURCE_TOKENS, all);
-    else this.ctx.repo.deleteSetting(ApplicationService.SOURCE_TOKENS);
-  }
-  // The token for one git command (undefined = public source). Throws MACHINE_KEY_LOCKED before a login.
-  // Decision 226: a source read through a GitHub account takes that account's token.
-  private sourceAuth(id: string): GitAuth | undefined {
-    const accountId = this.ctx.github?.sourceLinks()[id];
-    if (accountId) return { token: this.ctx.github!.token(accountId) };
-    const wrapped = this.sourceTokens()[id];
-    if (!wrapped) return undefined;
-    const mk = this.ctx.machineKey.take();
-    if (!mk) throw this.sourceKeyLocked();
-    try {
-      let b: Buffer;
-      try {
-        b = unwrapSecretForMachine(wrapped, mk);
-      } catch {
-        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token.');
-      }
-      try {
-        return { token: b.toString('utf8') };
-      } finally {
-        b.fill(0);
-      }
-    } finally {
-      zeroMachineKey(mk);
-    }
-  }
-  // A refusal ("sign-in wanted" / "token refused") is recorded on the source and raised once in the bell; the next
-  // successful contact clears both.
-  private static isRefusalNote(note: string | null): boolean {
-    return note === sourceRefused(true).message || note === sourceRefused(false).message || Boolean(note?.startsWith(ACCOUNT_REFUSED_PREFIX)) || isCredentialLost(note);
-  }
-  // decision 226: a refusal through a GitHub account names the account and the two ways to repair it
-  private refusalFor(s: PackageSourceRow, e: HarborError): HarborError {
-    const account = this.ctx.github?.accountOfSource(s.id);
-    if (!account || e.code !== 'SOURCE_REFUSED' || isCredentialLost(e.message)) return e;
-    return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
-  }
-  private recordSourceRefused(s: PackageSourceRow, e: HarborError): void {
-    this.ctx.repo.updatePackageSource(s.id, { note: e.message, checkedAt: rfc3339(this.ctx.clock.now()) });
-    // only on the way into the refused state: the bell re-creates a dismissed row, and channels would get it every poll
-    if (ApplicationService.isRefusalNote(s.note)) return;
-    this.ctx.notifier.notify({ kind: 'source-refused', severity: 'warning', title: `Harbor cannot read the repository of ${s.packageId}`, body: `${e.message}. ${e.nextAction.replace('<app>', s.packageId)}`, dedupeKey: `source-refused:${s.id}` });
-  }
-  private clearSourceRefused(s: PackageSourceRow): void {
-    if (ApplicationService.isRefusalNote(s.note)) this.ctx.repo.updatePackageSource(s.id, { note: null });
-    this.ctx.notifier.resolve(`source-refused:${s.id}`);
-  }
-
+  // ---- git package sources (decision 80): package-sources.ts
   packageSources(): PackageSourceDto[] {
-    return this.ctx.repo.packageSources().map((s) => this.sourceDto(s));
+    return this.sources.packageSources();
   }
-  async addPackageSource(req: { url: string; ref?: string; subpath?: string | null; autoRedeploy?: boolean; token?: string; accountId?: string }, actor: string): Promise<AddSourceResult> {
-    const url = req.url.trim().replace(/\.git$/, '');
-    const ref = req.ref?.trim() || 'main';
-    const subpath = req.subpath?.trim() || null;
-    validateGitSourceInput(url, ref, subpath);
-    const accountId = req.accountId ?? null;
-    if (accountId && req.token) throw new HarborError('INVALID_REQUEST', 'give either a GitHub account or an access token, not both');
-    if (accountId && !repoFullNameOf(url)) throw new HarborError('INVALID_REQUEST', 'a GitHub account reads github.com repositories only', { nextAction: 'Use https://github.com/<owner>/<name>, or add other hosts with an access token.' });
-    if (accountId && !this.ctx.github) throw new HarborError('INVALID_STATE', 'GitHub sign-in is turned off on this Harbor');
-    // decision 226: the account's token (also proves the account exists and the key is unlocked, before any fetch)
-    const token = accountId ? this.ctx.github!.token(accountId) : req.token?.trim() || null;
-    if (token && !accountId) {
-      validateGitToken(token);
-      // before any fetch: a locked key must not leave an imported package behind with no token to update it
-      if (!this.ctx.machineKey.unlocked) throw this.sourceKeyLocked();
-    }
-    if (this.ctx.repo.packageSources().some((s) => s.url === url && s.ref === ref && (s.subpath ?? null) === subpath)) {
-      throw new HarborError('NAME_CONFLICT', 'this repository, branch and path are already a source', { nextAction: 'Use "check now" on the existing source, or remove it first.' });
-    }
-    const tree = await this.ctx.git.fetch(url, ref, token ? { auth: { token } } : {});
-    try {
-      const r = await this.ctx.packages.importGitTree(tree, { url, ref, subpath, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
-      const source: Omit<PackageSourceRow, 'createdAt' | 'checkedAt'> = {
-        id: this.ctx.ids.uuid(),
-        kind: 'git',
-        url,
-        ref,
-        subpath,
-        pinnedCommit: tree.commit,
-        lastSeenCommit: tree.commit,
-        autoRedeploy: req.autoRedeploy ?? false,
-        packageId: r.item.id,
-        note: null,
-      };
-      this.ctx.repo.insertPackageSource(source);
-      if (accountId) this.ctx.github!.linkSource(source.id, accountId);
-      else if (token) this.storeSourceToken(source.id, token);
-      this.ctx.log.info('git source added', { url, ref, commit: tree.commit, packageId: r.item.id, private: Boolean(token), github: accountId ? this.ctx.github!.accountOfSource(source.id)?.login : undefined, actor });
-      const row = this.ctx.repo.packageSource(source.id)!;
-      return { source: this.sourceDto(row), import: { item: r.item, pinned: r.pinned, notes: r.notes, replacedRevision: r.replacedRevision, updatable: [] } };
-    } finally {
-      tree.cleanup();
-    }
+  addPackageSource(req: Parameters<PackageSources['addPackageSource']>[0], actor: string): Promise<AddSourceResult> {
+    return this.sources.addPackageSource(req, actor);
   }
   removePackageSource(id: string): void {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    // The package (and installed apps) stay; only the link to the repository (and its token) goes.
-    this.ctx.repo.deletePackageSource(id);
-    this.storeSourceToken(id, null);
-    this.ctx.github?.linkSource(id, null);
-    this.ctx.notifier.resolve(`source-refused:${id}`);
+    this.sources.removePackageSource(id);
   }
   setSourceAutoRedeploy(id: string, on: boolean): PackageSourceDto {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    this.ctx.repo.updatePackageSource(id, { autoRedeploy: on });
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+    return this.sources.setSourceAutoRedeploy(id, on);
   }
-  // Decision 211: replace (a new token is tried against the branch first; a refused one is never stored) or remove the token.
-  async setSourceToken(id: string, token: string | null, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    if (token === null) {
-      this.storeSourceToken(id, null);
-      this.ctx.log.info('git source token removed', { url: s.url, packageId: s.packageId, actor });
-      return this.sourceDto(this.ctx.repo.packageSource(id)!);
-    }
-    validateGitToken(token);
-    if (!this.ctx.machineKey.unlocked) throw this.sourceKeyLocked();
-    const head = await this.ctx.git.head(s.url, s.ref, { token });
-    this.storeSourceToken(id, token);
-    this.ctx.github?.linkSource(id, null);
-    this.ctx.repo.updatePackageSource(id, { lastSeenCommit: head.commit, checkedAt: rfc3339(this.ctx.clock.now()) });
-    this.clearSourceRefused(s);
-    this.ctx.log.info('git source token replaced', { url: s.url, packageId: s.packageId, actor });
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  setSourceToken(id: string, token: string | null, actor: string): Promise<PackageSourceDto> {
+    return this.sources.setSourceToken(id, token, actor);
   }
-  // Decision 226: read a source through a GitHub account (null = stop; the source goes on without a token). The account
-  // is tried against the branch first; a refused one is not linked. The source's own token (decision 211) goes.
-  async setSourceAccount(id: string, accountId: string | null, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    if (!this.ctx.github) throw new HarborError('INVALID_STATE', 'GitHub sign-in is turned off on this Harbor');
-    if (accountId === null) {
-      this.ctx.github.linkSource(id, null);
-      this.ctx.log.info('git source github account removed', { url: s.url, packageId: s.packageId, actor });
-      return this.sourceDto(this.ctx.repo.packageSource(id)!);
-    }
-    if (!repoFullNameOf(s.url)) throw new HarborError('INVALID_REQUEST', 'a GitHub account reads github.com repositories only');
-    const head = await this.ctx.git.head(s.url, s.ref, { token: this.ctx.github.token(accountId) });
-    this.ctx.github.linkSource(id, accountId);
-    this.storeSourceToken(id, null);
-    this.ctx.repo.updatePackageSource(id, { lastSeenCommit: head.commit, checkedAt: rfc3339(this.ctx.clock.now()) });
-    this.clearSourceRefused(s);
-    this.ctx.log.info('git source reads through a github account', { url: s.url, packageId: s.packageId, login: this.ctx.github.accountOfSource(id)?.login, actor });
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  setSourceAccount(id: string, accountId: string | null, actor: string): Promise<PackageSourceDto> {
+    return this.sources.setSourceAccount(id, accountId, actor);
   }
-  // Decision 222: follow another branch of the same repository, keeping the source's id, stored token and redeploy
-  // switch (before this the only way was Forget + add again, which drops the token). The new branch is fetched with
-  // the stored token and imported first; a refused branch, a missing harbor/ folder or another metadata.id leaves the
-  // source exactly as it was. A different head commit becomes a new package revision like any check would.
-  async setSourceRef(id: string, refIn: string, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    const ref = refIn.trim();
-    validateGitSourceInput(s.url, ref, s.subpath);
-    if (ref === s.ref) return this.sourceDto(s);
-    if (this.ctx.repo.packageSources().some((o) => o.id !== id && o.url === s.url && o.ref === ref && (o.subpath ?? null) === (s.subpath ?? null))) {
-      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Forget that source first, or keep this one on its branch.' });
-    }
-    const auth = this.sourceAuth(id);
-    const head = await this.ctx.git.head(s.url, ref, auth);
-    if (head.commit !== s.pinnedCommit) {
-      const tree = await this.ctx.git.fetch(s.url, ref, { commit: head.commit, ...(auth ? { auth } : {}) });
-      try {
-        await this.ctx.packages.importGitTree(tree, { url: s.url, ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
-      } finally {
-        tree.cleanup();
-      }
-    }
-    this.ctx.repo.updatePackageSource(id, { ref, pinnedCommit: head.commit, lastSeenCommit: head.commit, note: null, checkedAt: rfc3339(this.ctx.clock.now()) });
-    this.clearSourceRefused(s);
-    this.ctx.log.info('git source branch changed', { url: s.url, from: s.ref, to: ref, commit: head.commit, packageId: s.packageId, actor });
-    if (head.commit !== s.pinnedCommit) {
-      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
-    }
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  setSourceRef(id: string, ref: string, actor: string): Promise<PackageSourceDto> {
+    return this.sources.setSourceRef(id, ref, actor);
   }
-  // Fetch the branch head; import a newer commit as a new revision. Returns the refreshed source.
-  // Import + notify only — the update plan flows through the normal update machinery afterwards.
-  async checkPackageSource(id: string, actor: string): Promise<PackageSourceDto> {
-    const s = this.ctx.repo.packageSource(id);
-    if (!s) throw new HarborError('NOT_FOUND', `unknown source ${id}`);
-    let auth: GitAuth | undefined;
-    let head: GitHead;
-    try {
-      auth = this.sourceAuth(id);
-      head = await this.ctx.git.head(s.url, s.ref, auth);
-    } catch (e) {
-      if (e instanceof HarborError && e.code === 'SOURCE_REFUSED') {
-        const refused = this.refusalFor(s, e);
-        this.recordSourceRefused(s, refused);
-        throw refused;
-      }
-      throw e;
-    }
-    this.clearSourceRefused(s);
-    this.ctx.repo.updatePackageSource(id, { lastSeenCommit: head.commit, checkedAt: rfc3339(this.ctx.clock.now()) });
-    if (head.commit !== s.pinnedCommit) {
-      const tree = await this.ctx.git.fetch(s.url, s.ref, { commit: head.commit, ...(auth ? { auth } : {}) });
-      try {
-        await this.ctx.packages.importGitTree(tree, { url: s.url, ref: s.ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.refuseUntrusted(m, 'local', m.metadata.name, {}) });
-        this.ctx.repo.updatePackageSource(id, { pinnedCommit: head.commit, note: null });
-        this.ctx.log.info('git source updated', { url: s.url, from: s.pinnedCommit, to: head.commit, actor });
-        this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} ${s.ref} moved to ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
-      } catch (e) {
-        // A broken commit must not wedge the source: record the failure and keep the old revision installed.
-        const msg = e instanceof Error ? e.message : String(e);
-        this.ctx.repo.updatePackageSource(id, { note: `commit ${head.commit.slice(0, 12)} was not imported: ${msg}` });
-        this.ctx.notifier.notify({ kind: 'source-broken', severity: 'warning', title: `Commit ${head.commit.slice(0, 12)} of ${s.packageId} is not installable`, body: msg, dedupeKey: `source-broken:${s.id}:${head.commit}` });
-      } finally {
-        tree.cleanup();
-      }
-    }
-    return this.sourceDto(this.ctx.repo.packageSource(id)!);
+  checkPackageSource(id: string, actor: string): Promise<PackageSourceDto> {
+    return this.sources.checkPackageSource(id, actor);
   }
-  // Called by the observer on its own cadence: check every source; auto-redeploy rides runAutoUpdates
-  // (an imported newer revision makes updateFor() fire; sources with autoRedeploy get the plan below).
-  private sourceWaitingForKey = new Set<string>();
-  async checkAllSources(): Promise<void> {
-    for (const s of this.ctx.repo.packageSources()) {
-      try {
-        await this.checkPackageSource(s.id, 'git-source');
-        this.sourceWaitingForKey.delete(s.id);
-      } catch (e) {
-        // decision 211: a private source waits for the first login after a restart (said once per boot, not every pass)
-        if (e instanceof HarborError && e.code === 'MACHINE_KEY_LOCKED') {
-          if (!this.sourceWaitingForKey.has(s.id)) this.ctx.log.info(`source check ${s.url}@${s.ref} waits for a login: its access token is wrapped under the machine key`);
-          this.sourceWaitingForKey.add(s.id);
-          continue;
-        }
-        this.ctx.log.warn(`source check ${s.url}@${s.ref} failed: ${(e as Error).message}`);
-      }
-    }
-    // Redeploy-on-commit: submit updates for instances of auto-redeploy sources.
-    const current = this.currentRevisionsSafe();
-    for (const s of this.ctx.repo.packageSources()) {
-      if (!s.autoRedeploy) continue;
-      for (const i of this.ctx.repo.listInstances()) {
-        if (i.packageId !== s.packageId || i.installState !== 'installed' || i.activeOperationId) continue;
-        if (!this.runsUnattended(i)) continue;
-        const upd = this.updateFor(i, current);
-        if (!upd) continue;
-        if (this.autoTried()[i.id] === upd.revision || this.updatesAfterBackup.waiting(i.id)) continue;
-        // decision 190: a locked app's update is refused at plan time; wait for the unlock instead of marking it tried
-        if (this.homeUnreachable(i)) continue;
-        this.setAutoTried(i.id, upd.revision);
-        try {
-          const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, 'git-source');
-          this.submit(plan.id, this.ctx.ids.uuid(), 'git-source', { unattended: true });
-          this.ctx.log.info('redeploy-on-commit submitted', { instanceId: i.id, to: upd.revision });
-        } catch (e) {
-          this.ctx.log.warn(`redeploy of ${i.name} could not start: ${(e as Error).message}`);
-        }
-      }
-    }
+  checkAllSources(): Promise<void> {
+    return this.sources.checkAllSources();
   }
 
   // ---- Home widgets (decision 81): the daemon proxies the app's JSON so the browser never
@@ -540,146 +254,6 @@ export class ApplicationService {
     const appFolders = [...homes, ...this.installCandidates().map((c) => c.dir).filter((d) => existsSync(d))];
     return checkOwnFolder(input, { stateDir: this.ctx.config.stateDir, dataDir: this.ctx.config.userDataDir, appFolders });
   }
-  // The Harbor data folder (system disk, not portable) is the default-encrypt
-  // location (decision 94): apps there seal with Harbor's own key, need no
-  // passphrase, and unlock silently. Everything else (removable drives) needs
-  // a custom passphrase for portability. The data-folder candidate is also
-  // the test/dev escape hatch (statfs fallback), so match it by label — plus
-  // the same-filesystem fallback below (tmp "drives" the mount table misses).
-  private isDataFolderLocation(dir: string): boolean {
-    const candidates = this.installCandidates();
-    const parent = candidates.find((c) => dir === c.dir || dir.startsWith(c.dir + '/'));
-    if (parent?.label.startsWith('Harbor data folder')) return true;
-    // Tmp "drive" the mount table misses (tests/dev): same filesystem as the
-    // data folder means system disk means default-key.
-    try {
-      const a = statfsSync(dir === '/' ? '/' : path.posix.dirname(dir)) as unknown as { type?: number; bsize?: number; blocks?: number };
-      const b = statfsSync(this.ctx.config.userDataDir) as unknown as { type?: number; bsize?: number; blocks?: number };
-      return a.type === b.type && a.bsize === b.bsize && a.blocks === b.blocks;
-    } catch {
-      return false;
-    }
-  }
-  // Where an app goes when the install does not say: sealed in the Harbor data folder. Refuses instead of falling
-  // back to plain volumes.
-  private defaultLocation(packageId: string): string {
-    const dataDir = this.ctx.config.userDataDir;
-    const dir = defaultInstallLocation(dataDir, this.installCandidates(), packageId);
-    if (!dir) throw new HarborError('INVALID_STATE', `the Harbor data folder (${dataDir}) cannot hold encrypted apps right now`, { nextAction: 'Choose a drive (CLI: --location <place>/<package>; API: location.dir), or install without encryption (CLI: --unencrypted; API: location: null).' });
-    return dir;
-  }
-
-  // Resolve an install-location request at plan time. Returns the normalized
-  // dir; throws when the dir is not an eligible candidate, does not exist, or
-  // overlaps another app's folders or homes. The data-folder candidate is the
-  // escape hatch for tests and dev (a tmp "drive" the live mount table does
-  // not cover): any dir on the same filesystem as the data folder resolves
-  // through it, so the engine path stays exercisable without real hardware.
-  private resolveInstallLocation(dir: string, instances: InstanceRow[], packageId?: string): string {
-    const candidates = this.installCandidates();
-    const norm = normalizeHostPath(dir);
-    // Nested layout (decision 97): the dir must be exactly
-    // <candidate>/<packageId> — the package dir that will hold this app's
-    // home. The home itself (<dir>/<instanceName>) is created at apply time,
-    // so the instance name is NOT part of the dir: the wizard cannot know the
-    // unique -2 suffix before planning (proposeName runs here, after the
-    // request). Match the parent candidate first (a plain startsWith would
-    // match the wrong parent for deeper paths), then enforce the exact
-    // package-dir shape below.
-    let parent: InstallCandidateDto | undefined;
-    if (packageId !== undefined) {
-      const candidateDir = norm.replace(/\/[^/]+$/, '');
-      parent = candidates.find((c) => candidateDir === c.dir);
-      if (!parent) {
-        // The data-folder candidate itself: <data>/harbor-apps is the parent
-        // (the common case — Local installs). No statfs needed.
-        const dataCandidate = candidates.find((c) => c.label.startsWith('Harbor data folder'));
-        if (dataCandidate?.eligible && candidateDir === dataCandidate.dir) {
-          parent = dataCandidate;
-        } else if (dataCandidate?.eligible) {
-          // Tmp "drive" the mount table misses (tests/dev): the parent dir
-          // is on the same filesystem as the data folder. Point the parent
-          // at it so the nested-shape check below passes and the on-demand
-          // mkdir creates the package dir.
-          try {
-            const a = statfsSync(candidateDir) as unknown as { type?: number; bsize?: number; blocks?: number };
-            const b = statfsSync(this.ctx.config.userDataDir) as unknown as { type?: number; bsize?: number; blocks?: number };
-            if (a.type === b.type && a.bsize === b.bsize && a.blocks === b.blocks) parent = { ...dataCandidate, dir: candidateDir };
-          } catch {
-            // statfs unavailable (or dir missing): fall through to the refusal below
-          }
-        }
-      }
-    } else {
-      parent = candidates.find((c) => norm === c.dir || norm.startsWith(c.dir + '/'));
-    }
-    if (!parent) {
-      const dataCandidate = candidates.find((c) => c.label.startsWith('Harbor data folder'));
-      if (dataCandidate?.eligible) {
-        try {
-          const a = statfsSync(norm === '/' ? '/' : path.posix.dirname(norm)) as unknown as { type?: number; bsize?: number; blocks?: number };
-          const b = statfsSync(this.ctx.config.userDataDir) as unknown as { type?: number; bsize?: number; blocks?: number };
-          // Same filesystem as the data folder (same fs type + same size):
-          // a tmp "drive" in tests/dev that the live mount table misses, or
-          // any other folder on the system disk. Point the parent at the
-          // dirname (never at norm itself) so the on-demand mkdir below only
-          // ever fires for real candidate dirs, and missing nested dirs are
-          // refused with the mkdir hint instead of being created.
-          if (a.type === b.type && a.bsize === b.bsize && a.blocks === b.blocks) parent = { ...dataCandidate, dir: path.posix.dirname(norm) };
-        } catch {
-          // statfs unavailable (or dir missing): fall through to the refusal below
-        }
-      }
-    }
-    if (!parent) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps`, { nextAction: 'Pick one of the install locations from Settings → Storage (or mount a drive first).' });
-    if (!parent.eligible) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps: ${parent.reason ?? 'filesystem not supported'}`, { nextAction: 'Choose a location on ext4, btrfs, xfs, zfs or apfs.' });
-    // Nested layout (decision 97): the dir must be exactly
-    // <candidate>/<packageId> — the package dir that will hold this app's
-    // home. The home itself (<dir>/<instanceName>) is created at apply time
-    // from the planned name, so the instance name is not part of the dir.
-    // The parent above is the candidate dir, so compare directly against it.
-    if (packageId !== undefined) {
-      const expected = `${parent.dir}/${packageId}`;
-      if (norm !== expected) throw new HarborError('INVALID_REQUEST', `app folder must be ${expected}`, { nextAction: 'Pick the location in the install wizard instead of typing a path.' });
-    }
-    // The location dir must already exist — except the bare candidate dir
-    // itself (<mount>/harbor-apps), which is Harbor-owned infrastructure
-    // created on demand so a freshly mounted drive just works. Anything
-    // deeper is never created implicitly (a typo would scatter homes across
-    // the disk): the console creates it through the folder picker, the CLI
-    // prints the mkdir command. The test/dev fallback above points the
-    // parent at the dirname, so a bare fallback dir is NOT a candidate dir
-    // and is never created here — only real candidate dirs are.
-    const realCandidateDirs = new Set(candidates.map((c) => c.dir));
-    try {
-      if (norm === parent.dir && realCandidateDirs.has(parent.dir) && !existsSync(parent.dir)) mkdirSync(parent.dir, { recursive: true, mode: 0o755 });
-    } catch {
-      // fall through to the existence check below, which reports it plainly
-    }
-    // Nested layout: create the package dir on demand (Harbor-owned). The
-    // home dir itself is created by createAppHome at apply time — mkdirSync
-    // with recursive is idempotent, so this only ensures the parent.
-    if (packageId !== undefined && norm !== parent.dir) {
-      try {
-        mkdirSync(norm, { recursive: true, mode: 0o755 });
-      } catch {
-        // fall through to the existence check below, which reports it plainly
-      }
-    }
-    let checked: string;
-    try {
-      checked = checkHostDirectory(norm).path;
-    } catch (e) {
-      if (HarborError.is(e, 'INVALID_REQUEST') && e.reason === 'folder-missing' && norm !== parent.dir) {
-        throw new HarborError('INVALID_REQUEST', `app folder ${norm} does not exist`, { nextAction: `Create it first (for example: sudo mkdir -p ${norm}) and make sure Harbor may write to it, then plan again.`, reason: 'folder-missing' });
-      }
-      throw e;
-    }
-    const inUse = instances.flatMap((i) => this.ctx.repo.resources(i.id).filter((r) => r.kind === 'bind').map((r) => ({ path: r.name, instance: i.name })));
-    const clash = inUse.find((u) => hostPathsOverlap(u.path, checked));
-    if (clash) throw new HarborError('OWNERSHIP_CONFLICT', `${checked} overlaps ${clash.path}, already used by instance ${clash.instance}`, { nextAction: 'Choose a different folder; two apps must not share or nest their storage.' });
-    return checked;
-  }
   setStoragePolicy(p: { autoMount?: boolean; autoStart?: boolean }): { autoMount: boolean; autoStart: boolean } {
     if (p.autoMount !== undefined) this.ctx.repo.setSetting('storage.autoMount', p.autoMount);
     if (p.autoStart !== undefined) this.ctx.repo.setSetting('storage.autoStart', p.autoStart);
@@ -690,7 +264,7 @@ export class ApplicationService {
     this.ctx.repo.setAutoUpdate(row.id, enabled);
     const meta = this.packageMeta(row);
     const fresh = this.ctx.repo.instance(row.id)!;
-    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
+    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.keys.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
   // One update plan per eligible instance, submitted through the normal queue ("Update all").
   // Failures roll back per instance and never stop the rest (the queue is serial anyway).
@@ -768,13 +342,13 @@ export class ApplicationService {
   }
   // REL-21: an update starts the app, so one that a person stopped is updated only once they start it again; one whose
   // drive is away (REL-12) waits for its drive.
-  private runsUnattended(i: InstanceRow): boolean {
+  runsUnattended(i: InstanceRow): boolean {
     return i.desired === 'running' && !this.needsDrive(i.id);
   }
-  private autoTried(): Record<string, string> {
+  autoTried(): Record<string, string> {
     return this.ctx.repo.setting<Record<string, string>>('updates.autoTried') ?? {};
   }
-  private setAutoTried(instanceId: string, revision: string | null): void {
+  setAutoTried(instanceId: string, revision: string | null): void {
     const all = this.autoTried();
     if (revision === null) delete all[instanceId];
     else all[instanceId] = revision;
@@ -1008,7 +582,7 @@ export class ApplicationService {
   }
   // Decision 193: refuse a package that asks for a trusted-only permission it may not get from where it came from,
   // and (plans only, never uploads) one that needs a kernel driver or device this machine does not have (binder, kvm: decision 223)
-  private refuseUntrusted(manifest: Manifest, origin: 'bundled' | 'local', what: string, opts: { host?: boolean } = { host: true }): void {
+  refuseUntrusted(manifest: Manifest, origin: 'bundled' | 'local', what: string, opts: { host?: boolean } = { host: true }): void {
     if (opts.host && needsBinder(manifest) && this.ctx.kernel?.binder() === 'missing') {
       const rel = this.ctx.kernel.kernelRelease();
       throw new HarborError('KERNEL_MODULE_MISSING', `${what} needs Android's binder driver, and this machine's kernel (${rel}) does not have it`, {
@@ -1034,7 +608,7 @@ export class ApplicationService {
     const { repo, machineKey } = this.ctx;
     if (machineKey.unlocked) return false; // without a sealed key (password reset) the next password makes a new one
     if (this.ctx.backups?.hasTargets()) return true;
-    return repo.listInstances().some((i) => !i.purgedAt && this.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
+    return repo.listInstances().some((i) => !i.purgedAt && this.keys.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
   }
   async selfUpdateStatus(): Promise<SelfUpdateStatusDto> {
     await this.ctx.selfUpdate.refresh();
@@ -1277,7 +851,7 @@ export class ApplicationService {
     return this.packageMeta(i).primaryEndpoint;
   }
 
-  private packageMeta(i: InstanceRow): { access: PackageAccessDto | null; version: string | null; name: string; primaryEndpoint: string; description: string; setup: { endpoint: string; instructions: string } | null; icon: string | null; category: string; defaultCredentials: CatalogItemDto['defaultCredentials']; widget: NonNullable<LoadedPackage['manifest']['presentation']>['widget'] | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null } {
+  packageMeta(i: InstanceRow): { access: PackageAccessDto | null; version: string | null; name: string; primaryEndpoint: string; description: string; setup: { endpoint: string; instructions: string } | null; icon: string | null; category: string; defaultCredentials: CatalogItemDto['defaultCredentials']; widget: NonNullable<LoadedPackage['manifest']['presentation']>['widget'] | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null } {
     const from = (pkg: LoadedPackage) => ({ access: packageAccessOf(pkg.manifest), mainService: mainServiceOf(pkg.manifest, pkg.compose), settings: pkg.manifest.settings ?? [], version: pkg.revision === i.revision ? packageVersionOf(pkg) : null, ports: fixedPortsOf(pkg.manifest), hideFromHome: pkg.manifest.presentation?.hideFromHome === true, apiOnly: pkg.manifest.endpoints[pkg.manifest.ui.primaryEndpoint]?.kind === 'api', name: pkg.manifest.metadata.name, primaryEndpoint: pkg.manifest.ui.primaryEndpoint, description: pkg.manifest.metadata.description, setup: pkg.manifest.setup ?? null, icon: pkg.manifest.presentation?.icon ?? null, category: pkg.manifest.presentation?.category ?? 'other', defaultCredentials: defaultCredentialsOf(pkg.manifest), widget: pkg.manifest.presentation?.widget ?? null, operatorSecrets: (pkg.manifest.secrets ?? []).filter((x) => x.source === 'operator'), revealableSecrets: revealableOf(pkg), links: pkg.manifest.links ?? [] });
     try {
       return from(loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, i.id), 'release'), i.packageId));
@@ -1389,542 +963,78 @@ export class ApplicationService {
     return out;
   }
 
-  // Apps that can satisfy one link: installed, not the consumer itself, of an allowed package, with the endpoint.
-  private linkCandidates(claim: LinkClaim, selfId: string | null): { inst: InstanceRow; alloc: EndpointAllocation }[] {
-    const out: { inst: InstanceRow; alloc: EndpointAllocation }[] = [];
-    for (const i of this.ctx.repo.listInstances()) {
-      if (i.id === selfId || i.installState !== 'installed') continue;
-      if (claim.provider?.packages && !claim.provider.packages.includes(i.packageId)) continue;
-      const alloc = this.providerEndpointFor(i, claim.provider?.endpoint);
-      if (alloc) out.push({ inst: i, alloc });
-    }
-    return out;
-  }
-
-  private providerEndpointFor(i: InstanceRow, wanted?: string): EndpointAllocation | null {
-    if (wanted) return i.endpoints.find((e) => e.id === wanted) ?? null;
-    const primary = this.packageMeta(i).primaryEndpoint;
-    return i.endpoints.find((e) => e.id === primary) ?? i.endpoints[0] ?? null;
-  }
-
-  // Resolve every link of `manifest` for a plan: an explicit choice, the existing provider (update/configure),
-  // the only candidate there is (required links), or none (optional links). Refuses with a next action otherwise.
-  private resolveLinks(manifest: Manifest, consumer: InstanceIdentity, choices: Record<string, LinkChoice | null>, opts: { selfId: string | null; existing?: LinkRow[]; allowClear?: boolean; explicitOnly?: boolean }): PlannedLink[] {
-    const claims = manifest.links ?? [];
-    for (const id of Object.keys(choices)) if (!claims.some((c) => c.id === id)) throw new HarborError('INVALID_REQUEST', `${manifest.metadata.name} has no link ${id}`, { nextAction: claims.length ? `Its links: ${claims.map((c) => c.id).join(', ')}.` : 'This app does not link to other apps.' });
-    return claims.map((c): PlannedLink => {
-      const base = { id: c.id, purpose: c.purpose, optional: c.optional ?? false, network: linkNetworkName(consumer, c.id), alias: linkAlias(c.id) };
-      const toProvider = (inst: InstanceRow, alloc: EndpointAllocation) => ({ instanceId: inst.id, name: inst.name, endpointId: alloc.id, service: alloc.service, containerPort: alloc.containerPort });
-      if (c.id in choices) {
-        const choice = choices[c.id];
-        if (choice === null || choice === undefined) {
-          if (!opts.allowClear) throw new HarborError('INVALID_REQUEST', `link ${c.id} needs a provider`);
-          if (!c.optional) throw new HarborError('INVALID_REQUEST', `${manifest.metadata.name} cannot work without its link ${c.id} (${c.purpose})`, { nextAction: 'Pick another provider instead of unlinking.' });
-          return { ...base, provider: null, change: 'clear' };
-        }
-        const inst = this.instanceRow(choice.instanceId);
-        if (inst.id === opts.selfId) throw new HarborError('INVALID_REQUEST', 'an app cannot link to itself');
-        if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `${inst.name} is ${inst.installState}; only installed apps can be linked`, { nextAction: `Install or reinstall ${inst.name} first.` });
-        if (c.provider?.packages && !c.provider.packages.includes(inst.packageId)) throw new HarborError('INVALID_REQUEST', `link ${c.id} needs ${c.provider.packages.join(' or ')}, and ${inst.name} is ${inst.packageId}`, { nextAction: `Choose an app installed from ${c.provider.packages.join(' or ')}.` });
-        const alloc = this.providerEndpointFor(inst, choice.endpointId ?? c.provider?.endpoint);
-        if (!alloc) throw new HarborError('INVALID_REQUEST', `${inst.name} has no endpoint ${choice.endpointId ?? c.provider?.endpoint ?? ''}`.trim(), { nextAction: `Its endpoints: ${inst.endpoints.map((e) => e.id).join(', ') || 'none'}.` });
-        return { ...base, provider: toProvider(inst, alloc), change: 'set' };
-      }
-      const row = opts.existing?.find((r) => r.linkId === c.id);
-      if (row) {
-        const prov = row.providerInstanceId ? this.ctx.repo.instance(row.providerInstanceId) : null;
-        const alloc = prov && row.providerEndpoint ? prov.endpoints.find((e) => e.id === row.providerEndpoint) : undefined;
-        if (prov && alloc) return { ...base, provider: toProvider(prov, alloc), change: 'keep' };
-        if (opts.explicitOnly || c.optional) return { ...base, provider: null, change: 'keep' };
-      }
-      if (opts.explicitOnly) return { ...base, provider: null, change: 'keep' };
-      const candidates = this.linkCandidates(c, opts.selfId);
-      if (!c.optional && candidates.length === 1) return { ...base, provider: toProvider(candidates[0]!.inst, candidates[0]!.alloc), change: 'set' };
-      if (c.optional) return { ...base, provider: null, change: row ? 'keep' : 'set' };
-      throw new HarborError('INVALID_REQUEST', `${manifest.metadata.name} needs ${c.purpose} (link ${c.id})`, {
-        nextAction: candidates.length ? `Choose which app it uses: --link ${c.id}=<${candidates.map((x) => x.inst.name).join('|')}> (console: the picker in the install dialog; API: links.${c.id}.instanceId).` : `Install ${c.provider?.packages ? c.provider.packages.join(' or ') : 'the app it talks to'} first, then this one.`,
-      });
-    });
-  }
-
-  private linkChanges(links: PlannedLink[], appName: string): string[] {
-    return links.flatMap((l) => {
-      if (l.change === 'keep') return [];
-      if (l.change === 'clear') return [`Unlink ${l.id}: delete its private network ${l.network}; ${appName} no longer gets the address`];
-      if (!l.provider) return [`Leave the optional link ${l.id} (${l.purpose}) without a provider for now`];
-      return [`Link ${l.id}: create the private network ${l.network} joining only ${appName}'s linked service(s) and ${l.provider.name}'s ${l.provider.service} service, which answers there as ${l.alias}; ${appName} gets ${linkValue(l.alias, l.provider.containerPort)}`];
-    });
-  }
-
-  // Remove/purge plans: what happens to links on either side.
-  private linkRemovalNotes(inst: InstanceRow): { changes: string[]; warnings: string[] } {
-    const changes: string[] = [];
-    const warnings: string[] = [];
-    for (const l of this.ctx.repo.linksOfConsumer(inst.id).filter((x) => x.state === 'active')) changes.push(`Delete the private link network ${l.networkName} (link ${l.linkId}); Reinstall re-creates it`);
-    for (const l of this.ctx.repo.linksOfProvider(inst.id)) {
-      const consumer = this.ctx.repo.instance(l.consumerInstanceId);
-      if (!consumer) continue;
-      changes.push(`Unlink ${consumer.name} (its link ${l.linkId} uses ${inst.name}) and delete the network ${l.networkName}`);
-      warnings.push(`${consumer.name} reaches ${inst.name} through its link "${l.linkId}"; afterwards it needs a provider (pick one on its page).`);
-    }
-    return { changes, warnings };
-  }
-
   instances(): InstanceSummary[] {
     const current = this.currentRevisionsSafe();
     return this.ctx.repo.listInstances().map((i) => {
       const meta = this.packageMeta(i);
-      return instanceSummary(i, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(i.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(i, current), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(i.id) ?? null, needsDrive: this.needsDrive(i.id), home: this.homeState(i.id), ...this.extraLook(i, meta) });
+      return instanceSummary(i, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(i.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(i, current), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(i.id) ?? null, needsDrive: this.needsDrive(i.id), home: this.keys.homeState(i.id), ...this.extraLook(i, meta) });
     });
   }
-  // Install-location read model: the encrypted home on the drive (null =
-  // system disk). Default-key homes (data folder) unlock silently via the
-  // machine wrapping while AFU; custom-passphrase homes stay locked until
-  // the operator unlocks them per-app at Start (ephemeral in-memory unlock,
-  // cleared on reboot). Computed at read time from the 'home' resource plus
-  // the ephemeral unlock cache — no migration.
-  // Default-key homes are never "locked" in the UX sense: the operator chose
-  // no passphrase, so there is nothing to type. They still report locked
-  // while BFU (the machine key is not in memory yet) — the drawer then says
-  // "log in again", never "type the passphrase".
-  // Ephemeral per-app unlocks (custom passphrase, verified at Start/unlock).
-  // In-memory only: a reboot returns every custom app to locked. Keyed by
-  // instance id, single master-key copy each, zeroed on lock/clear.
-  private unlockedApps = new Map<string, Buffer>();
-  /** Stash a verified master key for one app until lock/reboot. Caller hands over ownership. */
+  // ---- the keys of encrypted apps: app-keys.ts
   holdAppUnlock(instanceId: string, masterKey: Buffer): void {
-    this.lockApp(instanceId);
-    this.unlockedApps.set(instanceId, masterKey);
+    this.keys.holdAppUnlock(instanceId, masterKey);
   }
-  /** Drop one app's ephemeral unlock (explicit Lock). */
-  lockApp(instanceId: string): void {
-    const k = this.unlockedApps.get(instanceId);
-    if (k) {
-      zeroKey(k);
-      this.unlockedApps.delete(instanceId);
-    }
-  }
-  /** True while this boot holds the app's key (Start may proceed without a passphrase). */
   isAppUnlocked(instanceId: string): boolean {
-    return this.unlockedApps.has(instanceId);
+    return this.keys.isAppUnlocked(instanceId);
   }
-  /** A copy of this boot's held key (the runner kernel-unlocks with it). The caller zeroes it. */
   takeAppUnlockCopy(instanceId: string): Buffer | null {
-    const k = this.unlockedApps.get(instanceId);
-    return k ? Buffer.from(k) : null;
+    return this.keys.takeAppUnlockCopy(instanceId);
   }
-  private homeRow(instanceId: string): ResourceRow | undefined {
-    return this.ctx.repo.resources(instanceId).find((r) => r.kind === 'volume' && r.role === '__home__');
-  }
-  // REL-20: the app's encrypted home is on a drive that is not connected, so an uninstall cannot delete it.
-  private dataAway(instanceId: string): boolean {
-    const home = this.homeRow(instanceId);
-    return home !== undefined && homeAway(home.name);
-  }
-  /** Record whether <home>/volumes is kernel-sealed (set by the runner after seal/migrate/adopt-status). */
   markHomeSealed(instanceId: string, sealed = true): void {
-    const home = this.homeRow(instanceId);
-    if (!home) return;
-    this.ctx.repo.upsertResource({ instanceId: home.instanceId, kind: home.kind, role: home.role, dockerId: home.dockerId, name: home.name, token: home.token, metadata: { ...(home.metadata ?? {}), kernelSealed: sealed } });
+    this.keys.markHomeSealed(instanceId, sealed);
   }
-  // Read model for the encrypted home. Sealed homes report KERNEL truth: a
-  // mkdir probe inside <home>/volumes answers ENOKEY while locked, for Docker
-  // as much as for us — so the tile says Locked exactly when the data on disk
-  // is unreadable, across daemon restarts, manual locks and reboots. Homes
-  // installed before sealing worked (`sealed: false`) keep the old memory
-  // model until their next Start seals them in place.
-  private homeState(instanceId: string): InstanceSummary['home'] {
-    try {
-      const home = this.homeRow(instanceId);
-      if (!home) return null;
-      const defaultKey = home.metadata?.['defaultKey'] === true;
-      const sealed = home.metadata?.['kernelSealed'] === true;
-      const crypto = this.ctx.crypto;
-      let state: 'locked' | 'unlocked';
-      if (sealed && crypto) {
-        state = crypto.kernelState(home.name) === 'locked' ? 'locked' : 'unlocked';
-      } else if (!defaultKey) {
-        state = this.unlockedApps.has(instanceId) ? 'unlocked' : 'locked';
-      } else {
-        const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-        const machineKey = this.ctx.machineKey.take();
-        state = 'locked';
-        if (wrapped && machineKey) {
-          try {
-            const master = unwrapMasterKeyForMachine(wrapped, machineKey);
-            master.fill(0);
-            state = 'unlocked';
-          } catch {
-            state = 'locked';
-          } finally {
-            zeroMachineKey(machineKey);
-          }
-        }
-      }
-      const silentUnlock = home.metadata?.['machineWrapped'] !== undefined;
-      const notEncrypted = notEncryptedParts(this.ctx.repo.resources(instanceId));
-      return { path: home.name, encrypted: true, state, sealed, silentUnlock, ...(defaultKey ? { defaultKey: true as const } : {}), ...(notEncrypted.length ? { notEncrypted } : {}) };
-    } catch {
-      return null;
-    }
+  homeUnreachable(inst: InstanceRow): boolean {
+    return this.keys.homeUnreachable(inst);
   }
-  /** True when the given app passphrase is the administrator's login password. */
-  async matchesAdminPassword(passphrase: string): Promise<boolean> {
-    const admin = this.ctx.repo.administrator();
-    if (!admin) return false;
-    try {
-      return await verifyPassword(passphrase, { hash: admin.passwordHash, salt: admin.salt, params: admin.params });
-    } catch {
-      return false;
-    }
+  matchesAdminPassword(passphrase: string): Promise<boolean> {
+    return this.keys.matchesAdminPassword(passphrase);
   }
-  // "Same password, no retyping": a custom-passphrase home whose passphrase
-  // is the Harbor password gains a machine wrapping of its key (like a
-  // default-key home), so this machine unlocks it at login. The passphrase
-  // envelope on the drive is untouched — it still travels. Nothing is stored
-  // that the login password alone would not already open.
-  async backfillLoginKey(instanceId: string, masterKey: Buffer, passphrase: string): Promise<boolean> {
-    const home = this.homeRow(instanceId);
-    if (!home || home.metadata?.['machineWrapped'] !== undefined) return false;
-    const wrapped = await this.loginWrapping(masterKey, passphrase);
-    if (!wrapped) return false;
-    this.ctx.repo.upsertResource({ instanceId: home.instanceId, kind: home.kind, role: home.role, dockerId: home.dockerId, name: home.name, token: home.token, metadata: { ...(home.metadata ?? {}), machineWrapped: wrapped, loginKey: true } });
-    this.ctx.log.info('app home now unlocks with the Harbor login on this machine (passphrase matches)', { instanceId });
-    return true;
+  unlockApp(instanceId: string, passphrase: string): Promise<InstanceSummary> {
+    return this.keys.unlockApp(instanceId, passphrase);
   }
-  // The machine wrapping of an app's key when its passphrase is the Harbor login password (null otherwise)
-  private async loginWrapping(masterKey: Buffer, passphrase: string): Promise<MachineWrappedKey | null> {
-    if (!(await this.matchesAdminPassword(passphrase))) return null;
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) return null;
-    try {
-      return wrapMasterKeyForMachine(masterKey, machineKey);
-    } finally {
-      zeroMachineKey(machineKey);
-    }
+  changeAppPassphrase(instanceId: string, current: string | undefined, next: string | null): Promise<{ instance: InstanceSummary; recoveryKey: string | null }> {
+    return this.keys.changeAppPassphrase(instanceId, current, next);
   }
-  /** Unlock one custom-passphrase app for this boot: verify, hold the key, add it to the kernel. Hard: a kernel failure drops the hold and surfaces. */
-  async unlockApp(instanceId: string, passphrase: string): Promise<InstanceSummary> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} has no encrypted home`, { nextAction: 'This app lives on the system disk; there is nothing to unlock.' });
-    const defaultKey = home.metadata?.['defaultKey'] === true;
-    const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-    if (defaultKey && wrapped) throw new HarborError('INVALID_STATE', `${inst.name} unlocks silently at login`, { nextAction: 'Log in again if it shows locked.' });
-    const masterKey = await unlockAppHome(home.name, passphrase);
-    this.holdAppUnlock(inst.id, masterKey);
-    const sealed = home.metadata?.['kernelSealed'] === true;
-    const crypto = this.ctx.crypto;
-    if (sealed && crypto) {
-      try {
-        await crypto.unlockApp({ instanceId: inst.id, home: home.name }, masterKey.toString('hex'));
-      } catch (e) {
-        this.lockApp(inst.id);
-        throw e;
-      }
-    }
-    await this.backfillLoginKey(inst.id, masterKey, passphrase);
-    await afterManualUnlock(this.ctx, inst.id, masterKey, passphrase);
-    this.ctx.log.info(sealed ? 'app unlocked for this boot (kernel key added)' : 'app unlocked for this boot (not sealed yet; Start seals it)', { instanceId: inst.id });
-    return this.summaryOf(inst.id);
+  lockAppApi(instanceId: string): Promise<InstanceSummary> {
+    return this.keys.lockAppApi(instanceId);
   }
-  // Decision 143: change how an encrypted app opens without touching its data. `current` is its passphrase,
-  // its own 12 words or the Harbor card; without it the machine wrapping is used (Harbor's own key, or a
-  // passphrase equal to the Harbor password) while this machine's key is in memory. `next` null = Harbor's
-  // own key (unlocks at login on this machine). Values never reach a plan, a log or a DTO.
-  async changeAppPassphrase(instanceId: string, current: string | undefined, next: string | null): Promise<{ instance: InstanceSummary; recoveryKey: string | null }> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
-    if (inst.activeOperationId) throw new HarborError('BUSY', `${inst.name} has an active operation`, { operationId: inst.activeOperationId });
-    if (next !== null && (typeof next !== 'string' || next.length < 8)) throw new HarborError('INVALID_REQUEST', 'the new passphrase must be at least 8 characters');
-    if (next !== null && next.length > 256) throw new HarborError('INVALID_REQUEST', 'the new passphrase must be at most 256 characters');
-    const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-    let masterKey: Buffer | null = null;
-    if (current) masterKey = await unlockAppHome(home.name, current);
-    else if (wrapped) {
-      const machineKey = this.ctx.machineKey.take();
-      if (machineKey) {
-        try {
-          masterKey = unwrapMasterKeyForMachine(wrapped, machineKey);
-        } finally {
-          zeroMachineKey(machineKey);
-        }
-      }
-    }
-    if (!masterKey) throw new HarborError('INVALID_REQUEST', `type the current passphrase of ${inst.name} (or its 12 words, or your Harbor recovery key)`, { nextAction: wrapped ? 'Or log in again so this machine can open it by itself, then retry.' : 'Its passphrase is what you typed at install.' });
-    try {
-      const loginKey = next !== null && (await this.matchesAdminPassword(next));
-      // Harbor's own key and a passphrase equal to the Harbor password open at login: those keep (or get) the machine wrapping.
-      let machineWrapped: MachineWrappedKey | undefined;
-      if (next === null || loginKey) {
-        const machineKey = this.ctx.machineKey.take();
-        if (!machineKey) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then retry.' });
-        try {
-          machineWrapped = wrapMasterKeyForMachine(masterKey, machineKey);
-        } finally {
-          zeroMachineKey(machineKey);
-        }
-      }
-      const { recoveryKey } = await rewrapAppHome(home.name, masterKey, next);
-      const meta: Record<string, unknown> = { ...(home.metadata ?? {}) };
-      delete meta['machineWrapped'];
-      delete meta['defaultKey'];
-      delete meta['loginKey'];
-      if (machineWrapped) meta['machineWrapped'] = machineWrapped;
-      if (next === null) meta['defaultKey'] = true;
-      if (loginKey) meta['loginKey'] = true;
-      this.ctx.repo.upsertResource({ ...home, metadata: meta });
-      this.ctx.repo.addEvent({ instanceId: inst.id, phase: 'encryption', message: next === null ? `${inst.name} now opens with Harbor's own key (unlocks when you log in)` : `${inst.name} has a new passphrase${loginKey ? ' (your Harbor password: it unlocks when you log in)' : ''}${recoveryKey ? '; its own 12 words were issued' : ''}` });
-      this.ctx.log.info('app passphrase changed', { instanceId: inst.id, mode: next === null ? 'harbor-key' : loginKey ? 'login-password' : 'own-passphrase' });
-      return { instance: this.summaryOf(inst.id), recoveryKey };
-    } finally {
-      zeroKey(masterKey);
-    }
+  onAppLocked(fn: (instanceId: string) => void): void {
+    this.keys.onAppLocked(fn);
   }
-  /** Lock one encrypted app: evict its key from the kernel (refused while it runs) and drop this boot's copy. */
-  async lockAppApi(instanceId: string): Promise<InstanceSummary> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} has no encrypted home`, { nextAction: 'This app lives on the system disk; there is nothing to lock.' });
-    if (inst.runtime === 'running' || inst.runtime === 'starting') {
-      throw new HarborError('INVALID_STATE', `${inst.name} is running; its files are open`, { nextAction: 'Stop the app first, then lock it.' });
-    }
-    const sealed = home.metadata?.['kernelSealed'] === true;
-    const crypto = this.ctx.crypto;
-    if (sealed && crypto) await crypto.lockApp({ instanceId: inst.id, home: home.name });
-    this.lockApp(inst.id);
-    for (const fn of this.lockListeners) fn(inst.id);
-    this.ctx.log.info('app locked', { instanceId: inst.id, sealed });
-    return this.summaryOf(inst.id);
+  onLogin(password: string): Promise<void> {
+    return this.keys.onLogin(password);
   }
-  // Every login: (1) add the machine-wrapped key of every sealed home that
-  // has one (data-folder apps, and drive apps sealed with the Harbor
-  // password) to the kernel; (2) try the login password itself on locked
-  // custom homes without a wrapping — when it opens the envelope, hold the
-  // key, unlock the kernel and record the wrapping for next time. The
-  // password is used for this call only and never stored. Failures are
-  // logged and notified; the tile stays Locked and Start says why.
-  async onLogin(password: string): Promise<void> {
-    const crypto = this.ctx.crypto;
-    if (!crypto) return;
-    let instances: InstanceRow[];
-    try {
-      instances = this.ctx.repo.listInstances();
-    } catch (e) {
-      // Login raced a shutdown (tests close the daemon right after logging in).
-      this.ctx.log.warn(`login-time app unlock skipped: ${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-    for (const inst of instances) {
-      const home = this.homeRow(inst.id);
-      if (!home) continue;
-      const sealed = home.metadata?.['kernelSealed'] === true;
-      const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-      const defaultKey = home.metadata?.['defaultKey'] === true;
-      if (wrapped) {
-        if (!sealed || crypto.kernelState(home.name) !== 'locked') continue;
-        const machineKey = this.ctx.machineKey.take();
-        if (!machineKey) return;
-        let master: Buffer | null = null;
-        try {
-          master = unwrapMasterKeyForMachine(wrapped, machineKey);
-          await crypto.unlockApp({ instanceId: inst.id, home: home.name }, master.toString('hex'));
-          this.ctx.log.info('kernel-unlocked app home at login (machine key)', { instanceId: inst.id });
-          this.ctx.notifier.resolve(`home-locked:${inst.id}`);
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          this.ctx.log.warn(`could not unlock ${inst.name} at login: ${msg}`, { instanceId: inst.id });
-          this.ctx.notifier.notify({ kind: 'home-locked', severity: 'warning', title: `${inst.displayName ?? inst.name} is still locked`, body: `${msg}${e instanceof HarborError ? ` ${e.nextAction}` : ''}`, instanceId: inst.id, dedupeKey: `home-locked:${inst.id}` });
-        } finally {
-          zeroMachineKey(machineKey);
-          if (master) zeroKey(master);
-        }
-        continue;
-      }
-      if (await keepHomeKeyFromCard(this.ctx, home)) continue;
-      if (defaultKey || this.unlockedApps.has(inst.id)) continue;
-      // Custom home with no wrapping: does the login password open it?
-      let master: Buffer;
-      try {
-        master = await unlockAppHome(home.name, password);
-      } catch {
-        continue; // a different passphrase: stays locked until the operator types it
-      }
-      try {
-        if (sealed && crypto.kernelState(home.name) === 'locked') await crypto.unlockApp({ instanceId: inst.id, home: home.name }, master.toString('hex'));
-        this.holdAppUnlock(inst.id, Buffer.from(master));
-        await this.backfillLoginKey(inst.id, master, password);
-        this.ctx.log.info('app home unlocked at login (passphrase is the Harbor password)', { instanceId: inst.id });
-        this.ctx.notifier.resolve(`home-locked:${inst.id}`);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        this.ctx.log.warn(`could not unlock ${inst.name} at login: ${msg}`, { instanceId: inst.id });
-      } finally {
-        zeroKey(master);
-      }
-    }
-  }
-  // ---- the Harbor recovery key (one card per installation, decision 105)
-  /** The installation's 12 words, or null while BFU or before one was issued. */
+  // ---- the Harbor recovery key and the checks of a key or passphrase: recovery-key.ts
   installationRecoveryKey(): string | null {
-    const stored = this.ctx.repo.setting<StoredInstallationRecovery>(INSTALLATION_RECOVERY_SETTING);
-    if (!stored) return null;
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) return null;
-    try {
-      return openInstallationRecovery(stored, machineKey);
-    } finally {
-      zeroMachineKey(machineKey);
-    }
+    return this.recoveryKey.installationRecoveryKey();
   }
-  // Issue the card if this installation has none yet (it predates decision
-  // 105). Returns the words plus whether they were minted just now, so the
-  // caller can show them once. Null when BFU: the caller then creates the
-  // home without the envelope and the next install stamps one.
   ensureInstallationRecoveryKey(): { words: string; minted: boolean } | null {
-    const existing = this.installationRecoveryKey();
-    if (existing) return { words: existing, minted: false };
-    if (this.ctx.repo.setting(INSTALLATION_RECOVERY_SETTING)) return null; // present but unreadable (BFU or damaged)
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) return null;
-    try {
-      const words = newInstallationRecoveryKey();
-      this.ctx.repo.setSetting(INSTALLATION_RECOVERY_SETTING, sealInstallationRecovery(words, machineKey, this.ctx.clock.now()));
-      this.ctx.log.info('issued the Harbor recovery key for this installation', {});
-      return { words, minted: true };
-    } finally {
-      zeroMachineKey(machineKey);
-    }
+    return this.recoveryKey.ensureInstallationRecoveryKey();
   }
-  // Replace the card (lost or leaked paper): mint new words, re-stamp every
-  // app home Harbor can reach right now, and name the ones it could not.
-  // An unreachable home keeps opening with the OLD card, so the operator is
-  // told rather than left with a silent gap.
-  async rotateInstallationRecoveryKey(): Promise<{ recoveryKey: string; restamped: string[]; unreachable: string[] }> {
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) throw new HarborError('INVALID_STATE', 'Harbor cannot reach its own keys right now', { nextAction: 'Log in again, then replace the recovery key.' });
-    const wordsLost = recoveryWordsNeeded(this.ctx.repo);
-    const words = newInstallationRecoveryKey();
-    const restamped: string[] = [];
-    const unreachable: string[] = [];
-    try {
-      for (const inst of this.ctx.repo.listInstances()) {
-        const home = this.homeRow(inst.id);
-        if (!home) continue;
-        const label = inst.displayName ?? inst.name;
-        const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-        // The master key has to come from somewhere without asking: this
-        // boot's held key, or the machine wrapping. Otherwise the home is a
-        // custom-passphrase app nobody unlocked this boot.
-        let master: Buffer | null = this.takeAppUnlockCopy(inst.id);
-        if (!master && wrapped) {
-          try {
-            master = unwrapMasterKeyForMachine(wrapped, machineKey);
-          } catch {
-            master = null;
-          }
-        }
-        if (!master) {
-          unreachable.push(label);
-          continue;
-        }
-        try {
-          await stampInstallationRecovery(home.name, master, words);
-          restamped.push(label);
-        } catch {
-          unreachable.push(label);
-        } finally {
-          zeroKey(master);
-        }
-      }
-      this.ctx.repo.setSetting(INSTALLATION_RECOVERY_SETTING, sealInstallationRecovery(words, machineKey, this.ctx.clock.now()));
-    } finally {
-      zeroMachineKey(machineKey);
-    }
-    if (wordsLost) this.ctx.backups?.oldWordsLost();
-    this.ctx.log.info('replaced the Harbor recovery key', { restamped: restamped.length, unreachable: unreachable.length });
-    return { recoveryKey: words, restamped, unreachable };
+  rotateInstallationRecoveryKey(): Promise<{ recoveryKey: string; restamped: string[]; unreachable: string[] }> {
+    return this.recoveryKey.rotateInstallationRecoveryKey();
   }
-  // ---- decision 233: check a recovery key or a passphrase without changing anything
-  // Wrong answers count against a small window (10 per 10 minutes) so a stolen session cannot use the checks
-  // to guess an app's passphrase quickly; malformed words (a typo the console points at) do not count.
-  private readonly checkMisses: number[] = [];
-  private guardSecretCheck(): void {
-    const now = this.ctx.clock.now().getTime();
-    while (this.checkMisses.length && this.checkMisses[0]! <= now - SECRET_CHECK_WINDOW_MS) this.checkMisses.shift();
-    if (this.checkMisses.length >= SECRET_CHECK_LIMIT) throw new HarborError('RATE_LIMITED', 'too many wrong checks', { nextAction: 'Wait ten minutes and check again.' });
-  }
-  private missedSecretCheck(): void {
-    this.checkMisses.push(this.ctx.clock.now().getTime());
-  }
-  /** Done was pressed on the card that showed these words: right ones are not shown again. */
   confirmRecoveryKey(text: string): { confirmed: boolean } {
-    this.guardSecretCheck();
-    const stored = this.installationRecoveryKey();
-    const confirmed = stored !== null && sameSecret(stored, parseRecoveryWords(text).words);
-    if (confirmed) confirmRecoveryKey(this.ctx.repo);
-    else this.missedSecretCheck();
-    return { confirmed };
+    return this.recoveryKey.confirmRecoveryKey(text);
   }
   showRecoveryKey(): RecoveryKeyShownDto {
-    return showRecoveryKey(this.ctx);
+    return this.recoveryKey.showRecoveryKey();
   }
-  /** The words, typed once after a password reset (lifecycle/recovery-words.ts). */
-  async reconnectRecoveryKey(text: string): Promise<RecoveryReconnectDto> {
-    this.guardSecretCheck();
-    return reconnectRecoveryKey(this.ctx, text, () => this.missedSecretCheck());
+  reconnectRecoveryKey(text: string): Promise<RecoveryReconnectDto> {
+    return this.recoveryKey.reconnectRecoveryKey(text);
   }
-  async checkRecoveryKey(text: string): Promise<RecoveryKeyCheckDto> {
-    this.guardSecretCheck();
-    const parsed = parseRecoveryWords(text);
-    if (parsed.count !== RECOVERY_WORD_COUNT || parsed.unknown.length) return { wordCount: parsed.count, unknownWords: parsed.unknown, current: null, apps: [] };
-    const stored = this.installationRecoveryKey();
-    const current = stored === null ? null : sameSecret(stored, parsed.words);
-    if (current) confirmRecoveryKey(this.ctx.repo); // whoever types them right has them: the reminder goes away
-    const apps: RecoveryKeyCheckDto['apps'] = [];
-    for (const inst of this.ctx.repo.listInstances()) {
-      if (inst.purgedAt) continue;
-      const home = this.homeRow(inst.id);
-      if (!home) continue;
-      let opens: boolean | null;
-      try {
-        // the Harbor card first (one scrypt); the app's own words only when that misses
-        opens = (await opensWithInstallationCard(home.name, parsed.words)) || (await opensAppHome(home.name, parsed.words));
-      } catch {
-        opens = null;
-      }
-      apps.push({ instanceId: inst.id, name: inst.displayName ?? inst.name, opens });
-    }
-    if (current !== true && !apps.some((a) => a.opens)) this.missedSecretCheck();
-    this.ctx.log.info('checked a recovery key', { current, opens: apps.filter((a) => a.opens).length, apps: apps.length });
-    return { wordCount: parsed.count, unknownWords: [], current, apps };
+  checkRecoveryKey(text: string): Promise<RecoveryKeyCheckDto> {
+    return this.recoveryKey.checkRecoveryKey(text);
   }
-  async checkAppPassphrase(instanceId: string, secret: string): Promise<PassphraseCheckDto> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: 'Only encrypted apps have a passphrase.' });
-    this.guardSecretCheck();
-    const opens = await opensAppHome(home.name, secret);
-    if (!opens) this.missedSecretCheck();
-    this.ctx.log.info('checked an app passphrase', { instanceId: inst.id, opens });
-    return { opens };
+  checkAppPassphrase(instanceId: string, secret: string): Promise<PassphraseCheckDto> {
+    return this.recoveryKey.checkAppPassphrase(instanceId, secret);
   }
-  /** Protector name for one app (stable per instance; shown by `fscrypt status`). */
-  protectorNameFor(inst: InstanceRow): string {
-    return protectorFor(inst.name, inst.id);
-  }
-  /** Ref for the crypto provider. */
-  homeRefOf(instanceId: string): AppHomeRef | null {
-    const home = this.homeRow(instanceId);
-    return home ? { instanceId, home: home.name } : null;
-  }
-  private summaryOf(instanceId: string): InstanceSummary {
+  summaryOf(instanceId: string): InstanceSummary {
     const fresh = this.ctx.repo.instance(instanceId)!;
     const meta = this.packageMeta(fresh);
-    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
+    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.keys.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
-  private currentRevisionsSafe(): ReturnType<PackageStore['currentRevisions']> {
+  currentRevisionsSafe(): ReturnType<PackageStore['currentRevisions']> {
     try {
       return this.ctx.packages.currentRevisions();
     } catch {
@@ -1932,7 +1042,7 @@ export class ApplicationService {
     }
   }
   // An update exists when the package store holds a newer revision than the one this instance runs.
-  private updateFor(i: InstanceRow, current: ReturnType<PackageStore['currentRevisions']>): InstanceSummary['updateAvailable'] {
+  updateFor(i: InstanceRow, current: ReturnType<PackageStore['currentRevisions']>): InstanceSummary['updateAvailable'] {
     if (i.purgedAt || i.installState === 'installing') return null;
     const cur = current.get(i.packageId);
     if (!cur || compareRevisions(cur.revision, i.revision) <= 0) return null;
@@ -1952,7 +1062,7 @@ export class ApplicationService {
     try {
       const inst = this.ctx.repo.instance(instanceId);
       if (!inst || inst.installState !== 'installed') return null;
-      const home = this.homeRow(instanceId);
+      const home = this.keys.homeRow(instanceId);
       const lost = home ? homeProblem(home.name, instanceId) : null;
       if (home && lost) return { path: home.name, purpose: HOME_PURPOSE, detail: lost };
       return this.lostFolder(inst);
@@ -1961,7 +1071,7 @@ export class ApplicationService {
     }
   }
   // The operator's own folders only: a restore may make a lost home again, but never a folder.
-  private lostFolder(inst: InstanceRow): InstanceSummary['needsDrive'] {
+  lostFolder(inst: InstanceRow): InstanceSummary['needsDrive'] {
     const instanceId = inst.id;
     try {
       for (const r of this.ctx.repo.resources(instanceId).filter((x) => x.kind === 'bind')) {
@@ -2014,7 +1124,7 @@ export class ApplicationService {
     this.ctx.log.info('drive adopted', { instanceId, storageId, path: hostPath, actor });
     const meta = this.packageMeta(this.ctx.repo.instance(instanceId)!);
     const fresh = this.ctx.repo.instance(instanceId)!;
-    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
+    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.keys.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
 
   // ---- your own apps
@@ -2131,14 +1241,14 @@ export class ApplicationService {
       }
       const instanceId = manifest.instanceId;
       const identity = identityFor(this.ctx.installationId, instanceId);
-      const endpoints = await this.allocatePorts(pkg);
-      const fixedPorts = await this.checkFixedPorts(pkg.manifest, null);
+      const endpoints = await allocatePorts(this.ctx, pkg);
+      const fixedPorts = await checkFixedPorts(this.ctx, pkg.manifest, null);
       this.refuseUntrusted(pkg.manifest, pkg.origin, pkg.manifest.metadata.name);
       const permissions = permissionsOf(pkg.manifest);
-      const gpu = await this.planGpu(pkg.manifest);
-      const storage = this.resolveStorage(pkg, identity, {}, instances);
+      const gpu = await planGpu(this.ctx, pkg.manifest);
+      const storage = resolveStorage(this.ctx, this, pkg, identity, {}, instances);
       // the choice made on the other machine is not on the drive: the same default as a new install
-      const adoptLogin = packageAccessOf(pkg.manifest).askByDefault ? this.generatedLogin(pkg.manifest, pkg.manifest.metadata.name, {}) : null;
+      const adoptLogin = packageAccessOf(pkg.manifest).askByDefault ? generatedLogin(pkg.manifest, pkg.manifest.metadata.name, {}) : null;
       const now = this.ctx.clock.now();
       const expiresAt = rfc3339(addSeconds(now, this.ctx.config.planTtlSeconds));
       const proposal: PlanProposal = {
@@ -2163,7 +1273,7 @@ export class ApplicationService {
           ...endpoints.map((e) => `Publish endpoint ${e.id}: 127.0.0.1:${e.hostPort} -> ${e.service}:${e.containerPort}`),
           ...requiredLoginChanges(pkg.manifest),
           ...(adoptLogin?.changes ?? []),
-          ...this.fixedPortChanges(fixedPorts, permissions),
+          ...fixedPortChanges(fixedPorts, permissions),
           ...(gpu ? gpuChanges(pkg.manifest, gpu) : []),
           ...storage.map((s) => `Use the drive's data at ${home}/volumes/${s.composeVolume} (${s.purpose})`),
           // decision 180: settings stay with the instance on its old machine, not on the drive
@@ -2172,7 +1282,7 @@ export class ApplicationService {
         warnings: ['Ports are allocated fresh on this machine; addresses differ from the previous one.'],
         releaseHashes: pkg.hashes,
       };
-      await this.validateProspective(pkg, identity, endpoints);
+      await validateProspective(this.ctx, pkg, identity, endpoints);
       const plan: Omit<PlanRow, 'consumedOperationId'> = { id: this.ctx.ids.uuid(), actor, kind: 'install', instanceId, proposal, expectedGeneration: 0, createdAt: rfc3339(now), expiresAt };
       this.ctx.repo.insertPlan(plan);
       // Adopt reuses the install operation path: the runner sees the home
@@ -2183,7 +1293,7 @@ export class ApplicationService {
       // seal and start the app — a reboot locks it again. No machine wrapping —
       // adopted apps unlock per-app with their own passphrase, never silently
       // (unless it is the Harbor login password: then the login opens it).
-      const loginWrapped = await this.loginWrapping(masterKey, passphrase);
+      const loginWrapped = await this.keys.loginWrapping(masterKey, passphrase);
       if (loginWrapped) this.ctx.log.info('app home now unlocks with the Harbor login on this machine (passphrase matches)', { instanceId });
       const homeResource = { name: home, metadata: { home: true, driveId: manifest.driveId, adopted: true, ...(loginWrapped ? { machineWrapped: loginWrapped, loginKey: true } : {}) } };
       this.holdAppUnlock(instanceId, Buffer.from(masterKey));
@@ -2204,13 +1314,13 @@ export class ApplicationService {
       try {
         this.submit(plan.id, this.ctx.ids.uuid(), actor, { acceptPermissions: opts?.acceptPermissions === true, adoptedHome: homeResource });
       } catch (e) {
-        this.lockApp(instanceId); // no instance: drop the held key
+        this.keys.lockApp(instanceId); // no instance: drop the held key
         throw e;
       }
       if (displayName) this.ctx.repo.setInstanceAppearance(instanceId, { displayName });
       const fresh = this.ctx.repo.instance(instanceId)!;
       const meta = this.packageMeta(fresh);
-      return instanceSummary(fresh, meta.name, meta.primaryEndpoint, [], { icon: meta.icon, category: meta.category, lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: null, needsDrive: null, home: this.homeState(instanceId), hiddenFromHome: this.extraLook(fresh, meta).hiddenFromHome, apiOnly: meta.apiOnly });
+      return instanceSummary(fresh, meta.name, meta.primaryEndpoint, [], { icon: meta.icon, category: meta.category, lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: null, needsDrive: null, home: this.keys.homeState(instanceId), hiddenFromHome: this.extraLook(fresh, meta).hiddenFromHome, apiOnly: meta.apiOnly });
     } finally {
       zeroKey(masterKey);
     }
@@ -2219,7 +1329,7 @@ export class ApplicationService {
   async instance(id: string): Promise<InstanceDetail> {
     const row = this.instanceRow(id);
     const meta = this.packageMeta(row);
-    const summary = instanceSummary(row, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(row.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(row, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(row.id) ?? null, needsDrive: this.needsDrive(row.id), home: this.homeState(row.id), ...this.extraLook(row, meta) });
+    const summary = instanceSummary(row, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(row.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(row, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(row.id) ?? null, needsDrive: this.needsDrive(row.id), home: this.keys.homeState(row.id), ...this.extraLook(row, meta) });
     const resources = this.ctx.repo.resources(row.id);
     const presence: (boolean | null)[] = [];
     for (const r of resources) {
@@ -2268,7 +1378,7 @@ export class ApplicationService {
       const secretsDir = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'secrets');
       for (const s of p.proposal.secrets) secretStates[s.id] = secretExists(secretsDir, s.id) ? 'existing' : 'new';
     }
-    const dto = planDto(p, storageStates, secretStates, { lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), onDrive: p.proposal.location ? !this.isDataFolderLocation(p.proposal.location.dir) : false });
+    const dto = planDto(p, storageStates, secretStates, { lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), onDrive: p.proposal.location ? !isDataFolderLocation(this.ctx, this, p.proposal.location.dir) : false });
     const approval = this.tokenPlans.approvalOf(p);
     return approval ? { ...dto, approval } : dto;
   }
@@ -2386,11 +1496,6 @@ export class ApplicationService {
   onOperationCancelled(fn: (instanceId: string) => void): void {
     this.cancelListeners.push(fn);
   }
-  // …and for an app locked again: its next unlock is a new chance for lock-guard's one start.
-  private lockListeners: ((instanceId: string) => void)[] = [];
-  onAppLocked(fn: (instanceId: string) => void): void {
-    this.lockListeners.push(fn);
-  }
   cancelOperation(id: string, actor: string): OperationDto {
     const op = this.ctx.repo.operation(id);
     if (!op) throw new HarborError('NOT_FOUND', `unknown operation ${id}`);
@@ -2442,7 +1547,7 @@ export class ApplicationService {
     });
     if (!done) return false;
     for (const planId of plans) this.dropHandovers(planId);
-    if (op.kind === 'install') this.lockApp(op.instanceId); // an adopt's held key
+    if (op.kind === 'install') this.keys.lockApp(op.instanceId); // an adopt's held key
     for (const fn of this.cancelListeners) {
       try {
         fn(op.instanceId);
@@ -2543,899 +1648,23 @@ export class ApplicationService {
 
   // opts.forOperation (decision 183): the runner plans a queued action at its turn; that operation is the app's active one.
   async createPlan(req: PlanRequest, actor: string, opts: { forOperation?: string } = {}): Promise<PlanDto> {
-    const { repo, clock, ids, config } = this.ctx;
+    const { clock, config } = this.ctx;
     const now = clock.now();
     const expiresAt = rfc3339(addSeconds(now, config.planTtlSeconds));
-    if (req.kind === 'install') {
-      const pkg = this.ctx.packages.load(req.packageId);
-      const instances = repo.listInstances();
-      const taken = new Set(instances.map((i) => i.name));
-      const copies = instances.filter((i) => i.packageId === pkg.id);
-      if (!pkg.manifest.deployment.multiInstance && copies.length) {
-        throw new HarborError('NAME_CONFLICT', `${pkg.id} does not support multiple instances`, { nextAction: oneCopyNextAction(copies, 'install') });
-      }
-      const proposed = proposeName(pkg.id, taken, req.name);
-      if (proposed.error) throw new HarborError(req.name && taken.has(req.name) ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
-      const instanceId = ids.uuid();
-      const identity = identityFor(this.ctx.installationId, instanceId);
-      const endpoints = await this.allocatePorts(pkg);
-      const fixedPorts = await this.checkFixedPorts(pkg.manifest, null);
-      this.refuseUntrusted(pkg.manifest, pkg.origin, pkg.manifest.metadata.name);
-      const permissions = permissionsOf(pkg.manifest);
-      const gpu = await this.planGpu(pkg.manifest);
-      // Install location (whole encrypted app on a drive): validated here so a
-      // bad dir or weak passphrase never reaches Docker. The passphrase itself
-      // is never stored in the plan — only the dir. The runner collects it at
-      // apply time from the submitter (see submitInstallLocationSecret).
-      // Default-encrypt (decision 94): the Harbor data folder (system disk,
-      // not portable) encrypts with Harbor's own key — no passphrase needed,
-      // silent unlock, nothing to remember. Removable drives are portable, so
-      // A per-app passphrase is ALWAYS optional, on the data folder and on a
-      // drive alike (decision 106). Every sealed home is already opened by the
-      // Harbor recovery key, so portability never depended on the operator
-      // inventing a second secret. Without one the home takes the same shape
-      // as a data-folder home: a Harbor-generated secret nobody ever types,
-      // the machine wrapping for silent unlock here, and the Harbor card for
-      // anywhere else. A passphrase is what you choose when you want to open
-      // ONE app on a machine that does not hold this Harbor's card, or to hand
-      // a single app over along with its drive.
-      let location: PlanProposal['location'] = null;
-      // Issue #70: nothing said about the place = encrypted in the Harbor data folder, whoever asks. Only an
-      // explicit null (the CLI's --unencrypted) installs on plain Docker volumes.
-      if (req.location !== null) {
-        const dir = this.resolveInstallLocation(req.location?.dir ?? this.defaultLocation(pkg.id), instances, pkg.id);
-        const pass = req.location?.passphrase;
-        if (pass === undefined || pass === '') {
-          // Decision 120: a default-key home must get this machine's wrapping or it would open only with
-          // the recovery key after its next lock. The key is in memory only after a password login since
-          // the daemon started; a remembered session after a restart/self-update does not unseal it.
-          if (!this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then install again.' });
-          location = { dir, defaultKey: true };
-        } else {
-          if (typeof pass !== 'string' || pass.length < 8) throw new HarborError('INVALID_REQUEST', 'the app encryption passphrase must be at least 8 characters', { nextAction: 'Choose a passphrase (or a generated recovery key) of 8+ characters, or install without one and rely on your Harbor recovery key.' });
-          if (pass.length > 256) throw new HarborError('INVALID_REQUEST', 'the app encryption passphrase must be at most 256 characters');
-          location = { dir };
-        }
-      }
-      const locationOnDrive = location !== null && !this.isDataFolderLocation(location.dir);
-      const storage = this.resolveStorage(pkg, identity, req.storage ?? {}, instances);
-      const links = this.resolveLinks(pkg.manifest, identity, req.links ?? {}, { selfId: null });
-      // Main address (decision 116): apps that need a secure browser context get an HTTPS one in LAN
-      // mode — HTTPS LAN, the tailnet or a domain. Refused here, before anything is pulled.
-      const mainEndpoint = endpoints.find((e) => e.id === pkg.manifest.ui.primaryEndpoint) ?? endpoints[0]!;
-      const mainWarnings: string[] = [];
-      // Harbor's password goes in front of an app that does not always ask itself, unless the request says no
-      const appLogin = appLoginOf(pkg.manifest, {});
-      const wantsLogin = req.login ?? packageAccessOf(pkg.manifest).askByDefault;
-      const gatedHere = (endpointId: string): boolean => Boolean(appLogin && (wantsLogin || appLogin.locked === 'required') && appLogin.endpoints.includes(endpointId));
-      let mainExposure: PlanProposal['exposure'];
-      if (req.main) {
-        const t = await this.exposureTarget(req.main.via, mainEndpoint, pkg, pkg.manifest.metadata.name, { ...(req.main.via === 'public' ? { hostname: req.main.hostname } : {}), gated: gatedHere(mainEndpoint.id), installing: true }, mainWarnings, endpoints.map((e) => e.hostPort));
-        if (repo.exposureByAddress(req.main.via, t.hostname, t.port)) throw new HarborError('NAME_CONFLICT', `${exposureUrl({ via: req.main.via, hostname: t.hostname, port: t.port })} is already used by another app`);
-        mainExposure = { endpointId: mainEndpoint.id, via: req.main.via, hostname: t.hostname, port: t.port, protection: t.protection, makePrimary: true };
-      } else if (requiresHttps(pkg) && this.ctx.config.lan.enabled && !this.httpsEnabled()) {
-        throw new HarborError('INVALID_STATE', `${pkg.manifest.metadata.name} needs HTTPS: browsers block what it needs on a plain http:// address`, { nextAction: 'Turn on secure addresses in Settings → Network, or install it with Tailscale or one of your domains as its main address.' });
-      }
-      // decision 186: Also on Tailscale; a tailnet main address already is one
-      const alsoTailnet = mainExposure?.via === 'tailnet' ? undefined : req.tailnet;
-      const tailnet = await this.tailnetAll.installNote(alsoTailnet);
-      const internetPlan = plannedInstallInternet(pkg.manifest, proposed.name, req.internet, this.internetContext());
-      const installLogin = wantsLogin ? this.generatedLogin(pkg.manifest, pkg.manifest.metadata.name, {}) : null;
-      const appName = pkg.manifest.metadata.name;
-      const own = packageAccessOf(pkg.manifest).ownLogin;
-      const openPage = gatedHere(mainEndpoint.id) ? null : openWarning(pkg.manifest, appName);
-      const proposal: PlanProposal = {
-        packageId: pkg.id,
-        revision: pkg.revision,
-        name: proposed.name,
-        project: identity.project,
-        endpoints,
-        ports: fixedPorts,
-        permissions,
-        ...(gpu ? { gpu } : {}),
-        storage,
-        location,
-        secrets: plannedSecrets(pkg.manifest),
-        links,
-        ...(pkg.manifest.settings?.length ? { settings: plannedInstallSettings(pkg.manifest) } : {}),
-        internet: internetPlan.internet,
-        ...(alsoTailnet !== undefined ? { tailnet: alsoTailnet } : {}),
-        ...(tailnet.publishes || mainExposure?.via === 'tailnet' ? { onTailnet: true } : {}),
-        ...(installLogin ? { login: installLogin.proposal } : packageAccessOf(pkg.manifest).askByDefault ? { withoutLogin: true } : {}),
-        changes: [
-          `Install ${pkg.manifest.metadata.name} (${pkg.id} revision ${pkg.revision}) as instance "${proposed.name}"`,
-          `Create Compose project ${identity.project} with a private bridge network`,
-          ...endpoints.map((e) => `Publish endpoint ${e.id}: 127.0.0.1:${e.hostPort} -> ${e.service}:${e.containerPort}`),
-          ...requiredLoginChanges(pkg.manifest),
-          ...(installLogin?.changes ?? []),
-          ...this.fixedPortChanges(fixedPorts, permissions),
-          ...(gpu ? gpuChanges(pkg.manifest, gpu) : []),
-          ...(location
-            ? [
-                location.defaultKey
-                  ? `Install the whole app sealed at ${location.dir}/ (manifest.json + vault/ + volumes/); this machine unlocks it when you log in, and your Harbor recovery key opens it on any other machine`
-                  : `Install the whole app sealed at ${location.dir}/ (manifest.json + vault/ + volumes/); its own passphrase opens it on any Harbor machine, and your Harbor recovery key does too`,
-              ]
-            : []),
-          ...storage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}${s.readOnly ? ' (read-only)' : ''}; Harbor never deletes it` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
-          ...(pkg.manifest.secrets ?? []).map((s) => (s.source === 'operator' ? `Store the value you provide for ${s.id} (${s.prompt ?? s.id}) as a retained secret${s.optional ? ' (optional)' : ''}` : `Generate retained secret ${s.id} (${s.bytes ?? 32} bytes)`)),
-          ...this.linkChanges(links, pkg.manifest.metadata.name),
-          ...installSettingChanges(pkg.manifest),
-          ...internetPlan.changes,
-          ...(mainExposure ? [`Publish it at ${exposureUrl(mainExposure)} and make that its main address`] : []),
-          ...Object.values(pkg.release.images).map((i) => `Pull image ${i.reference} (${i.tag})`),
-          ...Object.entries(pkg.release.builds ?? {}).map(([svc, b]) => `Build ${svc} from source at commit ${b.commit.slice(0, 12)} (${b.tag})`),
-        ],
-        warnings: [
-          ...mainWarnings,
-          // a public address already said it, with its host name
-          ...(openPage && mainExposure?.via !== 'public' ? [openPage] : []),
-          ...internetPlan.warnings,
-          ...(Object.keys(pkg.release.builds ?? {}).length ? ['Parts of this app are built from source on this machine; their provenance is the git commit, not a registry digest.'] : []),
-          ...(pkg.release.qualification.status !== 'passed' ? [pkg.origin === 'local' ? 'This is your own uploaded app; it has not had the install test that catalog apps get.' : pkg.release.qualification.status === 'blocked' ? 'The install test of this app failed in the catalog.' : 'This app has not had its install test yet.'] : []),
-          ...(pkg.manifest.defaultCredentials ? [`This app ships with a default login (${pkg.manifest.defaultCredentials.username}); change it right after the first sign-in.`] : []),
-          // a passphrase of its own is the one way the data can be lost for good: that stays a warning
-          ...(location && !location.defaultKey ? ['Lose both its passphrase and your Harbor recovery key and the data is gone.'] : []),
-          ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
-          // an app's backup holds its home only; a folder of the operator's own is theirs to back up
-          ...storage.filter((s) => s.hostPath).map((s) => `Your folder ${s.hostPath} is not part of Harbor's backups. Back it up yourself.`),
-          ...(location && recoveryWordsNeeded(repo) ? ['The Harbor password was reset, and Harbor does not have your 12 recovery words since then. They open this app only after you type them once in Settings → Account → Recovery key.'] : []),
-          // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
-          ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && !gatedHere(mainEndpoint.id) && (own === 'first-visitor' || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${appName}'s ${own === 'first-visitor' ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${own === 'first-visitor' ? 'Create its account' : 'Change that login'} right after install, or switch its On Tailscale off in its drawer while it installs.`] : []),
-        ],
-        // decision 157: the plain facts (how it opens, what happens next) read as notes, not amber warnings
-        notes: [
-          // decision 170: a second copy says so first, in the install page's words
-          ...[copyNote(pkg.manifest.metadata.name, proposed.name, { active: copies.filter((i) => i.installState !== 'retained').length, removed: copies.filter((i) => i.installState === 'retained').length })].filter((n): n is string => n !== null),
-          ...(location
-            ? [
-                location.defaultKey ? 'Encrypted — unlocks automatically when you sign in. Your Harbor recovery key opens it on another machine.' : 'Encrypted with its own passphrase, which also opens it on another Harbor machine.',
-                ...(locationOnDrive ? ['Unplug the drive and the app pauses until it is back.'] : []),
-              ]
-            : []),
-          ...(installLogin && noLoginSentence(pkg.manifest, appName) ? [`${noLoginSentence(pkg.manifest, appName)} So Harbor asks for a password in front of it.`] : []),
-          ...(own === 'first-visitor' ? [`After install you'll create your ${appName} account; Harbor does not create it.`] : pkg.manifest.setup ? [`After install, finish the first-run steps inside ${appName}.`] : []),
-          ...(pkg.manifest.access?.keepPrivate ? [`${appName}'s package says to keep it off the internet: Harbor will not give it a public address.`] : []),
-          // decision 177: the every-app Tailscale policy publishes it after it starts (through its own plan)
-          ...(mainExposure?.via === 'tailnet' ? [] : [tailnet.note].filter((n): n is string => n !== null)),
-        ],
-        releaseHashes: pkg.hashes,
-        ...(mainExposure ? { exposure: mainExposure } : {}),
-      };
-      await this.validateProspective(pkg, identity, endpoints);
-      const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'install', instanceId, proposal, expectedGeneration: 0, createdAt: rfc3339(now), expiresAt };
-      repo.insertPlan(plan);
-      return this.plan(plan.id);
-    }
-
+    if (req.kind === 'install') return installPlan(this.ctx, this, req, actor, now, expiresAt);
     const inst = this.instanceRow(req.instanceId);
     if (inst.activeOperationId && inst.activeOperationId !== opts.forOperation) throw new HarborError('BUSY', `instance ${inst.name} has an active operation`, { operationId: inst.activeOperationId });
     const pkgName = this.packageMeta(inst).name;
-    if (req.kind === 'expose' || req.kind === 'unexpose' || req.kind === 'reconfigure') return this.exposurePlan(req, inst, pkgName, actor, now, expiresAt);
-    if (req.kind === 'seal') return this.sealPlan(inst, pkgName, actor, now, expiresAt);
-    if (req.kind === 'relink') return this.relinkPlan(inst, pkgName, actor, now, expiresAt);
-    if (req.kind === 'space') return this.spacePlan(inst, pkgName, actor, now, expiresAt);
-    if (req.kind === 'move') return this.movePlan(inst, req.location.dir, pkgName, actor, now, expiresAt);
-    if (req.kind === 'backup') return this.backupPlan(inst, req.runId, pkgName, actor, now, expiresAt);
-    if (req.kind === 'restore') return this.restorePlan(inst, req.runId, req.targetId, pkgName, actor, now, expiresAt);
-    if (req.kind === 'update') return this.updatePlan(req, inst, pkgName, actor, now, expiresAt);
-    if (req.kind === 'configure') return this.configurePlan(req, inst, pkgName, actor, now, expiresAt);
-    const changes: string[] = [];
-    switch (req.kind) {
-      case 'start': {
-        if (inst.installState !== 'installed' && inst.installState !== 'needs_action') throw new HarborError('INVALID_STATE', `cannot start an instance in state ${inst.installState}`);
-        this.refuseUnfinished(inst, 'start');
-        if (inst.runtime === 'running' && inst.desired === 'running') throw new HarborError('INVALID_STATE', `instance ${inst.name} is already running`);
-        // Refuse at plan time (not only at apply): starting against a missing
-        // or swapped drive must never reach Docker.
-        const need = this.needsDrive(inst.id);
-        if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: need.purpose === HOME_PURPOSE ? 'Connect the drive at the same place, then start it again. If the drive is broken, restore the app from a backup.' : 'Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder from the app drawer.' });
-        // Custom-passphrase apps stay locked until the operator unlocks them
-        // per-app (Start carries the passphrase, or unlock first). Refuse a
-        // locked start here so the drawer can prompt instead of failing deep
-        // in the runner.
-        this.refuseUnreachableHome(inst, 'Start');
-        changes.push(`Verify release, retained volumes and secrets of "${inst.name}"`, `Start existing containers of project ${inst.project}`, 'Check readiness');
-        break;
-      }
-      case 'restart': {
-        // Decision 116: re-render with today's addresses (LAN HTTPS, rename) and recreate, then the hook.
-        // Decision 135: Restart is also the repair of an app left in needs_action/failed by an operation
-        // that could not finish (e.g. an update whose rollback failed): re-render, recreate, check readiness.
-        const repair = (inst.installState === 'needs_action' || inst.installState === 'failed') && inst.everInstalled;
-        if (inst.installState !== 'installed' && !repair) throw new HarborError('INVALID_STATE', `cannot restart an instance in state ${inst.installState}`);
-        if (!repair && inst.runtime !== 'running') throw new HarborError('INVALID_STATE', `${inst.name} is not running`, { nextAction: 'Start it instead.' });
-        const need = this.needsDrive(inst.id);
-        if (repair && need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Re-insert the drive first.' });
-        if (repair) this.refuseUnreachableHome(inst, 'Repair');
-        const cut = unfinishedOf(repo, inst.id);
-        if (cut?.kind === 'restore' && cut.stage === 'copying' && !cut.oldHome) throw new HarborError('INVALID_STATE', `${inst.name} has no data on this machine: its restore did not finish`, { nextAction: `Open ${inst.name} and choose Restore again.` });
-        const pkg = loadReleaseSnapshot(releaseDirToRun(this.ctx.config.stateDir, inst.id, cut), inst.packageId);
-        const swap = repairLines(cut);
-        if (repair) changes.push(`Repair "${inst.name}": it is ${inst.installState.replace('_', ' ')} after its last operation${swap.length ? '' : `; run revision ${inst.revision} again from its stored release`}`);
-        changes.push(...swap, ...(swap.length ? [] : leftoverLines(cut)));
-        changes.push(
-          `Re-render the private Compose file of "${inst.name}" with its current addresses`,
-          `Recreate the containers of project ${inst.project} (same volumes, secrets and ports)`,
-          'Check readiness',
-          ...(pkg.manifest.hooks?.afterStart ? [`Run ${pkgName}'s after-start step so it accepts every current address`] : []),
-        );
-        break;
-      }
-      case 'stop':
-        if (inst.installState !== 'installed' && inst.installState !== 'needs_action' && inst.installState !== 'failed') throw new HarborError('INVALID_STATE', `cannot stop an instance in state ${inst.installState}`);
-        changes.push(`Stop the recorded containers of "${inst.name}" (project ${inst.project})`, 'Keep volumes, secrets and port allocations');
-        break;
-      case 'remove':
-        if (inst.installState === 'retained') throw new HarborError('INVALID_STATE', `instance ${inst.name} is already removed (retained)`);
-        changes.push(
-          `Stop and delete the recorded containers of "${inst.name}"`,
-          `Delete the private network ${inst.project}_default if unused`,
-          ...this.ctx.repo.exposures(inst.id).map((e) => `Withdraw ${exposureUrl(e)} for now (${e.via === 'proxy' ? 'your proxy keeps its own entry' : e.via === 'public' ? 'Caddy route' : 'tailscale serve entry'}); Reinstall publishes it again`),
-          ...this.linkRemovalNotes(inst).changes,
-          'Retain volumes, secrets, settings, name and port allocations',
-        );
-        break;
-      case 'purge':
-        if (inst.installState === 'installing') throw new HarborError('INVALID_STATE', `cannot uninstall ${inst.name} while it is installing`);
-        this.ctx.backups?.refuseProviderPurge(inst); // decision 227: deleting a backup place app's data deletes backups
-        changes.push(
-          ...(inst.installState !== 'retained' ? [`Stop and delete the containers of "${inst.name}" and its private network`] : []),
-          ...this.linkRemovalNotes(inst).changes,
-          ...leftoverLines(unfinishedOf(repo, inst.id)),
-          ...keptCopyPurgeLines(this.ctx, inst.id).changes,
-          ...(this.dataAway(inst.id) && notEncryptedParts(repo.resources(inst.id)).length ? [`Delete the part(s) of "${inst.name}" that are not on that drive: ${notEncryptedParts(repo.resources(inst.id)).join(', ')}`] : []),
-          this.dataAway(inst.id) ? `Forget the data of "${inst.name}" without deleting it: its drive is not connected` : `Delete the data volume(s) Harbor created for "${inst.name}" (ownership verified first)`,
-          'Delete its secrets, settings and stored release',
-          `Free the name "${inst.name}" and its ports`,
-        );
-        break;
-      case 'reinstall':
-        if (!inst.everInstalled) return this.retryInstallPlan(inst, actor, now, expiresAt);
-        if (inst.installState !== 'retained') throw new HarborError('INVALID_STATE', `reinstall requires a removed (retained) instance; ${inst.name} is ${inst.installState}`);
-        this.refuseUnreachableHome(inst, 'reinstall');
-        // decision 193: putting a removed app back is an install again (its stored release; any source but the catalog)
-        this.refuseUntrusted(loadReleaseSnapshot(releaseDirToRun(this.ctx.config.stateDir, inst.id, unfinishedOf(repo, inst.id)), inst.packageId).manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', inst.name, {});
-        changes.push(`Reinstall ${pkgName} revision ${inst.revision} into "${inst.name}" using its stored release`, ...repairLines(unfinishedOf(repo, inst.id)), ...(isSwap(unfinishedOf(repo, inst.id)) ? [] : leftoverLines(unfinishedOf(repo, inst.id))), 'Verify retained volumes (ownership tokens) and secrets before starting', ...(retainedExposures(this.ctx.repo, inst.id)?.items ?? []).map((x) => `Publish ${exposureUrl(x)} again${x.via === 'tailnet' ? ' (on a fresh tailnet port)' : ''}`), `Recreate containers and network for project ${inst.project}`, ...this.ctx.repo.linksOfConsumer(inst.id).filter((l) => l.state === 'dormant').map((l) => `Re-create link ${l.linkId} (network ${l.networkName}) if its provider is still installed`), 'Check readiness');
-        break;
-    }
-    const resources = this.ctx.repo.resources(inst.id);
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: resources
-        .filter((r) => r.kind === 'volume' || r.kind === 'bind')
-        .filter((r) => r.role !== '__home__')
-        .sort((a, b) => a.role.localeCompare(b.role))
-        .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '', ...(typeof r.metadata?.['homePath'] === 'string' ? { homePath: r.metadata['homePath'] as string } : {}) })),
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes,
-      warnings:
-        req.kind === 'remove'
-          ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' && leftoverLines(unfinishedOf(repo, inst.id)).length ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
-          : req.kind === 'purge'
-            ? [this.dataAway(inst.id) ? `The drive with ${inst.name}'s data is not connected, so that data is NOT deleted: it stays in ${this.homeRow(inst.id)!.name} on the drive. To delete it too, connect the drive before you uninstall.` : `This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...keptCopyPurgeLines(this.ctx, inst.id).warnings, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
-            : [],
-      releaseHashes: inst.releaseHashes,
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: req.kind, instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // "Try again" (#47): the first install never finished; go on with the same app and the same choices.
-  private async retryInstallPlan(inst: InstanceRow, actor: string, now: Date, expiresAt: string): Promise<PlanDto> {
-    const { repo, ids, config } = this.ctx;
-    if (inst.installState === 'installing' || inst.installState === 'installed') throw new HarborError('INVALID_STATE', `${inst.name} is ${inst.installState}; there is no failed install to try again`);
-    const orig = originalInstall(repo, inst);
-    const { pkg } = retryRelease(this.ctx, inst);
-    const { manifest } = pkg;
-    const appName = manifest.metadata.name;
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    const others = repo.listInstances().filter((i) => i.id !== inst.id);
-    const rows = repo.resources(inst.id);
-    this.refuseUntrusted(manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', appName);
-    // the encrypted home: the one already made is kept (it must open), one never made is made now
-    const home = this.homeRow(inst.id);
-    const need = this.needsDrive(inst.id);
-    if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Connect the drive at the same place, then try again.' });
-    if (home) this.refuseUnreachableHome(inst, 'try');
-    let location: PlanProposal['location'] = null;
-    if (orig.location && !home) {
-      if (orig.location.defaultKey && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-      location = { ...orig.location, dir: this.resolveInstallLocation(orig.location.dir, others, pkg.id) };
-    }
-    const endpoints = await this.retryPorts(pkg, inst);
-    const ports = await this.checkFixedPorts(manifest, inst.id);
-    const permissions = permissionsOf(manifest);
-    const gpu = await this.planGpu(manifest);
-    const folders = Object.fromEntries(orig.storage.filter((s) => s.hostPath).map((s) => [s.id, { hostPath: s.hostPath! }]));
-    const homePathOf = (role: string) => rows.find((r) => r.kind === 'volume' && r.role === role)?.metadata?.['homePath'];
-    const storage = this.resolveStorage(pkg, identity, folders, others).map((s) => (typeof homePathOf(s.composeVolume) === 'string' ? { ...s, homePath: homePathOf(s.composeVolume) as string } : s));
-    // typed and generated values the first try stored are kept; only what is missing is asked for
-    const secretsDir = path.join(instanceDir(config.stateDir, inst.id), 'secrets');
-    const kept = (manifest.secrets ?? []).filter((s) => secretExists(secretsDir, s.id)).map((s) => s.id);
-    const secrets = [...plannedSecrets(manifest, new Set(kept)), ...(location && !location.defaultKey ? [passphraseQuestion(appName)] : [])];
-    const links = this.retryLinks(manifest, inst, identity, orig);
-    // a restore brings its settings, internet choice and login back itself
-    const overrides = readSettingOverrides(config.stateDir, inst.id);
-    const internet = orig.restore ? null : plannedInstallInternet(manifest, inst.name, orig.internet?.choice ?? undefined, this.internetContext());
-    const warnings: string[] = [];
-    let exposure: PlanProposal['exposure'];
-    if (orig.exposure) {
-      const x = orig.exposure;
-      const alloc = endpoints.find((e) => e.id === x.endpointId) ?? endpoints[0]!;
-      try {
-        const t = await this.exposureTarget(x.via, alloc, pkg, appName, x.via === 'public' ? { hostname: x.hostname, protection: x.protection, gated: orig.login !== undefined || appLoginOf(manifest, {})?.locked === 'required' } : {}, warnings, endpoints.map((e) => e.hostPort));
-        if (repo.exposureByAddress(x.via, t.hostname, t.port)) throw new HarborError('NAME_CONFLICT', 'another app uses that address now');
-        exposure = { ...x, ...t };
-      } catch (e) {
-        if (!HarborError.is(e)) throw e;
-        warnings.push(`It will not get the address you chose, ${exposureUrl(x)}: ${e.message}. You can add an address on its page once it runs.`);
-      }
-    }
-    const facts: Omit<PlanProposal, 'changes' | 'warnings'> = {
-      packageId: pkg.id,
-      revision: pkg.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints,
-      ports,
-      permissions,
-      ...(gpu ? { gpu } : {}),
-      storage,
-      location,
-      secrets,
-      links,
-      ...(!orig.restore && manifest.settings?.length ? { settings: settingDtos(manifest, overrides).map((s) => ({ ...s, change: 'new' as const, ask: true, previous: null })) } : {}),
-      ...(internet ? { internet: internet.internet } : {}),
-      ...(orig.tailnet !== undefined ? { tailnet: orig.tailnet } : {}),
-      ...(orig.login ? { login: orig.login } : {}),
-      ...(orig.restore ? { restore: orig.restore } : {}),
-      ...(exposure ? { exposure } : {}),
-      releaseHashes: inst.releaseHashes,
-    };
-    const newer = this.updateFor(inst, this.currentRevisionsSafe());
-    const proposal: PlanProposal = {
-      ...facts,
-      changes: retryChanges({
-        inst,
-        appName,
-        pkg,
-        cut: unfinishedOf(repo, inst.id),
-        proposal: facts,
-        home: home?.name ?? null,
-        keptSecrets: kept,
-        hasVolume: (role) => rows.some((r) => r.kind === 'volume' && r.role === role),
-        details: [
-          ...requiredLoginChanges(manifest),
-          ...(orig.login?.generate ? [`Ask for ${appName}'s password first: Harbor makes one and shows it once when this finishes`] : []),
-          ...this.fixedPortChanges(ports, permissions),
-          ...(gpu ? gpuChanges(manifest, gpu) : []),
-          ...this.linkChanges(links, appName),
-          ...(internet?.changes ?? []),
-          ...(exposure ? [`Publish it at ${exposureUrl(exposure)} and make that its main address`] : []),
-        ],
-      }),
-      warnings: [
-        ...warnings,
-        ...(internet?.warnings ?? []),
-        ...(location || home ? [] : [NOT_ENCRYPTED_WARNING]),
-        ...(newer ? [`The App Store has a newer ${appName}${newer.version ? ` (${newer.version})` : ''}. If this version fails again, uninstall this copy completely and install the new one.`] : []),
-      ],
-      notes: home && !['defaultKey', 'adopted', 'restored'].some((k) => home.metadata?.[k] === true) ? ['Its own 12 recovery words were not shown, because the first try did not finish. To get new ones, change its passphrase on its page once it runs. Your Harbor recovery key opens it too.'] : [],
-    };
-    await this.validateProspective(pkg, identity, endpoints);
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'reinstall', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // The ports of the first try, except one something else took since (this app's own containers hold theirs).
-  private async retryPorts(pkg: LoadedPackage, inst: InstanceRow): Promise<EndpointAllocation[]> {
-    const { docker, ports } = this.ctx;
-    let own: Set<number>;
-    let published: number[];
-    try {
-      const mine = (await docker.listContainers({ all: true, labels: { [LABELS.instance]: inst.id } })).filter((c) => c.state === 'running');
-      own = new Set(mine.flatMap((c) => c.ports.map((p) => p.hostPort)));
-      published = await docker.publishedHostPorts();
-    } catch (e) {
-      throw new HarborError('DOCKER_UNAVAILABLE', `cannot query Docker port bindings: ${(e as Error).message}`);
-    }
-    const taken: string[] = [];
-    for (const e of inst.endpoints) if (!own.has(e.hostPort) && (published.includes(e.hostPort) || !(await ports.free(e.hostPort)))) taken.push(e.id);
-    if (!taken.length) return inst.endpoints;
-    const fresh = await this.allocatePorts(pkg);
-    return inst.endpoints.map((e) => (taken.includes(e.id) ? (fresh.find((f) => f.id === e.id) ?? e) : e));
-  }
-
-  // The providers chosen the first time, when they are still there.
-  private retryLinks(manifest: Manifest, inst: InstanceRow, identity: InstanceIdentity, orig: PlanProposal): PlannedLink[] {
-    const choices: Record<string, LinkChoice> = {};
-    for (const l of orig.links ?? []) {
-      const prov = l.provider ? this.ctx.repo.instance(l.provider.instanceId) : null;
-      if (prov && !prov.purgedAt && prov.installState === 'installed' && prov.endpoints.some((e) => e.id === l.provider!.endpointId)) choices[l.id] = { instanceId: prov.id, endpointId: l.provider!.endpointId };
-    }
-    try {
-      return this.resolveLinks(manifest, identity, choices, { selfId: inst.id, existing: this.ctx.repo.linksOfConsumer(inst.id) });
-    } catch (e) {
-      if (!HarborError.is(e)) throw e;
-      throw new HarborError(e.code, `${e.message}; the app you chose the first time is not there any more`, { nextAction: `Install that app again, then try again. Or uninstall ${inst.name} completely and install it with another choice.` });
-    }
-  }
-
-  // A cut encryption or move is settled by Repair (or Uninstall completely) before anything else touches the data.
-  private refuseUnfinished(inst: InstanceRow, verb: string): void {
-    const u = unfinishedOf(this.ctx.repo, inst.id);
-    if (!u || u.kind === 'backup' || inst.installState === 'installed') return;
-    const button = recoveryOf(this.ctx.repo, inst)?.actions[0]?.label ?? 'Repair';
-    throw new HarborError('INVALID_STATE', `cannot ${verb} ${inst.name}: its last ${WORD[u.kind]} was cut short`, { nextAction: `Open ${inst.name} and choose ${button} first (or run: harbor repair ${inst.name}).` });
-  }
-
-  // "Clean up and try again": this kind of operation was cut before its copy was complete, so the app's data is still the
-  // original and the operation may start over (the runner deletes the unfinished copy first).
-  private cutCopy(inst: InstanceRow, kind: Unfinished['kind']): Unfinished | null {
-    const u = unfinishedOf(this.ctx.repo, inst.id);
-    return u && u.kind === kind && u.stage === 'copying' && inst.everInstalled && inst.installState !== 'retained' && inst.installState !== 'installing' ? u : null;
-  }
-
-  // A locked encrypted app (kernel-locked, or never unlocked this boot) can only be touched when the runner can
-  // reach a key: this boot's held key, or the machine wrapping while AFU. Otherwise refuse at plan time, so the
-  // console prompts and a queued action waits for a person (decision 183) instead of failing deep in the runner.
-  homeUnreachable(inst: InstanceRow): boolean {
-    const hs = this.homeState(inst.id);
-    if (hs?.state !== 'locked') return false;
-    return !(this.unlockedApps.has(inst.id) || (hs.silentUnlock && this.ctx.machineKey.unlocked));
-  }
-  private refuseUnreachableHome(inst: InstanceRow, verb: string): void {
-    const hs = this.homeState(inst.id);
-    if (!hs || !this.homeUnreachable(inst)) return;
-    throw personCanResolve(new HarborError('INVALID_STATE', `${inst.name} is locked`, {
-      reason: 'home-locked',
-      nextAction: hs.defaultKey ? `Log in again to unlock apps on this machine, then ${verb} again.` : hs.silentUnlock ? `Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then ${verb} again.` : `Unlock it with its encryption passphrase (or recovery key), then ${verb} again.`,
-    }));
-  }
-
-  // Update: same instance (name, ports, volumes, secrets, addresses), new release. New claims get new
-  // volumes/secrets/ports; removed claims keep their data (never deleted); images change to the new digests.
-  private async updatePlan(req: Extract<PlanRequest, { kind: 'update' }>, inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): Promise<PlanDto> {
-    const { repo, ids } = this.ctx;
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `update requires an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? 'Reinstall it first, then update.' : inst.everInstalled && inst.installState !== 'installing' ? `Open ${inst.name} and choose ${recoveryOf(repo, inst)?.actions[0]?.label ?? 'Repair'} first, then update.` : 'Fix the app first (Details shows the last error).' });
-    // decision 190: an update deletes the containers first, so a locked app must never get that far
-    this.refuseUnreachableHome(inst, 'update');
-    const next = this.ctx.packages.load(inst.packageId);
-    if (compareRevisions(next.revision, inst.revision) <= 0) throw new HarborError('INVALID_STATE', `${inst.name} already runs revision ${inst.revision}; the ${next.origin === 'local' ? 'uploaded' : 'built-in'} package is revision ${next.revision}`, { nextAction: next.origin === 'local' ? 'Upload a package with a higher release.revision.' : 'Nothing to do.' });
-    const releaseDir = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release');
-    const current = loadReleaseSnapshot(releaseDir, inst.packageId);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    const instances = repo.listInstances().filter((i) => i.id !== inst.id);
-    const resources = repo.resources(inst.id);
-    // storage: existing claims keep their volume/folder; new claims are resolved like an install
-    const existingClaims = new Set((current.manifest.storage ?? []).map((c) => c.composeVolume));
-    // a claim an earlier release dropped still has its data: it comes back with it
-    const stillThere = (c: { id: string; composeVolume: string }) => !req.storage?.[c.id] && resources.some((r) => (r.kind === 'volume' || r.kind === 'bind') && r.role === c.composeVolume);
-    const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume) && !stillThere(c));
-    const home = this.homeRow(inst.id)?.name;
-    const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances).map((s) => (home && !s.hostPath ? { ...s, homePath: path.join(sealedDir(home), s.composeVolume) } : s));
-    const keptStorage: PlanProposal['storage'] = resources
-      .filter((r) => (r.kind === 'volume' || r.kind === 'bind') && (next.manifest.storage ?? []).some((c) => c.composeVolume === r.role))
-      .map((r) => (r.kind === 'bind' ? { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: null, purpose: '', hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) } : { id: (r.metadata?.['storageId'] as string) ?? r.role, composeVolume: r.role, volumeName: r.name, purpose: '', ...(typeof r.metadata?.['homePath'] === 'string' ? { homePath: r.metadata['homePath'] } : {}) }));
-    // '__home__' is the encrypted folder that holds all the app's data, not a volume the release names (SDK-2)
-    const droppedVolumes = resources.filter((r) => r.kind === 'volume' && r.role !== '__home__' && !(next.manifest.storage ?? []).some((c) => c.composeVolume === r.role)).map((r) => r.name);
-    // endpoints: keep allocations for ids that still exist (container port may change), allocate the new ones
-    const kept = inst.endpoints.filter((e) => next.manifest.endpoints[e.id]).map((e) => ({ ...e, service: next.manifest.endpoints[e.id]!.service, containerPort: next.manifest.endpoints[e.id]!.containerPort }));
-    const missing = Object.keys(next.manifest.endpoints).filter((id) => !inst.endpoints.some((e) => e.id === id));
-    const fresh = missing.length ? (await this.allocatePorts({ ...next, manifest: { ...next.manifest, endpoints: Object.fromEntries(missing.map((id) => [id, next.manifest.endpoints[id]!])) } }, new Set(kept.map((e) => e.hostPort)))) : [];
-    const endpoints = [...kept, ...fresh];
-    const fixedPorts = await this.checkFixedPorts(next.manifest, inst.id);
-    const heldPorts = new Set(fixedPortsOf(current.manifest).map((p) => p.hostPort));
-    this.refuseUntrusted(next.manifest, next.origin, inst.name);
-    const addedPermissions = newPermissions(current.manifest, next.manifest);
-    const gpu = await this.planGpu(next.manifest);
-    // kept: every secret the instance has, plus optional operator secrets the current release already declared (left empty on purpose)
-    const keptSecrets = new Set([...inst.secrets.map((r) => r.id), ...(current.manifest.secrets ?? []).map((s) => s.id)]);
-    const newSecrets = (next.manifest.secrets ?? []).filter((s) => !keptSecrets.has(s.id)).map((s) => s.id);
-    // Decision 126: kept links keep their provider; links the new release adds are resolved like an install.
-    const existingLinks = repo.linksOfConsumer(inst.id);
-    const links = this.resolveLinks(next.manifest, identity, req.links ?? {}, { selfId: inst.id, existing: existingLinks });
-    const droppedLinks = existingLinks.filter((l) => !(next.manifest.links ?? []).some((c) => c.id === l.linkId));
-    const images = [
-      ...Object.keys(next.release.images).map((svc) => ({ service: svc, from: current.release.images[svc]?.reference ?? '(new service)', to: next.release.images[svc]!.reference })),
-      ...Object.keys(next.release.builds ?? {}).map((svc) => ({ service: svc, from: current.release.builds?.[svc] ? `built from ${current.release.builds[svc]!.commit.slice(0, 12)}` : '(new service)', to: `built from ${next.release.builds![svc]!.commit.slice(0, 12)}` })),
-    ].filter((x) => x.from !== x.to);
-    const fromVersion = packageVersionOf(current);
-    const toVersion = packageVersionOf(next);
-    // decision 180: new settings start at their default (the submission may choose); dropped and no longer allowed ones say so
-    const settingPlan = plannedUpdateSettings(current.manifest, next.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id));
-    // decision 184: an app that follows its package's default moves with it
-    const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, this.ctx.egress?.access(inst).choice ?? null, inst.name, this.internetContext());
-    // Harbor's password: an update never opens an app that asked for one, and never locks one unread
-    const loginPlan = updateLogin(current.manifest, next.manifest, readLoginChoices(this.ctx.config.stateDir, inst.id), inst.name);
-    const onInternet = next.manifest.access?.keepPrivate ? repo.exposures(inst.id).filter((e) => e.via !== 'tailnet').map((e) => exposureUrl(e)) : [];
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: next.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints,
-      ports: fixedPorts,
-      permissions: addedPermissions,
-      ...(gpu ? { gpu } : {}),
-      opensPorts: fixedPorts.filter((p) => !heldPorts.has(p.hostPort)).map((p) => p.hostPort),
-      storage: [...keptStorage, ...newStorage],
-      location: null,
-      secrets: plannedSecrets(next.manifest, keptSecrets),
-      links,
-      ...(settingPlan.settings.length ? { settings: settingPlan.settings } : {}),
-      ...(internetPlan ? { internet: internetPlan.internet } : {}),
-      ...(loginPlan.choices ? { login: { choices: loginPlan.choices, newPassword: false } } : {}),
-      ...(loginPlan.needsReview ? { loginReview: true } : {}),
-      changes: [
-        `Update ${pkgName} "${inst.name}" from revision ${inst.revision}${fromVersion ? ` (${fromVersion})` : ''} to revision ${next.revision}${toVersion ? ` (${toVersion})` : ''}`,
-        'Keep the name, addresses, ports, data volumes, your folders and secrets',
-        'Stop and delete the current containers (the previous release is kept for an automatic rollback)',
-        ...images.map((i) => `Image ${i.service}: ${i.from} -> ${i.to}`),
-        ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : s.homePath ? `Create a folder for ${s.purpose} in the app's encrypted home (${s.homePath})` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
-        ...newSecrets.map((id) => ((next.manifest.secrets ?? []).find((s) => s.id === id)?.source === 'operator' ? `Store the value you provide for the new secret ${id}` : `Generate retained secret ${id}`)),
-        ...this.linkChanges(links, pkgName),
-        ...droppedLinks.map((l) => `Remove link ${l.linkId} (this release no longer uses it) and its network ${l.networkName}`),
-        ...settingPlan.changes,
-        ...(internetPlan?.changes ?? []),
-        ...loginPlan.changes,
-        ...fresh.map((e) => `Publish new endpoint ${e.id}: 127.0.0.1:${e.hostPort} -> ${e.service}:${e.containerPort}`),
-        ...this.fixedPortChanges(fixedPorts.filter((p) => !heldPorts.has(p.hostPort)), addedPermissions),
-        ...(gpu ? gpuChanges(next.manifest, gpu) : []),
-        ...droppedVolumes.map((v) => `Volume ${v} is no longer used by this release; it is kept, not deleted`),
-        'Pull the new images by digest, start the new containers, check readiness',
-        'If the new release does not become healthy, put the previous release back and start it again. Its data is not put back: what the new release changed stays changed',
-      ],
-      warnings: [
-        ...(next.origin === 'local' ? ['This is your own uploaded package; it has not had the install test that catalog apps get.'] : []),
-        ...(internetPlan?.warnings ?? []),
-        'The new version may change its data when it starts, and the old version may then not be able to read it. Only a backup made before the update brings the old data back.',
-        ...(onInternet.length ? [`This release says to keep ${pkgName} off the internet, and it is published at ${onInternet.join(', ')}. The update leaves that address as it is; withdraw it on the app page.`] : []),
-        ...(next.manifest.presentation?.releaseNotes ? [`Release notes: ${next.manifest.presentation.releaseNotes}`] : []),
-      ],
-      releaseHashes: next.hashes,
-      update: { fromRevision: inst.revision, toRevision: next.revision, fromVersion, toVersion, images, newSecrets, newStorage: newStorage.map((s) => s.id), newEndpoints: fresh.map((e) => e.id), releaseNotes: next.manifest.presentation?.releaseNotes ?? null },
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'update', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // decision 184: what the internet plans need to know about this machine
-  private internetContext(): { allApps: boolean; vpnReady: boolean } {
-    const s = this.ctx.egress?.setting();
-    return { allApps: s?.allApps ?? false, vpnReady: Boolean(s?.tunnel) };
-  }
-
-  // Configure (decisions 125/126): replace operator-provided secrets (values arrive with the submission)
-  // and/or change link providers of an installed app; the runner re-renders and recreates what changed.
-  private async configurePlan(req: Extract<PlanRequest, { kind: 'configure' }>, inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): Promise<PlanDto> {
-    const { repo, ids } = this.ctx;
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `configure requires an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? 'Reinstall it first.' : 'Fix the app first (Details shows the last error).' });
-    const pkg = loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId);
-    const wanted = [...new Set(req.secrets ?? [])];
-    for (const id of wanted) {
-      const claim = (pkg.manifest.secrets ?? []).find((s) => s.id === id);
-      if (!claim) throw new HarborError('INVALID_REQUEST', `${pkgName} has no secret ${id}`);
-      if (claim.source !== 'operator') throw new HarborError('INVALID_REQUEST', `secret ${id} is generated by Harbor and cannot be typed in`, { nextAction: 'Only secrets the package asks you for (source: operator) can be changed.' });
-    }
-    // decision 180: setting values are checked here (they are not secret: the plan lists them as changes)
-    const settingPlan = req.settings ? plannedConfigureSettings(pkg.manifest, readSettingOverrides(this.ctx.config.stateDir, inst.id), req.settings) : null;
-    // decision 184: internet access (rules + the resolver rendered into its containers: a running app is re-created)
-    const access = this.ctx.egress?.access(inst);
-    const internetPlan = req.internet !== undefined ? plannedConfigureInternet(packageInternet(pkg.manifest), access?.choice ?? null, req.internet, inst.name, { ...this.internetContext(), running: inst.desired === 'running', requireVpn: packageRequiresVpn(pkg.manifest), unreadable: access?.unreadable === 'choice' }) : null;
-    const loginPlan = req.login ? this.plannedLogin(pkg.manifest, inst, req.login) : null;
-    const othersChange = wanted.length > 0 || Object.keys(req.links ?? {}).length > 0 || Boolean(settingPlan?.changes.length) || Boolean(loginPlan?.changes.length);
-    // decision 205: CPU/memory limits; applied live when only values are set or tightened and nothing else re-creates
-    const resourcePlan = req.resources ? this.plannedResources(pkg, inst, req.resources, othersChange || Boolean(internetPlan && inst.desired === 'running')) : null;
-    if (!othersChange && !internetPlan && !resourcePlan) {
-      if (req.resources) throw new HarborError('INVALID_REQUEST', 'nothing to change: the app already has these limits', { nextAction: 'Choose a different priority or limit.' });
-      if (req.internet !== undefined) throw new HarborError('INVALID_REQUEST', 'nothing to change: the app already uses that internet access', { nextAction: 'Choose a different one.' });
-      if (req.settings && Object.keys(req.settings).length) throw new HarborError('INVALID_REQUEST', `nothing to change: ${Object.keys(req.settings).length === 1 ? 'that setting already has this value' : 'those settings already have these values'}`, { nextAction: 'Choose a different value.' });
-      throw new HarborError('INVALID_REQUEST', 'nothing to change', { nextAction: 'Name a secret to replace (--secret id=@file), a link provider (--link id=<app>), a setting (--set id=value) and/or internet access (--internet direct|vpn|offline|default). API: secrets, links, settings, internet, login or resources.' });
-    }
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    const keep = new Set((pkg.manifest.secrets ?? []).filter((s) => !wanted.includes(s.id)).map((s) => s.id));
-    const secrets = [...plannedSecrets(pkg.manifest, keep), ...(loginPlan?.secrets ?? [])];
-    const links = this.resolveLinks(pkg.manifest, identity, req.links ?? {}, { selfId: inst.id, existing: repo.linksOfConsumer(inst.id), allowClear: true, explicitOnly: true });
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets,
-      links,
-      ...(settingPlan?.settings.length ? { settings: settingPlan.settings, settingValues: settingPlan.values } : {}),
-      ...(internetPlan ? { internet: internetPlan.internet, internetOnly: !othersChange && !resourcePlan } : {}),
-      ...(resourcePlan ? { resources: resourcePlan.proposal, resourcesOnly: !othersChange && !internetPlan } : {}),
-      ...(loginPlan ? { login: { choices: loginPlan.choices, newPassword: loginPlan.newPassword } } : {}),
-      changes: [
-        ...(loginPlan?.changes ?? []),
-        ...wanted.map((id) => `Replace the stored value of ${id} with the one you provide (kept as a retained secret, never shown)`),
-        ...this.linkChanges(links, pkgName),
-        ...(settingPlan?.changes ?? []),
-        ...(internetPlan?.changes ?? []),
-        ...(resourcePlan?.changes ?? []),
-        ...(othersChange ? [`Re-render the private Compose file of "${inst.name}" and recreate the containers whose configuration changed (same volumes and ports), then check readiness`] : []),
-      ],
-      warnings: [...(internetPlan?.warnings ?? [])],
-      releaseHashes: inst.releaseHashes,
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'configure', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 205: a configure plan's change to the app's CPU/memory limits (each service: its package values with the
-  // operator's choice on top). `docker update` sets and tightens values on running containers; removing one (or going
-  // back to normal priority) needs new containers. recreated = another change in the plan re-creates them anyway.
-  private plannedResources(pkg: LoadedPackage, inst: InstanceRow, change: NonNullable<Extract<PlanRequest, { kind: 'configure' }>['resources']>, recreated: boolean): { proposal: NonNullable<PlanProposal['resources']>; changes: string[] } | null {
-    const host = this.hostCapacity();
-    const current = readResourceChoice(this.ctx.config.stateDir, inst.id);
-    let next: ReturnType<typeof nextChoice>;
-    try {
-      next = nextChoice(current, change, host);
-    } catch (e) {
-      throw new HarborError('INVALID_REQUEST', (e as Error).message, { nextAction: `This machine has ${host.cpus} CPU threads and ${Math.floor(host.memoryMiB / 1024)} GiB of memory.` });
-    }
-    if (sameChoice(current, next)) return null;
-    const services = Object.values(pkg.compose.services);
-    const changed = services.some((s) => !sameResources(effectiveResources(s, current, host), effectiveResources(s, next, host)));
-    const live = changed && !recreated && services.every((s) => appliesLive(effectiveResources(s, current, host), effectiveResources(s, next, host)));
-    const main = mainServiceOf(pkg.manifest, pkg.compose) ?? services[0]!;
-    const before = effectiveResources(main, current, host);
-    const after = effectiveResources(main, next, host);
-    const apply = !changed || recreated ? null : inst.desired !== 'running' ? 'next-start' : live ? 'live' : 'restart';
-    return { proposal: { choice: next, from: limitsOf(before), to: limitsOf(after), live, changed }, changes: resourceChangeLines(inst.name, before, after, apply) };
-  }
-
-  // Decision 195: a configure plan's change to the app's one login. Turning it on needs a password (a new one, or the
-  // one kept from before); the package's required/never cannot be overridden; a new password signs every browser out.
-  private plannedLogin(manifest: Manifest, inst: InstanceRow, change: LoginChange): { choices: Record<string, boolean>; newPassword: boolean; secrets: PlannedSecret[]; changes: string[] } {
-    const stored = readLoginChoices(this.ctx.config.stateDir, inst.id);
-    const login = appLoginOf(manifest, stored);
-    if (!login) throw new HarborError('INVALID_REQUEST', `${inst.name} has only API endpoints: their clients send their own login, so Harbor's login cannot go in front of them`);
-    if (login.locked === 'never') throw new HarborError('INVALID_REQUEST', `${inst.name}'s package says Harbor's login cannot go in front of it (its own apps and sync clients would stop working)`);
-    if (change.on === false && login.locked === 'required') throw new HarborError('INVALID_REQUEST', `${inst.name}'s package requires Harbor's login`, { nextAction: 'Change its password instead.' });
-    const secretsDir = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'secrets');
-    const willBeOn = change.on ?? login.on;
-    const secrets: PlannedSecret[] = [];
-    const changes: string[] = [];
-    if (change.password) {
-      secrets.push({ id: LOGIN_PASSWORD_SECRET, source: 'operator', prompt: `New password for ${inst.name}`, optional: false, minLength: 8, maxLength: 128, ask: 'required' });
-      changes.push(`Set a new password for ${inst.name}; every browser signed in with the old one has to sign in again`);
-    }
-    if (change.on !== undefined && change.on !== login.on) {
-      if (change.on && !change.password && loginSecretId(secretsDir, manifest) === null) throw new HarborError('INVALID_REQUEST', `turning on the password of ${inst.name} needs a password`, { nextAction: 'Give one with it (console: type or generate it; CLI: --password-stdin or --generate; API: login.password: true, then secrets["harbor.login"] in POST /v1/operations).' });
-      changes.push(change.on ? `Ask for ${inst.name}'s password first: every address shows Harbor's login page; ${inst.name} restarts once (its port moves to the login)` : `Stop asking for ${inst.name}'s password: anyone who reaches its addresses can open it; ${inst.name} restarts once`);
-    }
-    if (!willBeOn && change.password) changes.push('The password stays off; the new one is used when it is turned on');
-    return { choices: login.locked === 'required' ? stored : loginChoices(login, willBeOn), newPassword: change.password === true, secrets, changes };
-  }
-
-  // Decision 195: a login Harbor turns on while installing or adding a domain. Null = nothing to do (already on, or no
-  // password can go in front of this app); `login: false`/absent never gets here.
-  private generatedLogin(manifest: Manifest, name: string, stored: Record<string, boolean>): { proposal: NonNullable<PlanProposal['login']>; changes: string[] } | null {
-    const login = appLoginOf(manifest, stored);
-    if (!login || login.locked === 'never') throw new HarborError('INVALID_REQUEST', `Harbor's login cannot go in front of ${name} (its own apps and sync clients would stop working)`);
-    if (login.on) return null;
-    return { proposal: { choices: loginChoices(login, true), newPassword: false, generate: true }, changes: [`Ask for ${name}'s password first: Harbor makes one and shows it once when this finishes`] };
-  }
-
-  // Storage claims: managed Docker volumes by default; claims the manifest marks `external` may (or must)
-  // be bound to an operator-chosen host directory. Validation happens here so a bad folder never reaches Docker.
-  private resolveStorage(pkg: LoadedPackage, identity: InstanceIdentity, choices: Record<string, { hostPath: string }>, instances: InstanceRow[]): PlanProposal['storage'] {
-    const claims = pkg.manifest.storage ?? [];
-    for (const id of Object.keys(choices)) {
-      const claim = claims.find((c) => c.id === id);
-      if (!claim) throw new HarborError('INVALID_REQUEST', `package ${pkg.id} has no storage claim ${id}`);
-      if (!claim.external) throw new HarborError('INVALID_REQUEST', `storage claim ${id} of ${pkg.id} cannot be bound to a host folder`, { nextAction: 'Only claims the package marks as external accept a folder.' });
-    }
-    const inUse = instances.flatMap((i) => this.ctx.repo.resources(i.id).filter((r) => r.kind === 'bind').map((r) => ({ path: r.name, instance: i.name })));
-    const chosen: string[] = [];
-    return claims.map((claim) => {
-      const choice = choices[claim.id];
-      if (!choice) {
-        if (claim.external?.required) throw new HarborError('INVALID_REQUEST', `${pkg.manifest.metadata.name} needs a folder for ${claim.purpose} (storage claim ${claim.id})`, { nextAction: `Pass storage.${claim.id}.hostPath (CLI: --storage ${claim.id}=/path). ${claim.external.hint}` });
-        return { id: claim.id, composeVolume: claim.composeVolume, volumeName: ownedVolumeName(identity, claim.composeVolume), purpose: claim.purpose };
-      }
-      const { path: hostPath } = this.checkOwnFolder(choice.hostPath);
-      assertMarkerWritable(hostPath); // decision 121: the drive guard needs this app's marker in it
-      const clash = inUse.find((u) => hostPathsOverlap(u.path, hostPath));
-      if (clash) throw new HarborError('OWNERSHIP_CONFLICT', `${hostPath} overlaps ${clash.path}, already used by instance ${clash.instance}`, { nextAction: 'Choose a different folder; two apps must not share or nest their storage.' });
-      if (chosen.some((c) => hostPathsOverlap(c, hostPath))) throw new HarborError('INVALID_REQUEST', `folder ${hostPath} is used by two storage claims of the same install`);
-      chosen.push(hostPath);
-      return { id: claim.id, composeVolume: claim.composeVolume, volumeName: null, purpose: claim.purpose, hostPath, readOnly: claim.external?.readOnly ?? false };
-    });
-  }
-
-  // Where a tailnet / public exposure of `alloc` would live, after checking the provider is ready
-  // (shared by Publish and by install with a chosen main address, decision 116). Pushes plan warnings.
-  private async exposureTarget(via: ExposureVia, alloc: EndpointAllocation, pkg: LoadedPackage, pkgName: string, req: { hostname?: string; protection?: 'none' | 'basic'; proxyFrom?: string; gated?: boolean; installing?: boolean }, warnings: string[], reserved: number[] = []): Promise<{ hostname: string; port: number; protection: 'none' | 'basic' }> {
-    const { repo } = this.ctx;
-    let hostname: string;
-    let port: number;
-    let protection: 'none' | 'basic';
-    if (via !== 'tailnet') {
-      if (pkg.manifest.access?.keepPrivate) throw new HarborError('INVALID_STATE', `${pkgName} must stay off public addresses: its package says it is not safe on the internet`, { nextAction: 'Use it at home, or from elsewhere over Tailscale (Settings → Remote access).' });
-      if (req.gated !== true && !req.installing) warnings.push(...beforePublishing(pkg.manifest, pkgName));
-      if (req.gated !== true && req.installing && packageAccessOf(pkg.manifest).ownLogin === 'first-visitor') warnings.push(`Whoever opens ${pkgName} first becomes its owner, and it is on the internet as soon as it runs. Safer: install it for your own network, create your account, then add the domain.`);
-    }
-    if (via === 'proxy') {
-      // Decision 118: your own reverse proxy (Nginx Proxy Manager, Traefik, …) terminates TLS and forwards to
-      // this machine's LAN port. Harbor only records the hostname and which address may forward headers.
-      if (!this.ctx.config.lan.enabled) throw new HarborError('INVALID_STATE', 'your proxy reaches apps over the LAN, and LAN mode is off', { nextAction: 'Turn on LAN mode (bootstrap --lan), or publish with Harbor\'s own public proxy.' });
-      if (!req.hostname || !HOSTNAME_RE.test(req.hostname)) throw new HarborError('INVALID_REQUEST', 'needs the fully qualified hostname your proxy serves (e.g. cloud.example.com)');
-      const from = (req as { proxyFrom?: string }).proxyFrom?.trim() ?? '';
-      if (!isProxyAddress(from)) throw new HarborError('INVALID_REQUEST', 'needs the LAN address your proxy connects from (an IPv4/IPv6 address, e.g. 192.168.0.20)', { nextAction: 'Use the IP of the machine running your proxy, not a hostname or 127.0.0.1.' });
-      const lanIp = lanNames().find((n) => /^\d+\.\d+\.\d+\.\d+$/.test(n)) ?? '<this machine>';
-      warnings.push(`In your proxy, forward https://${req.hostname}/ to http://${lanIp}:${alloc.hostPort} (WebSockets on). Harbor runs nothing for this address: the certificate and the DNS record are your proxy's.`);
-      const open = req.gated === true ? null : openWarning(pkg.manifest, pkgName, req.hostname);
-      if (open) warnings.push(open);
-      return { hostname: req.hostname, port: 443, protection: 'none' };
-    }
-    if (via === 'tailnet') {
-      const st = await this.ctx.tailscale.status();
-      if (!st?.ready) throw new HarborError('UNSUPPORTED_CAPABILITY', 'Tailscale is not set up on this host', { nextAction: 'Re-run bootstrap with --with-tailscale and complete the login; see the Tailscale tool card.' });
-      if (!st.httpsEnabled) throw new HarborError('UNSUPPORTED_CAPABILITY', 'HTTPS certificates are not enabled for this tailnet', { nextAction: 'Enable MagicDNS and HTTPS certificates in the Tailscale admin console (DNS settings), then retry.' });
-      if (req.hostname && req.hostname !== st.dnsName) throw new HarborError('INVALID_REQUEST', `tailnet exposures use the node name ${st.dnsName}; a custom hostname is not possible`);
-      hostname = st.dnsName;
-      // Decision 133: its own port, never the app's. In LAN mode the app port is published on every
-      // interface (0.0.0.0), so tailscaled on the same number shares it with the app's plain-HTTP listener
-      // and later blocks the app's own container recreate ("failed to bind host port").
-      port = await this.tailnetPort([alloc.hostPort, ...reserved]);
-      protection = 'none'; // tailnet ACLs are the access control; serve has no auth layer
-      if (req.protection === 'basic') warnings.push('Basic-auth protection is not available on the tailnet path; access is governed by your tailnet ACLs.');
-    } else {
-      if (!(await this.ctx.caddy.available())) throw new HarborError('UNSUPPORTED_CAPABILITY', 'The public proxy (Caddy) is not set up on this host', { nextAction: 'Re-run bootstrap with --with-public-proxy; see the Public proxy tool card.' });
-      if (!req.hostname || !HOSTNAME_RE.test(req.hostname)) throw new HarborError('INVALID_REQUEST', 'public exposure needs a fully qualified hostname you control (e.g. n8n.example.com)');
-      hostname = req.hostname;
-      port = 443;
-      // an app that always asks for its own login, or an endpoint behind Harbor's (decision 194), needs no basic auth
-      const asks = asksForOwnLogin(pkg.manifest) || req.gated === true;
-      protection = req.protection ?? (asks ? 'none' : 'basic');
-      if (protection === 'none' && !asks) warnings.push(openWarning(pkg.manifest, pkgName, hostname)!);
-      const known = repo.domain(hostname);
-      if (known?.dnsState === 'points_here') warnings.push(`${hostname} points at this machine (checked ${known.checkedAt ?? 'recently'}); the certificate is requested from Let's Encrypt automatically once published.`);
-      else if (known) warnings.push(`${hostname} does not point at this machine yet (${known.dnsState.replace('_', ' ')}${known.note ? `: ${known.note}` : ''}); the certificate cannot be issued until it does.`);
-      else warnings.push(`DNS: an A/AAAA record for ${hostname} must point at this host's public address, and ports 80/443 must be reachable from the internet, or the certificate cannot be issued. Register the domain under Settings → Public addresses to have Harbor check it.`);
-    }
-    return { hostname, port, protection };
-  }
-
-  // Decision 145: move an encrypted app between install locations (data folder ↔ drive, drive ↔ drive).
-  // Same instance and same app key (passphrase, own words and Harbor card keep working); the target must
-  // be able to seal. A plain-volume app is sealed first (decision 142).
-  private movePlan(inst: InstanceRow, dirReq: string, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    const cut = this.cutCopy(inst, 'move');
-    if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `moving needs an installed app; ${inst.name} is ${inst.installState}`);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted; only an encrypted app can move as a whole`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
-    const hs = this.homeState(inst.id);
-    const reachable = this.unlockedApps.has(inst.id) || Boolean(hs?.silentUnlock && this.ctx.machineKey.unlocked);
-    if (!reachable) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: hs?.defaultKey ? 'Log in again so this machine can open it, then retry.' : 'Unlock it with its passphrase first, then retry.', reason: 'home-locked' });
-    if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can move`);
-    const dir = this.resolveInstallLocation(dirReq, repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
-    const target = path.posix.join(dir, inst.name);
-    if (target === home.name) throw new HarborError('INVALID_REQUEST', `${inst.name} already lives at ${home.name}`);
-    // an unfinished copy of this app at the target is deleted by the move itself before it starts again
-    if (existsSync(target) && unfinishedOf(repo, inst.id)?.newHome !== target) throw new HarborError('NAME_CONFLICT', `${target} already exists`, { nextAction: 'Pick another place, or remove that folder first.' });
-    const cand = this.installCandidates().find((c) => dir.startsWith(c.dir + '/'));
-    if (cand && cand.fsType !== 'unknown' && !['ext4', 'f2fs'].includes(cand.fsType.toLowerCase())) throw new HarborError('INVALID_STATE', `${cand.label} uses ${cand.fsType}, which cannot seal apps (needs ext4)`, { nextAction: 'Format the drive as ext4 in Settings → Storage, then move the app.' });
-    const toDrive = !this.isDataFolderLocation(dir);
-    const plain = plainPartsOf(repo.resources(inst.id));
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: { dir },
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [
-        ...(cut ? [leftoverChange(cut)] : []),
-        `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
-        `Create a sealed home at ${target}/ with the same app key (its passphrase, own words and your Harbor recovery key keep working)`,
-        `Copy its data from ${home.name} as root: decrypted only inside the kernel, written sealed at the target, verified by entry counts and bytes`,
-        ...plain.map((r) => `Copy volume ${r.name}, which is not encrypted yet, into the new home too; the plain volume is deleted with the old home`),
-        `Start ${pkgName} from the new place and check it answers (same name, ports, addresses, links and secrets)`,
-        `Only then delete the old home ${home.name}; any failure before that puts the app back where it was`,
-      ],
-      warnings: [
-        `${pkgName} is down while its data is copied.`,
-        `Needs free space for a full copy at ${dir}.`,
-        ...(toDrive ? ['On a drive the app stops when the drive is unplugged and starts again when it is back.'] : []),
-        ...keptCopyMoveWarnings(this.ctx, inst.id),
-      ],
-      releaseHashes: inst.releaseHashes,
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'move', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 151: the cold pass of a backup run. Submitted by the backup worker (actor `scheduler`) once
-  // the warm passes converged; the app is down only while what changed since the last pass is sent.
-  private backupPlan(inst: InstanceRow, runId: string, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    if (!UUID_RE.test(runId)) throw new HarborError('INVALID_REQUEST', 'invalid backup run id');
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `backing up needs an installed app; ${inst.name} is ${inst.installState}`);
-    if (!this.homeRow(inst.id)) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
-    const cap = this.ctx.backups?.policy().maxDowntimeMinutes ?? 5;
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [`Stop ${pkgName} ("${inst.name}"); its containers and data stay`, `Send what changed since the last pass to every backup place (at most ${cap} min)`, `Start ${pkgName} again and check it answers`],
-      warnings: [`${pkgName} is down while the last changes are sent (at most ${cap} min; it starts again either way).`],
-      releaseHashes: inst.releaseHashes,
-      backup: { runId },
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'backup', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 153: put an app back as it was at a restore point. The current home is kept aside until the
-  // operator deletes it; any failure puts it back and starts the app as it was.
-  private restorePlan(inst: InstanceRow, runId: string, targetId: string | undefined, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    const backups = this.ctx.backups;
-    if (!backups) throw new HarborError('UNSUPPORTED_CAPABILITY', 'backups are not available on this machine');
-    if (!['installed', 'needs_action', 'failed'].includes(inst.installState)) throw new HarborError('INVALID_STATE', `cannot restore ${inst.name} while it is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Wait for it to settle, then try again.' });
-    const again = this.cutCopy(inst, 'restore')?.oldHome === null; // "Restore again": there was no data before the cut one
-    if (!again) this.refuseUnfinished(inst, 'restore');
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
-    if (inst.installState === 'installed' && this.lostFolder(inst)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
-    if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
-    // After `harbor recovery import` on a new machine the app is known but its home is not there: it is made again from
-    // the backup, but only where Harbor may put one (never under the mount point of a drive that is not plugged in).
-    const lost = again || !existsSync(home.name);
-    if (lost) this.resolveInstallLocation(path.dirname(home.name), repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
-    const point = backups.resolvePoint(inst.id, runId, targetId);
-    const parts = notEncryptedParts(repo.resources(inst.id));
-    const notIn = parts.length ? [`${parts.join(', ')} of ${pkgName} is not encrypted, so it is not in this backup: it stays as it is now.`] : [];
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [
-        `Stop ${pkgName} ("${inst.name}") and delete its containers`,
-        lost ? `Its data is not on this machine (${home.name} does not exist): nothing to keep aside` : `Keep its current data aside at ${home.name}.before-restore-… (delete it later from the Backups tab)`,
-        `Create a fresh sealed home at ${home.name} with the same key and restore the data of ${point.snapshot.time} from ${point.target.name} into it`,
-        `Put back its secrets, settings and release as they were then, start it and check it answers (same name, ports, addresses and links)`,
-      ],
-      warnings: lost ? [`Anything ${pkgName} saved after ${point.snapshot.time} is not in this backup.`, ...notIn] : [...notIn, `Everything ${pkgName} saved after ${point.snapshot.time} is only in the copy kept aside.`, `${pkgName} is down while the data is restored.`, 'Needs free space for a second copy of the app at the same place.'],
-      releaseHashes: inst.releaseHashes,
-      restore: { runId, targetId: point.target.id, snapshotId: point.snapshot.id, sourceHome: point.home, sourceStage: point.stage, time: point.snapshot.time },
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'restore', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
+    if (req.kind === 'expose' || req.kind === 'unexpose' || req.kind === 'reconfigure') return exposurePlan(this.ctx, this, req, inst, pkgName, actor, now, expiresAt);
+    if (req.kind === 'seal') return sealPlan(this.ctx, this, inst, pkgName, actor, now, expiresAt);
+    if (req.kind === 'relink') return relinkPlan(this.ctx, this, inst, pkgName, actor, now, expiresAt);
+    if (req.kind === 'space') return spacePlan(this.ctx, this, inst, pkgName, actor, now, expiresAt);
+    if (req.kind === 'move') return movePlan(this.ctx, this, inst, req.location.dir, pkgName, actor, now, expiresAt);
+    if (req.kind === 'backup') return backupPlan(this.ctx, this, inst, req.runId, pkgName, actor, now, expiresAt);
+    if (req.kind === 'restore') return restorePlan(this.ctx, this, inst, req.runId, req.targetId, pkgName, actor, now, expiresAt);
+    if (req.kind === 'update') return updatePlan(this.ctx, this, req, inst, pkgName, actor, now, expiresAt);
+    if (req.kind === 'configure') return configurePlan(this.ctx, this, req, inst, pkgName, actor, now, expiresAt);
+    return basicPlan(this.ctx, this, req, inst, pkgName, actor, now, expiresAt);
   }
 
   // Decision 153: delete the copy of an app a restore kept aside. Not Docker, not the app's live data: the
@@ -3444,7 +1673,7 @@ export class ApplicationService {
     const inst = this.instanceRow(instanceId);
     const prev = this.ctx.backups?.previous(inst.id);
     if (!prev) throw new HarborError('NOT_FOUND', `${inst.name} keeps no copy from before a restore`);
-    if (prev.path === this.homeRow(inst.id)?.name) throw new HarborError('INVALID_STATE', 'that folder is the app\'s live home; refusing');
+    if (prev.path === this.keys.homeRow(inst.id)?.name) throw new HarborError('INVALID_STATE', 'that folder is the app\'s live home; refusing');
     if (existsSync(prev.path)) {
       if (this.ctx.crypto) await this.ctx.crypto.destroyHome({ instanceId: inst.id, home: prev.path });
       else rmSync(prev.path, { recursive: true, force: true });
@@ -3454,426 +1683,16 @@ export class ApplicationService {
     return { deleted: prev.path };
   }
 
-  // Decision 153: restore an app from a backup place onto THIS machine (a new machine, or an app purged
-  // here). Same identity (the instance id travels in the backup), fresh ports, an install plan whose
-  // home is created from the restore point instead of empty.
-  async restoreAppPlan(req: { targetId: string; instanceId: string; runId: string; location: { dir: string }; name?: string }, actor: string): Promise<PlanDto> {
-    const { repo, ids, clock, config } = this.ctx;
-    const backups = this.ctx.backups;
-    if (!backups) throw new HarborError('UNSUPPORTED_CAPABILITY', 'backups are not available on this machine');
-    const existing = repo.instance(req.instanceId);
-    if (existing && !existing.purgedAt) throw new HarborError('NAME_CONFLICT', 'that app is already on this machine', { nextAction: 'Restore it from its own Backups tab instead.' });
-    // An app fully uninstalled here keeps its row for history: the restored copy gets a fresh identity.
-    const instanceId = existing ? ids.uuid() : req.instanceId;
-    if (!this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-    const point = backups.resolvePoint(req.instanceId, req.runId, req.targetId);
-    const pkgId = tagValue(point.snapshot.tags, 'pkg') ?? '';
-    let pkg: LoadedPackageWithOrigin;
-    try {
-      pkg = this.ctx.packages.load(pkgId);
-    } catch (e) {
-      // only a missing package is "add it first"; "needs Harbor x.y.z" (or a broken package) says what it is
-      if (!HarborError.is(e, 'NOT_FOUND')) throw e;
-      throw new HarborError('NOT_FOUND', `this Harbor has no package ${pkgId}`, { nextAction: 'Add that app\'s package first (App Store → Your apps → Upload, or its git source), then restore again.' });
-    }
-    const instances = repo.listInstances();
-    const copies = instances.filter((i) => i.packageId === pkg.id);
-    if (!pkg.manifest.deployment.multiInstance && copies.length) throw new HarborError('NAME_CONFLICT', `${pkg.id} does not support multiple instances`, { nextAction: oneCopyNextAction(copies, 'restore') });
-    const taken = new Set(instances.map((i) => i.name));
-    const slug = point.home.split('/').pop() ?? pkg.id;
-    const proposed = proposeName(req.name ?? slug, taken, req.name);
-    if (proposed.error) throw new HarborError(proposed.taken ? 'NAME_CONFLICT' : 'INVALID_REQUEST', proposed.error);
-    const identity = identityFor(this.ctx.installationId, instanceId);
-    const endpoints = await this.allocatePorts(pkg);
-    const fixedPorts = await this.checkFixedPorts(pkg.manifest, null);
-    this.refuseUntrusted(pkg.manifest, pkg.origin, pkg.manifest.metadata.name);
-    const permissions = permissionsOf(pkg.manifest);
-    const gpu = await this.planGpu(pkg.manifest);
-    const storage = this.resolveStorage(pkg, identity, {}, instances);
-    const dir = this.resolveInstallLocation(req.location.dir, instances, pkg.id);
-    const target = path.posix.join(dir, proposed.name);
-    if (existsSync(target)) throw new HarborError('NAME_CONFLICT', `${target} already exists`, { nextAction: 'Pick another name or place.' });
-    const now = clock.now();
-    const proposal: PlanProposal = {
-      packageId: pkg.id,
-      revision: pkg.revision,
-      name: proposed.name,
-      project: identity.project,
-      endpoints,
-      ports: fixedPorts,
-      permissions,
-      ...(gpu ? { gpu } : {}),
-      storage,
-      location: { dir, defaultKey: true },
-      secrets: (pkg.manifest.secrets ?? []).map((s) => ({ id: s.id })),
-      changes: [
-        `Restore ${pkg.manifest.metadata.name} as it was at ${point.snapshot.time}, from ${point.target.name}`,
-        `Create a sealed home at ${target}/ with the app's own key; this machine unlocks it when you log in, and your Harbor recovery key opens it anywhere`,
-        `Put back its secrets, then create Compose project ${identity.project}`,
-        // decision 180: the restore point carries the settings the app had (none stored = the defaults)
-        ...(pkg.manifest.settings?.length ? ['Put back the settings it had at the restore point (any it never changed follow this release\'s defaults)'] : []),
-        ...endpoints.map((e) => `Publish endpoint ${e.id}: 127.0.0.1:${e.hostPort} -> ${e.service}:${e.containerPort}`),
-        ...requiredLoginChanges(pkg.manifest),
-        ...this.fixedPortChanges(fixedPorts, permissions),
-        ...(gpu ? gpuChanges(pkg.manifest, gpu) : []),
-      ],
-      warnings: ['Ports are allocated fresh on this machine; addresses differ from the previous one.', ...(tagValue(point.snapshot.tags, 'pkg') && pkg.revision ? [`It runs package revision ${pkg.revision} here; the app updates its own data if that is newer than the one it was backed up with.`] : [])],
-      releaseHashes: pkg.hashes,
-      restore: { runId: req.runId, targetId: point.target.id, snapshotId: point.snapshot.id, sourceHome: point.home, sourceStage: point.stage, time: point.snapshot.time, ...(instanceId !== req.instanceId ? { fromInstanceId: req.instanceId } : {}) },
-    };
-    await this.validateProspective(pkg, identity, endpoints);
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'install', instanceId, proposal, expectedGeneration: 0, createdAt: rfc3339(now), expiresAt: rfc3339(addSeconds(now, config.planTtlSeconds)) };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
+  restoreAppPlan(req: Parameters<typeof restoreAppPlan>[2], actor: string): Promise<PlanDto> {
+    return restoreAppPlan(this.ctx, this, req, actor);
   }
 
-  // Decision 142: `harbor seal` — an app on plain Docker volumes moves into a sealed home in the Harbor
-  // data folder (Harbor's own key), same instance: id, name, ports, links, addresses and secrets stay.
-  private sealPlan(inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    const cut = this.cutCopy(inst, 'seal');
-    if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `sealing needs an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Repair it first (harbor repair).' });
-    const resources = repo.resources(inst.id);
-    const has = this.homeRow(inst.id); // an encrypted app can still have a part that is not (home-guard.ts)
-    const plain = plainPartsOf(resources);
-    if (has && !plain.length) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
-    if (has && this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before the rest of it can be encrypted`);
-    if (has) this.refuseUnreachableHome(inst, 'encrypt');
-    const folders = resources.filter((r) => r.kind === 'bind');
-    if (!plain.length) throw new HarborError('INVALID_STATE', `${inst.name} keeps no data in Harbor volumes${folders.length ? ' (only in your own folders, which Harbor never moves)' : ''}; there is nothing to seal`);
-    if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
-    const dir = has ? path.posix.dirname(has.name) : this.resolveInstallLocation(path.posix.join(this.ctx.config.userDataDir, 'harbor-apps', inst.packageId), repo.listInstances(), inst.packageId);
-    const home = has?.name ?? `${dir}/${inst.name}`;
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: has ? { dir } : { dir, defaultKey: true },
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [
-        ...(cut ? [leftoverChange(cut)] : []),
-        `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
-        ...(has ? [] : [`Create a sealed home at ${home}/ with Harbor's own key; this machine unlocks it when you log in`]),
-        ...plain.map((r) => `Copy volume ${r.name} into the sealed home${has ? ` the app already has (${home})` : ''} as root and verify entry counts and bytes`),
-        `Start ${pkgName} on the sealed copies and check it answers (same name, ports, addresses, links and secrets)`,
-        `Only then delete the plain volume${plain.length === 1 ? '' : 's'} ${plain.map((r) => r.name).join(', ')}; any failure before that puts the app back on them`,
-      ],
-      warnings: [
-        `${pkgName} is down while its data is copied.`,
-        has ? `Needs free space at ${home} for one extra copy of that part.` : 'Needs free space for one extra copy of the data on the system disk.',
-        'Old blocks of the plain volumes cannot be scrubbed from the disk: they may stay recoverable until overwritten.',
-        ...(folders.length ? [`Your own folder${folders.length === 1 ? '' : 's'} ${folders.map((f) => f.name).join(', ')} stay${folders.length === 1 ? 's' : ''} as ${folders.length === 1 ? 'it is' : 'they are'} (not encrypted).`] : []),
-      ],
-      releaseHashes: inst.releaseHashes,
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'seal', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 171: put an app's links back with only the names Harbor gives. Queued once after an upgrade by
-  // the daemon (actor `link-guard`) for links Compose attached before 0.32.0; no container is recreated.
-  private relinkPlan(inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `${inst.name} is ${inst.installState}; its links are attached again when it starts`);
-    const links = [...repo.linksOfConsumer(inst.id), ...repo.linksOfProvider(inst.id)].filter((l) => l.state === 'active' && l.providerInstanceId);
-    if (!links.length) throw new HarborError('INVALID_STATE', `${inst.name} has no active link`);
-    const others = [...new Set(links.map((l) => (l.consumerInstanceId === inst.id ? l.providerInstanceId! : l.consumerInstanceId)))].map((id) => repo.instance(id)?.name ?? id);
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [
-        `Attach the private link${links.length === 1 ? '' : 's'} of ${pkgName} ("${inst.name}") with ${others.join(', ')} again, with only the names Harbor gives (no app answers there to its service names any more)`,
-        'Same containers, data, ports and addresses; nothing is recreated',
-      ],
-      warnings: [`The link${links.length === 1 ? '' : 's'} drop${links.length === 1 ? 's' : ''} for a moment while ${links.length === 1 ? 'it is' : 'they are'} attached again.`],
-      releaseHashes: inst.releaseHashes,
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'relink', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 202: put an app's containers on the network its space wants (or take them off), live. Queued by the
-  // spaces service (actor `space-policy`) after a space's apps or its shared switch change; nothing is recreated.
-  private spacePlan(inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `${inst.name} is ${inst.installState}; its space network is attached when it starts`);
-    const space = spaceOfInstance(this.ctx, inst.id);
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [
-        space?.shared
-          ? `Put ${pkgName} ("${inst.name}") on the shared network of space ${space.name}: every app of the space reaches it, and it reaches them, by name`
-          : `Take ${pkgName} ("${inst.name}") off any space network${space ? ` (space ${space.name} does not share one)` : ''}`,
-        'Same containers, data, ports and addresses; nothing is recreated',
-      ],
-      warnings: [],
-      releaseHashes: inst.releaseHashes,
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'space', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 135: `unexpose` on a removed app forgets an address Remove kept for Reinstall (nothing is
-  // served for it right now, so no provider is touched).
-  private forgetRetainedPlan(req: Extract<PlanRequest, { kind: 'unexpose' }>, inst: InstanceRow, actor: string, now: Date, expiresAt: string): PlanDto {
-    const { repo, ids } = this.ctx;
-    const endpointId = req.endpointId ?? this.packageMeta(inst).primaryEndpoint;
-    const kept = (retainedExposures(repo, inst.id)?.items ?? []).filter((x) => x.endpointId === endpointId && x.via === req.via && (req.hostname === undefined || x.hostname === req.hostname));
-    if (!kept.length) throw new HarborError('NOT_FOUND', `${inst.name} is removed and keeps no ${req.via} address${req.hostname ? ` at ${req.hostname}` : ''} for Reinstall`);
-    if (kept.length > 1) throw new HarborError('INVALID_REQUEST', `${inst.name} keeps ${kept.length} ${req.via} addresses (${kept.map((x) => x.hostname).join(', ')})`, { nextAction: `Name the one to forget: harbor unexpose ${inst.name} --via ${req.via} --host <hostname> (API: hostname)` });
-    const x = kept[0]!;
-    const proposal: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [`Forget ${exposureUrl(x)}: ${inst.name} is removed, so nothing serves it now, and Reinstall will not publish it again`],
-      warnings: [],
-      releaseHashes: inst.releaseHashes,
-      exposure: { endpointId, via: x.via, hostname: x.hostname, port: x.port, protection: x.protection, makePrimary: false, forget: true },
-    };
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'unexpose', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  private async exposurePlan(req: Extract<PlanRequest, { kind: 'expose' | 'unexpose' | 'reconfigure' }>, inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): Promise<PlanDto> {
-    const { repo, ids } = this.ctx;
-    // Decision 135: withdrawing an address is also the way out of a broken state (needs_action/failed:
-    // the address that broke an update must be removable through Harbor), and on a removed app it
-    // forgets an address kept for Reinstall. Publishing and switching still need an installed app.
-    const repairable = inst.installState === 'needs_action' || inst.installState === 'failed';
-    if (req.kind === 'unexpose' && inst.installState === 'retained') return this.forgetRetainedPlan(req, inst, actor, now, expiresAt);
-    if (inst.installState !== 'installed' && !(req.kind === 'unexpose' && repairable)) {
-      throw new HarborError('INVALID_STATE', `${req.kind === 'unexpose' ? 'withdrawing an address' : 'exposure changes'} require${req.kind === 'unexpose' ? 's' : ''} an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : repairable ? `Withdraw the address that is in the way (harbor unexpose ${inst.name} --via <via>), then retry: harbor retry ${inst.name}` : 'Wait for the current operation to finish.' });
-    }
-    const meta = this.packageMeta(inst);
-    const pkg = loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId);
-    const existing = repo.exposures(inst.id);
-    const base: PlanProposal = {
-      packageId: inst.packageId,
-      revision: inst.revision,
-      name: inst.name,
-      project: inst.project,
-      endpoints: inst.endpoints,
-      storage: [],
-      location: null,
-      secrets: inst.secrets.map((s) => ({ id: s.id })),
-      changes: [],
-      warnings: [],
-      releaseHashes: inst.releaseHashes,
-    };
-    const hasBaseUrlBindings = (pkg.manifest.configuration ?? []).length > 0;
-    if (req.kind === 'reconfigure') {
-      if (req.primary !== 'loopback' && !existing.some((e) => e.via === req.primary)) throw new HarborError('INVALID_REQUEST', `instance ${inst.name} has no ${req.primary} exposure to make primary`);
-      // Decision 127: with several public hostnames, `hostname` names the main one (default: the first published).
-      let label: string = req.primary;
-      if (req.hostname !== undefined) {
-        if (req.primary !== 'public') throw new HarborError('INVALID_REQUEST', 'a hostname picks the main address only among public addresses');
-        if (!existing.some((e) => e.via === 'public' && e.endpointId === meta.primaryEndpoint && e.hostname === req.hostname)) throw new HarborError('INVALID_REQUEST', `${inst.name} is not published at ${req.hostname}`, { nextAction: `Publish it there first: harbor expose ${inst.name} --via public --host ${req.hostname} (API: hostname)` });
-      }
-      if (req.primary === 'public') {
-        const current = inst.primaryExposure === 'public' ? mainPublicExposure(existing, meta.primaryEndpoint, inst.primaryHost) : null;
-        const target = req.hostname ?? (current ? current.hostname : mainPublicExposure(existing, meta.primaryEndpoint, null)?.hostname ?? null);
-        if (current && current.hostname === target) throw new HarborError('INVALID_STATE', `https://${target}/ is already the primary address of ${inst.name}`);
-        base.primaryHost = target;
-        if (target) label = `https://${target}/`;
-      } else if (req.primary === inst.primaryExposure) throw new HarborError('INVALID_STATE', `${req.primary} is already the primary address of ${inst.name}`);
-      base.primary = req.primary;
-      base.changes.push(`Make ${label} the primary address of "${inst.name}"`, hasBaseUrlBindings ? `Re-render the private Compose file with the new base URL and recreate ${pkgName}'s containers (same volumes, secrets and ports), then check readiness` : 'No package configuration depends on the base URL; only Harbor\'s records change');
-      const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'reconfigure', instanceId: inst.id, proposal: base, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-      repo.insertPlan(plan);
-      return this.plan(plan.id);
-    }
-    const endpointId = req.endpointId ?? meta.primaryEndpoint;
-    const alloc = inst.endpoints.find((e) => e.id === endpointId);
-    if (!alloc) throw new HarborError('INVALID_REQUEST', `instance ${inst.name} has no endpoint ${endpointId}`);
-    if (req.kind === 'unexpose') {
-      const candidates = existing.filter((x) => x.endpointId === endpointId && x.via === req.via && (req.hostname === undefined || x.hostname === req.hostname));
-      if (!candidates.length) throw new HarborError('NOT_FOUND', req.hostname ? `${inst.name}/${endpointId} is not exposed via ${req.via} at ${req.hostname}` : `${inst.name}/${endpointId} is not exposed via ${req.via}`);
-      // Decision 127: several public hostnames — never guess which one to withdraw.
-      if (candidates.length > 1) throw new HarborError('INVALID_REQUEST', `${inst.name}/${endpointId} is published under ${candidates.length} ${req.via} hostnames (${candidates.map((x) => x.hostname).join(', ')})`, { nextAction: `Name the one to withdraw: harbor unexpose ${inst.name} --via ${req.via} --host <hostname> (API: hostname)` });
-      const e = candidates[0]!;
-      base.exposure = { endpointId, via: e.via, hostname: e.hostname, port: e.port, protection: e.protection, makePrimary: false };
-      base.changes.push(req.via === 'proxy' ? `Forget the address ${exposureUrl(e)} of "${inst.name}" (remove it from your proxy yourself)` : `Remove the ${req.via} address ${exposureUrl(e)} of "${inst.name}" (${req.via === 'public' ? 'Caddy route and its certificate' : 'tailscale serve entry'})`);
-      const isMain = inst.primaryExposure === req.via && (req.via !== 'public' || (endpointId === meta.primaryEndpoint && mainPublicExposure(existing, endpointId, inst.primaryHost)?.id === e.id));
-      const next = req.via === 'public' && isMain ? existing.find((x) => x.via === 'public' && x.endpointId === endpointId && x.id !== e.id) : undefined;
-      if (isMain && next) {
-        // Another public hostname stays: it becomes the main address instead of falling back to loopback.
-        base.primary = 'public';
-        base.primaryHost = next.hostname;
-        base.changes.push(hasBaseUrlBindings ? `It is the primary address: ${exposureUrl(next)} becomes the primary address and containers are recreated with that base URL` : `It is the primary address: ${exposureUrl(next)} becomes the primary address`);
-      } else if (isMain) {
-        base.primary = 'loopback';
-        base.changes.push(hasBaseUrlBindings ? 'It is the primary address: switch back to loopback and recreate containers with the loopback base URL' : 'It is the primary address: switch back to loopback');
-      }
-      if (e.protection === 'basic') base.changes.push('Retain the generated basic-auth credentials (instance secret) for a later re-exposure');
-      // decision 177: withdrawing it by hand keeps the every-app policy from publishing it again
-      // (on or off: a withdrawal by hand is remembered, so turning the policy on later does not undo it)
-      if (e.via === 'tailnet' && endpointId === meta.primaryEndpoint && actor !== TAILNET_POLICY_ACTOR) {
-        base.notes = [this.tailnetAll.setting().enabled ? 'Every app on Tailscale is on: withdrawing this one keeps it off the tailnet from now on (turn its "On Tailscale" switch back on in its drawer to undo).' : 'Withdrawing it by hand also keeps it off the tailnet if you turn on Every app on Tailscale later (its "On Tailscale" switch in its drawer undoes that).'];
-      }
-      const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'unexpose', instanceId: inst.id, proposal: base, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-      repo.insertPlan(plan);
-      return this.plan(plan.id);
-    }
-    // expose
-    // Decision 127: a public endpoint may carry several hostnames (one row, route and certificate each);
-    // the tailnet has one node name and your own proxy one record, so those stay one per endpoint.
-    const sameVia = existing.filter((x) => x.endpointId === endpointId && x.via === req.via);
-    if (req.via === 'public') {
-      if (req.hostname && sameVia.some((x) => x.hostname === req.hostname)) throw new HarborError('INVALID_STATE', `${inst.name}/${endpointId} is already published at https://${req.hostname}/`, { nextAction: `To change its protection, withdraw it first: harbor unexpose ${inst.name} --via public --host ${req.hostname} (API: hostname)` });
-    } else if (sameVia.length) throw new HarborError('INVALID_STATE', `${inst.name}/${endpointId} is already exposed via ${req.via}`, { nextAction: 'Unexpose it first to change hostname or protection.' });
-    if (req.via === 'public' && req.hostname && repo.exposures().some((x) => x.via === 'proxy' && x.hostname === req.hostname)) throw new HarborError('NAME_CONFLICT', `https://${req.hostname}/ is already recorded as an address on your own proxy`);
-    const endpoint = pkg.manifest.endpoints[endpointId]!;
-    const currentLogin = this.appLogin(inst);
-    const exposeLogin = req.login ? this.generatedLogin(pkg.manifest, inst.name, readLoginChoices(this.ctx.config.stateDir, inst.id)) : null;
-    if (exposeLogin) base.login = exposeLogin.proposal;
-    const { hostname, port, protection } = await this.exposureTarget(req.via, alloc, pkg, pkgName, { ...req, gated: req.login === true || Boolean(currentLogin?.on && currentLogin.endpoints.includes(alloc.id)) }, base.warnings);
-    const taken = repo.exposureByAddress(req.via, hostname, port);
-    if (taken) throw new HarborError('NAME_CONFLICT', `${exposureUrl({ via: req.via, hostname, port })} is already used by another exposure`);
-    if (endpoint.browserContext === 'ordinary') base.warnings.push('This endpoint is declared for ordinary browser contexts; it will still be served over HTTPS.');
-    if (req.via === 'proxy' && req.makePrimary) throw new HarborError('INVALID_REQUEST', 'an address on your own proxy cannot be the main address (Harbor does not control its certificate)');
-    base.exposure = { endpointId, via: req.via, hostname, port, protection, makePrimary: req.makePrimary ?? false, ...(req.via === 'proxy' ? { proxyFrom: req.proxyFrom! } : {}) };
-    if (req.makePrimary && req.via !== 'proxy') {
-      base.primary = req.via;
-      if (req.via === 'public') base.primaryHost = hostname;
-    }
-    base.changes.push(
-      ...(req.via === 'public' && sameVia.length ? [`Keep ${sameVia.map((x) => exposureUrl(x)).join(', ')}; the new name gets its own Caddy route and certificate`] : []),
-      req.via === 'proxy'
-        ? `Record https://${hostname}/ as an address of "${inst.name}" served by your proxy at ${req.proxyFrom}; trust forwarded headers from that address only`
-        : `Publish "${inst.name}" endpoint ${endpointId} at ${exposureUrl(base.exposure)} via ${req.via === 'public' ? 'Caddy (Let\'s Encrypt certificate)' : 'tailscale serve (tailnet certificate)'} -> 127.0.0.1:${alloc.hostPort}`,
-      ...(exposeLogin ? [...exposeLogin.changes, `${inst.name} restarts once (its port moves to the login)`] : []),
-      ...(protection === 'basic' ? ['Generate retained basic-auth credentials (shown once when the operation completes)'] : []),
-      ...(req.makePrimary ? [hasBaseUrlBindings ? 'Make it the primary address and recreate containers with the new base URL' : 'Make it the primary address'] : []),
-      'Verify the address answers over HTTPS before marking it active',
-    );
-    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'expose', instanceId: inst.id, proposal: base, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
-    repo.insertPlan(plan);
-    return this.plan(plan.id);
-  }
-
-  // Decision 133: a tailnet address's own port, from the top of the app range down (app ports grow from
-  // the bottom up), never a claimed app port, another tailnet address, a Docker-published port or a port
-  // with any listener on it right now (the probe also sees wildcard 0.0.0.0 listeners).
-  async tailnetPort(reserved: number[] = []): Promise<number> {
-    const { repo, docker, ports, config } = this.ctx;
-    // decision 177: also the ports of plans still open for review (a tailnet address or an install's app ports),
-    // or a background plan (the every-app policy) could take the number a reviewed plan was shown
-    const taken = new Set<number>([config.listen.port, ...repo.claimedPorts().map((c) => c.port), ...repo.exposures().filter((e) => e.via === 'tailnet').map((e) => e.port), ...this.openPlanPorts(true), ...reserved]);
-    try {
-      for (const p of await docker.publishedHostPorts()) taken.add(p);
-    } catch (e) {
-      throw new HarborError('DOCKER_UNAVAILABLE', `cannot query Docker port bindings: ${(e as Error).message}`);
-    }
-    for (let p = config.appPortRange.to; p >= config.appPortRange.from; p--) {
-      if (taken.has(p)) continue;
-      if (await ports.free(p)) return p;
-    }
-    throw new HarborError('PORT_CONFLICT', `no free port left in ${config.appPortRange.from}-${config.appPortRange.to} for a tailnet address`, { nextAction: 'Withdraw an address or remove an app you no longer use, then try again.' });
-  }
-
-  // Ports held by plans still open for review: their tailnet address (decision 133), plus, with endpoints, the app
-  // ports an install plan allocated (not claimed until it is submitted).
-  private openPlanPorts(endpoints: boolean): number[] {
-    const out: number[] = [];
-    for (const p of this.ctx.repo.openPlans(rfc3339(this.ctx.clock.now()))) {
-      if (p.proposal.exposure?.via === 'tailnet') out.push(p.proposal.exposure.port);
-      if (endpoints && p.kind === 'install') out.push(...(p.proposal.endpoints ?? []).map((e) => e.hostPort));
-    }
-    return out;
-  }
-
-  private async allocatePorts(pkg: LoadedPackage, alsoUnavailable: Set<number> = new Set()) {
-    const { repo, docker, ports, config } = this.ctx;
-    // tailnet addresses hold their own ports (decision 133): an app port there would clash again (so do the
-    // tailnet ports of plans still open for review, decision 177)
-    const unavailable = new Set<number>([config.listen.port, ...repo.claimedPorts().map((c) => c.port), ...repo.exposures().filter((e) => e.via === 'tailnet').map((e) => e.port), ...this.openPlanPorts(false), ...alsoUnavailable]);
-    try {
-      for (const p of await docker.publishedHostPorts()) unavailable.add(p);
-    } catch (e) {
-      throw new HarborError('DOCKER_UNAVAILABLE', `cannot query Docker port bindings: ${(e as Error).message}`);
-    }
-    // Lowest candidates first; any port with an actual listener is excluded and allocation retried.
-    for (let round = 0; round < 64; round++) {
-      const candidates = allocateEndpoints(pkg.manifest, config.appPortRange, unavailable);
-      let clean = true;
-      for (const c of candidates) {
-        if (!(await ports.free(c.hostPort))) {
-          unavailable.add(c.hostPort);
-          clean = false;
-        }
-      }
-      if (clean) return candidates;
-    }
-    throw new HarborError('PORT_CONFLICT', 'could not find free loopback ports after repeated attempts');
-  }
-
-  // Non-mutating Compose canonical validation of the prospective model, in a scratch directory.
-  // Decision 163: fixed ports are not allocated, so check them: outside Harbor's own ports, not claimed by another
-  // app (retained ones keep theirs), not published by Docker, and free on every interface right now. Ports this
-  // instance already holds (an update) are its own.
-  private async checkFixedPorts(manifest: Manifest, selfId: string | null): Promise<FixedPortDto[]> {
-    const { repo, docker, ports, config } = this.ctx;
-    const wanted = fixedPortsOf(manifest);
-    if (!wanted.length) return wanted;
-    const claims = repo.claimedPorts();
-    let published: number[];
-    try {
-      published = await docker.publishedHostPorts();
-    } catch (e) {
-      throw new HarborError('DOCKER_UNAVAILABLE', `cannot query Docker port bindings: ${(e as Error).message}`);
-    }
-    for (const p of wanted) {
-      const where = `${manifest.metadata.name} needs ${p.protocol.toUpperCase()} port ${p.hostPort}`;
-      if (p.hostPort === config.listen.port || (p.hostPort >= config.appPortRange.from && p.hostPort <= config.appPortRange.to)) {
-        throw new HarborError('PORT_CONFLICT', `${where}, which is one of Harbor's own ports`, { nextAction: 'Change Harbor\'s app port range in its configuration, or use a package with another port.' });
-      }
-      const claim = claims.find((c) => c.port === p.hostPort);
-      if (claim && claim.instanceId === selfId) continue;
-      if (claim) {
-        const holder = repo.instance(claim.instanceId);
-        throw new HarborError('PORT_CONFLICT', `${where}, which ${holder ? `${holder.name}${holder.installState === 'retained' ? ' (removed, data kept)' : ''}` : 'another app'} holds`, { nextAction: holder?.installState === 'retained' ? `Purge ${holder.name} to free the port, or reinstall it instead.` : 'Remove the app that holds it first.' });
-      }
-      if (published.includes(p.hostPort) || (ports.udpFree && !(await ports.udpFree(p.hostPort)))) {
-        throw new HarborError('PORT_CONFLICT', `${where}, which something else on this machine already uses`, { nextAction: `Stop whatever listens on ${p.protocol.toUpperCase()} ${p.hostPort} (another VPN server?), then plan again.` });
-      }
-    }
-    return wanted;
+  tailnetPort(reserved: number[] = []): Promise<number> {
+    return tailnetPort(this.ctx, reserved);
   }
 
   // Decision 179: the graphics card apps granted gpu get on this machine (Settings overview, `harbor gpu`)
   async hostGpu(): Promise<GpuDto> {
-    return gpuDto(await this.ctx.gpu.detect());
-  }
-
-  // Decision 179: the graphics card found now, recorded in plans of packages that grant gpu (undefined otherwise)
-  private async planGpu(manifest: Manifest): Promise<PlanProposal['gpu']> {
-    if (!gpuServicesOf(manifest).length) return undefined;
     return gpuDto(await this.ctx.gpu.detect());
   }
 
@@ -3895,31 +1714,6 @@ export class ApplicationService {
     const rendered = gpuFromRendered(model, services).kind;
     const keepsNvidia = found.kind === 'none' && found.problem === 'NVIDIA_REBOOT_NEEDED' && rendered === 'nvidia';
     return { ...gpuDto(found), inUse: (found.kind !== 'none' && rendered === found.kind) || keepsNvidia };
-  }
-
-  // plan lines for fixed ports and permissions (decision 163)
-  private fixedPortChanges(ports: FixedPortDto[], perms: { service: string; permission: ManifestPermission }[]): string[] {
-    return [
-      ...ports.map((p) => `Open ${p.protocol.toUpperCase()} port ${p.hostPort} on every network of this machine for ${p.purpose} (-> ${p.service}:${p.containerPort}); to reach it from the internet, forward ${p.protocol.toUpperCase()} ${p.hostPort} on your router to this machine`),
-      ...perms.map((p) => `Allow ${p.service}: ${PERMISSION_LABEL[p.permission]}`),
-    ];
-  }
-
-  private async validateProspective(pkg: LoadedPackage, identity: ReturnType<typeof identityFor>, endpoints: PlanProposal['endpoints']): Promise<void> {
-    const builtImages = Object.fromEntries(Object.entries(pkg.release.builds ?? {}).map(([svc, b]) => [svc, b.tag]));
-    const rendered = renderCompose({ manifest: pkg.manifest, compose: pkg.compose, identity, endpoints, secretValues: null, builtImages });
-    const scratch = path.join(this.ctx.config.stateDir, 'scratch', identity.instanceId);
-    mkdirSync(scratch, { recursive: true, mode: 0o700 });
-    const file = path.join(scratch, 'compose.yaml');
-    try {
-      writeFileSync(file, rendered.yaml, { mode: 0o600 });
-      await this.ctx.compose.config({ projectDir: scratch, projectName: identity.project, file }, 60_000);
-    } catch (e) {
-      if (e instanceof ComposeError) throw new HarborError('INVALID_PACKAGE', `Compose rejected the generated model: ${e.message}`);
-      throw e;
-    } finally {
-      if (existsSync(scratch)) rmSync(scratch, { recursive: true, force: true });
-    }
   }
 
   // ---- submission (atomic claims + idempotency)
@@ -4139,18 +1933,6 @@ export class ApplicationService {
   }
 }
 
-// Decision 116: an app whose main endpoint does not work at all over plain http (n8n's secure-only
-// login cookie, Vaultwarden's WebCrypto vault). `browserContext: secure` alone only means "better on HTTPS".
-export function requiresHttps(pkg: LoadedPackage): boolean {
-  return pkg.manifest.endpoints[pkg.manifest.ui.primaryEndpoint]?.httpsRequired === true;
-}
-
-// Decision 118: the address an operator's own proxy connects from — a literal IP that is not loopback.
-export function isProxyAddress(s: string): boolean {
-  if (/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(s)) return s.split('.').every((n) => Number(n) <= 255) && !s.startsWith('127.') && s !== '0.0.0.0';
-  return /^[0-9a-f:]+$/i.test(s) && s.includes(':') && s !== '::1' && s !== '::';
-}
-
 // Decision 122: where a notification is fixed, by kind (no stored column: derived, so old rows link too).
 export function notificationLink(kind: string): string | null {
   if (kind === 'drive-attention' || kind.startsWith('device-') || kind === 'storage-missing') return '#/settings/storage';
@@ -4243,9 +2025,4 @@ export function notificationActions(kind: string, instanceId: string | null): No
     default:
       return assertNever(kind, 'notification kind');
   }
-}
-
-// Decision 194: what an install/adopt/restore review says about the logins the package requires
-function requiredLoginChanges(manifest: Manifest): string[] {
-  return appLoginOf(manifest, {})?.locked === 'required' ? [`Ask for ${manifest.metadata.name}'s password first at every address (generated now, shown after install and on the app page)`] : [];
 }
