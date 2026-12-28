@@ -14,6 +14,7 @@ import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
 import { RecoveryReconnect } from '../RecoveryReconnect';
 import { ShowRecoveryKey } from '../RecoveryReminder';
+import { TokensCard } from '../Tokens';
 import { recoveryCheckLines, type RecoveryCheckLine } from '../../../../src/recovery-check-text';
 import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
@@ -755,6 +756,7 @@ function Account() {
   const [again, setAgain] = useState('');
   const [msg, setMsg] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tokensEnded, setTokensEnded] = useState(0);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
@@ -765,7 +767,8 @@ function Account() {
       setCurrent('');
       setNext('');
       setAgain('');
-      setMsg({ tone: 'ok', text: `Password changed. ${r.revokedSessions} other session${r.revokedSessions === 1 ? '' : 's'} logged out; this one stays.` });
+      setMsg({ tone: 'ok', text: `Password changed. ${r.revokedSessions} other session${r.revokedSessions === 1 ? '' : 's'} logged out; this one stays.${r.revokedTokens ? ` ${r.revokedTokens === 1 ? 'The token' : `The ${r.revokedTokens} tokens`} of your scripts and AI agents ended too.` : ''}` });
+      setTokensEnded((x) => x + 1);
     } catch (err) {
       setMsg({ tone: 'bad', text: err instanceof ApiError ? `${err.message}. ${err.nextAction}` : String(err) });
     } finally {
@@ -779,7 +782,7 @@ function Account() {
       <DisplayName />
       <section className="card" aria-labelledby="pw-h">
         <h2 id="pw-h">Change password</h2>
-        <p className="muted small">Use at least 8 characters. Every other logged-in browser or CLI is signed out when you change it.</p>
+        <p className="muted small">Use at least 8 characters. Every other logged-in browser or CLI is signed out when you change it, and every token of a script or AI agent ends.</p>
         <form className="stack" onSubmit={submit}>
           <label>
             Current password
@@ -818,6 +821,7 @@ function Account() {
           </button>
         </div>
       </section>
+      <TokensCard key={tokensEnded} />
     </>
   );
 }

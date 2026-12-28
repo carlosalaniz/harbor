@@ -70,12 +70,18 @@ export class UpdatesAfterBackup {
     const dto: UpdateAfterBackupDto = { instanceId: plan.instanceId, revision: plan.proposal.revision, state: 'backing-up', message: null, operationId: null, since: this.ctx.repo.now() };
     this.set(plan.instanceId, dto);
     this.approved.set(plan.instanceId, { plan, actor, opts, over });
+    this.service.tokenPlans.approved(plan);
     return dto;
   }
 
   /** The person changed their mind, or the app was updated another way. A backup that runs goes on. */
   forget(instanceId: string): void {
     if (this.get(instanceId)) this.set(instanceId, null);
+  }
+
+  /** Forget the updates whose token was revoked or has ended (issue #71). */
+  forgetFrom(ended: (actor: string) => boolean): void {
+    for (const [instanceId, a] of [...this.approved]) if (ended(a.actor)) this.forget(instanceId);
   }
 
   private hold(inst: InstanceRow, rec: UpdateAfterBackupDto, message: string): void {

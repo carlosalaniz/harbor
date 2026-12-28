@@ -23,6 +23,7 @@ import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js'
 import { exitAfterFlush } from './exit.js';
 import { LOCAL_CONFIG, loadLocalConfig } from './local-config.js';
 import { registerCopyCommands } from './db-copies.js';
+import { registerTokenCommands, stopForPerson, tokenFromEnv } from './tokens.js';
 import { gpuFact, planSummary } from './plan-summary.js';
 import { backupLines, backupsBeforeUpdate, updateAfterBackup, waitForUpdateStart } from './update-backup.js';
 import { busyQuestion, canQueueAction, queueStatusLine, queueText } from './queue-view.js';
@@ -54,7 +55,7 @@ function globals(): Globals {
 function client(requireToken = true): ApiClient {
   const g = globals();
   const state = readCliState();
-  const token = state && state.url === g.url ? (state.token ?? null) : null;
+  const token = tokenFromEnv() ?? (state && state.url === g.url ? (state.token ?? null) : null);
   if (requireToken && !token) throw new HarborError('UNAUTHENTICATED', 'not logged in', { nextAction: `Run \`${PRODUCT.cliName} login\`.` });
   return new ApiClient(g.url, token, process.stdin.isTTY ? askPasswordAgain : undefined);
 }
@@ -205,6 +206,7 @@ async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: bool
   // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
   const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
   if (!globals().json) process.stderr.write(planSummary(plan) + '\n');
+  stopForPerson(api, plan);
   // #53: `harbor update` (opts.backup given) backs the app up first when it can
   const backups = opts.backup === undefined ? null : await backupsBeforeUpdate(api, plan);
   const backupFirst = Boolean(opts.backup && backups?.can);
@@ -1801,8 +1803,8 @@ account
       const again = await promptHidden('New password (again): ');
       if (next !== again) throw new HarborError('INVALID_REQUEST', 'the two new passwords differ');
     }
-    const r = await api.post<{ revokedSessions: number }>('/v1/account/password', { currentPassword: current, newPassword: next }, {}, 'PUT');
-    out(r, () => `Password changed. ${r.revokedSessions} other session(s) logged out.`);
+    const r = await api.post<{ revokedSessions: number; revokedTokens: number }>('/v1/account/password', { currentPassword: current, newPassword: next }, {}, 'PUT');
+    out(r, () => `Password changed. ${r.revokedSessions} other session(s) logged out.${r.revokedTokens ? ` ${r.revokedTokens} token(s) of scripts and AI agents revoked: make new ones (${PRODUCT.cliName} tokens create).` : ''}`);
   });
 
 account
@@ -2584,6 +2586,7 @@ recoveryCmd
     );
   });
 registerCopyCommands(recoveryCmd, out);
+registerTokenCommands(program, { client, out, table, approveAndApply });
 
 function catalogStatusText(s: CatalogStatusDto): string {
   const built = s.createdAt ? ` from ${s.createdAt.slice(0, 10)}` : '';
@@ -2638,8 +2641,8 @@ program
       if (password !== again) throw new HarborError('INVALID_REQUEST', 'passwords do not match');
     }
     const r = await enrollAdministrator(cfg, username, password, { reset: opts.reset });
-    out({ username, created: r.created, revokedSessions: r.revokedSessions }, () => {
-      const base = `${r.created ? 'Enrolled' : 'Reset'} administrator ${username}${r.revokedSessions ? ` (revoked ${r.revokedSessions} session(s))` : ''}.`;
+    out({ username, created: r.created, revokedSessions: r.revokedSessions, revokedTokens: r.revokedTokens }, () => {
+      const base = `${r.created ? 'Enrolled' : 'Reset'} administrator ${username}${r.revokedSessions ? ` (revoked ${r.revokedSessions} session(s))` : ''}.${r.revokedTokens ? ` ${r.revokedTokens} token(s) of scripts and AI agents revoked.` : ''}`;
       return r.sealedDestroyed ? `${base}\nNext: start Harbor, log in, and type your 12 recovery words once (Settings → Account → Recovery key, or: harbor recovery reconnect). They open your encrypted apps and your backups again; until then those stay locked. An app with its own passphrase still opens with that passphrase.` : base;
     });
   });

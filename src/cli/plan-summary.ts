@@ -28,6 +28,7 @@ export function settingLine(x: PlanSettingDto): string {
 
 export function planSummary(p: PlanDto): string {
   const lines = [`Plan ${p.id} (${p.kind}) for "${p.name}" [${p.packageId} rev ${p.revision}] — expires ${p.expiresAt}`];
+  if (p.approval) lines.push(`  Asked for by the token "${p.approval.tokenName}". ${p.approval.why}`);
   for (const c of p.changes) lines.push(`  - ${c}`);
   if (p.kind === 'install') lines.push(encryptionLine(p.location));
   if (p.endpoints.length) lines.push('  Endpoints: ' + p.endpoints.map((e) => `${e.id}=${e.browserUrl}`).join(', '));

@@ -202,7 +202,9 @@ export function placeRecoveryFiles(stateDir: string, files: Map<string, Buffer>,
       throw e;
     }
     try {
-      apps = new Repo(db, systemClock).listInstances().filter((i) => !i.purgedAt).map((i) => ({ id: i.id, label: i.displayName ?? i.name }));
+      const repo = new Repo(db, systemClock);
+      repo.deleteAllApiTokens(); // one that was revoked after this file was made must not come back
+      apps = repo.listInstances().filter((i) => !i.purgedAt).map((i) => ({ id: i.id, label: i.displayName ?? i.name }));
     } finally {
       db.close();
     }

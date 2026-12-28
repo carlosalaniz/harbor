@@ -9,6 +9,8 @@ import { managementOrigin } from '../config.js';
 import { HarborError } from '../errors.js';
 import { isNoSpace, noSpaceError } from '../state/no-space.js';
 import { sessionLimit, type SessionService } from '../auth/sessions.js';
+import { isApiToken, requireScope, type TokenCaller, type TokenService } from '../auth/tokens.js';
+import { withoutOneTimeValues } from '../lifecycle/token-plans.js';
 import type { ApplicationService, SubmitOptions } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
 import type { PlatformToolsService } from '../tools/service.js';
@@ -24,7 +26,7 @@ import type { EgressService } from '../egress/service.js';
 import type { GuardService } from '../guard/service.js';
 import type { SpacesService, SpaceChange } from '../lifecycle/spaces.js';
 import type { BackupAppPolicyDto, BackupPolicyDto } from '../contracts/api.js';
-import { QUEUEABLE_KINDS, type QueueableKind } from '../contracts/api.js';
+import { QUEUEABLE_KINDS, TOKEN_MAX_DAYS, TOKEN_SCOPES, type QueueableKind, type TokenScope } from '../contracts/api.js';
 import { isLanPeer, lanHostAllowed } from '../system/lan.js';
 import { cameOverTailnet, tailnetView } from '../system/tailnet-peer.js';
 import { hostname as osHostname } from 'node:os';
@@ -51,6 +53,7 @@ export interface ApiDeps {
   config: DaemonConfig;
   service: ApplicationService;
   sessions: SessionService;
+  tokens: TokenService;
   tools: PlatformToolsService;
   devices: DeviceMountService;
   appearance: AppearanceService;
@@ -72,7 +75,8 @@ export interface ApiDeps {
 declare module 'fastify' {
   interface FastifyRequest {
     actor?: string;
-    bearer?: string;
+    bearer?: string; // a session's token; never set for an API token
+    apiToken?: TokenCaller;
   }
 }
 
@@ -114,7 +118,7 @@ export function arrivedOverHttps(req: { socket: { remoteAddress?: string | undef
 }
 
 export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
-  const { config, service, sessions, tools, devices, log, appearance, power, terminals, setup, tailscaleFacts } = deps;
+  const { config, service, sessions, tokens, tools, devices, log, appearance, power, terminals, setup, tailscaleFacts } = deps;
   const devices_ = devices; // the mount service, for routes that also list devices
   const origin = managementOrigin(config);
   const allowedOrigins = new Set([origin, `http://127.0.0.1:${config.listen.port}`]);
@@ -132,7 +136,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       openapi: '3.1.0',
       info: { title: `${PRODUCT.displayName} API`, version: deps.version, description: API_DESCRIPTION },
       servers: [{ url: origin }],
-      components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+      components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', description: 'A session: everything the administrator can do.' }, token: { type: 'http', scheme: 'bearer', bearerFormat: 'harbor_pat_…', description: 'An API token, limited to its rights: read, plan, operate.' } } },
       security: [{ bearer: [] }],
     },
     transformObject: (d) => describeApi(('openapiObject' in d ? d.openapiObject : d.swaggerObject) as Record<string, unknown>),
@@ -189,6 +193,13 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   const requireAuth = async (req: FastifyRequest) => {
     const header = req.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
+    if (isApiToken(token)) {
+      const caller = tokens.authenticate(token);
+      requireScope(caller, req.method, req.routeOptions.url);
+      req.actor = caller.actor;
+      req.apiToken = caller;
+      return;
+    }
     const session = sessions.authenticate(token);
     req.actor = session.actor;
     if (token !== undefined) req.bearer = token;
@@ -205,8 +216,16 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   // the machine itself (the CLI) is not asked; a browser there is, and browsers always say so in these headers.
   const fromProgramHere = (req: FastifyRequest) => clientOf(req).local && req.headers.origin === undefined && req.headers['sec-fetch-site'] === undefined;
   const requireConfirmed = async (req: FastifyRequest) => {
+    if (req.apiToken) throw new HarborError('TOKEN_NOT_ALLOWED', 'this asks for the password again, so an API token cannot do it', { nextAction: 'Log in to Harbor and do it there.' });
     if (!fromProgramHere(req)) sessions.requireConfirmed(req.bearer!, clientOf(req).id);
   };
+  // What a token may not send with a plan it submits: an app's password or passphrase, or a person's yes to permissions.
+  const refuseFromToken = (req: FastifyRequest, body: { passphrase?: string; secrets?: Record<string, string>; acceptPermissions?: boolean }) => {
+    if (!req.apiToken) return;
+    if (body.passphrase !== undefined || Object.keys(body.secrets ?? {}).some((id) => id.startsWith('harbor.'))) throw new HarborError('TOKEN_NOT_ALLOWED', 'an API token cannot send a password or passphrase of an app');
+    if (body.acceptPermissions === true) throw new HarborError('TOKEN_NOT_ALLOWED', 'an API token cannot accept permissions; a person has to');
+  };
+  const operationFor = (req: FastifyRequest, id: string) => (req.apiToken ? withoutOneTimeValues(service.operation(id)) : service.operation(id));
   const limitOf = (req: FastifyRequest) => sessionLimit(req.bearer!);
 
   // --- error mapping
@@ -654,7 +673,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     async (req) => service.widget((req.params as { id: string }).id),
   );
   app.get('/v1/plans/:id', { preHandler: requireAuth, schema: { params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } }, async (req) => service.plan((req.params as { id: string }).id));
-  app.get('/v1/operations/:id', { preHandler: requireAuth, schema: { params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } }, async (req) => service.operation((req.params as { id: string }).id));
+  app.get('/v1/operations/:id', { preHandler: requireAuth, schema: { params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } }, async (req) => operationFor(req, (req.params as { id: string }).id));
   app.get('/v1/platform-tools', { preHandler: requireAuth, schema: { description: 'Cockpit/Portainer/Tailscale/proxy state and real links.' } }, async () => ({ items: await tools.list() }));
   app.get('/v1/links', { preHandler: requireAuth, schema: { description: 'App links (decision 126): every private link between two apps on this machine, with its network, alias and state (active, needs_provider, dormant).' } }, async () => ({ items: service.linksList() }));
   app.get('/v1/exposures', { preHandler: requireAuth, schema: { description: 'Published addresses (tailnet/public) of all instances.' } }, async () => ({ items: service.exposuresList(), ui: tools.uiExposure() }));
@@ -664,7 +683,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     '/v1/account/password',
     {
       preHandler: requireAuth,
-      schema: { description: 'Change the administrator password (current password required); every other session is revoked.', body: { type: 'object', additionalProperties: false, required: ['currentPassword', 'newPassword'], properties: { currentPassword: { type: 'string', minLength: 1, maxLength: 1024 }, newPassword: { type: 'string', minLength: 1, maxLength: 1024 } } } },
+      schema: { description: 'Change the administrator password (current password required); every other session and every API token is revoked.', body: { type: 'object', additionalProperties: false, required: ['currentPassword', 'newPassword'], properties: { currentPassword: { type: 'string', minLength: 1, maxLength: 1024 }, newPassword: { type: 'string', minLength: 1, maxLength: 1024 } } } },
     },
     async (req) => {
       const b = req.body as { currentPassword: string; newPassword: string };
@@ -704,6 +723,23 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   );
   // Two-factor login decides who gets in from now on: the password first, on the machine itself too.
   const passwordFirst = [requireAuth, async (req: FastifyRequest) => sessions.requireConfirmed(req.bearer!, clientOf(req).id)];
+  // A token opens Harbor for as long as a year: the password first, on the machine itself too (issue #71).
+  app.get('/v1/tokens', { preHandler: requireAuth, schema: { description: 'API tokens: name, rights, when each was made, last used (to the minute) and ends. Never the tokens themselves: Harbor stores only a hash.' } }, async () => ({ items: tokens.list() }));
+  app.post(
+    '/v1/tokens',
+    {
+      onRequest: passwordFirst,
+      schema: {
+        description: 'Make an API token for a script or an AI agent (403 CONFIRM_PASSWORD until the password was confirmed). Rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. `token` in the answer is shown this once. An ended token of the same name is replaced.',
+        body: { type: 'object', additionalProperties: false, required: ['name', 'scopes', 'days'], properties: { name: { type: 'string', minLength: 1, maxLength: 80 }, scopes: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...TOKEN_SCOPES] } }, days: { type: 'integer', minimum: 1, maximum: TOKEN_MAX_DAYS } } },
+      },
+    },
+    async (req, reply) => reply.status(201).send(tokens.create(req.body as { name: string; scopes: TokenScope[]; days: number })),
+  );
+  app.delete('/v1/tokens/:id', { preHandler: requireAuth, schema: { description: 'Revoke a token. It stops working at once; what it left waiting (plans, operations that have not started, an update that waits for a backup) is dropped.', params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } }, async (req, reply) => {
+    tokens.revoke((req.params as { id: string }).id);
+    return reply.status(204).send();
+  });
   app.post('/v1/account/totp/setup', { onRequest: passwordFirst, schema: { description: 'Start two-factor setup (403 CONFIRM_PASSWORD until the password was confirmed): returns a fresh secret (base32) and an otpauth URL for a QR code. Not active until enabled with a live code.' } }, async () => sessions.setupTotp(`Harbor${service.system().deviceName ? ` (${service.system().deviceName})` : ''}`));
   app.post(
     '/v1/account/totp/enable',
@@ -1176,12 +1212,17 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   );
 
   // --- plans & operations
+  app.get('/v1/plans', { preHandler: requireAuth, schema: { description: 'Plans an API token made that wait for a person (issue #71), oldest first. Approve one with POST /v1/operations, or with update-after-backup for an update; say no with DELETE. Each waits for 24 hours.' } }, async () => ({ items: service.tokenPlans.waiting() }));
+  app.delete('/v1/plans/:id', { preHandler: requireAuth, schema: { description: "Say no to a token's plan that waits for a person. Nothing was changed by it; the token sees `declined`.", params: { type: 'object', properties: { id: { type: 'string', pattern: UUID_PATTERN } }, required: ['id'] } } }, async (req, reply) => {
+    service.tokenPlans.decline((req.params as { id: string }).id);
+    return reply.status(204).send();
+  });
   app.post(
     '/v1/plans',
     {
       preHandler: requireAuth,
       schema: {
-        description: 'Create an immutable plan. Install: {kind, packageId, name?, storage?, location?, main?, links?, internet?}; without location the app is encrypted in the Harbor data folder, and location: null installs it on plain Docker volumes, not encrypted. Configure: {kind, instanceId, secrets?, links?, settings?, internet?}. Others: {kind, instanceId}. Operator-provided secret values never go into a plan: they travel with POST /v1/operations.',
+        description: 'Create an immutable plan. Made with an API token, a plan may need a person: then it has `approval`, waits for 24 hours instead of 15 minutes, and GET /v1/plans/{id} says when the person decided. Install: {kind, packageId, name?, storage?, location?, main?, links?, internet?}; without location the app is encrypted in the Harbor data folder, and location: null installs it on plain Docker volumes, not encrypted. Configure: {kind, instanceId, secrets?, links?, settings?, internet?}. Others: {kind, instanceId}. Operator-provided secret values never go into a plan: they travel with POST /v1/operations.',
         body: {
           type: 'object',
           discriminator: { propertyName: 'kind' }, // errors are about the kind that was sent, not every kind
@@ -1294,7 +1335,8 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       },
     },
     async (req, reply) => {
-      const plan = await service.createPlan(req.body as Parameters<ApplicationService['createPlan']>[0], req.actor!);
+      const body = req.body as Parameters<ApplicationService['createPlan']>[0];
+      const plan = req.apiToken ? await service.tokenPlans.create(body, req.apiToken) : await service.createPlan(body, req.actor!);
       return reply.status(201).send(plan);
     },
   );
@@ -1319,13 +1361,14 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
       if ('action' in body) {
         if (body.action.kind === 'purge') await requireConfirmed(req);
         const queued = service.queueAction(body.action.instanceId, body.action.kind, req.actor!, key);
-        return reply.status(202).send({ operationId: queued.operation.id, created: queued.created, operation: service.operation(queued.operation.id) });
+        return reply.status(202).send({ operationId: queued.operation.id, created: queued.created, operation: operationFor(req, queued.operation.id) });
       }
       const { planId, passphrase, secrets, settings, acceptPermissions } = body;
+      refuseFromToken(req, { ...(passphrase !== undefined ? { passphrase } : {}), ...(secrets ? { secrets } : {}), ...(acceptPermissions !== undefined ? { acceptPermissions } : {}) });
       if (service.plan(planId).kind === 'purge') await requireConfirmed(req);
       if (typeof passphrase === 'string' && passphrase) service.submitInstallLocationSecret(planId, passphrase);
       const result = service.submit(planId, key, req.actor!, { ...(secrets ? { secrets } : {}), ...(settings ? { settings } : {}), ...(acceptPermissions === true ? { acceptPermissions: true } : {}) });
-      return reply.status(202).send({ operationId: result.operation.id, created: result.created, operation: service.operation(result.operation.id) });
+      return reply.status(202).send({ operationId: result.operation.id, created: result.created, operation: operationFor(req, result.operation.id) });
     },
   );
   app.get(
@@ -1339,7 +1382,8 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     },
     async (req) => {
       const recent = (req.query as { recent?: string }).recent;
-      return service.queue(recent === undefined ? 10 : Number(recent));
+      const queue = service.queue(recent === undefined ? 10 : Number(recent));
+      return req.apiToken ? { active: queue.active.map(withoutOneTimeValues), recent: queue.recent.map(withoutOneTimeValues) } : queue;
     },
   );
   app.post(
@@ -1503,6 +1547,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     },
     async (req, reply) => {
       const { planId, ...opts } = req.body as { planId: string } & SubmitOptions;
+      refuseFromToken(req, opts);
       if (service.plan(planId).instanceId !== (req.params as { id: string }).id) throw new HarborError('INVALID_REQUEST', 'that plan is for another app');
       return reply.status(202).send(service.updatesAfterBackup.start(planId, req.actor!, opts));
     },

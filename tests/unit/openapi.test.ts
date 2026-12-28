@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApiSchemas, generatedText, GENERATED_FILE } from '../../scripts/api-schemas.js';
 import { undescribed } from '../../src/api/describe.js';
 import { generateOpenApi, withBareApi } from '../../src/api/openapi.js';
-import { API_ROUTES, API_TAGS } from '../../src/contracts/api-routes.js';
+import { API_ROUTES, API_TAGS, ROUTE_ACCESS } from '../../src/contracts/api-routes.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const VERSION = (JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
@@ -37,6 +37,13 @@ describe('OpenAPI description', () => {
     ]);
   });
 
+  it('an operation an API token may use says with which right; no other one names tokens (issue #71)', () => {
+    for (const { key, op } of operations) {
+      const access = ROUTE_ACCESS[key as keyof typeof ROUTE_ACCESS];
+      expect(op.security, key).toEqual(access === 'open' ? [] : access === 'person' ? undefined : [{ bearer: [] }, ...access.map((s) => ({ token: [s] }))]);
+    }
+  });
+
   it('names every operation and says what it answers, errors too', () => {
     const ids = operations.map(({ op }) => op.operationId);
     expect(new Set(ids).size).toBe(ids.length);
@@ -50,7 +57,7 @@ describe('OpenAPI description', () => {
       if (status === '204') expect(answer.content, key).toBeUndefined();
       else expect(Object.keys(Object.values(answer.content!)[0]!.schema).length, `${key} answers unknown`).toBeGreaterThan(0);
       expect(op.responses['default']!.content!['application/json']!.schema, key).toEqual({ $ref: '#/components/schemas/Error' });
-      if (op.security === undefined) expect(op.responses['401'], key).toBeDefined();
+      if (op.security?.length !== 0) expect(op.responses['401'], key).toBeDefined();
       if (op.requestBody) expect(op.responses['422'], key).toBeDefined();
     }
     const all = Object.fromEntries(operations.map(({ key, op }) => [key, op]));
