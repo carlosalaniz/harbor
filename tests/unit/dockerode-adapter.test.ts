@@ -151,6 +151,18 @@ describe('Dockerode adapter requests', () => {
     expect(seen.map((s) => s.body)).toEqual([{ Memory: 1024, MemorySwap: 1024 }, { CpuShares: 256, NanoCpus: 5e8 }]);
   });
 
+  it('creates a volume with its labels, bound to a folder when asked, and answers with the volume the engine has', async () => {
+    const labels = { 'io.harbor.token': 't' };
+    const d = engine({ 'POST /volumes/create': [201, { Name: 'v', Driver: 'local', Labels: labels }], 'GET /volumes/v': [200, { Name: 'v', Driver: 'local', Labels: labels, CreatedAt: '2026-12-01T00:00:00Z', Mountpoint: '/var/lib/docker/volumes/v/_data' }] });
+    // the ownership check of a volume made again reads these labels (src/lifecycle/home-volumes.ts)
+    expect(await d.createVolume('v', labels)).toMatchObject({ name: 'v', labels, driver: 'local' });
+    await d.createVolume('v', {}, { driverOpts: { type: 'none', o: 'bind', device: '/mnt/x' } });
+    expect(seen.filter((s) => s.req.startsWith('POST')).map((s) => s.body)).toEqual([
+      { Name: 'v', Driver: 'local', Labels: labels },
+      { Name: 'v', Driver: 'local', Labels: {}, DriverOpts: { type: 'none', o: 'bind', device: '/mnt/x' } },
+    ]);
+  });
+
   it('removing a volume is not forced, and a missing or used one is an error', async () => {
     const d = engine({ 'DELETE /volumes/v': [409, { message: 'volume is in use' }] });
     expect((await rejection(d.removeVolume('v'))).kind).toBe('conflict');
