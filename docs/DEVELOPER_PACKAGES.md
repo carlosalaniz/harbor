@@ -2,7 +2,7 @@
 
 Harbor installs *packages*: a zip with a manifest, a Compose file and a few optional files. Anyone can
 build one and upload it from the console (**App Store → + Your own app**) or the CLI
-(`harbor packages add my-app.zip`). Harbor checks the package the same way it checks the built-in
+(`harbor packages add my-app`). Harbor checks the package the same way it checks the built-in
 catalog, pins the images by digest for you, and puts it in *your* App Store. Upload a higher
 `release.revision` later and Harbor offers an **Update** to every app installed from it.
 
@@ -21,16 +21,62 @@ if you turn on *redeploy on commit*. See §7.
    repository (§7).
 3. **Check it.** `harbor packages validate my-app` applies the same rules as Harbor itself. An error names the file,
    the line and the column.
-4. **Run it on your Harbor.** Zip the folder (`cd my-app && zip -r ../my-app.zip .`; on Ubuntu, `sudo apt install zip` if
-   it is missing), then `harbor packages add my-app.zip` and `harbor install my-app`. In the console: **App Store →
-   + Your own app**. Did it not start? `harbor logs my-app` shows why.
-5. **Change it.** Raise `release.revision`, check, zip and add it again, then `harbor update my-app`.
-6. **Share it.** Send the zip, publish the git repository (others add it with `harbor sources add <address>`), or
-   propose the app for the official App Store (§10).
+4. **Try it on this computer.** `harbor packages try my-app` runs the app on your own Docker, prints its address and
+   shows its log. Ctrl+C ends it and removes everything it made. See [Try it on your own computer](#try-it-on-your-own-computer).
+5. **Run it on your Harbor.** `harbor packages add my-app` sends the folder, then `harbor install my-app`. In the
+   console: **App Store → + Your own app** takes a zip of the folder. Did it not start? `harbor logs my-app` shows why.
+6. **Change it.** Raise `release.revision`, check and add it again, then `harbor update my-app`.
+7. **Share it.** Send a zip of the folder, publish the git repository (others add it with `harbor sources add <address>`),
+   or propose the app for the official App Store (§10).
 
-`harbor` is the program on the machine Harbor runs on; steps 4 and 5 need `harbor login` first. On a computer without
-it, write the two files below by hand, zip them and upload the zip in the console: it applies the same rules and shows
-the same errors.
+`harbor` is the program on the machine Harbor runs on; steps 5 and 6 need `harbor login` first. Without such a machine
+you still have steps 1 to 4, with the small program `harbor-app`.
+
+### On a computer without Harbor
+
+`harbor-app` has `init`, `validate`, `try` and `zip`. It needs Node.js 22.12 or newer, on macOS or Linux; nobody
+has tried Windows yet. It is not on npm yet, so make it from a copy of this repository
+([what you need for that](../CONTRIBUTING.md#set-up-once)):
+
+```sh
+pnpm install
+pnpm package:author                                          # writes release/author/harbor-app-<version>.tgz
+npm install --global ./release/author/harbor-app-*.tgz       # it brings no other package
+```
+
+Then, anywhere:
+
+```sh
+harbor-app init my-app
+harbor-app validate my-app
+harbor-app try my-app
+harbor-app zip my-app          # my-app.zip, for App Store → + Your own app
+```
+
+### Try it on your own computer
+
+`harbor packages try my-app` (or `harbor-app try my-app`) needs Docker with Compose, but no Harbor and no login. Docker
+Desktop has both.
+
+- **The same containers.** The part of Harbor that writes the containers of an installed app also writes these: the same
+  settings, secrets, storage and limits. It then waits for the health check of your manifest.
+- **Only for you.** The app answers on `localhost`, at a port from 19080 to 19179. Its name in Docker starts with
+  `harbor-try-`. A Harbor on the same computer does not touch it.
+- **Removed at the end,** also after an error: containers, network, storage (with what you typed into the app) and images it
+  built. Downloaded images and Docker's build cache stay. Did the computer crash? The next try removes what was left.
+- **A value people type** (`source: operator`): put it in a file and add `--secret <id>=@<file>`.
+- **In a script:** `--once` stops after the health check. Exit code 0 means that the app answered.
+- **Your image** may be one that you have not pushed yet, but it must be for `linux/amd64`, like a Harbor machine:
+  `docker build --platform linux/amd64 -t you/my-app:1 .`. An image that is on your computer already is not downloaded
+  again, so after a push of the same tag from elsewhere run `docker pull` first.
+- **On a Mac with Apple silicon,** or another ARM computer, Docker translates the app while it runs. It is slower there
+  than on a Harbor machine, so the start and the health check get three times as long.
+
+It says no to an app that needs what only a Harbor machine gives: `permissions`, fixed `ports`, a link to another app
+that is not optional, and `network.requireVpn`. Try those on a Harbor machine. Harbor's own password page, the VPN and
+folders that people choose are not part of a try; it tells you when your app would have them.
+
+### The two files
 
 These are the two files `init` writes. Copied as they are, with any `icon.svg` beside them, they make a valid package.
 A `#` with no space after it marks an optional part: remove the `#` to use it.
@@ -124,7 +170,8 @@ my-app/
   shot-1.png        optional screenshots, named in presentation.gallery (≤ 1 MiB each)
 ```
 
-`zip -r my-app.zip my-app/` is fine too (the top folder is stripped). Limits: 50 MB zip, 256 files.
+`harbor packages add my-app` makes this zip itself, from the files above only. For the console, `harbor-app zip my-app` or
+any zip program makes one; the top folder may be in it (`zip -r my-app.zip my-app/`). Limits: 50 MB zip, 256 files.
 
 ## 2. manifest.yaml (every option)
 
@@ -561,7 +608,8 @@ automatic updates). This no longer waits for a Harbor release.
 harbor packages init ./my-app         # start a new app: a small working package in a new folder
 harbor packages                       # your uploaded packages
 harbor packages validate ./my-app     # the daemon's validators on a folder (or a repo with harbor/), offline
-harbor packages add my-app.zip        # upload (pins images, reports what changed)
+harbor packages try ./my-app          # run it on the Docker of this computer until Ctrl+C, then remove it
+harbor packages add ./my-app          # send it to Harbor, as a folder or a zip (pins images, reports what changed)
 harbor install my-app                 # install like any other package
 harbor list                           # UPDATE column shows "-> 2 (1.1.0)" when one is available
 harbor update my-app --yes            # update; the old release starts again on failure

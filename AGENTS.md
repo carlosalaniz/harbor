@@ -62,6 +62,8 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
               bootstrap/guard-apply.ts loads nft) + FAKE provider; geo.ts = DB-IP Lite; service.ts = list, counters, tags
   github/       GitHub accounts (decision 226): client.ts = GitHub's API + FAKE; accounts.ts = sign-in, repositories, check;
               seal.ts + relay-handler.ts are PURE (the getharbor.app Worker in relay/ runs relay-handler.ts)
+  try/          `harbor packages try` on an author's own Docker: plan.ts is PURE (what it refuses, renderCompose with its own
+                labels); run.ts = the steps; docker.ts = the `docker` program; cleanup.ts + alive.ts = remove it all, crashed tries too
   cli/          commander CLI (mirrors every console action): main.ts builds the program, commands/<group>.ts = one file
                 per command group, flow.ts = plan → approve → operation, args.ts + text.ts = shared options and wording
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
@@ -79,7 +81,9 @@ scripts/        catalog-pin/hash/verify/bundle (take --catalog <dir> or HARBOR_C
                 ../harbor-apps/apps), catalog-upstream.ts + upstream-tags.ts (the harbor-apps update bot: newer
                 upstream tags, apply them; decision 175), catalog-smoke.ts (one app on a real Docker engine:
                 install old → update → fresh install), catalog-fetch.mjs (downloads the latest catalog over HTTPS, checks its signature +
-                the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed), vm/ controllers
+                the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed),
+                author-package.mjs (`pnpm package:author`: the npm package `harbor-app`, bundled from src/cli/author-commands.ts;
+                publishing it is by hand), vm/ controllers
 docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package authoring),
                 VERIFICATION.md (evidence log), FUTURE.md (deliberately not built), TODO.md (wanted, not built yet),
                 design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json + schemas/ (GENERATED — never hand-edit)
