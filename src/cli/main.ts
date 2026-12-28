@@ -21,6 +21,7 @@ import { confirm, promptHidden, promptVisible, readStdinAll } from './prompt.js'
 import { exitAfterFlush } from './exit.js';
 import { LOCAL_CONFIG, loadLocalConfig } from './local-config.js';
 import { gpuFact, planSummary } from './plan-summary.js';
+import { backupLines, backupsBeforeUpdate, updateAfterBackup, waitForUpdateStart } from './update-backup.js';
 import { busyQuestion, canQueueAction, queueStatusLine, queueText } from './queue-view.js';
 import { gpuStatusLine } from '../planner/gpu.js';
 import { formatSettingValue, parseSettingInput } from '../planner/settings.js';
@@ -212,11 +213,15 @@ async function waitOperation(api: ApiClient, id: string, follow: boolean): Promi
   }
 }
 
-async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string }): Promise<void> {
+async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string; backup?: boolean }): Promise<void> {
   if (opts.credentialsFile && existsSync(opts.credentialsFile)) throw new HarborError('INVALID_REQUEST', `${opts.credentialsFile} already exists`, { nextAction: 'Name a new file: one-time values are never written over another file.' });
   // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
   const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
   if (!globals().json) process.stderr.write(planSummary(plan) + '\n');
+  // #53: `harbor update` (opts.backup given) backs the app up first when it can
+  const backups = opts.backup === undefined ? null : await backupsBeforeUpdate(api, plan);
+  const backupFirst = Boolean(opts.backup && backups?.can);
+  if (opts.backup !== undefined && !globals().json) process.stderr.write(backupLines(backups, backupFirst));
   if (!opts.yes) {
     const ok = await confirm('Apply this plan?');
     if (!ok) throw new HarborError('INVALID_REQUEST', 'plan not approved', { nextAction: 'Re-run with --yes to approve non-interactively.' });
@@ -232,9 +237,16 @@ async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: bool
   const key = opts.idempotencyKey ?? `cli-${randomUUID()}`;
   const secrets = await askMissingSecrets(plan, opts.secrets ?? {}, Boolean(opts.yes));
   let submitted: { operationId: string; created: boolean } | null = null;
+  const values = { planId: plan.id, ...(Object.keys(secrets).length ? { secrets } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) };
+  if (backupFirst) {
+    const waiting = await updateAfterBackup(api, plan, values);
+    if (opts.wait === false) return out(waiting, () => `Harbor is backing ${plan.name} up. The update starts by itself when that is done; ${PRODUCT.cliName} queue shows it then.`);
+    if (!globals().json) process.stderr.write(`Backing ${plan.name} up first…\n`);
+    submitted = { operationId: await waitForUpdateStart(api, plan), created: true };
+  }
   for (let attempt = 0; attempt < 3 && !submitted; attempt++) {
     try {
-      submitted = await api.post<{ operationId: string; created: boolean }>('/v1/operations', { planId: plan.id, ...(opts.passphrase ? { passphrase: opts.passphrase } : {}), ...(Object.keys(secrets).length ? { secrets } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) }, { 'idempotency-key': key });
+      submitted = await api.post<{ operationId: string; created: boolean }>('/v1/operations', { ...values, ...(opts.passphrase ? { passphrase: opts.passphrase } : {}) }, { 'idempotency-key': key });
     } catch (e) {
       // Transport failures retry with the same key; API errors do not.
       if (HarborError.is(e, 'STATE_UNAVAILABLE') && attempt < 2) continue;
@@ -575,14 +587,15 @@ program
 
 program
   .command('update <instance>')
-  .description('update an installed app to the newest revision of its package (from the official catalog, which Harbor refreshes on its own, or your upload); keeps data, ports and addresses; rolls back automatically if the new release does not start')
+  .description('update an installed app to the newest revision of its package (from the official catalog, which Harbor refreshes on its own, or your upload); keeps ports and addresses; backs the app up first when it has a backup place; starts the old release again if the new one does not start (what the new one changed in the data stays changed)')
   .option('--storage <claim=/host/path>', 'folder for a storage claim the new release adds (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--secret <id=@file|id=->', 'a value for an operator-provided secret the new release adds (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--link <id=app[/endpoint]>', 'provider for a link the new release adds (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--set <id=value>', 'a value for a setting the new release adds (repeatable; change existing ones with harbor configure --set)', (v: string, acc: string[]) => [...acc, v], [] as string[])
+  .option('--no-backup', 'update without backing the app up first')
   .option('--yes', 'approve the shown plan non-interactively', false)
   .option('--no-wait', 'return after submission')
-  .action(async (ref: string, opts: { storage: string[]; secret: string[]; link: string[]; set: string[]; yes: boolean; wait: boolean }) => {
+  .action(async (ref: string, opts: { storage: string[]; secret: string[]; link: string[]; set: string[]; backup: boolean; yes: boolean; wait: boolean }) => {
     const api = client();
     const storage: Record<string, { hostPath: string }> = {};
     for (const s of opts.storage) {
@@ -598,7 +611,7 @@ program
     const plain = !Object.keys(storage).length && !Object.keys(links).length && !Object.keys(secrets).length && !Object.keys(settings).length;
     const plan = plain ? await planOrQueue(api, 'update', ref, { yes: opts.yes, wait: opts.wait }) : await createPlan(api, 'update', ref, undefined, { ...(Object.keys(storage).length ? { storage } : {}), ...(Object.keys(links).length ? { links } : {}) });
     if (!plan) return;
-    await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, secrets, settings });
+    await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, secrets, settings, backup: opts.backup });
   });
 
 program

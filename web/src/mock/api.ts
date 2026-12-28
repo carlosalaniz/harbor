@@ -30,6 +30,7 @@ import type {
   DeveloperModeDto,
   SpaceDto,
   SpacesDto,
+  UpdateAfterBackupDto,
 } from '../../../src/contracts/api';
 import {
   mockAppearance,
@@ -740,7 +741,19 @@ export const mockApi = {
     instances = instances.map((i) => (i.id === instanceId ? next : i));
     return next;
   },
-  applyAllUpdates: async () => ({ started: [{ instanceId: 'inst-immich', name: 'immich', operationId: 'op-mock-update' }], skipped: [] }),
+  applyAllUpdates: async () => ({ started: [{ instanceId: 'inst-immich', name: 'immich', operationId: 'op-mock-update' }], backingUp: [], skipped: [] }),
+  updateAfterBackup: async (id: string): Promise<UpdateAfterBackupDto> => {
+    await beat(200);
+    const i = instances.find((x) => x.id === id)!;
+    const u: UpdateAfterBackupDto = { instanceId: id, revision: i.updateAvailable?.revision ?? i.revision, state: 'backing-up', message: null, operationId: null, since: new Date().toISOString() };
+    i.updateAfterBackup = u;
+    return u;
+  },
+  waitingUpdate: async (id: string): Promise<UpdateAfterBackupDto> => instances.find((x) => x.id === id)!.updateAfterBackup!,
+  cancelUpdateAfterBackup: async (id: string) => {
+    await beat(100);
+    delete instances.find((x) => x.id === id)?.updateAfterBackup;
+  },
   packageSources: async () => [],
   // decision 226: one signed-in account; a new sign-in finishes on the third look
   githubAccounts: async () => ({ items: mockGithub.accounts, installUrl: 'https://github.com/apps/harbor-app-manager/installations/new' }),

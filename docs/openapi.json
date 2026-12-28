@@ -1091,7 +1091,7 @@
     },
     "/v1/updates/apply-all": {
       "post": {
-        "description": "Submit one update per app with a newer package revision (serial queue; per-app rollback).",
+        "description": "Submit one update per app with a newer package revision (serial queue; per-app rollback). An app with a backup place is backed up first (`backingUp`) and updates after it, as with update-after-backup.",
         "responses": {
           "200": {
             "description": "Default Response"
@@ -4703,6 +4703,127 @@
     "/v1/instances/{id}/backups/run": {
       "post": {
         "description": "Back this app up now (queued behind any app being backed up; same warm/cold passes and cap as the schedule).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/instances/{id}/update-after-backup": {
+      "post": {
+        "description": "Approve an update plan, but back the app up first (#53). The backup starts now; the update starts by itself when that backup succeeded. A backup that fails, is skipped or is not complete holds the update: nothing changes, `updateAfterBackup` of the app says why, and a notification asks the person. Takes the same values as POST /v1/operations; typed secrets stay in memory, so a Harbor restart during the backup holds the update too.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "planId"
+                ],
+                "properties": {
+                  "planId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  },
+                  "secrets": {
+                    "type": "object",
+                    "maxProperties": 16,
+                    "propertyNames": {
+                      "anyOf": [
+                        {
+                          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+                        },
+                        {
+                          "pattern": "^harbor\\.login$"
+                        }
+                      ]
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 4096
+                    }
+                  },
+                  "settings": {
+                    "type": "object",
+                    "maxProperties": 32,
+                    "propertyNames": {
+                      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "string",
+                          "maxLength": 1024
+                        }
+                      ]
+                    }
+                  },
+                  "acceptPermissions": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "get": {
+        "description": "The update that waits for a backup, was held by it, or started after it (`operationId`). 404 when there is none.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "delete": {
+        "description": "Do not update after the backup, or dismiss an update the backup held. A backup that runs goes on.",
         "parameters": [
           {
             "schema": {

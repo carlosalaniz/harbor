@@ -317,6 +317,8 @@ export interface InstanceSummary {
   hasRetainedData: boolean;
   // a newer revision of this app's package is available (bundled catalog after a Harbor upgrade, or an uploaded package)
   updateAvailable: { revision: string; version: string | null; releaseNotes: string | null } | null;
+  // #53: an update that waits for the backup made before it, or that stopped because that backup did not succeed
+  updateAfterBackup?: UpdateAfterBackupDto;
   // launcher customisation (Customize… in the app drawer); null = package defaults
   displayName: string | null;
   customIcon: { kind: 'glyph'; glyph: string; color: string } | { kind: 'image'; url: string } | null;
@@ -352,6 +354,17 @@ export interface InstanceSummary {
   login?: AppLoginDto;
   // decision 200: endpoints the package announces on the LAN with DNS-SD (absent when it announces none)
   announce?: AnnounceDto[];
+}
+
+// #53: "Back up first". backing-up: the update to `revision` starts by itself when the backup succeeded; held: it did
+// not (message says why), nothing was changed and a person decides; started: the update is operation `operationId`.
+export interface UpdateAfterBackupDto {
+  instanceId: string;
+  revision: string;
+  state: 'backing-up' | 'held' | 'started';
+  message: string | null;
+  operationId: string | null;
+  since: string;
 }
 
 // Decision 200: one endpoint's LAN announcement. announced = avahi confirmed it under `name`; off = Harbor does not

@@ -18,8 +18,8 @@ The installer takes the newest release. Do not use releases older than 0.17.0: t
 ## Why Harbor
 
 - **One click, really.** Pick an app in the App Store, press Install, open it. Harbor handles
-  ports, volumes, secrets, health checks and updates — and rolls back automatically if a new
-  version misbehaves.
+  ports, volumes, secrets, health checks and updates — and starts the
+  old version again if a new one does not start.
 - **Your data stays yours.** Everything runs on your machine, under your roof. No accounts
   with a vendor, no subscription meter, no telemetry phoning home.
 - **Reach it your way.** Private by default on your machine; opt in to your home network

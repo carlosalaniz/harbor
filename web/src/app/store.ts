@@ -102,7 +102,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   const startToken = useRef(0);
   // decision 164: the daemon restarted and this machine's key is locked; the review dialog asks for the password
   const [locked, setLocked] = useState(false);
-  const lastApprove = useRef<{ secrets?: Record<string, string>; acceptPermissions: boolean; settings?: Record<string, SettingValue> }>({ acceptPermissions: false });
+  const lastApprove = useRef<{ secrets?: Record<string, string>; acceptPermissions: boolean; settings?: Record<string, SettingValue>; backupFirst?: boolean }>({ acceptPermissions: false });
   const key = useRef<string | null>(null);
   const submitting = useRef(false);
 
@@ -114,6 +114,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   // accepted from this console: their results stay in the tray until dismissed, whatever the outcome
   const acceptedHere = useRef(new Set<string>());
   const cancelledHere = useRef(new Set<string>());
+  const afterBackup = useRef(new Set<string>()); // apps whose update, approved here, waits for its backup
   const polling = useRef<Promise<void> | null>(null);
   const pollAgain = useRef(false);
 
@@ -138,6 +139,16 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   // One pass over the queue: the daemon's list, then every operation this console tracks that left it (fetched one
   // by one for its events and one-time results). Overlapping calls run once more after the current pass.
   const pollQueueOnce = async (): Promise<void> => {
+    // #53: an update approved here after a backup becomes an operation later; follow it from then on
+    for (const id of [...afterBackup.current]) {
+      const u = await api.waitingUpdate(id).catch((e: unknown) => (e instanceof ApiError && e.status === 404 ? null : undefined));
+      if (u === undefined || u?.state === 'backing-up') continue;
+      afterBackup.current.delete(id);
+      if (u?.operationId) {
+        tracked.current.add(u.operationId);
+        acceptedHere.current.add(u.operationId);
+      } else void refresh();
+    }
     let q: OperationQueueDto | null = null;
     try {
       q = await api.queue(10);
@@ -190,7 +201,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
 
   // The full refresh every 10 s; the queue every 2 s while anything runs or waits, else with the refresh. A tracked
   // operation that finishes refreshes at once (pollQueueOnce).
-  const anyActive = queue.active.length > 0;
+  const anyActive = queue.active.length > 0 || data.instances.some((i) => i.updateAfterBackup?.state === 'backing-up');
   useEffect(() => {
     void refresh();
     const t = setInterval(() => void refresh(), REFRESH_MS);
@@ -336,12 +347,21 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
 
   // secrets: values typed in the review dialog for operator-provided secrets (decision 125); in memory only.
   // settings: values changed under Options in the review (decision 180), only ids the plan asks about.
-  const approve = async (secrets?: Record<string, string>, acceptPermissions = false, settings?: Record<string, SettingValue>) => {
+  // backupFirst (#53, updates only): Harbor backs the app up now and starts the update by itself after that.
+  const approve = async (secrets?: Record<string, string>, acceptPermissions = false, settings?: Record<string, SettingValue>, backupFirst = false) => {
     if (queuedBehind) return approveQueued();
     if (!plan || submitting.current) return;
     submitting.current = true;
-    lastApprove.current = { ...(secrets ? { secrets } : {}), acceptPermissions, ...(settings ? { settings } : {}) };
+    lastApprove.current = { ...(secrets ? { secrets } : {}), acceptPermissions, ...(settings ? { settings } : {}), backupFirst };
     try {
+      if (backupFirst) {
+        await api.updateAfterBackup(plan.instanceId, plan.id, secrets, acceptPermissions, settings);
+        afterBackup.current.add(plan.instanceId);
+        await refresh();
+        setPending(null);
+        setPlan(null);
+        return;
+      }
       const k = key.current ?? (key.current = newIdempotencyKey());
       let r;
       try {
@@ -403,7 +423,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   const unlockAndRetry = async (password: string) => {
     await api.unlockMachine(password);
     setLocked(false);
-    if (plan) await approve(lastApprove.current.secrets, lastApprove.current.acceptPermissions, lastApprove.current.settings);
+    if (plan) await approve(lastApprove.current.secrets, lastApprove.current.acceptPermissions, lastApprove.current.settings, lastApprove.current.backupFirst);
     else if (pending) await start(pending);
   };
 
