@@ -14,6 +14,7 @@ let child: ChildProcess | null = null;
 let output = '';
 
 async function start(port: number): Promise<void> {
+  await stop('SIGKILL'); // one a failed case left running
   output = '';
   child = spawn(process.execPath, ['--import', 'tsx', 'src/dev.ts'], {
     cwd: repo,
