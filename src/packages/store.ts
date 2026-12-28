@@ -1,6 +1,7 @@
 import type { PackageReadmeDto } from '../contracts/api.js';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isScalar, parseDocument } from 'yaml';
 import type { CatalogIndex, LoadedPackage, Manifest, ReleaseInventory } from '../contracts/types.js';
 import { HarborError } from '../errors.js';
 import { rfc3339, type Clock } from '../util.js';
@@ -10,7 +11,7 @@ import { sha256Hex } from './inventory.js';
 import { validateManifestReferences, validateManifestShape } from './manifest.js';
 import { missingHarbor, needsHarborError, peekMinHarbor } from './min-harbor.js';
 import { parseImageRef, type ImageResolver } from './registry.js';
-import { parseRestrictedYaml } from './yaml.js';
+import { MAX_YAML_BYTES, parseRestrictedYaml } from './yaml.js';
 import { readZip } from './zip.js';
 import { readPackageTree, type GitTree } from './git.js';
 
@@ -141,11 +142,15 @@ export class PackageStore {
   async importGitTree(tree: GitTree, opts: { url: string; ref: string; subpath: string | null; expectedId?: string; permit?: (m: Manifest) => void }): Promise<ImportResult & { revision: string }> {
     const files = readPackageTree(tree, opts.subpath);
     const manifestRaw = files.get('manifest.yaml');
-    if (manifestRaw) {
-      // Suffix the revision before validation so hashes and stored files agree with it.
+    if (manifestRaw && manifestRaw.length <= MAX_YAML_BYTES) {
+      // Suffix the revision before validation so hashes and stored files agree with it. The YAML says where it is: the
+      // line may carry a comment, or be written as release: {revision: "1"}.
       const text = manifestRaw.toString('utf8');
-      const m = text.match(/^(\s*revision:\s*["']?)([A-Za-z0-9._-]+)(["']?\s*)$/m);
-      if (m) files.set('manifest.yaml', Buffer.from(text.replace(m[0], `${m[1]}${m[2]}.${tree.committerDateUnix}${m[3]}`), 'utf8'));
+      const node = parseDocument(text, { logLevel: 'silent' }).getIn(['release', 'revision'], true);
+      if (isScalar(node) && typeof node.value === 'string' && node.range) {
+        const end = node.range[1] - (/["']/.test(text[node.range[1] - 1]!) ? 1 : 0); // before the closing quote
+        files.set('manifest.yaml', Buffer.from(`${text.slice(0, end)}.${tree.committerDateUnix}${text.slice(end)}`, 'utf8'));
+      }
     }
     const base = opts.subpath ? path.join(tree.dir, opts.subpath) : tree.dir;
     const r = await this.importFiles(files, {
