@@ -118,7 +118,7 @@ export function registerSystem(program: Command, { client, out }: CliDeps): void
         if (!api.token) lines.push('Not logged in.');
         if (authError) lines.push(`Session check failed: ${authError} (run login)`);
         if (system) {
-          lines.push(`Version ${system.version} profile ${system.profile}, installation ${system.installationId}`);
+          lines.push(`Version ${system.version}, installation ${system.installationId}`);
           lines.push(`Docker: ${system.docker.available ? `available (${system.docker.version})` : `unavailable (${system.docker.error ?? 'no observation yet'})`} observed ${system.docker.observedAt ?? '-'}`);
           lines.push(queue ? queueStatusLine(queue) : `Busy operation: ${system.busyOperationId ?? 'none'}`);
         }

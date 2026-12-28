@@ -40,7 +40,7 @@ export function PackageNotes({ id, name }: { id: string; name: string }) {
       <summary>Notes about {name}: logins, limits and first start</summary>
       <div className="advanced-body small">
         {parseReadme(text).map((b, i) => {
-          if (b.t === 'heading') return b.level <= 2 ? <h4 key={i}><Text inline={b.inline} /></h4> : <h5 key={i}><Text inline={b.inline} /></h5>;
+          if (b.t === 'heading') return b.level <= 2 ? <h3 key={i} className="minor"><Text inline={b.inline} /></h3> : <h4 key={i}><Text inline={b.inline} /></h4>;
           if (b.t === 'code') return <pre key={i} className="path"><code>{b.text}</code></pre>;
           if (b.t === 'table')
             return (

@@ -2,7 +2,7 @@
 import type { Command } from 'commander';
 import type { CliDeps } from '../context.js';
 import { confirm } from '../prompt.js';
-import type { AccessGuardDto, GuardLookupDto } from '../../contracts/api.js';
+import type { AccessGuardDto, GuardEntryDto, GuardLookupDto } from '../../contracts/api.js';
 import { HarborError } from '../../errors.js';
 
 function guardText(g: AccessGuardDto): string {
@@ -25,6 +25,17 @@ function attemptsText(g: AccessGuardDto, limit: number): string {
     'Packets dropped (a client resends its first packet, so one try counts about 2-3):',
     ...rows.map((b) => `  ${b.address.padEnd(40)} ${String(b.packets).padStart(8)}  last ${b.lastSeen}${b.geo ? `  ${b.geo.country ?? '?'} ${b.geo.org ?? ''}` : ''}${b.tags.length ? `  [${b.tags.join(', ')}]` : ''}${b.allowed ? '  (allowed now)' : ''}`),
   ].join('\n');
+}
+
+function entryOn(g: AccessGuardDto, ref: string): GuardEntryDto {
+  const e = g.entries.find((x) => x.id === ref || x.address === ref || x.address === ref.replace(/\/(32|128)$/, ''));
+  if (!e) throw new HarborError('NOT_FOUND', `${ref} is not on the list`, { nextAction: 'List it: harbor access' });
+  return e;
+}
+function expiryFrom(hoursText: string): string {
+  const hours = Number(hoursText);
+  if (!(hours > 0 && hours <= 8784)) throw new HarborError('INVALID_REQUEST', '--hours must be between 1 and 8784');
+  return new Date(Date.now() + hours * 3600_000).toISOString();
 }
 
 export function registerAccess(program: Command, { globals, client, out }: CliDeps): void {
@@ -55,9 +66,29 @@ export function registerAccess(program: Command, { globals, client, out }: CliDe
     .option('--tag <tag...>', 'tags (several allowed)')
     .option('--hours <n>', 'expire after this many hours')
     .action(async (address: string, opts: { label?: string; tag?: string[]; hours?: string }) => {
-      const hours = opts.hours === undefined ? null : Number(opts.hours);
-      if (hours !== null && !(hours > 0 && hours <= 8784)) throw new HarborError('INVALID_REQUEST', '--hours must be between 1 and 8784');
-      const g = await client().post<AccessGuardDto>('/v1/access-guard/entries', { address, ...(opts.label ? { label: opts.label } : {}), ...(opts.tag ? { tags: opts.tag } : {}), ...(hours ? { expiresAt: new Date(Date.now() + hours * 3600_000).toISOString() } : {}) });
+      const g = await client().post<AccessGuardDto>('/v1/access-guard/entries', { address, ...(opts.label ? { label: opts.label } : {}), ...(opts.tag ? { tags: opts.tag } : {}), ...(opts.hours !== undefined ? { expiresAt: expiryFrom(opts.hours) } : {}) });
+      out(g, () => guardText(g));
+    });
+  accessCmd
+    .command('edit <address>')
+    .description('change the label, the tags or the end of an entry (by its address or range as listed, or its id); what you do not name stays')
+    .option('--label <text>', 'who or what it is ("" removes it)')
+    .option('--tag <tag...>', 'its tags from now on, in place of the ones it has')
+    .option('--no-tags', 'remove its tags')
+    .option('--hours <n>', 'expire this many hours from now')
+    .option('--no-expiry', 'never expire')
+    .action(async (ref: string, opts: { label?: string; tag?: string[]; tags: boolean; hours?: string; expiry: boolean }) => {
+      if (opts.tag && !opts.tags) throw new HarborError('INVALID_REQUEST', 'give --tag or --no-tags, not both');
+      if (opts.hours !== undefined && !opts.expiry) throw new HarborError('INVALID_REQUEST', 'give --hours or --no-expiry, not both');
+      const patch = {
+        ...(opts.label !== undefined ? { label: opts.label || null } : {}),
+        ...(opts.tag || !opts.tags ? { tags: opts.tag ?? [] } : {}),
+        ...(opts.hours !== undefined || !opts.expiry ? { expiresAt: opts.hours === undefined ? null : expiryFrom(opts.hours) } : {}),
+      };
+      if (!Object.keys(patch).length) throw new HarborError('INVALID_REQUEST', 'nothing to change', { nextAction: 'Give --label, --tag, --no-tags, --hours or --no-expiry.' });
+      const api = client();
+      const e = entryOn(await api.get<AccessGuardDto>('/v1/access-guard'), ref);
+      const g = await api.post<AccessGuardDto>(`/v1/access-guard/entries/${e.id}`, patch, {}, 'PATCH');
       out(g, () => guardText(g));
     });
   accessCmd
@@ -65,9 +96,7 @@ export function registerAccess(program: Command, { globals, client, out }: CliDe
     .description('remove an entry (by its address or range as listed, or its id)')
     .action(async (ref: string) => {
       const api = client();
-      const g = await api.get<AccessGuardDto>('/v1/access-guard');
-      const e = g.entries.find((x) => x.id === ref || x.address === ref || x.address === ref.replace(/\/(32|128)$/, ''));
-      if (!e) throw new HarborError('NOT_FOUND', `${ref} is not on the list`, { nextAction: 'List it: harbor access' });
+      const e = entryOn(await api.get<AccessGuardDto>('/v1/access-guard'), ref);
       await api.delete(`/v1/access-guard/entries/${e.id}`);
       const after = await api.get<AccessGuardDto>('/v1/access-guard');
       out(after, () => guardText(after));

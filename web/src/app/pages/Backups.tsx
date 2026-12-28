@@ -721,12 +721,12 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
   const enabled = draft?.enabled ?? b.policy.enabled;
   return (
     <section className="backups-panel" aria-label="Backups">
-      <h4>
+      <h3 className="minor">
         Backups{' '}
         <span className="muted small">
           {!b.eligible ? '· not encrypted' : b.policy.enabled ? `· ${b.lastSuccessAt ? `last ${fmtTime(b.lastSuccessAt)}` : 'none yet'} · next ${fmtTime(b.nextAt)}` : '· off'}
         </span>
-      </h4>
+      </h3>
       {notIncludedText(b) && <p className="small warn-text">{notIncludedText(b)}</p>}
       {!b.eligible ? (
         <p className="small muted">{b.reason}</p>
@@ -796,7 +796,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
       {(b.eligible || b.points.length > 0) && (
       <>
       <div className="row between wrap">
-        <h4>Restore points</h4>
+        <h3 className="minor">Restore points</h3>
         <button className="btn ghost small" onClick={() => void load(true)}>
           Refresh
         </button>
@@ -848,7 +848,7 @@ export function BackupPlaces({ onAdded }: { onAdded?: () => void }) {
   const installed = (id: string) => o.targets.filter((t) => t.packageId === id).length;
   return (
     <section aria-labelledby="store-backup-h" className="git-sources">
-      <h3 id="store-backup-h">Backup places</h3>
+      <h2 id="store-backup-h">Backup places</h2>
       <p className="muted small">Where your apps' backups go. Add as many as you like; each app picks its own.</p>
       {card && <RecoveryCard harbor words={card} title="Your Harbor recovery key" note="It opens every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
       {msg && (

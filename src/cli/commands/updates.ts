@@ -6,7 +6,7 @@ import type { CliDeps } from '../context.js';
 import { confirm } from '../prompt.js';
 import { table } from '../text.js';
 import { waitForUpdateStart } from '../update-backup.js';
-import type { InstanceSummary } from '../../contracts/api.js';
+import type { InstanceSummary, UpdateAfterBackupDto } from '../../contracts/api.js';
 import { HarborError } from '../../errors.js';
 
 interface Submitted {
@@ -64,6 +64,18 @@ export function registerUpdates(program: Command, { globals, client, out, waitOp
       out(o, () => [...o.updated.map((x) => `${x.name}: updated`), ...o.notUpdated.map((x) => `${x.name}: NOT updated: ${x.error.message}\n  Next: ${x.error.nextAction}`), ...skippedLines(o)].join('\n'));
     });
 
+  cmd
+    .command('cancel <app>')
+    .description('do not update an app after the backup that is being made first, or forget an update that its backup held')
+    .action(async (ref: string) => {
+      const api = client();
+      const inst = await resolveInstance(api, ref);
+      const route = `/v1/instances/${inst.id}/update-after-backup`;
+      const u = await api.get<UpdateAfterBackupDto>(route);
+      if (u.state === 'started') throw new HarborError('INVALID_STATE', `the update of ${inst.name} has already started`, { nextAction: 'See it: harbor queue. An update that fails puts the old version back.' });
+      await api.delete(route);
+      out({ cancelled: inst.id }, () => `${inst.name} is not updated.${u.state === 'backing-up' ? ' The backup goes on.' : ''}`);
+    });
   cmd
     .command('app <app> <on|off>')
     .description('let one app update itself, or not')

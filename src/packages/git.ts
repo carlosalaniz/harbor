@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
@@ -122,9 +123,61 @@ export function sourceRefused(withToken: boolean): HarborError {
     : new HarborError('SOURCE_REFUSED', 'the repository asked for a sign-in: it is private, or it does not exist', { nextAction: 'Check the URL. For a private repository, add an access token that can read it (harbor sources add <url> --token-stdin, the Access token field, or token in the API; GitHub: a fine-grained token for this one repository with Contents: read-only).' });
 }
 
-function git(args: string[], opts: { cwd?: string; timeoutMs: number; url?: string; auth?: GitAuth }): Promise<{ stdout: string }> {
+// A source is somebody else's repository. With its recent history it may take this much disk while Harbor reads it.
+export const MAX_CLONE_BYTES = 2 * 1024 * 1024 * 1024;
+const SIZE_CHECK_MS = 250;
+
+/** Does the folder take more than `max` bytes of disk? Every entry counts at least one block, so empty files add up too. */
+async function largerThan(dir: string, max: number): Promise<boolean> {
+  let total = 0;
+  const folders = [dir];
+  for (let at = folders.pop(); at !== undefined; at = folders.pop()) {
+    for (const e of await readdir(at, { withFileTypes: true }).catch(() => [])) {
+      const p = path.join(at, e.name);
+      if (e.isDirectory()) folders.push(p);
+      const st = e.isFile() ? await lstat(p).catch(() => null) : null; // git renames its files as it works
+      total += Math.max((st?.blocks ?? 0) * 512, st?.size ?? 0, 4096); // a file just written may have no blocks yet
+      if (total > max) return true;
+    }
+  }
+  return false;
+}
+function tooLarge(max: number): HarborError {
+  const mb = Math.round(max / 1024 / 1024);
+  return new HarborError('INVALID_PACKAGE', `the repository is too large: Harbor reads at most ${mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`} of files and recent history`, { nextAction: 'Put the harbor/ folder, and the source its images are built from, in a smaller repository.' });
+}
+
+interface GitOptions {
+  cwd?: string;
+  timeoutMs: number;
+  url?: string;
+  auth?: GitAuth;
+}
+/** A git command that writes into `dir`, stopped when that grows larger than `max` bytes. */
+async function gitWithin(args: string[], opts: GitOptions, dir: string, max: number): Promise<void> {
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  let over = false;
+  const check = async (): Promise<void> => {
+    over = await largerThan(dir, max);
+    if (over) stop.abort();
+    else if (!stop.signal.aborted) timer = setTimeout(() => void check(), SIZE_CHECK_MS);
+  };
+  timer = setTimeout(() => void check(), SIZE_CHECK_MS);
+  try {
+    await git(args, opts, stop.signal);
+  } catch (e) {
+    throw over ? tooLarge(max) : e;
+  } finally {
+    clearTimeout(timer);
+    stop.abort(); // a check that is under way starts no other
+  }
+  if (await largerThan(dir, max)) throw tooLarge(max);
+}
+
+function git(args: string[], opts: GitOptions, signal?: AbortSignal): Promise<{ stdout: string }> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       args,
       {
@@ -138,11 +191,14 @@ function git(args: string[], opts: { cwd?: string; timeoutMs: number; url?: stri
         else resolve({ stdout: String(stdout) });
       },
     );
+    // not execFile's own signal: that answers before git is gone, and its folder is deleted next
+    signal?.addEventListener('abort', () => child.kill());
   });
 }
 
 export class GitCli implements GitFetcher {
   readonly description = 'git (https, shallow)';
+  constructor(private readonly maxBytes = MAX_CLONE_BYTES) {}
   async head(url: string, ref: string, auth?: GitAuth): Promise<GitHead> {
     const ls = await git(['ls-remote', url, `refs/heads/${ref}`], { timeoutMs: 30_000, url, ...(auth ? { auth } : {}) });
     const line = ls.stdout.split('\n').find((l) => l.trim());
@@ -155,11 +211,11 @@ export class GitCli implements GitFetcher {
     const dir = mkdtempSync(path.join(tmpdir(), 'harbor-git-'));
     const cleanup = () => rmSync(dir, { recursive: true, force: true });
     try {
-      await git(['clone', '--depth', '50', '--branch', ref, '--single-branch', '--no-tags', url, 'repo'], { cwd: dir, timeoutMs: 120_000, url, ...(opts.auth ? { auth: opts.auth } : {}) });
+      await gitWithin(['clone', '--depth', '50', '--branch', ref, '--single-branch', '--no-tags', url, 'repo'], { cwd: dir, timeoutMs: 120_000, url, ...(opts.auth ? { auth: opts.auth } : {}) }, dir, this.maxBytes);
       const repo = path.join(dir, 'repo');
       let commit = opts.commit;
       if (commit) {
-        await git(['checkout', '--detach', commit], { cwd: repo, timeoutMs: 30_000 });
+        await gitWithin(['checkout', '--detach', commit], { cwd: repo, timeoutMs: 30_000 }, dir, this.maxBytes);
       } else {
         commit = (await git(['rev-parse', 'HEAD'], { cwd: repo, timeoutMs: 10_000 })).stdout.trim();
       }

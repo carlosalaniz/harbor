@@ -1,7 +1,7 @@
 # Harbor — build progress
 
 Generated during the autonomous build. Authoritative requirements: [TDD.md](../spec/TDD.md); order: [plan.md](../spec/plan.md).
-Decisions: [docs/DECISIONS.md](docs/DECISIONS.md). Live evidence: [docs/VERIFICATION.md](docs/VERIFICATION.md) (written in Phase 5).
+Decisions: [docs/DECISIONS.md](../DECISIONS.md). Live evidence: [docs/VERIFICATION.md](../VERIFICATION.md) (written in Phase 5).
 
 ## Environment facts (recorded 2026-09-14)
 

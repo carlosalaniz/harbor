@@ -3,7 +3,9 @@ import type { Command } from 'commander';
 import type { CliDeps } from '../context.js';
 import { LOCAL_CONFIG } from '../local-config.js';
 import { promptHidden, readStdinAll } from '../prompt.js';
+import { table } from '../text.js';
 import { loadConfig } from '../../config.js';
+import type { SessionInfoDto } from '../../contracts/api.js';
 import { HarborError } from '../../errors.js';
 import { PRODUCT } from '../../naming.js';
 import { resetTwoFactor } from '../../maintenance.js';
@@ -40,6 +42,24 @@ export function registerAccount(program: Command, { client, out }: CliDeps): voi
       const password = opts.stdin ? ((await readStdinAll()).split('\n')[0] ?? '') : await promptHidden('Password: ');
       const r = await client().post<{ unlocked: boolean }>('/v1/account/unlock', { password });
       out(r, () => (r.unlocked ? "This machine's key is unlocked." : 'Password accepted; this Harbor has no machine key yet.'));
+    });
+
+  account
+    .command('sessions')
+    .description('where you are logged in: browsers and command lines')
+    .action(async () => {
+      const { items } = await client().get<{ items: SessionInfoDto[] }>('/v1/sessions');
+      const time = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+      out({ items }, () => table([['LOGGED IN', 'LAST USED', 'ENDS', 'KIND'], ...items.map((s) => [time(s.createdAt), s.lastSeenAt ? time(s.lastSeenAt) : 'never', time(s.expiresAt), `${s.kind === 'remember' ? 'stay logged in (30 days)' : 'session'}${s.current ? ', this one' : ''}`])]));
+    });
+  account
+    .command('logout-others')
+    .description('log out every other browser and command line; this one stays logged in')
+    .action(async () => {
+      const api = client();
+      const others = (await api.get<{ items: SessionInfoDto[] }>('/v1/sessions')).items.filter((s) => !s.current).length;
+      await api.delete('/v1/sessions/others');
+      out({ loggedOut: others }, () => (others ? `Logged out ${others} other session${others === 1 ? '' : 's'}. This one stays.` : 'There was no other session.'));
     });
 
   const totp = account.command('totp').description('two-factor login (authenticator app)');

@@ -747,13 +747,21 @@ export class ApplicationService {
       if (this.autoTried()[i.id] === upd.revision) continue;
       // decision 190: a locked app's update is refused at plan time; wait for the unlock instead of marking it tried
       if (this.homeUnreachable(i)) continue;
+      const backup = this.autoBackups.get(i.id);
       if (this.preUpdateBackup(i, upd.revision) !== 'go') continue;
+      const triedBefore = this.autoTried()[i.id] ?? null;
       this.setAutoTried(i.id, upd.revision);
       try {
         const plan = await this.createPlan({ kind: 'update', instanceId: i.id }, 'auto-update');
         this.submit(plan.id, this.ctx.ids.uuid(), 'auto-update', { unattended: true });
         this.ctx.log.info('auto-update submitted', { instanceId: i.id, to: upd.revision });
       } catch (e) {
+        if (HarborError.is(e, 'BUSY') || HarborError.is(e, 'STATE_CHANGED')) {
+          // somebody changed the app while its update was planned: nothing was tried, so the next tick does, after the same backup
+          this.setAutoTried(i.id, triedBefore);
+          if (backup) this.autoBackups.set(i.id, backup);
+          continue;
+        }
         this.ctx.log.warn(`auto-update of ${i.name} could not start: ${(e as Error).message}`);
       }
     }

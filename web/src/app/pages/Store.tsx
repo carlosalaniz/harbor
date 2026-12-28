@@ -164,17 +164,18 @@ export function Store({
             <>
               {recommended.length > 0 && (
                 <>
-                  <h3 className="section-kicker" id="store-rec-h">
+                  <h2 className="section-kicker" id="store-rec-h">
                     Recommended
-                  </h3>
+                  </h2>
                   <ul className="grid store" aria-labelledby="store-rec-h">
                     {recommended.map(card)}
                   </ul>
-                  <h3 className="section-kicker" id="store-more-h">
+                  <h2 className="section-kicker" id="store-more-h">
                     More apps
-                  </h3>
+                  </h2>
                 </>
               )}
+              {recommended.length === 0 && <h2 className="visually-hidden">Apps</h2>}
               <ul className="grid store">
                 {rest.map(card)}
               </ul>
@@ -256,7 +257,7 @@ function GitSources({
   };
   return (
     <section aria-labelledby="sources-h" className="git-sources">
-      <h3 id="sources-h">Apps from your repositories</h3>
+      <h2 id="sources-h">Apps from your repositories</h2>
       <p className="muted small">
         Harbor watches each branch; a new commit becomes an update.
       </p>

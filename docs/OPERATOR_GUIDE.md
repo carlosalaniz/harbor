@@ -344,6 +344,7 @@ harbor queue cancel <operation>   # take a waiting item out of the queue (nothin
 harbor updates                    # which apps have an update, and which update themselves
 harbor updates all                # update them all (backs up first where it can); --yes does not ask
 harbor updates app <name> on      # let this app update itself; `updates new-apps on` for apps you install from now on
+harbor updates cancel <name>      # do not update after the backup that is being made first (the backup goes on)
 harbor notifications              # what Harbor has to tell you; `notifications read all`, `notifications dismiss <id>`
 harbor drives                     # removable drives; `drives mount|unmount|take-over|format <drive>`
 harbor storage folders /mnt       # folders on this machine; `storage create-folder <path>`
@@ -1015,7 +1016,7 @@ The console's **Settings** page covers what a household operator needs after boo
 | Overview (name) | rename the machine (shown in Settings and the browser tab) |
 | Help | this guide, for the version you run (it opens on GitHub), the same guide as plain text from your own machine for when there is no internet, and where to ask a question or report a problem |
 
-The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor tokens create|list|revoke`, `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
+The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor account sessions` (where you are logged in) and `harbor account logout-others`, `harbor tokens create|list|revoke`, `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
 
 On a desktop the section list and the section scroll separately. On a phone or tablet Settings opens as a list;
 tap a section to open it, and *‹ Settings* goes back.
@@ -1118,7 +1119,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (its *Data* tab). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
-  - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed).
+  - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed), `harbor updates cancel <name>` (*Do not update*).
 - **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
@@ -1734,7 +1735,8 @@ internet:
   Let's Encrypt checks your domains from addresses it does not publish; Caddy only redirects to https or answers
   certificate checks there. Fixed ports of VPN-server apps and SSH are not covered.
 - **CLI**: `harbor access` (status and list), `harbor access mode list|everyone`, `harbor access add 203.0.113.7
-  --label home --tag family --hours 24`, `harbor access remove <address>`, `harbor access tag <address> scanner`,
+  --label home --tag family --hours 24`, `harbor access edit <address> --label office --no-expiry` (also `--tag`, `--no-tags`,
+  `--hours`; what you do not name stays), `harbor access remove <address>`, `harbor access tag <address> scanner`,
   `harbor access attempts [--check]`, `harbor access lookup <address> [--online]`.
 - **How it is enforced** (docs/design/ACCESS_GUARD.md): an nftables table of Harbor's own (`inet harbor_guard`) in the
   input path, before ufw. At boot Caddy waits for it (`harbor-guard.service`, skipped while the guard is off), so a

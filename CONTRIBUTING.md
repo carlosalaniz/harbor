@@ -102,3 +102,6 @@ Environment variables; none is needed. The first group is read by `pnpm dev`.
 
 To run tests in two checkouts at once, give them different ports: `HARBOR_E2E_PORT` (default `18500`, and the
 tests use the 459 ports above it), `HARBOR_IT_FIXED_BASE` and `HARBOR_IT_PORT_BAND` (such as `9400-9799`), or `pnpm gate --slot 1`.
+
+Each test run keeps its temporary files in one folder of its own (`hbr-…` in your temporary folder) and deletes it when it
+ends. `HARBOR_KEEP_TEST_TMP=1` keeps the folder and prints where it is.
