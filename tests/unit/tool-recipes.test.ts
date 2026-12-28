@@ -29,7 +29,7 @@ function setup(answer: Parameters<typeof fakeRootExec>[0] = () => undefined, web
   }) as unknown as typeof fetch;
   const h: ToolHost = { exec: fake.exec, execOk: fake.execOk, get, httpStatus: async () => 200, root };
   const log: string[] = [];
-  return { root, h, asked, log, say: (m: string) => void log.push(m), argv: fake.argv, read: (f: string) => readFileSync(path.join(root, f), 'utf8') };
+  return { root, h, asked, log, say: (m: string) => void log.push(m), argv: fake.argv, calls: fake.calls, read: (f: string) => readFileSync(path.join(root, f), 'utf8') };
 }
 const APT = '/usr/bin/apt-get';
 const CTL = '/usr/bin/systemctl';
@@ -105,7 +105,7 @@ describe('Caddy recipe', () => {
     let before = 0;
     const rec = await setupCaddy(t.say, { installed: false, harborConfig: false }, 'now', async () => void (before = t.argv().length), t.h);
     expect(t.argv()).toEqual([
-      '/usr/bin/gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg /tmp/caddy-stable.gpg.asc',
+      '/usr/bin/gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg',
       `${APT} update -q`,
       `${APT} install -y -q --download-only caddy`,
       `${APT} install -y -q caddy`,
@@ -114,6 +114,8 @@ describe('Caddy recipe', () => {
       `${CTL} enable --now caddy`,
       `${CTL} restart caddy`,
     ]);
+    expect(t.calls[0]!.opts.input).toBe(WEB['https://dl.cloudsmith.io/public/caddy/stable/gpg.key']);
+    expect(readdirSync(path.join(t.root, 'tmp'))).toEqual([]);
     expect(before).toBe(3); // Harbor is stopped after the download and before the install
     const [config] = readdirSync(path.join(t.root, 'etc/caddy'));
     expect(JSON.parse(t.read(`etc/caddy/${config}`))).toMatchObject({ admin: { listen: '127.0.0.1:2019' }, apps: { http: { servers: { harbor: { routes: [] } } } } });

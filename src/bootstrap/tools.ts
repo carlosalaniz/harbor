@@ -291,9 +291,7 @@ export async function setupCaddy(log: (m: string) => void, existing: { installed
     log('installing caddy from cloudsmith stable repository');
     const armored = (await download('https://dl.cloudsmith.io/public/caddy/stable/gpg.key', "Caddy's signing key", h.get)).toString('utf8');
     if (!armored.includes('BEGIN PGP PUBLIC KEY BLOCK')) throw new HarborError('OPERATION_FAILED', 'downloaded caddy key is not an OpenPGP public key');
-    const tmp = '/tmp/caddy-stable.gpg.asc';
-    writeFileSync(h.root + tmp, armored, { mode: 0o644 });
-    await h.execOk('/usr/bin/gpg', ['--dearmor', '--yes', '-o', CADDY_KEYRING, tmp], { timeoutMs: 30_000 });
+    await h.execOk('/usr/bin/gpg', ['--dearmor', '--yes', '-o', CADDY_KEYRING], { timeoutMs: 30_000, input: armored });
     writeFileSync(h.root + CADDY_LIST, await download('https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt', "Caddy's package list", h.get), { mode: 0o644 });
     await aptGet(log, ['update', '-q'], { timeoutMs: 10 * 60_000, run: h.exec });
     // Download first, so Harbor is stopped for seconds, not for the whole download.
