@@ -51,6 +51,6 @@ describe('the CLI when Harbor wants the password again', () => {
   it('stops at a wrong password, and shows the refusal when nobody can be asked', async () => {
     await expect(new ApiClient(base, 't', async () => ({ password: 'no' })).post('/v1/system/power', {})).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'wrong password' });
     expect(calls.filter((c) => c.includes('/power'))).toHaveLength(1);
-    await expect(new ApiClient(base, 't').post('/v1/system/power', {})).rejects.toMatchObject({ code: 'CONFIRM_PASSWORD' });
+    await expect(new ApiClient(base, 't').post('/v1/system/power', {})).rejects.toMatchObject({ code: 'CONFIRM_PASSWORD', nextAction: expect.stringContaining('in a terminal') });
   });
 });

@@ -85,6 +85,8 @@ export class ApiClient {
         await this.call('POST', '/v1/account/confirm', await this.askPassword(twoFactor), {}, true);
         return this.call<T>(method, url, body, headers, true);
       }
+      // a pipe or a script: nobody is there to type it
+      if (err.code === 'CONFIRM_PASSWORD' && !this.askPassword) throw new HarborError(err.code, 'Harbor wants the password again for this', { nextAction: 'Run the same command in a terminal: it asks for the password.' });
       throw err;
     }
     return { status: res.status, body: parseJson(text) as T };

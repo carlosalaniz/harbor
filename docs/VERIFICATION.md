@@ -1392,6 +1392,9 @@ Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12
 | The database is damaged | the page and `harbor` say so in plain words, the apps keep running; after `recovery restore-copy` Harbor was up in 10 s |
 | Encrypted apps newer than that copy | **Found:** no way back into Harbor. Fixed (`tests/integration/database-recovery.test.ts`); on the same machine `harbor adopt` then took back an app installed later and an app encrypted later, with their data |
 | `harbor uninstall --keep-data`, then a new install | all apps healthy after `harbor repair`, data there |
+| Harbor is gone, only the recovery file, the disk and a backup are left | new install, `recovery import`, login with the old password: 7 apps back with *Remove* and *Reinstall*, one whose folder was deleted back with *Restore* from the backup; all 8 healthy, data there |
+| `systemctl restart docker` | all 8 apps healthy after 7 s |
+| Install of an app with a database, cut while the images download | the bell says so; `harbor repair` goes on from there, the app answers |
 | Password in front of an app | a browser is sent to the login page, a program gets 401 |
 | An app without internet | no way out, no `CAP_NET_RAW`, still answers on the network |
 

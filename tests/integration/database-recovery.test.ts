@@ -204,6 +204,9 @@ describe('apps after going back to an older copy', () => {
     expect(refused.error.nextAction).toMatch(/Uninstall completely/);
     await run({ kind: 'purge', instanceId: sealed }); // the old entry knows only the plain volume, which is gone
     await adopt('sealed', sealed);
+    // neither ever had a passphrase of its own: the next login opens them, nobody is asked for one that does not exist
+    await h.restart();
+    for (const id of [sealed, later]) expect((await h.api.expect<InstanceSummary>(200, 'GET', `/v1/instances/${id}`)).home).toMatchObject({ state: 'unlocked', defaultKey: true, silentUnlock: true });
   });
 
   it('a volume of the same name that is not in the folder of the app stays refused', async () => {

@@ -1216,11 +1216,8 @@ export class ApplicationService {
     return true;
   }
 
-  // Adopt a found app home onto this machine with its encryption passphrase
-  // (or recovery key): verify once, then LEAVE LOCKED. The adopted instance
-  // records the home with no machine wrapping, so it shows locked until the
-  // operator Starts it with the passphrase — one by one, like every custom
-  // app. Ports re-allocate locally; identity (UUID) travels in the manifest.
+  // Adopt a found app home onto this machine with its encryption passphrase (or recovery key), verified once. How it
+  // opens from then on: AppKeys.adoptedKey. Ports re-allocate locally; identity (UUID) travels in the manifest.
   async adoptApp(home: string, passphrase: string, opts: { name?: string; acceptPermissions?: boolean } | undefined, actor: string): Promise<InstanceSummary> {
     const { manifest } = describeAppHome(home);
     assertHomeFolders(home, [], { mayMiss: true });
@@ -1307,13 +1304,10 @@ export class ApplicationService {
       // resource marker (recorded by submit, with the instance it belongs to)
       // and roots volumes at the existing home instead of creating a fresh one.
       // The passphrase was verified above (unlock succeeded) and is NOT stored;
-      // the key is held for THIS boot only so the install can unlock the kernel
-      // seal and start the app — a reboot locks it again. No machine wrapping —
-      // adopted apps unlock per-app with their own passphrase, never silently
-      // (unless it is the Harbor login password: then the login opens it).
-      const loginWrapped = await this.keys.loginWrapping(masterKey, passphrase);
-      if (loginWrapped) this.ctx.log.info('app home now unlocks with the Harbor login on this machine (passphrase matches)', { instanceId });
-      const homeResource = { name: home, metadata: { home: true, driveId: manifest.driveId, adopted: true, ...(loginWrapped ? { machineWrapped: loginWrapped, loginKey: true } : {}) } };
+      // the key is held for THIS boot so the install can unlock the kernel seal and start the app.
+      const opens = await this.keys.adoptedKey(home, masterKey, passphrase);
+      if (opens.machineWrapped) this.ctx.log.info('app home now unlocks with the Harbor login on this machine', { instanceId, how: opens.defaultKey ? 'it has no passphrase of its own' : 'its passphrase is the Harbor password' });
+      const homeResource = { name: home, metadata: { home: true, driveId: manifest.driveId, adopted: true, ...opens } };
       this.holdAppUnlock(instanceId, Buffer.from(masterKey));
       // The adopting Harbor stamps its own card: from now on THIS machine's
       // recovery key opens the app. The previous machine's card stops working

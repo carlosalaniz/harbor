@@ -1,7 +1,7 @@
 import type { InstanceSummary } from '../contracts/api.js';
 import type { ResourceRow, InstanceRow } from '../state/repo.js';
 import { HarborError, personCanResolve } from '../errors.js';
-import { rewrapAppHome, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
+import { describeAppHome, opensWithInstallationCard, parseRecoveryWords, rewrapAppHome, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { verifyPassword } from '../auth/password.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
 import { protectorFor, type AppHomeRef } from '../storage/crypto-provider.js';
@@ -145,9 +145,20 @@ export class AppKeys {
     this.ctx.log.info('app home now unlocks with the Harbor login on this machine (passphrase matches)', { instanceId });
     return true;
   }
+  // How an adopted app opens from now on. One that never had a passphrase of its own (Harbor's own key; the 12 words
+  // opened it) belongs to this Harbor's login now: nobody has a passphrase to type for it. One whose passphrase is the
+  // Harbor password opens at login too. Any other keeps asking for its passphrase.
+  async adoptedKey(home: string, masterKey: Buffer, secret: string): Promise<{ machineWrapped?: MachineWrappedKey; defaultKey?: true; loginKey?: true }> {
+    const own = describeAppHome(home).manifest.encryption.recovery !== undefined || !(await opensWithInstallationCard(home, parseRecoveryWords(secret).words));
+    const machineWrapped = own ? await this.loginWrapping(masterKey, secret) : this.machineWrapping(masterKey);
+    return machineWrapped ? { machineWrapped, ...(own ? { loginKey: true } : { defaultKey: true }) } : {};
+  }
   // The machine wrapping of an app's key when its passphrase is the Harbor login password (null otherwise)
   async loginWrapping(masterKey: Buffer, passphrase: string): Promise<MachineWrappedKey | null> {
-    if (!(await this.matchesAdminPassword(passphrase))) return null;
+    return (await this.matchesAdminPassword(passphrase)) ? this.machineWrapping(masterKey) : null;
+  }
+  // null while this machine's key is not in memory (nobody logged in since Harbor started)
+  private machineWrapping(masterKey: Buffer): MachineWrappedKey | null {
     const machineKey = this.ctx.machineKey.take();
     if (!machineKey) return null;
     try {
