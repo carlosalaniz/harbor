@@ -1300,7 +1300,11 @@ Notes:
 - Tailnet addresses published before 0.23.0 used the app's own port number. Harbor moves each one to its
   own port once after the upgrade (new entry first, old one removed after) and leaves a notification with
   the new address; an app whose main address is the tailnet one should be restarted so its links follow.
-- The Harbor UI is loopback and tailnet only; the API refuses any public exposure of it.
+- The Harbor UI answers on this machine, in LAN mode on your home network, and on your tailnet when you turn on
+  *Harbor on your tailnet* (Settings → Remote access); the API refuses any public exposure of it. While that switch
+  is off, the console also refuses devices that reach it over Tailscale in LAN mode, on this machine's Tailscale
+  address or any other. Turn the switch on from your home network or on the machine itself. App ports in LAN mode are
+  not covered by it: they answer on every interface.
 
 ### Every app on Tailscale (since 0.33.0; on by default for a new Harbor since 0.42.0)
 
