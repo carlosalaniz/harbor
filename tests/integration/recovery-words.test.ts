@@ -119,7 +119,7 @@ describe('the first encrypted install from the CLI', () => {
 
       // the second app shows nothing once: no file is written, and none is named
       const second = path.join(dir, 'second.txt');
-      const again = await cli(['--json', 'install', 'excalidraw', '--yes', '--credentials-file', second]);
+      const again = await cli(['--json', 'install', 'excalidraw', '--yes', '--no-app-password', '--credentials-file', second]);
       expect(again.code, again.stderr).toBe(0);
       expect((JSON.parse(again.stdout) as { result: Record<string, unknown> }).result).not.toHaveProperty('oneTimeValuesFile');
       expect(existsSync(second)).toBe(false);
