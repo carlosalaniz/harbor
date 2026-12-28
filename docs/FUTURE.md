@@ -1,4 +1,9 @@
-# Future context: Nextcloud with a document server (not implemented)
+# Not built: on purpose, or for later
+
+What Harbor does not do, with the reasons. Newer notes are further down. The first part is from September 2026 and is
+kept as history: Nextcloud has been in the App Store since then.
+
+## Future context: Nextcloud with a document server (not implemented)
 
 TDD.md section 14 describes a later goal: installing Nextcloud together with a browser document
 server (ONLYOFFICE Docs or Collabora Online). **Nothing of it is implemented, provisioned or

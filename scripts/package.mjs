@@ -3,7 +3,7 @@
 //   release/harbor-<version>-linux-x64.tar.gz  (+ SHA256SUMS, + SHA256SUMS.sig when a signing key is given)
 // Contents: bin/ launchers, dist/ (compiled daemon+CLI+bootstrap), web/ (built UI), gate/ (app login), seccomp/ (browser-sandbox profile), catalog/,
 // targets/, node/ (official Node.js linux-x64 runtime, checksum-verified), node_modules/ (production
-// deps, hoisted, with better-sqlite3's shipped linux-x64 prebuild), docs/, package.json, release.json, THIRD_PARTY_NOTICES.
+// deps, hoisted, with better-sqlite3's shipped linux-x64 prebuild), docs/, package.json, release.json, LICENSE, THIRD_PARTY_NOTICES.
 // No npm/pnpm/compilation happens on the destination host.
 // catalog/ is the offline seed (decision 158): the latest bundle published by carlosalaniz/harbor-apps,
 // downloaded over HTTPS, catalog.json.sig checked when present (decision 168), zip checked against its catalog.json, extracted (index.json + package
@@ -162,7 +162,8 @@ rmSync(path.join(stage, 'node_modules', 'better-sqlite3', 'deps'), { recursive: 
 rmSync(depStage, { recursive: true, force: true });
 const notices = renderNotices({ daemon: installedPackages(path.join(stage, 'node_modules')), web: webPackages, node: NODE_VERSION });
 writeFileSync(path.join(stage, 'THIRD_PARTY_NOTICES'), notices);
-writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, private: true, type: 'module' }, null, 2));
+cpSync(path.join(ROOT, 'LICENSE'), path.join(stage, 'LICENSE'));
+writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, private: true, license: pkg.license, type: 'module' }, null, 2));
 
 // 5. Release manifest
 // the database version this release reads: an older release is refused over newer data (src/bootstrap/schema-guard.ts)

@@ -2638,6 +2638,14 @@ function About({ c }: { c: Console }) {
             github.com/carlosalaniz/harbor
           </a>
         </dd>
+        <dt>Licence</dt>
+        <dd>
+          Free software under the{' '}
+          <a href="https://github.com/carlosalaniz/harbor/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">
+            AGPL-3.0-or-later
+          </a>
+          . Each app has its own licence.
+        </dd>
       </dl>
     </section>
   );

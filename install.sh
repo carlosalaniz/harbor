@@ -16,7 +16,7 @@
 #                            home network behind a router; off on a cloud server and whenever Harbor is not sure)
 #   HARBOR_LAN_PORT=8080     LAN mode on another port than 80, when another program keeps port 80 (first install only)
 #   HARBOR_TOOLS=1           also set up Cockpit and Portainer
-#   HARBOR_FORCE=1           allow a Debian/Ubuntu DERIVATIVE (Linux Mint, Pop!_OS, Raspberry Pi OS, ...):
+#   HARBOR_FORCE=1           allow a Debian/Ubuntu DERIVATIVE (Linux Mint, Pop!_OS, ...):
 #                            not a tested configuration; you keep the pieces. Also allows a container (LXC, WSL)
 #   HARBOR_REPO=owner/name   GitHub repository (default carlosalaniz/harbor)
 #   HARBOR_ARCHIVE=/path/harbor-X.Y.Z-linux-x64.tar.gz   install from a local archive (with SHA256SUMS and

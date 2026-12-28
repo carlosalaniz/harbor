@@ -12,6 +12,7 @@
 
 - [ ] A test fails without this change and passes with it (or this change needs none)
 - [ ] `docs/OPERATOR_GUIDE.md` or `docs/DEVELOPER_PACKAGES.md` is still true
+- [ ] I may share this code, and it goes in under Harbor's licence (AGPL-3.0-or-later)
 - [ ] No passwords, tokens, private addresses or machine names in the code, the tests or this text
 
 <!-- Leave the version, docs/DECISIONS.md, docs/VERIFICATION.md and docs/dev/PROGRESS.md alone: the maintainer writes those. -->

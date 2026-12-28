@@ -203,7 +203,8 @@ Harbor keeps only frozen copies of 9 apps in `tests/fixtures/catalog` for its ow
 | File | Content |
 |---|---|
 | `catalog.zip` | `index.json` at the root + per app only `manifest.yaml`, `compose.yaml`, `README.md`, `release.json` and the assets its manifest names; sorted, deterministic; ≤ 96 MiB, ≤ 4096 entries |
-| `catalog.json` | `{schemaVersion: 1, serial, commit, createdAt, zip: {sha256, bytes}, packages}`, ≤ 64 KiB — an integrity check of the zip, not a trust anchor |
+| `catalog.json` | `{schemaVersion: 1, serial, commit, createdAt, zip: {sha256, bytes}, packages}`, ≤ 64 KiB — pins the zip; trusted only through its signature (below) |
+| `catalog.json.sig` | the Ed25519 signature of the exact `catalog.json` bytes (since 0.32.0, decision 168) |
 
 `serial` = the commit's committer time (unix seconds). The workflow refuses a committer time more than
 5 minutes in the future, skips a re-run of a commit that is already released, fails a different commit
