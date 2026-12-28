@@ -5,6 +5,7 @@ import type { InstanceRow } from '../../state/repo.js';
 import { HarborError } from '../../errors.js';
 import { checkHostDirectory, hostPathsOverlap, normalizeHostPath } from '../../storage/host-path.js';
 import { defaultInstallLocation } from '../../storage/install-location.js';
+import { letHarborWrite } from '../../storage/let-harbor-write.js';
 import type { Ctx } from '../context.js';
 import type { PlanHost } from './host.js';
 
@@ -105,7 +106,7 @@ export function resolveInstallLocation(ctx: Ctx, service: PlanHost, dir: string,
     }
   }
   if (!parent) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps`, { nextAction: 'Pick one of the install locations from Settings → Storage (or mount a drive first).' });
-  if (!parent.eligible) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps: ${parent.reason ?? 'filesystem not supported'}`, { nextAction: 'Choose a location on ext4, btrfs, xfs, zfs or apfs.' });
+  if (!parent.eligible) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps: ${parent.reason ?? 'filesystem not supported'}`, { nextAction: parent.writable ? 'Choose a location on ext4, btrfs, xfs, zfs or apfs.' : `Run this on the machine, then try again: ${letHarborWrite(parent.dir)}` });
   // Nested layout (decision 97): the dir must be exactly
   // <candidate>/<packageId> — the package dir that will hold this app's
   // home. The home itself (<dir>/<instanceName>) is created at apply time
@@ -113,7 +114,7 @@ export function resolveInstallLocation(ctx: Ctx, service: PlanHost, dir: string,
   // The parent above is the candidate dir, so compare directly against it.
   if (packageId !== undefined) {
     const expected = `${parent.dir}/${packageId}`;
-    if (norm !== expected) throw new HarborError('INVALID_REQUEST', `app folder must be ${expected}`, { nextAction: 'Pick the location in the install wizard instead of typing a path.' });
+    if (norm !== expected) throw new HarborError('INVALID_REQUEST', `app folder must be ${expected}`, { nextAction: `Use ${expected}, or choose the place on the install page.` });
   }
   // The location dir must already exist — except the bare candidate dir
   // itself (<mount>/harbor-apps), which is Harbor-owned infrastructure

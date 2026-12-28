@@ -8,7 +8,7 @@ import { table } from '../text.js';
 import type { AppBackupsDto, BackupPolicyDto, BackupTargetDto, BackupsOverviewDto, FoundBackupAppDto, HostStorageDto, PlanDto } from '../../contracts/api.js';
 import { HarborError } from '../../errors.js';
 import { PRODUCT } from '../../naming.js';
-import { defaultInstallLocation } from '../../storage/install-location.js';
+import { appFolder, defaultInstallLocation } from '../../storage/install-location.js';
 
 const bytes = (n: number | null): string => (n === null ? '-' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} kB`);
 
@@ -245,7 +245,7 @@ export function registerBackup(program: Command, { globals, client, out, approve
   backupCmd
     .command('restore-app <place> <instance-id> <run-id>')
     .description('restore an app from a place onto this machine (a new machine, or one purged here)')
-    .option('--location <dir>', 'install location (<candidate>/<package>); default: the Harbor data folder')
+    .option('--location <dir>', 'where to: a drive (/mnt/usb) or a place from `harbor storage`; default: the Harbor data folder')
     .option('--name <slug>', 'instance name')
     .option('--yes', 'approve without prompting', false)
     .option('--no-wait', 'return after submission')
@@ -255,8 +255,8 @@ export function registerBackup(program: Command, { globals, client, out, approve
       const found = (await api.get<{ items: FoundBackupAppDto[] }>(`/v1/backups/targets/${t.id}/apps`)).items.find((a) => a.instanceId === instanceId);
       if (!found) throw new HarborError('NOT_FOUND', `no app ${instanceId} at ${t.name}`);
       const storage = await api.get<HostStorageDto>('/v1/host/storage');
-      const dir = opts.location ?? defaultInstallLocation(storage.dataFolder.path, storage.installCandidates, found.packageId);
-      if (!dir) throw new HarborError('INVALID_STATE', 'no place on this machine can hold an encrypted app', { nextAction: 'Pass --location <candidate>/<package>.' });
+      const dir = opts.location ? appFolder(opts.location, found.packageId, storage.installCandidates) : defaultInstallLocation(storage.dataFolder.path, storage.installCandidates, found.packageId);
+      if (!dir) throw new HarborError('INVALID_STATE', 'no place on this machine can hold an encrypted app', { nextAction: 'Say where with --location; `harbor storage` lists the places.' });
       const plan = await api.post<PlanDto>('/v1/backups/restore', { targetId: t.id, instanceId, runId, location: { dir }, ...(opts.name ? { name: opts.name } : {}) });
       await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait });
     });

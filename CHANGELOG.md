@@ -26,6 +26,11 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 **When something goes wrong**
 
 - A failed install has a **Try again** button, and the reason is one plain sentence.
+- A drive you mounted yourself that Harbor may not write to: Harbor now gives the command that allows it. Before, the
+  install page offered to format the drive, which erases it.
+- `harbor install`, `move` and `backup restore-app` take the drive itself: `--location /mnt/usb`. `harbor storage` lists
+  the places that can hold apps.
+- After an update of Harbor that was taken back, Settings says so. Before, it said *Updating…* for ever.
 - An app that needs a secure address (https) shows the two ways to get one, right on its install page.
 - A power cut during an update of Harbor, or while an app is updated, restored, encrypted or moved, leaves nothing half
   done: Harbor says what happened and offers one button to finish or to go back. An app that was stopped for its backup

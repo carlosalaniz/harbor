@@ -1,4 +1,5 @@
 import type { CatalogItemDto, HostStorageDto, InstallCandidateDto } from '../../../../src/contracts/api';
+import { letHarborWrite } from '../../../../src/storage/let-harbor-write';
 import { DriveIcon } from '../icons';
 import type { Changing } from './InstallWizard';
 import { needsFormatForApps, type ChosenLocation } from './location';
@@ -191,7 +192,17 @@ export function StorageStep({ item, sectionId, place, setPlace, driveDir, setDri
                 {!cd.eligible && (
                   <span className="muted small">
                     {' '}
-                    · {cd.reason} {drive ? formatButton(drive) : <span className="muted small">(format the drive as ext4 in Settings → Storage to use it)</span>}
+                    · {cd.reason}{' '}
+                    {!needsFormatForApps(cd.fsType) ? (
+                      // a good drive that belongs to somebody else: never offer to erase it
+                      <>
+                        . To allow it, run this on the machine: <code>{letHarborWrite(cd.dir)}</code>
+                      </>
+                    ) : drive ? (
+                      formatButton(drive)
+                    ) : (
+                      <span className="muted small">(format the drive as ext4 in Settings → Storage to use it)</span>
+                    )}
                   </span>
                 )}
               </label>

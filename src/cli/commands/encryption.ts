@@ -1,6 +1,6 @@
 // Encrypted apps: found on drives, passphrases, moving, sealing, locking.
 import type { Command } from 'commander';
-import { resolveInstance } from '../args.js';
+import { placeFor, resolveInstance } from '../args.js';
 import type { CliDeps } from '../context.js';
 import { promptHidden, readStdinAll } from '../prompt.js';
 import { table } from '../text.js';
@@ -70,14 +70,13 @@ export function registerEncryption(program: Command, { globals, client, out, wai
   program
     .command('move <instance>')
     .description('move an encrypted app to another place (the Harbor data folder or an ext4 drive): same app, same key; it is down during the copy')
-    .requiredOption('--location <dir>', 'where to: a place from `harbor storage` (e.g. /mnt/photos/harbor-apps), optionally with /<package>')
+    .requiredOption('--location <dir>', 'where to: a drive (/mnt/usb) or a place from `harbor storage`')
     .option('--yes', 'approve without prompting', false)
     .option('--no-wait', 'return after submission')
     .action(async (ref: string, opts: { location: string; yes: boolean; wait: boolean }) => {
       const api = client();
       const inst = await resolveInstance(api, ref);
-      const loc = opts.location.replace(/\/+$/, '');
-      const dir = loc.endsWith(`/${inst.packageId}`) ? loc : `${loc}/${inst.packageId}`;
+      const dir = await placeFor(api, opts.location, inst.packageId);
       await approveAndApply(api, await createPlan(api, 'move', ref, undefined, { location: { dir } }), { yes: opts.yes, wait: opts.wait });
     });
 

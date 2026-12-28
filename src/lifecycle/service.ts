@@ -34,7 +34,7 @@ import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { installCandidates } from '../storage/install-location.js';
 import { describeAppHome, scanAppHomes, unlockAppHome, zeroKey } from '../storage/app-home.js';
 import { stampInstallationRecovery } from '../storage/app-home.js';
-import { listMounts } from '../system/host-storage.js';
+import { isWritable, listMounts } from '../system/host-storage.js';
 import { FINAL_OPERATION_STATES, type BackupRunRow, type FinalOperationState, type InstanceRow, type OperationRow, type PlanProposal, type PlanRow } from '../state/repo.js';
 import { addSeconds, rfc3339 } from '../util.js';
 import { recoveryStatus } from './recovery-words.js';
@@ -245,7 +245,7 @@ export class ApplicationService {
     } catch {
       dataWritable = false;
     }
-    return installCandidates(mounts, { path: this.ctx.config.userDataDir, exists: true, writable: dataWritable });
+    return installCandidates(mounts, { path: this.ctx.config.userDataDir, exists: true, writable: dataWritable }, (dir) => (existsSync(dir) ? isWritable(dir) : null));
   }
   // A folder of the operator's own for one app: what it may not be (storage/host-path.ts). Asked at plan time and
   // again when the install runs.

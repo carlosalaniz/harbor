@@ -2,10 +2,11 @@
 import { readFileSync } from 'node:fs';
 import type { ApiClient } from './client.js';
 import { readStdinAll } from './prompt.js';
-import type { InstallLocationRequest, InstanceSummary, LinkChoice, SettingDto, SettingValue } from '../contracts/api.js';
+import type { HostStorageDto, InstallLocationRequest, InstanceSummary, LinkChoice, SettingDto, SettingValue } from '../contracts/api.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { parseSettingInput } from '../planner/settings.js';
+import { appFolder } from '../storage/install-location.js';
 
 export async function resolveInstance(api: ApiClient, ref: string): Promise<InstanceSummary> {
   const { items } = await api.get<{ items: InstanceSummary[] }>('/v1/instances');
@@ -86,15 +87,20 @@ export async function readLinkFlags(api: ApiClient, flags: string[]): Promise<Re
   return out;
 }
 
+// --location, as the folder this app gets there.
+export async function placeFor(api: ApiClient, typed: string, packageId: string): Promise<string> {
+  return appFolder(typed, packageId, (await api.get<HostStorageDto>('/v1/host/storage')).installCandidates);
+}
+
 // Where an install goes. Nothing said: Harbor encrypts it in its data folder (decision 130; the engine decides, so
 // the console, the CLI and the API agree). --unencrypted is the explicit way to plain Docker volumes.
-export async function installLocation(opts: { location?: string; unencrypted?: boolean; passphraseStdin?: boolean }): Promise<{ location?: InstallLocationRequest | null }> {
+export async function installLocation(api: ApiClient, packageId: string, opts: { location?: string; unencrypted?: boolean; passphraseStdin?: boolean }): Promise<{ location?: InstallLocationRequest | null }> {
   if (opts.location && opts.unencrypted) throw new HarborError('INVALID_REQUEST', '--location and --unencrypted cannot be combined');
   if (opts.unencrypted) return { location: null };
   // --passphrase-stdin with empty input means Harbor's own key
   const passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() : '';
   if (!opts.location && !passphrase) return {};
-  return { location: { ...(opts.location ? { dir: opts.location } : {}), ...(passphrase ? { passphrase } : {}) } };
+  return { location: { ...(opts.location ? { dir: await placeFor(api, opts.location, packageId) } : {}), ...(passphrase ? { passphrase } : {}) } };
 }
 
 // --- decision 184: internet access per app, and the apps' VPN

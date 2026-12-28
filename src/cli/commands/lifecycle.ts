@@ -16,13 +16,13 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
     .command('plan <kind> [target]')
     .description('create a plan without applying it: plan install <package> [--name n] | plan start|stop|remove|reinstall <instance>')
     .option('--name <slug>', 'instance name for install')
-    .option('--location <dir>', 'install the whole app encrypted at <candidate>/<package> (omit the passphrase for the Harbor data folder)')
+    .option('--location <dir>', "where to install the whole app, encrypted: a drive (/mnt/usb) or a place from `harbor storage` (omit the passphrase to use Harbor's own key)")
     .option('--passphrase-stdin', 'read the app encryption passphrase from stdin (with --location; not needed for the Harbor data folder)', false)
     .option('--unencrypted', 'install on plain Docker volumes instead of the sealed Harbor data folder (not encrypted)', false)
     .action(async (kind: string, target: string | undefined, opts: { name?: string; location?: string; passphraseStdin?: boolean; unencrypted?: boolean }) => {
       const api = client();
       if ((opts.location || opts.unencrypted) && kind !== 'install') throw new HarborError('INVALID_REQUEST', '--location and --unencrypted only apply to install');
-      const extra: Record<string, unknown> = kind === 'install' && target ? await installLocation(opts) : {};
+      const extra: Record<string, unknown> = kind === 'install' && target ? await installLocation(api, target, opts) : {};
       const plan = await createPlan(api, kind, target, opts.name, extra);
       out(plan, () => planSummary(plan) + `\nApply with: ${PRODUCT.cliName} apply ${plan.id} --idempotency-key <key>${opts.location ? ' --passphrase-stdin < passphrase.txt' : ''}`);
     });
@@ -49,7 +49,7 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
     .description('plan and install a package (shows the plan and asks for confirmation)')
     .option('--name <slug>', 'instance name')
     .option('--storage <claim=/host/path>', 'use your own folder for a storage claim the package marks as external (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
-    .option('--location <dir>', 'install the whole app encrypted at <candidate>/<package> (omit the passphrase for the Harbor data folder)')
+    .option('--location <dir>', "where to install the whole app, encrypted: a drive (/mnt/usb) or a place from `harbor storage` (omit the passphrase to use Harbor's own key)")
     .option('--passphrase-stdin', 'read the app encryption passphrase from stdin (with --location; not needed for the Harbor data folder)', false)
     .option('--unencrypted', 'install on plain Docker volumes instead of the sealed Harbor data folder (not encrypted; starts on its own after a reboot)', false)
     .option('--secret <id=@file|id=->', 'a value the app asks for (operator-provided secret), from a file or stdin; prompted on a terminal otherwise (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
@@ -72,7 +72,7 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
         storage[s.slice(0, eq)] = { hostPath: s.slice(eq + 1) };
       }
       const extra: Record<string, unknown> = Object.keys(storage).length ? { storage } : {};
-      const place = await installLocation(opts);
+      const place = await installLocation(api, pkg, opts);
       Object.assign(extra, place);
       const passphrase = place.location?.passphrase;
       const secrets = await readSecretFlags(opts.secret, Boolean(opts.passphraseStdin));

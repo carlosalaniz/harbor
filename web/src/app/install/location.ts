@@ -1,4 +1,4 @@
-import type { HostStorageDto, InstallCandidateDto } from '../../../../src/contracts/api';
+import type { HostStorageDto, InstallCandidateDto } from '../../../../src/contracts/api.js';
 
 // Filesystems Harbor trusts for whole encrypted apps. Anything else (ntfs,
 // vfat, exfat, …) can never hold an app — mounting it still leaves the
@@ -39,14 +39,12 @@ export function chosenLocation(place: 'local' | 'external', driveDir: string | n
   // Require a known-good filesystem: an unknown (null) fsType must never
   // count as formatted — it would let an NTFS drive through with no row.
   const formattedDrive = place === 'external' && driveDir !== null && !driveCandidate ? (devices.find((d) => d.mounted && d.mountpoint && d.fsType && !needsFormatForApps(d.fsType) && driveDir === `${d.mountpoint}/harbor-apps`) ?? null) : null;
-  // Any ineligible candidate blocks Install — wrong filesystem AND
-  // not-writable alike. The old check only treated "wrong FS but writable"
-  // as needing format, so a non-writable NTFS mount slipped through to the
-  // passphrase prompt with Install enabled. A database on NTFS is corruption,
-  // not portability, regardless of writability.
-  const locationNeedsFormat = Boolean(place === 'external' && ((locationCandidate && !locationCandidate.eligible) || (unmountedDrive && needsFormatForApps(unmountedDrive.fsType))));
+  // Any ineligible candidate blocks Install (below): a wrong filesystem, and a drive Harbor may not write to. Only the
+  // wrong filesystem asks for a format, whether Harbor may write there or not: formatting erases a drive, so it is
+  // never the answer to a good drive that belongs to somebody else.
+  const locationNeedsFormat = Boolean(place === 'external' && ((locationCandidate && !locationCandidate.eligible && needsFormatForApps(locationCandidate.fsType)) || (unmountedDrive && needsFormatForApps(unmountedDrive.fsType))));
   const locationNeedsMount = Boolean(place === 'external' && !locationNeedsFormat && (unmountedDrive || (locationDrive && (!locationDrive.mounted || !locationDrive.mountpoint))));
   const locationFormatDrive = locationDrive ?? unmountedDrive;
-  const locationBlocked = place === 'external' && (locationNeedsFormat || locationNeedsMount || (!driveCandidate && !formattedDrive));
+  const locationBlocked = place === 'external' && (locationNeedsFormat || locationNeedsMount || locationCandidate?.eligible === false || (!driveCandidate && !formattedDrive));
   return { driveCandidate, unmountedDrive, locationDrive, formattedDrive, locationNeedsFormat, locationNeedsMount, locationFormatDrive, locationBlocked };
 }

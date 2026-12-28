@@ -27,6 +27,7 @@ import { recoveryCheckLines, type RecoveryCheckLine } from '../../../../src/reco
 import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
 import { DEFAULT_SURFACES_OPACITY, WALLPAPERS, applySurfacesOpacity, applyTheme, applyWallpaper, hasExplicitWallpaper, readSurfacesOpacity, readTheme, readWallpaper, syncWallpaperPicture, type Theme, type Wallpaper } from '../theme';
+import { updateLine } from '../self-update-text.js';
 
 type Section = SectionId; // names, blurbs and search words: ../places.ts (#62)
 // One guide link under each section where people get stuck
@@ -289,7 +290,7 @@ function HarborUpdate({ c }: { c: Console }) {
         .selfUpdate()
         .then((s) => {
           setSt(s);
-          if (s.applying && (s.applying.state === 'succeeded' || s.applying.state === 'failed')) {
+          if (s.applying && !updateLine(s.applying, s.current).running) {
             setWatching(false);
             void c.refresh();
           }
@@ -327,7 +328,8 @@ function HarborUpdate({ c }: { c: Console }) {
     }
   };
   if (!st) return null;
-  const running = st.applying && ['requested', 'downloading', 'installing'].includes(st.applying.state);
+  const line = st.applying ? updateLine(st.applying, st.current) : null;
+  const running = line?.running ?? false;
   return (
     <section className={`card harbor-update ${st.available ? 'attention-soft' : ''}`} aria-labelledby="hu-h">
       <div className="row between wrap">
@@ -367,11 +369,17 @@ function HarborUpdate({ c }: { c: Console }) {
           )}
         </details>
       )}
-      {st.applying && (
-        <p className={`small ${st.applying.state === 'failed' ? 'error' : st.applying.state === 'succeeded' ? 'notice' : ''}`} role="status">
-          {running ? <progress aria-label="update progress" /> : null}
-          {st.applying.state === 'succeeded' ? `Updated to ${st.applying.version}.` : st.applying.state === 'failed' ? `Update to ${st.applying.version} failed: ${st.applying.message}` : `Updating to ${st.applying.version}: ${st.applying.message}. Harbor restarts for a minute, then reconnects.`}
-        </p>
+      {line && (
+        <div className={`small ${line.tone}`} role="status">
+          {line.running ? <progress aria-label="update progress" /> : null}
+          {line.text}
+          {line.details ? (
+            <details>
+              <summary>What the machine said</summary>
+              <p className="muted">{line.details}</p>
+            </details>
+          ) : null}
+        </div>
       )}
       {msg && (
         <p className="error small" role="alert">

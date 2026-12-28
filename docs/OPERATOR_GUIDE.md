@@ -334,7 +334,7 @@ harbor remove <name>              # deletes containers + private network; RETAIN
 harbor reinstall <name>           # exact same release into the retained instance; publishes its addresses again
 harbor seal <name>                # encrypt an app that runs on plain Docker volumes, in place
 harbor passphrase <name>          # change an encrypted app's passphrase (or --harbor-key)
-harbor move <name> --location /mnt/photos/harbor-apps   # an encrypted app to another place, same key
+harbor move <name> --location /mnt/photos   # an encrypted app to another place, same key
 harbor repair <name>              # an app whose last change failed or was cut short: try its install again, or run its stored release again (alias: retry)
 harbor repair <name> --again      # after a cut encryption or move: delete the unfinished copy and start it over
                                   # (after a cut restore or update, `harbor repair <name>` says which data and release the app runs on)
@@ -989,10 +989,17 @@ Harbor recovery key right also stops the reminder on Home.)
 - An app with its own passphrase keeps running across Harbor restarts but locks at every reboot: check its
   paper before you need it.
 
+**A drive you mounted yourself** (in `/etc/fstab`, not with Harbor) may belong to somebody else. Harbor then says *Harbor
+may not write to this drive*. Give Harbor its own folder there; nothing else on the drive changes:
+
+```sh
+sudo install -d -o harbor -g harbor /mnt/photos/harbor-apps
+```
+
 CLI: `harbor install <package>` installs sealed in the Harbor data folder with Harbor's own key, exactly
 like the console's **Local** (decision 130; `--unencrypted` for plain Docker volumes), and
-`harbor install <package> --location /mnt/photos/harbor-apps/immich --passphrase-stdin < passphrase.txt`
-puts it on a drive (omit the passphrase for no custom passphrase), `harbor lock <app>` / `harbor unlock <app>`, `harbor found-apps`,
+`harbor install <package> --location /mnt/photos --passphrase-stdin < passphrase.txt`
+puts it on a drive (`harbor storage` lists the places; omit the passphrase for no custom passphrase), `harbor lock <app>` / `harbor unlock <app>`, `harbor found-apps`,
 `harbor adopt <home-folder>`.
 ## 4b. Settings in the console (for people who do not use a terminal)
 

@@ -58,7 +58,7 @@ export function parseMounts(procMountsText: string): { mountpoint: string; devic
   return [...byDevice.values()].sort((a, b) => a.mountpoint.localeCompare(b.mountpoint));
 }
 
-function isWritable(p: string): boolean {
+export function isWritable(p: string): boolean {
   try {
     accessSync(p, constants.W_OK | constants.X_OK);
     return true;
