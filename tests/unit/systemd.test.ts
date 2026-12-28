@@ -1,8 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { cockpitSocketDropIn, deviceMountUnit, egressBootUnit, egressStepUnit, harborUnit, polkitPowerRule, vpnUnit } from '../../src/bootstrap/systemd.js';
 import { egressUnit, parseEgressAction } from '../../src/egress/provider.js';
 
 describe('systemd unit text', () => {
+  it('nothing a person reads says "preview": not the unit, the package or the doctor', () => {
+    expect(harborUnit()).toContain('Description=Harbor: your apps on this machine\n');
+    expect((JSON.parse(readFileSync('package.json', 'utf8')) as { description: string }).description).not.toMatch(/preview/i);
+    expect(readFileSync('src/cli/commands/system.ts', 'utf8')).not.toContain('system.profile'); // the API keeps it: a fixed value
+  });
+
   it('runs as the harbor user with docker group, control-group kill, and does not stop when Docker stops', () => {
     const unit = harborUnit();
     expect(unit).toContain('User=harbor');

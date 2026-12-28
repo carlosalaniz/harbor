@@ -28,7 +28,7 @@ export function treeSwapRecovery(opt: string = PRODUCT.paths.opt): string {
 export function harborUnit(opts: { lan?: boolean } = {}): string {
   return `${UNIT_MARKER}
 [Unit]
-Description=${PRODUCT.displayName} local application manager (preview)
+Description=${PRODUCT.displayName}: your apps on this machine
 Documentation=file://${PRODUCT.paths.opt}/docs/OPERATOR_GUIDE.md
 After=network-online.target docker.service
 Wants=network-online.target docker.service
