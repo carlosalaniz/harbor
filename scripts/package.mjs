@@ -3,7 +3,8 @@
 //   release/harbor-<version>-linux-x64.tar.gz  (+ SHA256SUMS, + SHA256SUMS.sig when a signing key is given)
 // Contents: bin/ launchers, dist/ (compiled daemon+CLI+bootstrap), web/ (built UI), gate/ (app login), seccomp/ (browser-sandbox profile), catalog/,
 // targets/, node/ (official Node.js linux-x64 runtime, checksum-verified), node_modules/ (production
-// deps, hoisted, with better-sqlite3's shipped linux-x64 prebuild), docs/, package.json, release.json, LICENSE, THIRD_PARTY_NOTICES.
+// deps, hoisted, with better-sqlite3's shipped linux-x64 prebuild), README.md + docs/ (scripts/release-docs.mjs),
+// package.json, release.json, LICENSE, THIRD_PARTY_NOTICES.
 // No npm/pnpm/compilation happens on the destination host.
 // catalog/ is the offline seed (decision 158): the latest bundle published by carlosalaniz/harbor-apps,
 // downloaded over HTTPS, catalog.json.sig checked when present (decision 168), zip checked against its catalog.json, extracted (index.json + package
@@ -24,6 +25,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { extractCatalog, fetchCatalogBundle, loadCatalogLibs } from './catalog-fetch.mjs';
+import { copyReleaseDocs } from './release-docs.mjs';
 import { takeSigningEnv } from './signing-env.mjs';
 import { installedPackages, renderNotices } from './third-party-notices.mjs';
 
@@ -139,8 +141,7 @@ cpSync(path.join(ROOT, 'gate'), path.join(stage, 'gate'), { recursive: true }); 
 cpSync(path.join(ROOT, 'seccomp'), path.join(stage, 'seccomp'), { recursive: true }); // the browser-sandbox seccomp profile (decision 201), read by Compose
 cpSync(path.join(ROOT, 'release-assets', 'bin'), path.join(stage, 'bin'), { recursive: true });
 for (const b of readdirSync(path.join(stage, 'bin'))) chmodSync(path.join(stage, 'bin', b), 0o755);
-mkdirSync(path.join(stage, 'docs'), { recursive: true });
-for (const d of ['README.md', 'docs/OPERATOR_GUIDE.md', 'docs/openapi.json', 'TDD.md']) if (existsSync(path.join(ROOT, d))) cpSync(path.join(ROOT, d), path.join(stage, 'docs', path.basename(d)));
+copyReleaseDocs(ROOT, stage, pkg.version);
 
 // 4. Production dependencies (hoisted layout, no lifecycle scripts; native module comes from shipped prebuilds)
 const depStage = path.join(releaseDir, 'stage', `${name}-deps`);
