@@ -2336,7 +2336,7 @@ export function UploadPackageDialog({ onClose, onDone, onInstall }: { onClose: (
           </div>
           {result.pinned.length > 0 && (
             <div>
-              <h4>Images pinned for you</h4>
+              <h3 className="minor">Images pinned for you</h3>
               <ul className="steps">
                 {result.pinned.map((p) => (
                   <li key={p.service}>

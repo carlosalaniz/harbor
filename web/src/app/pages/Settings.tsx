@@ -2425,12 +2425,12 @@ function Access({ c }: { c: Console }) {
       <section className="card" aria-labelledby="access-h">
         <h2 id="access-h">SSH port forwarding</h2>
         <p className="muted small">Without Tailscale, Harbor and its apps answer only on this machine. From another computer, forward the same port numbers over SSH and open <code>http://localhost:{port}</code>. Keep the port numbers identical on both sides: Harbor rejects other addresses.</p>
-        <h4>Just the console</h4>
+        <h3 className="minor">Just the console</h3>
         <div className="cmd">
           <pre className="code wrap">{consoleLine}</pre>
           <Copy text={consoleLine} />
         </div>
-        <h4>Console, every app, Cockpit and Portainer</h4>
+        <h3 className="minor">Console, every app, Cockpit and Portainer</h3>
         <div className="cmd">
           <pre className="code wrap">{everything}</pre>
           <Copy text={everything} />

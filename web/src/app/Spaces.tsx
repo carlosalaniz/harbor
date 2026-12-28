@@ -146,7 +146,7 @@ export function SpaceCard({ c, inst }: { c: Console; inst: InstanceSummary }) {
     <section className="page-section space-card" aria-label="Space">
       <div className="page-section-head">
         <div>
-          <h4>Space: {space.name}</h4>
+          <h3>Space: {space.name}</h3>
           <div className={`small ${space.shared ? 'warn' : 'muted'}`}>{space.shared ? 'Shared network: not isolated from the apps below' : 'Grouped on Home only. Each app stays on its own network.'}</div>
         </div>
         <button className="btn small" onClick={() => setEditing(true)} aria-label={`Edit space ${space.name}`}>

@@ -116,7 +116,9 @@ h2,
 h3 {
   font-size: 15px;
 }
-h4 {
+/* .minor: a third-level heading that is drawn small */
+h4,
+h3.minor {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -613,7 +615,7 @@ pre.code {
   padding: 18px;
   box-shadow: var(--shadow-sm);
 }
-.card > h2,
+.card > h2:not(.section-kicker),
 .card .row > h2 {
   margin-bottom: 10px;
 }
@@ -680,7 +682,12 @@ pre.code {
 .tile-main > div {
   min-width: 0;
   display: grid;
+  /* never wider than the space beside the buttons: a long badge wraps instead of running under Install */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+}
+.tile .pill {
+  white-space: normal;
 }
 .tile h3 {
   overflow: hidden;
@@ -2303,7 +2310,7 @@ button.vital:hover {
   gap: 14px;
   min-height: 320px;
 }
-.picker-side h4 {
+.picker-side h3 {
   margin-top: 0;
 }
 .picker-side {
@@ -2470,7 +2477,7 @@ button.vital:hover {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
-.git-sources h3 {
+.git-sources h2 {
   margin: 0 0 8px;
   font-size: 15px;
 }
@@ -3189,7 +3196,7 @@ pre.code.wrap {
   padding: 0;
   margin: 8px 0;
 }
-.backups-panel h4 {
+.backups-panel h3 {
   margin: 12px 0 4px;
 }
 .restore-points li,
@@ -3445,9 +3452,9 @@ input.narrow {
 .tab.on { color: var(--fg); border-bottom-color: var(--accent); }
 .tab-panel { display: flex; flex-direction: column; gap: 16px; padding-top: 16px; }
 .app-head-status { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.page-section h4, .backups-panel h4 { margin: 0 0 4px; }
+.page-section h3, .backups-panel h3 { margin: 0 0 4px; }
 /* the app page uses sentence-case headings (no uppercase labels) */
-.page-section h4 { font-size: 15px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--fg); }
+.page-section h3 { font-size: 15px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--fg); }
 .page-section .warn { color: var(--warn); }
 .address-card .address-group { display: flex; flex-direction: column; padding: 4px 0; border-top: 1px solid var(--line); }
 .address-card .address-group:first-child { border-top: 0; }
@@ -3469,7 +3476,7 @@ input.narrow {
 .space-more summary { cursor: pointer; }
 .page-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .page-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; border-top: 1px solid var(--line); }
-.page-section > h4 + .page-row, .page-section-head + .page-row, .summary-rows > .page-row:first-child { border-top: 0; }
+.page-section > h3 + .page-row, .page-section-head + .page-row, .summary-rows > .page-row:first-child { border-top: 0; }
 .page-row-text { flex: 1; min-width: 0; font-size: 14px; }
 .page-row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; font-size: 14px; min-width: 0; }
 .page-row-actions .url, .address-row a { overflow-wrap: anywhere; }
@@ -3478,7 +3485,7 @@ input.narrow {
 .summary-link > :first-child { width: 96px; flex: none; }
 .summary-link > :nth-child(2) { flex: 1; }
 .setup-card { padding: 16px; border-radius: var(--radius); background: var(--card-2); display: flex; flex-direction: column; gap: 8px; }
-.setup-card h4, .setup-card p { margin: 0; }
+.setup-card h3, .setup-card p { margin: 0; }
 .clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .push-end { margin-left: auto; }
 .address-card { padding: 8px 16px; border-radius: var(--radius); background: var(--card-2); margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }

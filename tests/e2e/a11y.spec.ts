@@ -46,7 +46,7 @@ async function findings(page: Page) {
   const all = await new AxeBuilder({ page }).disableRules([NAME_RULE]).analyze();
   const names = await new AxeBuilder({ page }).exclude('.icon-btn:has(.monogram)').withRules([NAME_RULE]).analyze();
   const violations = [...all.violations, ...names.violations];
-  return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
+  return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical' || v.id === 'heading-order').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
 }
 
 // A page that gets its data in the middle of a scan has a button half way from greyed out to ready: look again then.
@@ -312,6 +312,30 @@ test('a tablet opens Settings as a list, then the section on its own with a way 
   await expect(page.getByRole('heading', { name: 'Disks' })).toBeInViewport();
   await page.getByRole('button', { name: 'Back to all settings' }).click();
   await expect(list).toBeVisible();
+});
+
+test('App Store cards: no text runs under the buttons of a card, at any width', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/store');
+  await expect(page.locator('.tile.store').first()).toBeVisible();
+  for (const width of [360, 768, 1100, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    // every line of text in a card against every button of that card (the first button is the text itself)
+    const under = await page.evaluate(`[...document.querySelectorAll('.tile.store')].flatMap((card) => {
+      const text = card.querySelector('.tile-main');
+      const lines = [...text.querySelectorAll('h3, p')].flatMap((el) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        const box = el.getBoundingClientRect();
+        // what an ellipsis cuts off is not on the screen
+        return [...r.getClientRects()].map((c) => ({ left: c.left, right: getComputedStyle(el).overflow === 'hidden' ? Math.min(c.right, box.right) : c.right, top: c.top, bottom: c.bottom }));
+      });
+      return [...card.children].filter((el) => el !== text).map((el) => el.getBoundingClientRect())
+        .filter((b) => lines.some((l) => l.right > b.left + 0.5 && l.left < b.right && l.bottom > b.top && l.top < b.bottom))
+        .map(() => card.querySelector('h3').textContent);
+    })`);
+    expect.soft(under, `${width} px`).toEqual([]);
+  }
 });
 
 test('on a phone all five app tabs are on screen', async ({ page }) => {

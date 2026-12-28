@@ -62,7 +62,7 @@ function Row({ title, sub, children }: { title: ReactNode; sub?: ReactNode; chil
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="page-section" aria-label={title}>
-      <h4>{title}</h4>
+      <h3>{title}</h3>
       {children}
     </section>
   );
@@ -339,7 +339,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
     <>
       {detail?.setup && !setupDone && (
         <section className="setup-card" aria-label="Finish setup">
-          <h4>Finish setup inside the app</h4>
+          <h3 className="minor">Finish setup inside the app</h3>
           <p className={`small${stepsOpen ? '' : ' clamp-2'}`}>{detail.setup.instructions}</p>
           <div className="row wrap">
             {/* Same address rule as the Open button: the server's browserUrl is loopback, unreachable from a LAN browser. */}
@@ -436,7 +436,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       {inst.endpoints.length > 0 && (
         <section className="page-section" aria-label="Addresses">
           <div className="page-section-head">
-            <h4>Addresses</h4>
+            <h3>Addresses</h3>
             <div className="row wrap">
               {exposures.length > 0 && (
                 <button className="btn small" onClick={() => onPublish('manage')} aria-label={`Manage the addresses of ${inst.name}`}>
@@ -525,7 +525,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       <section className="page-section" aria-label="Internet">
         <div className="page-row">
           <div className="page-row-text">
-            <h4>Internet</h4>
+            <h3>Internet</h3>
             <div className="muted small">
               {internetSummary(inst.internet).label}, {internetSummary(inst.internet).why}. {internetHint(inst.internet.mode)}
             </div>
@@ -581,7 +581,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       {inst.settings && inst.settings.length > 0 && (
         <section className="page-section" aria-label="App options">
           <div className="page-section-head">
-            <h4>App options</h4>
+            <h3>App options</h3>
             <button className="btn small" disabled={busy} onClick={() => setSettingsOpen(true)} aria-label={`Change the settings of ${inst.name}`}>
               Change…
             </button>
@@ -776,7 +776,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
           <code>{inst.id}</code>
         </dd>
       </dl>
-      <h4>Owned resources</h4>
+      <h3 className="minor">Owned resources</h3>
       <ul>
         {detail.resources.map((r) => (
           <li key={`${r.kind}-${r.role}`}>
@@ -785,7 +785,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         ))}
         {detail.resources.length === 0 && <li className="muted">none recorded</li>}
       </ul>
-      <h4>Recent events</h4>
+      <h3 className="minor">Recent events</h3>
       <EventList events={detail.events.slice(-10) as OperationDto['events']} />
     </Dialog>
   );

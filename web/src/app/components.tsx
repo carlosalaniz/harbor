@@ -406,7 +406,7 @@ export function FolderPicker({ title, hint, initial, onPick, onClose }: { title:
       {hint && <p className="muted small">{hint}</p>}
       <div className="picker">
         <aside className="picker-side">
-          <h4>Places</h4>
+          <h3 className="minor">Places</h3>
           <ul className="plain">
             {storage?.dataFolder && (
               <li>
