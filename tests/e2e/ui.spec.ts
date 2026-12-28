@@ -1414,7 +1414,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await tab(drawer, 'Data');
   await drawer.getByLabel('Back up memos to Another disk').check();
   await drawer.getByLabel('Back up memos every night').check();
-  await drawer.getByRole('button', { name: 'Back up memos now' }).click();
+  await drawer.getByRole('button', { name: 'Back up now: memos' }).click();
   await expect(drawer.getByRole('status')).toContainText('Queued');
   // the run stops the app only for its last pass; a restore point appears
   const restore = drawer.getByRole('button', { name: /^Restore memos to / });
@@ -1441,7 +1441,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back up now: memos' })).toBeVisible();
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
   await page.waitForTimeout(1000); // the card asks the server first
@@ -1456,7 +1456,7 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   await drawer.getByLabel('Back up jellyfin to Another disk').check();
   await drawer.getByLabel('Back up jellyfin every night').check();
   await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
-  await drawer.getByRole('button', { name: 'Back up jellyfin now' }).click();
+  await drawer.getByRole('button', { name: 'Back up now: jellyfin' }).click();
   await expect(async () => {
     await drawer.getByRole('button', { name: 'Refresh' }).click();
     await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });

@@ -89,7 +89,9 @@ export class Api {
     const h: Record<string, string> = { connection: 'close', ...headers };
     if (this.token && !('authorization' in h)) h['authorization'] = `Bearer ${this.token}`;
     if (body !== undefined && !('content-type' in h)) h['content-type'] = 'application/json';
-    return fetch(`${this.baseUrl}${url}`, { method, headers: h, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+    // 127.0.0.1, not localhost: that tries ::1 first, where nothing listens, and a client port that happens to equal
+    // this one then connects to itself and reads its own request back.
+    return fetch(`${this.baseUrl.replace('//localhost:', '//127.0.0.1:')}${url}`, { method, headers: h, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
   }
 
   async json<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {

@@ -1965,15 +1965,18 @@ progress {
   bottom: 8px;
   font-size: 13px;
   font-weight: 600;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72); /* readable on any picture */
   color: #fff;
 }
 .swatch.wp-harbor {
   background: var(--bg);
 }
 .swatch.wp-harbor .swatch-name {
+  padding: 0;
+  background: none;
   color: var(--fg);
-  text-shadow: none;
 }
 .swatch.wp-photo {
   background: var(--wallpaper-url, var(--card-2));
@@ -3276,7 +3279,7 @@ input.narrow {
   background: var(--card-2-solid);
 }
 .settings-link.active {
-  background: color-mix(in srgb, var(--accent) 22%, var(--card-solid));
+  background: color-mix(in srgb, var(--accent) 16%, var(--card-solid)); /* muted text on it stays above 4.5:1 */
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .settings-link.active .muted {
