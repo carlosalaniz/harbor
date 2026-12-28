@@ -95,9 +95,11 @@ export function askForPassword(): Promise<boolean> {
 const noAnswer = (status: number) => new ApiError(status, 'NO_ANSWER', 'Harbor is not answering', 'Try again in a moment.');
 export const isNoAnswer = (e: unknown): boolean => e instanceof ApiError && e.code === 'NO_ANSWER';
 // Whether anything answers now, without waiting long for a machine that is off.
-export async function harborAnswers(ms = 4000): Promise<boolean> {
+// `reasonToo`: also when it answers only to say why it cannot start (src/not-started.ts), in JSON unlike a proxy.
+export async function harborAnswers(ms = 4000, reasonToo = false): Promise<boolean> {
   try {
-    return (await fetch('/healthz', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(ms) })).ok;
+    const r = await fetch('/healthz', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(ms) });
+    return r.ok || (reasonToo && /json/.test(r.headers.get('content-type') ?? ''));
   } catch {
     return false;
   }

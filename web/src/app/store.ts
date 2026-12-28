@@ -143,7 +143,10 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) onAuthLost();
       else if (isNoAnswer(e)) setDown(true);
-      else setLoadError(e instanceof Error ? e.message : String(e));
+      else {
+        setLoadError(e instanceof ApiError && e.nextAction ? `${e.message}. ${e.nextAction}` : e instanceof Error ? e.message : String(e));
+        setDown(false); // it answered, with a reason
+      }
     } finally {
       clearTimeout(silent);
     }
@@ -221,7 +224,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       let over = false;
       let t: ReturnType<typeof setTimeout>;
       const check = async () => {
-        const ok = await harborAnswers();
+        const ok = await harborAnswers(4000, true);
         if (over) return;
         if (ok) await refresh(); // clears `down` when everything answers
         if (!over) t = setTimeout(() => void check(), DOWN_CHECK_MS);

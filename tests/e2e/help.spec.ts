@@ -170,6 +170,10 @@ test('a restart started here is called a restart; a proxy in front of a stopped 
   down = true;
   // (after ui.spec.ts this daemon has a Harbor update asked for, and then says so)
   await expect(banner).toContainText(/Harbor is (not answering\.|updating and restarts\.) Trying again…/, { timeout: 20_000 });
+  // Harbor is back only to say why it cannot start: its words, not "trying again"
+  await page.route(/\/(v1\/|healthz)/, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'STATE_UNAVAILABLE', message: 'The disk is full', nextAction: 'Free some space.' } }) }));
+  await expect(page.getByRole('alert').filter({ hasText: 'The disk is full. Free some space.' })).toBeVisible({ timeout: 20_000 });
+  await expect(banner).toBeEmpty();
 });
 
 test('the finished-work panel covers no app: a column on a wide screen, one line on a phone', async ({ page }) => {
