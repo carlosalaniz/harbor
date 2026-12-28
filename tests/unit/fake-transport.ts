@@ -67,6 +67,7 @@ export function fakeSpawn(answer: (file: string, args: string[]) => ChildScript 
 export interface ExecCall {
   file: string;
   args: string[];
+  opts: NonNullable<Parameters<RootExec['exec']>[2]>;
 }
 
 // A root step's exec boundary. `answer` sees each command; anything it does not answer succeeds with no output.
@@ -74,13 +75,13 @@ export interface ExecCall {
 export function fakeRootExec(answer: (file: string, args: string[]) => Partial<ExecResult> | undefined = () => undefined, present: Iterable<string> = []): RootExec & { calls: ExecCall[]; present: Set<string>; argv: () => string[] } {
   const calls: ExecCall[] = [];
   const exists = new Set(present);
-  const exec = async (file: string, args: string[]): Promise<ExecResult> => {
-    calls.push({ file, args: [...args] });
+  const exec = async (file: string, args: string[], opts: ExecCall['opts'] = {}): Promise<ExecResult> => {
+    calls.push({ file, args: [...args], opts });
     const r = answer(file, args) ?? {};
     return { code: r.code ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
-  const execOk = async (file: string, args: string[]): Promise<ExecResult> => {
-    const r = await exec(file, args);
+  const execOk = async (file: string, args: string[], opts?: ExecCall['opts']): Promise<ExecResult> => {
+    const r = await exec(file, args, opts);
     if (r.code !== 0) throw new HarborError('OPERATION_FAILED', `${file} ${args.join(' ')} failed (exit ${r.code}): ${r.stderr.trim()}`);
     return r;
   };
