@@ -139,6 +139,7 @@ describe('your own apps: upload, install, update, rollback, remove', () => {
     const msgs = op.events.map((e) => e.message).join('\n');
     expect(msgs).toMatch(/putting revision 2 back/);
     expect(msgs).toMatch(/is back on revision 2/);
+    expect(msgs).toContain('what the new version changed in it stays changed'); // #53
     const after = (await byName('hello'))!;
     expect(after.revision).toBe('2');
     expect(after.version).toBe('0.2.0');

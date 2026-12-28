@@ -192,8 +192,8 @@ export const TOOLS_INSTALL_UNIT = 'harbor-tools-install.service';
 
 // Oneshot unit for one-click platform-tool installs from the console (Cockpit/Portainer).
 // The daemon (harbor user, allowed by the polkit rule) starts it with the tool id; the root
-// step runs `harbor tools-install <id>`, which reuses the bootstrap recipes and records the
-// result in state. Progress goes to <stateDir>/platform/<id>/install-status.json.
+// step runs `harbor tools-install <id>`, which reuses the bootstrap recipes and hands the
+// result to the daemon, which records it. Progress goes to <stateDir>/platform/<id>/install-status.json.
 export function toolsInstallUnit(): string {
   return `${UNIT_MARKER}
 [Unit]

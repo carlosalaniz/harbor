@@ -12,6 +12,7 @@ import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from
 import { reachText } from './reach-text';
 import type { Action, Console } from './store';
 import { isRetry, retrySummary } from './Recovery';
+import { BackupFirstField, useBackupFirst } from './update-backup';
 import { DOING, VERB, capitalize as cap, isRunning, notCancellableReason, whoOf } from './queue';
 import { SettingFields } from './settings-fields';
 import { GithubPicker } from './github-picker';
@@ -171,6 +172,7 @@ export function PlanDialog({ c }: { c: Console }) {
     setSettingDraft(draftOf(plan?.settings?.filter((s) => s.ask) ?? [], (s) => s.default));
   }, [plan?.id]);
   const chosenSettings = changedValues(askedSettings, settingDraft, (s) => s.default);
+  const backupFirst = useBackupFirst(plan); // #53
   if (!pending) return null;
   if (c.queuedBehind && 'instance' in pending) {
     // Decision 183: the app is busy, so this action joins the queue without a plan; Harbor plans it at its turn.
@@ -226,6 +228,7 @@ export function PlanDialog({ c }: { c: Console }) {
             {now} Harbor will {v} it as soon as that finishes, planning it then.
           </p>
           <p className="muted">It stops and asks you only if it needs something new from you.</p>
+          {pending.kind === 'update' && <p className="muted">A queued update is not backed up first. To back it up, wait until the app is free and press Update again.</p>}
           {pending.kind === 'purge' && <p className="warn">Its data volumes, secrets and stored release are deleted. This cannot be undone.</p>}
           {pending.kind === 'remove' && <p className="muted small">Data, secrets, the name and its ports are kept, so Reinstall brings it back as it was.</p>}
         </div>
@@ -248,7 +251,7 @@ export function PlanDialog({ c }: { c: Console }) {
   const title = plan ? (isRetry(pending) ? 'Review: try again' : plan.kind === 'install' && pending.kind === 'restore-app' ? 'Review restore' : plan.kind === 'configure' && internetOnly(plan) ? 'Review internet access' : pending.kind === 'configure' && pending.login ? 'Review login' : `Review ${verb(plan.kind)}`) : `Planning ${pending.kind === 'restore-app' ? 'restore' : verb(pending.kind)}…`;
   const appName = plan ? (c.data.catalog.find((i) => i.id === plan.packageId)?.name ?? plan.name) : '';
   const displayName = plan ? (plan.name === plan.packageId ? appName : `${appName} (${plan.name})`) : '';
-  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? 'Update now' : plan.kind === 'expose' ? 'Publish' : plan.kind === 'unexpose' ? 'Withdraw' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
+  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? (backupFirst.on ? 'Back up, then update' : 'Update now') : plan.kind === 'expose' ? 'Publish' : plan.kind === 'unexpose' ? 'Withdraw' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
   return (
     <Dialog title={c.locked ? 'Type your password to continue' : title} onClose={c.cancel}>
       {c.locked && <UnlockPrompt onUnlock={c.unlockAndRetry} />}
@@ -457,6 +460,7 @@ export function PlanDialog({ c }: { c: Console }) {
             </p>
           ))}
           {plan.kind === 'remove' && <p className="warn">Containers and the private network are deleted. Data, secrets, the name and its ports are kept, so Reinstall brings it back as it was.</p>}
+          {plan.kind === 'update' && <BackupFirstField b={backupFirst} />}
           <details>
             <summary className="muted small">Exactly what Harbor will do ({plan.changes.length} steps)</summary>
             {plan.location && (
@@ -484,7 +488,7 @@ export function PlanDialog({ c }: { c: Console }) {
         <button className="btn" onClick={c.cancel}>
           Cancel
         </button>
-        {!c.locked && <button className={`btn ${plan?.kind === 'purge' ? 'danger' : 'primary'}`} onClick={() => void c.approve(typed, permissionsAccepted, chosenSettings.values)} disabled={!plan || Boolean(planError) || missingSecret || needsPermission || Boolean(settingProblem)} title={missingSecret ? 'Fill in the value the app needs first' : needsPermission ? 'Allow the permissions first' : settingProblem ? `Fix an option first: ${settingProblem}` : undefined}>
+        {!c.locked && <button className={`btn ${plan?.kind === 'purge' ? 'danger' : 'primary'}`} onClick={() => void c.approve(typed, permissionsAccepted, chosenSettings.values, backupFirst.on)} disabled={!plan || backupFirst.loading || Boolean(planError) || missingSecret || needsPermission || Boolean(settingProblem)} title={missingSecret ? 'Fill in the value the app needs first' : needsPermission ? 'Allow the permissions first' : settingProblem ? `Fix an option first: ${settingProblem}` : undefined}>
           {approveLabel}
         </button>}
       </div>
@@ -1996,7 +2000,7 @@ function humanSummary(plan: PlanDto, n: string): string {  switch (plan.kind) {
     case 'seal':
       return `Harbor will encrypt ${n} in place: it stops, its data is copied into a sealed home at ${plan.location?.dir ?? 'the Harbor data folder'}, and it starts again on the sealed copy. The plain copy is deleted only after that works.`;
     case 'update':
-      return `Harbor will update ${n} ${updateSentence(plan)}. Data, ports and addresses stay; if the new release does not start, the previous one is put back automatically.`;
+      return `Harbor will update ${n} ${updateSentence(plan)}. Its addresses and ports stay. If the new version does not start, Harbor starts the old one again.`;
     case 'relink':
       return `Harbor will attach the private links of ${n} again with only the names it gives them. Nothing is recreated; each link drops for a moment.`;
     case 'space':

@@ -70,8 +70,12 @@ GitHub. Harbor uses it only for that.
 - **GitHub sends it** a one-time code. The service exchanges the code for the access token, seals the token with that
   public key, and keeps only the sealed copy, which only your Harbor can open. For that moment it handles the token
   unsealed.
-- **It keeps** the session until your Harbor collects the result, and at most about 16 minutes.
-- **Cloudflare** carries the requests and sees the IP addresses of your Harbor and your browser.
+- **It keeps** the session until your Harbor collects the result, and at most about 16 minutes. Cloudflare's storage can
+  bring deleted data back for up to 30 days; the service never does that, and the token in it stays sealed.
+- **Cloudflare** carries the requests and sees the IP addresses of your Harbor and your browser. The service counts
+  sign-ins per IP address to limit how many can start in a minute, and its settings turn Cloudflare's request logs off.
+
+The service has its own privacy page, linked from the page where you confirm the sign-in: `https://getharbor.app/privacy`.
 
 To sign in without it, you type a short code at `github.com/login/device` instead. Put this in the settings file (below):
 
@@ -87,6 +91,8 @@ Everything else is in `/var/lib/harbor` and in your apps' folders, and is not se
 
 - **History of operations** (who installed, updated or removed what, and when): removed after 12 months. Harbor keeps an older
   entry only while something still points to it: an app's last operation, or a backup in the list.
+- **Daily copies of Harbor's database**: the newest 7, on this machine only. What you delete or change in Harbor, an old
+  password included, is still in the copies until seven newer ones replaced them.
 - **Addresses seen by Access Guard**: 30 days, at most 5,000; an address you tagged stays until you remove the tag.
 - **Log lines**: in the system journal, for as long as the machine keeps its journal.
 - **`harbor diagnostics`** prints a report and sends it nowhere. It masks names, addresses, repositories, your own folders

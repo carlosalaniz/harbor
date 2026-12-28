@@ -382,6 +382,38 @@ Then bring back each app. Their containers were on the old machine, so *Start* c
   copy. *Reinstall* refuses, so that it never starts them empty. Uninstall them completely and install
   them again.
 
+### If only Harbor's database breaks (daily copies)
+
+Harbor keeps what it knows about your apps in one file, `/var/lib/harbor/harbor.db`. Once a day it makes a copy in
+`/var/lib/harbor/db-copies/` and keeps the newest 7. Each copy is checked before an older one goes, so a damaged
+database never replaces the good copies; the bell tells you when a check fails. While less than about 1 GiB would stay
+free, Harbor makes no copy. The copies are on the same disk: they do not replace the recovery file above.
+
+When the database is damaged, Harbor does not start and your apps keep running. The browser (over `http://`; the
+`https://` address does not answer then) and `sudo journalctl -u harbor -n 50` say so. Harbor never goes back to a copy
+on its own, because a copy is older than your apps. You do it, on the machine:
+
+```sh
+sudo /opt/harbor/bin/harbor recovery restore-copy
+```
+
+It lists the copies with their apps, lets you choose, says what you lose, and asks. Harbor then starts by itself; if
+the page does not change after a minute: `sudo systemctl restart harbor`. The damaged file is kept in
+`/var/lib/harbor/before-recovery-<time>/`. (`harbor recovery copies` only lists. When Harbor still runs, stop it first:
+`sudo systemctl stop harbor`.)
+
+The data in your apps stays as it is. **You lose what you changed in Harbor after that copy:**
+
+- **Password:** log in with the password and the two-factor app of that day; the recovery words of that day count.
+  If you changed the password later, the old one opens Harbor and your encrypted apps. Everyone is logged out.
+- **An app you updated later** shows *unknown*: choose **Update** again. Do not remove it first, because Harbor then
+  refuses to reinstall it.
+- **An app you removed later, or whose settings you changed later:** choose **Remove**, then **Reinstall**. This keeps
+  its data. Data you deleted with a full uninstall does not come back.
+- **An app you installed later** is not in Harbor any more. It keeps running with its data, but Harbor cannot manage it,
+  and its internet limits and the password in front of it may stop working.
+- **Settings, addresses, backup places and history** go back to that day.
+
 ### Failure states
 
 - An **install that failed or was cut short**: choose **Try again** (in the tray, on the app page, or `harbor repair
@@ -536,7 +568,10 @@ Rules and behaviour:
   subfolders; *Create folder here* works wherever the `harbor` account may write (the data folder
   always). Typing a path is still possible under *Type a path instead*.
 - Absolute path, must exist and be a directory; system locations (`/etc`, `/usr`, `/var/lib/docker`,
-  `/var/lib/harbor`, …) and the root are refused, also when a symlink points there.
+  `/var/lib/harbor`, …) and the root are refused, also when a symlink points there. So is any folder that
+  holds one of them, Harbor's data folder itself (`/srv/harbor`; a folder inside it is fine) and a folder or
+  drive that holds encrypted apps (`harbor-apps`). Choose a folder with only this app's files. This is checked
+  when you choose the folder: an app that already uses one keeps it.
 - Two instances cannot share or nest their folders; the plan says which instance uses a folder.
 - Remove leaves the folder untouched. Reinstall and start check that it still exists; a missing
   folder blocks with `DATA_MISSING` (mount or restore it at the same path, then retry).
@@ -571,6 +606,10 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   When the right folder is back, Harbor starts the app again by itself
   (*Automatically start apps when their drive returns*, on by default) and the
   bell row disappears.
+- An encrypted app starts only when its folders on the drive are the ones Harbor made (real folders, not
+  links to another place) and its data is encrypted and unlocked. Otherwise the start is refused with
+  `DATA_MISSING`. If Harbor finds this while the app runs, it stops the app and the bell says why. Put the
+  right drive or folder back, or restore the app from a backup.
 - A drive on the wrong filesystem (exFAT, NTFS, vfat — shown as *cannot hold
   apps as-is*) can be converted in place: **Format…** next to the drive
   erases everything on it and formats it as ext4, then remounts it at the usual
@@ -887,8 +926,12 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
 - **Add an app from another git host**: App Store → *+ Your own app* → *Other git host* (or `harbor sources add https://github.com/you/your-app [--branch main] [--path apps/x] [--auto-redeploy]`). The repository keeps the package in a `harbor/` folder and may build its services from its own Dockerfile ([DEVELOPER_PACKAGES.md §7](DEVELOPER_PACKAGES.md)). Harbor checks the branch every 15 minutes; a new commit becomes an update, deployed by itself if *Redeploy on commit* is on. App Store → *Your repositories* lists them (`harbor sources`), with *Check now*, the redeploy switch and *Forget* (`harbor sources check|redeploy|remove <app>`; the package and installed apps stay).
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *private (token stored)* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your repositories* → *Token* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or remove it there (`--clear`). Forgetting the source deletes its token. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → *Branch* (`harbor sources branch <app> <branch>`, 0.52.0): the token and the redeploy switch stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
 - **Versions** (0.33.0): App Store cards and the app's page show the app's own version (*v0.12.0*), next to Harbor's package revision (*rev 3*, which only counts Harbor's releases of the package). `harbor list` has a VERSION column, `harbor catalog` too.
-- **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows an *updates available* card and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Data, ports and addresses stay. If the new version fails to start, Harbor rolls back to the previous one automatically and tells you. CLI: `harbor list` (UPDATE column), `harbor update <name>`.
-- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* skips the backup. A finished automatic update says so in Notifications (*… was updated automatically*); a failed one is rolled back and reported, and Harbor does not try that version again (even after a restart) until a newer one arrives.
+- **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows an *updates available* card and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Ports and addresses stay. If the new version fails to start, Harbor starts the old one again and tells you. It cannot undo what the new version already changed in the app's data; only a backup made before the update can.
+  - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (its *Data* tab). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
+  - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
+  - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
+  - CLI: `harbor list` (UPDATE column), `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed).
+- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Overview sets the default for new installs): Harbor updates the app by itself when a new version arrives. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
 ### Where the built-in apps come from (the official catalog)
@@ -1206,6 +1249,9 @@ Every app has an **Internet access** choice (decision 184):
   notification then goes away. Settings → VPN shows the rules' state meanwhile.
 - **What stays direct**: Harbor itself (updates, the catalog, Tailscale, Let's Encrypt) and image downloads for
   updates (Docker pulls them on the host), so offline and VPN apps still update.
+- **Raw network access**: an app that is offline or goes through the VPN cannot build its own network packets, so
+  some `ping` and network-scan tools inside it do not work. An app that already ran in one of these modes gets this
+  the next time Harbor re-creates its containers (an update, a repair, a restart).
 - **Apps that only go through the VPN** (since 0.48.0, decision 208; e.g. IP Lookup): the package says so, Direct is
   not offered (Offline is), and installing one waits until a VPN is set up.
 - **Packages** may ask for a default (`network.internet`, e.g. *offline* for an app that never needs the internet);
@@ -1357,7 +1403,11 @@ Notes:
 - Tailnet addresses published before 0.23.0 used the app's own port number. Harbor moves each one to its
   own port once after the upgrade (new entry first, old one removed after) and leaves a notification with
   the new address; an app whose main address is the tailnet one should be restarted so its links follow.
-- The Harbor UI is loopback and tailnet only; the API refuses any public exposure of it.
+- The Harbor UI answers on this machine, in LAN mode on your home network, and on your tailnet when you turn on
+  *Harbor on your tailnet* (Settings → Remote access); the API refuses any public exposure of it. While that switch
+  is off, the console also refuses devices that reach it over Tailscale in LAN mode, on this machine's Tailscale
+  address or any other. Turn the switch on from your home network or on the machine itself. App ports in LAN mode are
+  not covered by it: they answer on every interface.
 
 ### Every app on Tailscale (since 0.33.0; on by default for a new Harbor since 0.42.0)
 
@@ -1486,6 +1536,8 @@ internet:
 | `DATA_MISSING` / `SECRET_MISSING` | Retained volume or key gone/replaced. Restore from your backup; Harbor will not create replacements. For an app folder on a removable drive, see §4a1 (re-insert, restore with marker, or adopt the replacement). |
 | `OWNERSHIP_CONFLICT` | A same-named resource exists that Harbor did not create for this instance. Inspect manually. |
 | `DOCKER_UNAVAILABLE` (503) | `systemctl status docker`. |
+| The browser says *Harbor cannot start: its database is damaged* | Your apps keep running. Go back to a daily copy: `sudo /opt/harbor/bin/harbor recovery restore-copy` (section 4f says what you lose). |
+| *a disk of this machine is full, so Harbor could not save this*, or *Harbor cannot start: the disk is full* | Harbor keeps a 32 MiB file (`/var/lib/harbor/disk-reserve`) and deletes it when the disk is full, so that you can log in. Uninstall an app you do not need, or delete large files on the machine. If something else fills the disk at once, free some space on the machine first. Harbor makes the file again when 1 GiB is free. |
 | An install fails with Docker's `all predefined address pools have been fully subnetted` (Harbor before 0.39.0) | Docker ran out of address ranges for new networks (about 30, often taken by empty networks of Compose stacks you no longer run). Update Harbor: from 0.39.0 it gives each new app network a range from its own block (`10.200.0.0/13`, 2048 networks) and no longer depends on Docker's. Apps already installed keep their networks. To see leftovers: `docker network ls`; `docker network rm <name>` removes one that nothing uses (Harbor never removes networks it did not create). |
 | `no free address range for network …` | Every range in Harbor's block `10.200.0.0/13` is used by a Docker network or overlaps a network this machine is on (a VPN that routes all of `10.0.0.0/8`, for example). Remove Docker networks nothing uses (`docker network ls`, `docker network rm <name>`), or narrow that VPN's routes, then try again. |
 | `http://harbor.local` does not open on one device (often Windows or Android), or on none | Not every device and router can find `.local` names. Use the IP address the installer printed, for example `http://192.168.1.20/`. To see it again, run `hostname -I` on the machine and take the address that starts with `192.168.`, `10.` or `172.16.` to `172.31.` (not the `172.17.` one: that is Docker). Reserve that address for the machine in your router, so it does not change. The device must be on the same network: a guest Wi-Fi usually cannot reach other devices. |

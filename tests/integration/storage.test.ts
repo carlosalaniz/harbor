@@ -74,6 +74,14 @@ describe('external storage', () => {
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { config: { hostPath: root } } });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: path.join(root, 'missing') } } });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: '/etc' } } });
+    // Harbor's own data folder holds every other app's files (a folder inside it is fine)
+    const data = h.daemon.ctx.config.userDataDir;
+    mkdirSync(path.join(data, 'media'), { recursive: true });
+    for (const hostPath of [data, path.dirname(data)]) {
+      const own = await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath } } });
+      expect(own.error.message).toMatch(/cannot be given to one app/);
+    }
+    await h.api.plan({ kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: path.join(data, 'media') } } });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: 'relative/path' } } });
     // Decision 121: a folder Harbor cannot write its identity marker into is refused up front (the drive
     // guard would otherwise stop the app seconds after install — live-found on the fresh droplet).

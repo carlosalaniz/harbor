@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import path from 'node:path';
-import { readToolInstallStatus } from '../bootstrap/tools-install-apply.js';
+import { readToolInstallStatus, takeToolRecord } from '../bootstrap/tools-install-apply.js';
 import type { PlatformToolDto, UiExposureDto } from '../contracts/api.js';
 import type { Repo, PlatformToolRow } from '../state/repo.js';
 import type { Clock } from '../util.js';
@@ -63,6 +63,7 @@ export class PlatformToolsService {
 
   async list(): Promise<PlatformToolDto[]> {
     const nowMs = this.clock.now().getTime();
+    for (const id of BINDABLE_TOOL_IDS) this.recordInstalled(id);
     if (this.cache && nowMs - this.cache.at < 5000) return this.cache.items;
     const rows = new Map(this.repo.platformTools().map((t) => [t.id, t]));
     const items: PlatformToolDto[] = [];
@@ -169,6 +170,7 @@ export class PlatformToolsService {
     if ((u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') || !['http:', 'https:'].includes(u.protocol)) {
       throw new HarborError('INVALID_REQUEST', 'tool URLs must be http(s) on localhost/127.0.0.1 (loopback only)');
     }
+    this.recordInstalled(id);
     const existing = this.repo.platformTool(id);
     if (existing?.mode === 'managed') throw new HarborError('INVALID_STATE', `${id} is managed by Harbor bootstrap; unbinding is not supported for managed tools`);
     this.repo.upsertPlatformTool({
@@ -202,6 +204,7 @@ export class PlatformToolsService {
   // In fake mode (tests, pnpm dev) there is no systemd: refuse with the exact root command.
   async install(id: string, actor: string): Promise<PlatformToolDto> {
     if (!(BINDABLE_TOOL_IDS as readonly string[]).includes(id)) throw new HarborError('NOT_FOUND', `unknown or non-installable platform tool ${id}`);
+    this.recordInstalled(id);
     const row = this.repo.platformTool(id);
     if (row && row.mode === 'managed' && row.installationState === 'installed') throw new HarborError('INVALID_STATE', `${id} is already installed`);
     const st = this.installStatus(id);
@@ -218,6 +221,21 @@ export class PlatformToolsService {
     this.cache = null;
     const fresh = this.repo.platformTool(id);
     return this.dto(fresh ?? { id, mode: 'absent', browserUrl: null, installationState: 'not_installed', availability: 'unknown', observedAt: null, note: null, resources: null, updatedAt: '' });
+  }
+
+  // What the root step of a finished install left for the daemon to store (only the daemon writes its database).
+  private recordInstalled(id: string): void {
+    if (!this.stateDir) return;
+    try {
+      const left = takeToolRecord(this.stateDir, id);
+      if (!left) return;
+      const prev = this.repo.platformTool(id);
+      this.repo.upsertPlatformTool({ ...left.record, resources: prev?.resources || left.record.resources ? { ...(prev?.resources ?? {}), ...(left.record.resources ?? {}) } : null });
+      this.cache = null;
+      left.done();
+    } catch (e) {
+      this.writeInstallStatus(id, 'failed', `${TOOL_NAMES[id]} is installed, but Harbor could not record it: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   installStatus(id: string): PlatformToolDto['install'] {

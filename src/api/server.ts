@@ -7,8 +7,9 @@ import path from 'node:path';
 import type { DaemonConfig } from '../config.js';
 import { managementOrigin } from '../config.js';
 import { HarborError } from '../errors.js';
+import { isNoSpace, noSpaceError } from '../state/no-space.js';
 import { sessionLimit, type SessionService } from '../auth/sessions.js';
-import type { ApplicationService } from '../lifecycle/service.js';
+import type { ApplicationService, SubmitOptions } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
 import type { PlatformToolsService } from '../tools/service.js';
 import type { DeviceMountService } from '../system/device-mount.js';
@@ -25,6 +26,7 @@ import type { SpacesService, SpaceChange } from '../lifecycle/spaces.js';
 import type { BackupAppPolicyDto, BackupPolicyDto } from '../contracts/api.js';
 import { CATALOG_STATUS_SCHEMA, DEVELOPER_MODE_SCHEMA, QUEUEABLE_KINDS, type QueueableKind } from '../contracts/api.js';
 import { isLanPeer, lanHostAllowed } from '../system/lan.js';
+import { cameOverTailnet, tailnetView } from '../system/tailnet-peer.js';
 import { hostname as osHostname } from 'node:os';
 import { hostFacts } from '../system/metrics.js';
 import { ID_PATTERN, UUID_PATTERN } from '../contracts/patterns.js';
@@ -38,6 +40,7 @@ import { existsSync as fsExists, accessSync, constants as fsConstants, mkdirSync
 const LINK_ID_PATTERN = '^[a-z][a-z0-9-]{0,29}$';
 // decision 180: setting values by setting id (the daemon checks each against the app's own rules)
 const SETTING_VALUES = { type: 'object', maxProperties: 32, propertyNames: { pattern: '^[a-z][a-z0-9-]{0,39}$' }, additionalProperties: { anyOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'string', maxLength: 1024 }] } } as const;
+const SUBMITTED_SECRETS = { type: 'object', maxProperties: 16, propertyNames: { anyOf: [{ pattern: ID_PATTERN }, { pattern: '^harbor\\.(login|passphrase)$' }] }, additionalProperties: { type: 'string', maxLength: 4096 } } as const;
 const LINK_CHOICE = { type: 'object', additionalProperties: false, required: ['instanceId'], properties: { instanceId: { type: 'string', minLength: 1, maxLength: 64 }, endpointId: { type: 'string', pattern: ID_PATTERN } } } as const;
 const LINK_CHOICES = { type: 'object', maxProperties: 8, propertyNames: { pattern: LINK_ID_PATTERN }, additionalProperties: LINK_CHOICE } as const;
 
@@ -60,6 +63,7 @@ export interface ApiDeps {
   guard?: GuardService | null;
   // decision 202: spaces (named groups of apps, optional shared network)
   spaces?: SpacesService | null;
+  makeRoom?: () => boolean;
 }
 
 declare module 'fastify' {
@@ -160,6 +164,14 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     const extra = tools.extraOrigins(); // tailnet UI exposure, when configured
     // Decision 165: a LAN name only counts from a peer on a local network (Caddy, in front, checks the same).
     const lanOk = (h: string) => config.lan.enabled && lanHostAllowed(h, config.lan.port, config.listen.port) && isLanPeer(req.socket.remoteAddress);
+    // LAN mode answers on every interface; over Tailscale the console follows its own switch.
+    if (config.lan.enabled && !tools.uiExposure()) {
+      const client = clientOf(req).id;
+      const proxiedFor = client.startsWith('via-proxy:') ? client.slice('via-proxy:'.length) : null;
+      if (cameOverTailnet(tailnetView(), { socket: req.socket, host, lanName: !allowedHosts.has(host), proxiedFor })) {
+        throw new HarborError('FORBIDDEN_ORIGIN', 'Harbor is not open to your Tailscale devices', { nextAction: 'From your home network, or on the machine itself, turn on Settings → Remote access → Harbor on your tailnet. Then open the address shown there.' });
+      }
+    }
     if (!allowedHosts.has(host) && !extra.hosts.includes(host) && !lanOk(host)) {
       throw new HarborError('FORBIDDEN_ORIGIN', `Host ${host || '(missing)'} is not the configured management address`, { nextAction: `Use ${origin}.` });
     }
@@ -228,6 +240,12 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     }
     if (e.statusCode === 400 || err instanceof SyntaxError) {
       return reply.status(400).send(new HarborError('MALFORMED_JSON', 'request body is not valid JSON').toBody());
+    }
+    // The disk is full: say so, and free Harbor's reserve so that the next try (cleaning up) has room.
+    if (isNoSpace(err)) {
+      const full = noSpaceError({ freed: deps.makeRoom?.() ?? false });
+      log.error(`${req.method} ${req.url} failed: ${full.message}`);
+      return reply.status(full.httpStatus).send(full.toBody());
     }
     log.error(`unhandled error on ${req.method} ${req.url}: ${e.message ?? String(err)}`);
     return reply.status(500).send(new HarborError('INTERNAL', 'internal error').toBody());
@@ -439,7 +457,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     { preHandler: requireAuth, schema: { description: 'Turn automatic updates for one app on or off.', params: { type: 'object', properties: { id: { type: 'string', maxLength: 64 } }, required: ['id'] }, body: { type: 'object', additionalProperties: false, required: ['enabled'], properties: { enabled: { type: 'boolean' } } } } },
     async (req) => service.setInstanceAutoUpdate((req.params as { id: string }).id, (req.body as { enabled: boolean }).enabled),
   );
-  app.post('/v1/updates/apply-all', { preHandler: requireAuth, schema: { description: 'Submit one update per app with a newer package revision (serial queue; per-app rollback).' } }, async (req) => service.applyAllUpdates(req.actor!));
+  app.post('/v1/updates/apply-all', { preHandler: requireAuth, schema: { description: 'Submit one update per app with a newer package revision (serial queue; per-app rollback). An app with a backup place is backed up first (`backingUp`) and updates after it, as with update-after-backup.' } }, async (req) => service.applyAllUpdates(req.actor!));
   app.post(
     '/v1/instances/:id/adopt-drive',
     { preHandler: requireAuth, schema: { description: 'Accept the folder at the recorded path as the new home for one storage claim (replacement drive or restored backup): stamps a fresh app-generated identity. The app must be stopped first.', params: { type: 'object', properties: { id: { type: 'string', maxLength: 64 } }, required: ['id'] }, body: { type: 'object', additionalProperties: false, required: ['storageId'], properties: { storageId: { type: 'string', minLength: 1, maxLength: 64 } } } } },
@@ -1297,7 +1315,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
         headers: { type: 'object', properties: { 'idempotency-key': { type: 'string', pattern: IDEMPOTENCY_KEY_RE.source } }, required: ['idempotency-key'] },
         body: {
           oneOf: [
-            { type: 'object', additionalProperties: false, required: ['planId'], properties: { planId: { type: 'string', pattern: UUID_PATTERN }, passphrase: { type: 'string', minLength: 1, maxLength: 256 }, secrets: { type: 'object', maxProperties: 16, propertyNames: { anyOf: [{ pattern: ID_PATTERN }, { pattern: '^harbor\\.(login|passphrase)$' }] }, additionalProperties: { type: 'string', maxLength: 4096 } }, settings: SETTING_VALUES, acceptPermissions: { type: 'boolean', description: 'Decision 163: true accepts the permissions the plan lists (required when it lists any).' } } },
+            { type: 'object', additionalProperties: false, required: ['planId'], properties: { planId: { type: 'string', pattern: UUID_PATTERN }, passphrase: { type: 'string', minLength: 1, maxLength: 256 }, secrets: SUBMITTED_SECRETS, settings: SETTING_VALUES, acceptPermissions: { type: 'boolean', description: 'Decision 163: true accepts the permissions the plan lists (required when it lists any).' } } },
             { type: 'object', additionalProperties: false, required: ['action'], properties: { action: { type: 'object', additionalProperties: false, required: ['kind', 'instanceId'], properties: { kind: { enum: [...QUEUEABLE_KINDS] }, instanceId: { type: 'string', pattern: UUID_PATTERN } } } } },
           ],
         },
@@ -1480,6 +1498,32 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     async (req) => backups().setAppPolicy((req.params as { id: string }).id, req.body as Partial<BackupAppPolicyDto>),
   );
   app.post('/v1/instances/:id/backups/run', { preHandler: requireAuth, schema: { description: 'Back this app up now (queued behind any app being backed up; same warm/cold passes and cap as the schedule).', params: ID_PARAM } }, async (req, reply) => reply.status(202).send(backups().runNow((req.params as { id: string }).id)));
+  // #53: an approved update that waits for a fresh backup of the app
+  app.post(
+    '/v1/instances/:id/update-after-backup',
+    {
+      preHandler: requireAuth,
+      schema: {
+        description: 'Approve an update plan, but back the app up first (#53). The backup starts now; the update starts by itself when that backup succeeded. A backup that fails, is skipped or is not complete holds the update: nothing changes, `updateAfterBackup` of the app says why, and a notification asks the person. Takes the same values as POST /v1/operations; typed secrets stay in memory, so a Harbor restart during the backup holds the update too.',
+        params: ID_PARAM,
+        body: { type: 'object', additionalProperties: false, required: ['planId'], properties: { planId: { type: 'string', pattern: UUID_PATTERN }, secrets: SUBMITTED_SECRETS, settings: SETTING_VALUES, acceptPermissions: { type: 'boolean' } } },
+      },
+    },
+    async (req, reply) => {
+      const { planId, ...opts } = req.body as { planId: string } & SubmitOptions;
+      if (service.plan(planId).instanceId !== (req.params as { id: string }).id) throw new HarborError('INVALID_REQUEST', 'that plan is for another app');
+      return reply.status(202).send(service.updatesAfterBackup.start(planId, req.actor!, opts));
+    },
+  );
+  app.get('/v1/instances/:id/update-after-backup', { preHandler: requireAuth, schema: { description: 'The update that waits for a backup, was held by it, or started after it (`operationId`). 404 when there is none.', params: ID_PARAM } }, async (req) => {
+    const u = service.updatesAfterBackup.get((req.params as { id: string }).id);
+    if (!u) throw new HarborError('NOT_FOUND', 'no update of this app waits for a backup');
+    return u;
+  });
+  app.delete('/v1/instances/:id/update-after-backup', { preHandler: requireAuth, schema: { description: 'Do not update after the backup, or dismiss an update the backup held. A backup that runs goes on.', params: ID_PARAM } }, async (req, reply) => {
+    service.updatesAfterBackup.forget((req.params as { id: string }).id);
+    return reply.status(204).send();
+  });
   app.delete(
     '/v1/instances/:id/backups/previous',
     { preHandler: requireAuth, schema: { description: 'Delete the copy of the app kept aside by its last restore (root deletes it; the app is not touched).', params: ID_PARAM } },

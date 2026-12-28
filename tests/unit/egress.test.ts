@@ -2,7 +2,7 @@
 // `ip` rules the root step loads, the state it validates, and the mode an app runs with.
 import { describe, expect, it } from 'vitest';
 import { coversIpv4Internet, DEFAULT_KEEPALIVE, DNS_FALLBACK, isWireguardKey, parseEndpoint, parseWgDump, parseWireguardConfig, tunnelDns, tunnelSummary, wgSetconfText } from '../../src/egress/wireguard.js';
-import { OFFLINE_DNS_ADDRESS, renderedDns, VPN_DNS_ADDRESS, catchAllRouteArgs, effectiveInternet, harborRulePriorities, ipRuleArgs, ipRuleDeleteArgs, isAppSubnet, MARK_MASK, MARK_OFFLINE, MARK_VPN, nftDeleteScript, nftRuleset, ROUTE_TABLE, TUNNEL_IF, tunnelRouteArgs, validateEgressState, within } from '../../src/egress/rules.js';
+import { OFFLINE_DNS_ADDRESS, renderedDns, VPN_DNS_ADDRESS, catchAllRouteArgs, effectiveInternet, harborRulePriorities, ipRuleArgs, ipRuleDeleteArgs, isAppBridge, isAppSubnet, MARK_MASK, MARK_OFFLINE, MARK_VPN, nftDeleteScript, nftRuleset, ROUTE_TABLE, TUNNEL_IF, tunnelRouteArgs, validateEgressState, within } from '../../src/egress/rules.js';
 import { HarborError } from '../../src/errors.js';
 import { validateManifestShape } from '../../src/packages/manifest.js';
 import { parseRestrictedYaml } from '../../src/packages/yaml.js';
@@ -126,6 +126,31 @@ describe('egress rules', () => {
     expect(MARK_OFFLINE & MARK_MASK).toBe(MARK_OFFLINE);
   });
 
+  it('marks by the app\'s own interface too, after every address rule, so a source address cannot choose the mark', () => {
+    const A = 'br-0123456789ab';
+    const B = 'br-ba9876543210';
+    const r = nftRuleset({ format: 1, apps: [{ ...state.apps[0]!, interfaces: [A] }, { ...state.apps[1]!, interfaces: [B] }] }, { dns: '10.64.0.1', tunnel: true });
+    const chain = r.slice(r.indexOf('chain egress_mark'), r.indexOf('chain egress_dns')).split('\n').filter((l) => /^ {4}(ip |iifname)/.test(l));
+    const vpn = 'meta mark set meta mark & 0xf0ffffff | 0x01000000';
+    const off = 'meta mark set meta mark & 0xf0ffffff | 0x02000000';
+    const lines = (b: string, id: string, mode: string, m: string, own: string) => [
+      `    iifname "${b}" ct direction reply return comment "${id} replies"`,
+      `    iifname "${b}" meta nfproto ipv6 ${m} comment "${id} ${mode} ipv6"`,
+      `    iifname "${b}" ip daddr != { ${own} } ${m} comment "${id} ${mode} by interface"`,
+      `    iifname "${b}" fib daddr type local ${m} comment "${id} ${mode} to this machine by interface"`,
+    ];
+    // replies first (an app that others open keeps answering), then every other packet, known to conntrack or not
+    expect(chain.slice(4)).toEqual([...lines(A, AID, 'vpn', vpn, '172.18.0.0/16'), ...lines(B, BID, 'offline', off, '172.20.0.0/16')]);
+    expect(chain.slice(0, 4).every((l) => l.includes('ip saddr'))).toBe(true);
+    expect(chain.slice(4).join('\n')).not.toContain('saddr');
+  });
+
+  it('a state without interfaces (stored by an older Harbor) still loads, by address alone', () => {
+    const old = validateEgressState(JSON.parse(JSON.stringify(state)));
+    expect(old.apps[0]).toEqual(state.apps[0]);
+    expect(nftRuleset(old, { dns: null, tunnel: false })).not.toContain('iifname');
+  });
+
   it('sends VPN apps\' DNS to the tunnel resolver and refuses everything else outside the tunnel', () => {
     const r = nftRuleset(state, { dns: '10.64.0.1', tunnel: true });
     expect(r).toContain('udp dport 53 dnat ip to 10.64.0.1');
@@ -193,6 +218,11 @@ describe('egress rules', () => {
     expect(bad([{ instanceId: AID, mode: 'vpn', subnets: [] }])).toThrow('bad subnets');
     expect(bad([{ instanceId: AID, mode: 'vpn', subnets: ['172.18.0.0/16'] }, { instanceId: BID, mode: 'offline', subnets: ['172.18.4.0/24'] }])).toThrow('claimed twice');
     expect(() => validateEgressState({ format: 2, apps: [] })).toThrow('format');
+    const app = (interfaces: unknown) => ({ instanceId: AID, mode: 'vpn', subnets: ['172.18.0.0/16'], interfaces });
+    expect(validateEgressState({ format: 1, apps: [app(['br-0123456789ab'])] }).apps[0]!.interfaces).toEqual(['br-0123456789ab']);
+    for (const i of ['br-0123456789ab', ['eth0'], ['br-0123456789ab" accept'], ['br-0123456789AB'], [7]]) expect(bad([app(i)])).toThrow('bad interfaces');
+    expect(bad([app(['br-0123456789ab']), { instanceId: BID, mode: 'offline', subnets: ['172.20.0.0/16'], interfaces: ['br-0123456789ab'] }])).toThrow('claimed twice');
+    expect(isAppBridge('docker0')).toBe(false);
   });
 
   it('knows app subnets and containment', () => {
@@ -272,5 +302,16 @@ describe('rendering internet access (pure)', () => {
     expect(render('direct').services['web']!.dns).toBeUndefined();
     expect(render('vpn').services['web']!.dns).toEqual([VPN_DNS_ADDRESS]);
     expect(render('offline').services['web']!.dns).toEqual([OFFLINE_DNS_ADDRESS]);
+  });
+  it('gives VPN and offline apps no raw sockets, except a service allowed to manage networks', () => {
+    expect(render().services['web']).not.toHaveProperty('cap_drop');
+    expect(render('direct').services['web']).not.toHaveProperty('cap_drop');
+    for (const internet of ['vpn', 'offline'] as const) {
+      expect(render(internet).services['web']).toHaveProperty('cap_drop', ['NET_RAW']);
+      const manifest = validateManifestShape(y(`${MINIMAL_MANIFEST}permissions:\n  web: [net-admin]\n`));
+      const doc = parseYaml(renderCompose({ manifest, compose: validateComposeSource(y(MINIMAL_COMPOSE)), identity, endpoints, secretValues: null, internet }).yaml) as { services: Record<string, unknown> };
+      expect(doc.services['web']).toMatchObject({ cap_add: ['NET_ADMIN'] });
+      expect(doc.services['web']).not.toHaveProperty('cap_drop');
+    }
   });
 });

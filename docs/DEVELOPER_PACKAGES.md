@@ -398,8 +398,9 @@ ports, published addresses, data volumes, your folders and secrets. It stops and
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
 release dropped are kept, never deleted), pulls the new images by digest, starts, and checks health.
 If the new release does not start or answer, Harbor puts the previous release back and starts it again;
-the operation fails with a clear message and the app keeps running as before. Data migrations are the
-app's own business: Harbor never touches the contents of a volume.
+the operation fails with a clear message and the app runs the previous release. Data migrations are the
+app's own business: Harbor never touches the contents of a volume, so what the new release already changed
+stays changed. That is why the review offers a backup first; say in `releaseNotes` when a release migrates data.
 
 **The version people see** (decision 174): the Store, the app page and update prompts show `release.version`
 when the manifest has it, word for word. Without it, Harbor shows the version `release.json` records for the image of
@@ -420,7 +421,7 @@ harbor packages validate ./my-app     # the daemon's validators on a folder (or 
 harbor packages add my-app.zip        # upload (pins images, reports what changed)
 harbor install my-app                 # install like any other package
 harbor list                           # UPDATE column shows "-> 2 (1.1.0)" when one is available
-harbor update my-app --yes            # update; rolls back automatically on failure
+harbor update my-app --yes            # update; the old release starts again on failure
 harbor packages remove my-app         # only after every app from it is uninstalled completely
 ```
 
@@ -598,6 +599,10 @@ with (decision 185), and declares `release.minHarbor: "0.36.0"`:
 It is a default, not a permission: the operator's choice wins and is kept across your updates; an update that
 changes it moves only apps that follow the default (the update review says so). Images are pulled by Docker on the
 host, so offline and VPN apps update as usual.
+
+In both modes the services run without Docker's `NET_RAW` capability (no raw sockets), except a service with the
+`net-admin` or `privileged` permission. A program that needs raw sockets, such as an image's `ping` with file
+capabilities, fails there; check your app in the mode it asks for.
 
 **Only through the VPN** (`network.requireVpn: true`, Harbor 0.48.0, decision 208): for an app whose outgoing traffic
 must never come from the operator's own address (an app that queries third-party services about other people's

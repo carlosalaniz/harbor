@@ -134,6 +134,20 @@ describe('backup places (decision 152)', () => {
     expect(await byName(h, 'memos')).toMatchObject({ runtime: 'running', installState: 'installed', desired: 'running' });
   });
 
+  it('a restore that fails half-way starts the app again on the home it had', async () => {
+    const point = (await backups(h, memos.id)).points[0]!;
+    const plan = await h.api.plan({ kind: 'restore', instanceId: memos.id, runId: point.runId });
+    engine.failWith = { op: 'restore-data', message: 'the place went away' };
+    try {
+      const op = await h.api.waitOperation((await h.api.submit(plan.id)).operationId);
+      expect(op.state).toBe('failed');
+      expect(op.error?.nextAction).toMatch(/runs as it was before/);
+    } finally {
+      engine.failWith = null;
+    }
+    expect(await byName(h, 'memos')).toMatchObject({ runtime: 'running', installState: 'installed' });
+  });
+
   it('restores in place: the data of the restore point comes back, the current copy is kept aside', async () => {
     writeFileSync(dataFile(memos), 'version two');
     writeFileSync(settingsJson(h, memos.id), JSON.stringify({ format: 1, values: { 'page-size': 10 } }));

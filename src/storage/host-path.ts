@@ -44,6 +44,30 @@ export function checkHostDirectory(input: string): HostPathCheck {
   return { path: norm, realPath };
 }
 
+// A folder the operator gives to one app (checked when it is chosen; apps that already use one keep it). The
+// app can read and change everything in it, so it may not hold what belongs to the system or to other apps:
+// not a parent of a refused location, not Harbor's own data folder, not a folder with encrypted apps in it.
+export function checkOwnFolder(input: string, harbor: { stateDir: string; dataDir: string; appFolders: readonly string[] }): HostPathCheck {
+  const checked = checkHostDirectory(input);
+  const refuse = (why: string) => {
+    throw new HarborError('INVALID_REQUEST', `${checked.path} ${why}, so it cannot be given to one app`, { nextAction: `Choose a folder with only this app's files, for example ${harbor.dataDir}/media, or a folder on a drive.` });
+  };
+  const real = (p: string) => {
+    try {
+      return [p, realpathSync(p)];
+    } catch {
+      return [p]; // not there: only its name counts
+    }
+  };
+  for (const p of new Set([checked.path, checked.realPath])) {
+    if (DENIED_PREFIXES.some((d) => d.startsWith(p + '/'))) refuse('holds system folders');
+    if (real(harbor.stateDir).some((d) => hostPathsOverlap(p, d))) refuse('is or holds Harbor\'s own settings and keys');
+    if (real(harbor.dataDir).some((d) => d === p || d.startsWith(p + '/'))) refuse('is or holds Harbor\'s data folder, where other apps keep their files');
+    if (harbor.appFolders.flatMap(real).some((d) => hostPathsOverlap(p, d))) refuse('holds encrypted apps, or is inside their folder');
+  }
+  return checked;
+}
+
 // Two folders overlap when one is the other or contains the other.
 export function hostPathsOverlap(a: string, b: string): boolean {
   return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');

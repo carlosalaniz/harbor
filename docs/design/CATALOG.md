@@ -155,7 +155,8 @@ API at upload (decision 61). The console shows them with a *Your app* badge and 
 Updates (decision 62): a `PackageStore` revision higher than an instance's revision is an available
 update, offered on Home, in the drawer and by `harbor list`/`harbor update`. The `update` plan keeps the
 instance identity and swaps the release; the runner keeps `release-previous/` and rolls back automatically
-when the new release does not start or answer. Developer guide: docs/DEVELOPER_PACKAGES.md.
+when the new release does not start or answer (the release, not the app's data: hence *Back up first*, #53).
+Developer guide: docs/DEVELOPER_PACKAGES.md.
 
 ## 8. Operator-provided secrets and app links (added 2026-10-05, v0.21.0, decisions 125–126)
 

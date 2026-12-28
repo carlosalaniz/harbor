@@ -398,7 +398,7 @@ export function BackupsSettings({ c }: { c: Console }) {
                 </span>
                 <span className="bk-act">
                   {enabled && !l && (
-                    <button className="btn small" disabled={busy === a.instanceId} onClick={() => void act(a.instanceId, () => api.backupNow(a.instanceId), `${a.name} queued.`)} aria-label={`Back up ${a.name} now`}>
+                    <button className="btn small" disabled={busy === a.instanceId} onClick={() => void act(a.instanceId, () => api.backupNow(a.instanceId), `${a.name} queued.`)} aria-label={`Back up now: ${a.name}`}>
                       Back up now
                     </button>
                   )}
@@ -773,7 +773,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
                 Use the global time
               </button>
             )}
-            <button className="btn small" disabled={working || chosen.size === 0} onClick={() => void api.backupNow(inst.id).then((x) => (setB(x), setMsg('Queued. It runs as soon as no other app is being backed up.')), (e) => setError(errText(e)))} aria-label={`Back up ${inst.name} now`}>
+            <button className="btn small" disabled={working || chosen.size === 0} onClick={() => void api.backupNow(inst.id).then((x) => (setB(x), setMsg('Queued. It runs as soon as no other app is being backed up.')), (e) => setError(errText(e)))} aria-label={`Back up now: ${inst.name}`}>
               Back up now
             </button>
           </div>

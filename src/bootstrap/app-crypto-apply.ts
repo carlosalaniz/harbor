@@ -15,7 +15,7 @@
 // + per-mount metadata via `fscrypt setup`. Bootstrap calls the same helper
 // for the Harbor data folder so the first local install seals without a
 // detour.
-import { chmodSync, lchownSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { chmodSync, lchownSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { HarborError } from '../errors.js';
@@ -23,7 +23,8 @@ import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
 import { ROOT_EXEC, type RootExec } from './root-host.js';
 import { describeAppHome } from '../storage/app-home.js';
-import { writeStatusFile } from './safe-write.js';
+import { readFileNoFollow, writeStatusFile } from './safe-write.js';
+import { assertHomeFolders } from '../storage/home-layout.js';
 import {
   appCryptoFiles,
   findmntArgs,
@@ -378,6 +379,7 @@ async function importVolumes(h: CryptoHost, instanceId: string, home: string, di
     }
     if (real !== imp.from || !lstatSync(real).isDirectory()) throw new HarborError('INVALID_REQUEST', `${imp.from} is not a plain directory (symlink or file); refusing`);
     const to = path.join(dir, imp.claim);
+    assertHomeFolders(home, [imp.claim], { mayMiss: true });
     if (existsSync(to) && readdirSync(to).length) throw new HarborError('INVALID_STATE', `${to} is not empty; refusing to mix data`);
     plan.push({ from: real, to, before: treeSummary(real) });
   }
@@ -459,7 +461,7 @@ function writeStatus(stateDir: string, file: string, status: AppCryptoStatus): v
 function readRequest(file: string, expected: AppCryptoAction): AppCryptoRequest {
   let doc: unknown;
   try {
-    doc = JSON.parse(readFileSync(file, 'utf8'));
+    doc = JSON.parse(readFileNoFollow(file, 1024 * 1024) ?? '');
   } catch {
     throw new HarborError('INVALID_REQUEST', `no readable request at ${file}`);
   }
@@ -480,6 +482,7 @@ function checkHome(home: string, instanceId: string): string {
   if (real !== home) throw new HarborError('INVALID_REQUEST', `app home ${home} resolves through a symlink (${real}); refusing`);
   const { manifest } = describeAppHome(home);
   if (manifest.instanceId !== instanceId) throw new HarborError('INVALID_REQUEST', `app home ${home} belongs to instance ${manifest.instanceId}, not ${instanceId}`);
+  assertHomeFolders(home, [], { mayMiss: true }); // volumes/ is a real folder, or not there yet
   return home;
 }
 

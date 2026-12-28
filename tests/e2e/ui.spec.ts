@@ -1088,6 +1088,9 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(review).toContainText('Review update');
   await expect(review).toContainText('1 image change');
   await expect(review).toContainText('from v1.1 to v1.2');
+  await expect(review).toContainText('Last backup: never'); // #53: no backup place, so there is nothing to tick
+  await expect(review).toContainText('has no backup place');
+  await expect(review.getByRole('checkbox', { name: 'Back up first' })).toHaveCount(0);
   await review.getByRole('button', { name: 'Update now' }).click();
   await expect(page.getByRole('heading', { name: /Hello E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('heading', { name: '1 update available' })).toHaveCount(0);
@@ -1414,7 +1417,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await tab(drawer, 'Data');
   await drawer.getByLabel('Back up memos to Another disk').check();
   await drawer.getByLabel('Back up memos every night').check();
-  await drawer.getByRole('button', { name: 'Back up memos now' }).click();
+  await drawer.getByRole('button', { name: 'Back up now: memos' }).click();
   await expect(drawer.getByRole('status')).toContainText('Queued');
   // the run stops the app only for its last pass; a restore point appears
   const restore = drawer.getByRole('button', { name: /^Restore memos to / });
@@ -1441,7 +1444,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: /^Backups/ }).click();
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Back up memos now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back up now: memos' })).toBeVisible();
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
   await page.waitForTimeout(1000); // the card asks the server first
@@ -1456,7 +1459,7 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   await drawer.getByLabel('Back up jellyfin to Another disk').check();
   await drawer.getByLabel('Back up jellyfin every night').check();
   await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
-  await drawer.getByRole('button', { name: 'Back up jellyfin now' }).click();
+  await drawer.getByRole('button', { name: 'Back up now: jellyfin' }).click();
   await expect(async () => {
     await drawer.getByRole('button', { name: 'Refresh' }).click();
     await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
@@ -1468,6 +1471,89 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   await expect(row).toContainText('Up to date, except your own folder');
   await expect(row).toContainText(/Not in the backup: .*Media e2e/);
   await expect(page.getByText('Every app is backed up')).toHaveCount(0);
+});
+
+test('#53: the review of an app update shows the last backup and backs the app up first; the update follows by itself', async ({ page }) => {
+  const { writeZip } = await import('../../src/packages/zip.js');
+  const zip = (rev: string) =>
+    writeZip({
+      'manifest.yaml': `apiVersion: harbor/v1alpha1
+kind: Application
+metadata:
+  id: diary-e2e
+  name: Diary E2E
+  description: A tiny page
+release:
+  revision: "${rev}"
+  version: "1.${rev}"
+deployment:
+  compose: compose.yaml
+  multiInstance: false
+  services:
+    web: application
+endpoints:
+  web:
+    service: web
+    containerPort: 80
+    scheme: http
+    exposure: direct
+    browserContext: ordinary
+health:
+  endpoint: web
+  path: /
+  expectedStatus: [200]
+  timeoutSeconds: 5
+  deadlineSeconds: 30
+ui:
+  primaryEndpoint: web
+storage:
+  - id: data
+    composeVolume: data
+    purpose: Pages
+    retention: retain
+presentation:
+  tagline: Keeps a diary
+  category: developer
+`,
+      'compose.yaml': 'services:\n  web:\n    image: nginx:alpine\n    volumes:\n      - {type: volume, source: data, target: /data}\nvolumes:\n  data: {}\n',
+    });
+  await login(page);
+  // the setup goes through the API: this test is about the review
+  const session = (await (await page.request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+  const headers = { authorization: `Bearer ${session.token}` };
+  const send = async <T>(method: string, url: string, data?: unknown, more: Record<string, string> = {}): Promise<T> => {
+    const res = await page.request.fetch(url, { method, headers: { ...headers, ...more }, ...(data !== undefined ? { data } : {}) });
+    expect(res.ok(), `${method} ${url}: ${await res.text()}`).toBe(true);
+    return (await res.json()) as T;
+  };
+  const upload = (rev: string) => send('POST', '/v1/packages', { fileName: `diary-${rev}.zip`, dataUrl: `data:application/zip;base64,${zip(rev).toString('base64')}` });
+  await upload('1');
+  await page.getByRole('link', { name: 'App Store' }).click();
+  await page.getByRole('tab', { name: 'Your apps' }).click();
+  await page.locator('.tile.store').filter({ hasText: 'Diary E2E' }).getByRole('button', { name: 'Install Diary E2E', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Install Diary E2E now' }).click();
+  await approve(page, 'Install');
+  await trayDone(page, 'Install');
+  await dismissRecovery(page);
+  const inst = (await send<{ items: { id: string; name: string }[] }>('GET', '/v1/instances')).items.find((i) => i.name === 'diary-e2e')!;
+  const { target } = await send<{ target: { id: string } }>('POST', '/v1/backups/targets', { packageId: 'folder', name: 'Diary disk', values: { path: '/mnt/backup/diary-e2e' } });
+  await send('PUT', `/v1/instances/${inst.id}/backups`, { enabled: false, targets: [target.id] }); // on would back it up tonight, or now if that hour is here
+  await upload('2');
+
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Update diary-e2e', exact: true }).click({ timeout: 20_000 });
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText('Last backup: never');
+  const first = review.getByRole('checkbox', { name: 'Back up first' });
+  await expect(first).toBeChecked();
+  await first.uncheck();
+  await expect(review.getByRole('button', { name: 'Update now' })).toBeEnabled();
+  await first.check();
+  await review.getByRole('button', { name: 'Back up, then update' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: /Diary E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
+  const runs = (await send<{ runs: { kind: string; state: string }[] }>('GET', `/v1/instances/${inst.id}/backups`)).runs;
+  expect(runs[0]).toMatchObject({ kind: 'backup', state: 'succeeded' });
 });
 
 test('#54: a backup place on a drive is chosen from a list, without typing a path', async ({ page }) => {

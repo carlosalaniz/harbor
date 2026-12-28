@@ -44,6 +44,11 @@ mode changes.
   - **prerouting (mangle):** packets that an app *opens* (`ct direction original`), from its subnet to outside it, get
     a firewall mark: `0x01000000` (VPN) or `0x02000000` (offline), mask `0x0f000000`. Replies to connections that came
     *in* (someone opening the app) are the reply direction and are never marked, so they go back the way they came.
+    The same marks are then set once more by the interface a packet comes in on, the app's own bridge
+    (`br-<first 12 characters of the network id>`): a source address is only what the sender wrote. These rules come
+    last, so they decide; except for replies, everything that leaves the app's network is marked, including IPv6 and
+    packets conntrack does not know. When Docker does not say the interface (or the stored state is from an older
+    Harbor), the rules go by address alone until the next apply.
   - **prerouting (dstnat − 5):** a VPN-marked DNS query (udp/tcp 53, any destination) is rewritten to the tunnel's DNS
     server: an app that asks its own resolver (8.8.8.8, say) still asks through the tunnel.
   - **Docker's resolver (found live, Docker 29).** Containers ask Docker's embedded resolver (127.0.0.11), and Docker
@@ -57,6 +62,9 @@ mode changes.
       refused; masquerade gives them the tunnel address. The address stays the same when the tunnel is replaced.
     - Offline apps: `127.0.53.53`, a loopback address nothing listens on: refused on the spot, nothing leaves.
     - Direct apps: nothing rendered, exactly as before 0.36.0 (an upgrade recreates no container).
+  - **Raw sockets:** the services of a VPN or offline app run without `NET_RAW` (`cap_drop`), unless the package asks
+    for `net-admin` or `privileged`, which the operator accepted. It applies when the containers are next created. A
+    tool that needs raw sockets (some `ping` and port-scan programs) does not work in these modes.
   - **forward:** offline-marked → reject. VPN-marked: DNS that is not leaving through the tunnel → reject; leaving
     through `hb-vpn0` → accept (TCP MSS clamped to the route MTU); to a private, link-local or CGNAT address → accept
     (your own network); anything else → reject. This is the kill switch, independent of routing.
@@ -85,8 +93,8 @@ The daemon never touches nftables, routes or WireGuard. Like sealing and backups
 `<stateDir>/egress/request.json`, passes the configuration text (it holds the private key) through
 `<stateDir>/egress/tunnel.fifo`, and blocks on `systemctl start harbor-egress@<action>.service` (polkit allows the
 harbor user to start and stop that template only). Actions: `apply` (the full desired state: every non-direct app with its
-mode and subnets), `tunnel-set`, `tunnel-remove`, `status`. The root step re-validates every field (subnets must be
-private IPv4 CIDRs, ids and modes from fixed patterns), renders the ruleset itself and loads it atomically
+mode, subnets and bridge interfaces), `tunnel-set`, `tunnel-remove`, `status`. The root step re-validates every field (subnets must be
+private IPv4 CIDRs; ids, modes and interface names from fixed patterns), renders the ruleset itself and loads it atomically
 (`nft -f`, the table deleted and re-created in one transaction), and writes its verdict to `status.json`.
 Every request carries a fresh `requestId` that the verdict echoes; a `status.json` with another id is no verdict.
 The daemon waits longer than the unit's `TimeoutStartSec`; if it still runs out of time it stops the unit and waits
