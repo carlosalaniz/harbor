@@ -2,7 +2,7 @@
 import type { Command } from 'commander';
 import path from 'node:path';
 import type { CliDeps } from '../context.js';
-import { promptVisible } from '../prompt.js';
+import { notDone, promptVisible } from '../prompt.js';
 import type { SelfUpdateStatusDto } from '../../contracts/api.js';
 import { productVersion } from '../../daemon.js';
 import { HarborError } from '../../errors.js';
@@ -16,13 +16,14 @@ function selfUpdateText(s: SelfUpdateStatusDto): string {
 }
 
 export function registerSelfUpdate(program: Command, { client, out }: CliDeps): void {
-  const selfUpdateCmd = program.command('self-update').description('Harbor updating itself from GitHub Releases: status, check, apply');
+  const selfUpdateCmd = program.command('self-update').description('Harbor updating itself from GitHub Releases: status, check, start; without a command: the status');
   selfUpdateCmd.action(async () => {
     const s = await client().get<SelfUpdateStatusDto>('/v1/system/update');
     out(s, () => selfUpdateText(s));
   });
   selfUpdateCmd
     .command('check')
+    .description('look for a newer release now')
     .action(async () => {
       const s = await client().post<SelfUpdateStatusDto>('/v1/system/update/check', {});
       out(s, () => selfUpdateText(s));
@@ -35,7 +36,7 @@ export function registerSelfUpdate(program: Command, { client, out }: CliDeps): 
       const api = client();
       const s = await api.get<SelfUpdateStatusDto>('/v1/system/update');
       if (!s.available || !s.latest) throw new HarborError('INVALID_STATE', `Harbor ${s.current} is the newest known release`, { nextAction: 'Run `harbor self-update check` first.' });
-      if (!opts.yes && (await promptVisible(`Update Harbor ${s.current} -> ${s.latest.version}? The daemon restarts for a minute. [y/N] `)).trim().toLowerCase() !== 'y') return;
+      if (!opts.yes && (await promptVisible(`Update Harbor ${s.current} -> ${s.latest.version}? The daemon restarts for a minute. [y/N] `)).trim().toLowerCase() !== 'y') throw notDone();
       const r = await api.post<SelfUpdateStatusDto>('/v1/system/update/apply', {});
       out(r, () => `Update to ${s.latest!.version} started. Watch it with: harbor self-update`);
     });

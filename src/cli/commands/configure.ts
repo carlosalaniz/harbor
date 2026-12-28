@@ -52,8 +52,8 @@ export function registerConfigure(program: Command, { client, out, approveAndApp
     .option('--link <id=app[/endpoint]>', 'point a link at another installed app (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--unlink <id>', 'remove an optional link (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--set <id=value>', 'a new value for a setting, e.g. --set context-length=16384; the default value removes your override (repeatable; harbor settings <app> lists them)', (v: string, acc: string[]) => [...acc, v], [] as string[])
-    .option('--internet <direct|vpn|offline|default>', 'internet access (decision 184): straight out, only through the VPN, none at all, or the app\'s own default again; a running app restarts')
-    .option('--priority <normal|low|background|default>', 'CPU priority for each of its services (decision 205): low and background give way when other apps need the CPU')
+    .option('--internet <direct|vpn|offline|default>', 'internet access: straight out, only through the VPN, none at all, or the app\'s own default again; a running app restarts')
+    .option('--priority <normal|low|background|default>', 'CPU priority for each of its services: low and background give way when other apps need the CPU')
     .option('--cpus <n|none|default>', 'at most this many CPU cores for each of its services (e.g. 2 or 0.5)')
     .option('--memory <size|none|default>', 'a memory limit for each of its services (e.g. 512m, 2g); a service that needs more is stopped by the kernel')
     .option('--yes', 'approve the shown plan non-interactively', false)
@@ -70,7 +70,7 @@ export function registerConfigure(program: Command, { client, out, approveAndApp
 
   program
     .command('limits <instance>')
-    .description('show or change how much of the machine an app may take (decision 205): CPU priority, a CPU limit and a memory limit, for each of its services. Setting or tightening applies at once; removing a limit restarts the app')
+    .description('show or change how much of the machine an app may take: CPU priority, a CPU limit and a memory limit, for each of its services. Setting or tightening applies at once; removing a limit restarts the app')
     .option('--priority <normal|low|background|default>', 'low and background run at full speed while the machine is idle and give way when other apps need the CPU')
     .option('--cpus <n|none|default>', 'at most this many CPU cores (e.g. 2 or 0.5)')
     .option('--memory <size|none|default>', 'a memory limit (e.g. 512m, 2g)')
@@ -91,7 +91,7 @@ export function registerConfigure(program: Command, { client, out, approveAndApp
   // Decision 194: Harbor's app login in front of an app's web endpoint
   program
     .command('app-login <instance> [state]')
-    .description("Harbor's one login in front of an app (decisions 194-195): show it, turn it on or off, set a new password (--password-stdin or --generate), or show the password (asks for your Harbor password)")
+    .description("Harbor's one login in front of an app: show it, turn it on or off, set a new password (--password-stdin or --generate), or show the password (asks for your Harbor password)")
     .option('--password-stdin', 'read the new password from stdin', false)
     .option('--generate', 'make a new random password and print it once', false)
     .option('--show', "print the app's password (asks for your Harbor password)", false)
@@ -117,13 +117,12 @@ export function registerConfigure(program: Command, { client, out, approveAndApp
       if (opts.generate) password = randomBytes(18).toString('base64url');
       const change: { on?: boolean; password?: true } = { ...(state ? { on: state === 'on' } : {}), ...(password ? { password: true as const } : {}) };
       const plan = await planWhenFree(api, { kind: 'configure', instanceId: inst.id, login: change });
-      await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, secrets: password ? { 'harbor.login': password } : {} });
-      if (opts.generate && password) process.stdout.write(`New password for ${inst.name}: ${password}\n`);
+      await approveAndApply(api, plan, { yes: opts.yes, wait: opts.wait, secrets: password ? { 'harbor.login': password } : {}, ...(opts.generate && password ? { extra: { json: { newPassword: password }, text: `New password for ${inst.name}: ${password}` } } : {}) });
     });
 
   program
     .command('settings <instance>')
-    .description('the settings of an installed app (decision 180): id, label, current value and default; change them with harbor configure <app> --set id=value')
+    .description('the settings of an installed app: id, label, current value and default; change them with harbor configure <app> --set id=value')
     .action(async (ref: string) => {
       const inst = await resolveInstance(client(), ref);
       const items = inst.settings ?? [];

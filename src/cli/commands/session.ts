@@ -9,7 +9,7 @@ export function registerSession(program: Command, { client, out }: CliDeps): voi
   program
     .command('login')
     .description('log in to the local daemon (password prompted without echo)')
-    .option('--username <name>')
+    .option('--username <name>', 'the administrator name (asked when missing)')
     .option('--password-stdin', 'read the password from stdin (protected automation pipe only; a second line may carry the two-factor code)')
     .option('--code <digits>', 'two-factor code when it is turned on')
     .action(async (opts: { username?: string; passwordStdin?: boolean; code?: string }) => {

@@ -1,6 +1,6 @@
 // `harbor vpn …`: the apps' VPN (decision 184).
 import type { Command } from 'commander';
-import { readFileSync } from 'node:fs';
+import { readUserFile } from '../args.js';
 import type { CliDeps } from '../context.js';
 import { confirm, readStdinAll } from '../prompt.js';
 import { table } from '../text.js';
@@ -42,7 +42,7 @@ export function registerVpn(program: Command, { globals, client, out }: CliDeps)
     .description('set (or replace) the VPN from a WireGuard configuration file (- reads stdin); the private key stays on this machine, readable by root only')
     .option('--name <name>', 'a name to show, e.g. "Mullvad Stockholm"')
     .action(async (file: string, opts: { name?: string }) => {
-      const config = file === '-' ? await readStdinAll() : readFileSync(file, 'utf8');
+      const config = file === '-' ? await readStdinAll() : readUserFile(file).toString('utf8');
       const v = await client().post<VpnDto>('/v1/vpn', { config, ...(opts.name ? { name: opts.name } : {}) }, {}, 'PUT');
       out(v, () => vpnText(v));
     });

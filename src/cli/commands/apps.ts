@@ -49,7 +49,7 @@ export function registerApps(program: Command, { client, out }: CliDeps): void {
 
   program
     .command('links')
-    .description('private links between apps (decision 126): which app reaches which, on which Harbor-owned network')
+    .description('private links between apps: which app reaches which, on which Harbor-owned network')
     .action(async () => {
       const { items } = await client().get<{ items: LinkDto[] }>('/v1/links');
       out(items, () => (items.length ? table([['APP', 'LINK', 'PROVIDER', 'ADDRESS', 'STATE', 'NETWORK'], ...items.map((l) => [l.consumer.name, l.id, l.provider ? `${l.provider.name}/${l.provider.endpointId}` : '-', l.url ?? '-', l.state.replace('_', ' '), l.network])]) : 'No app links.'));

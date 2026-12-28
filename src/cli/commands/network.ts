@@ -47,7 +47,11 @@ export function registerNetwork(program: Command, { client, out }: CliDeps): voi
     .command('ca')
     .description('print the Harbor local CA certificate (PEM) to stdout')
     .action(async () => {
-      const pem = await client().getText('/v1/network/https/ca.crt');
-      process.stdout.write(pem.endsWith('\n') ? pem : pem + '\n');
+      const api = client();
+      const pem = await api.getText('/v1/network/https/ca.crt').catch((e: unknown) => {
+        if (!HarborError.is(e, 'NOT_FOUND')) throw e;
+        throw new HarborError('INVALID_STATE', 'there is no certificate yet: HTTPS on your network is off', { nextAction: 'Turn it on first: harbor network https on' });
+      });
+      out({ certificate: pem }, () => pem.trimEnd());
     });
 }

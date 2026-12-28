@@ -5,6 +5,9 @@ import { productVersion } from '../daemon.js';
 import { readCliState } from './client.js';
 import { createDeps } from './context.js';
 import { exitAfterFlush } from './exit.js';
+import { groupHelp } from './help.js';
+import { renameOldOptions } from './old-options.js';
+import { reportError, wantsJson } from './report.js';
 import { registerSession } from './commands/session.js';
 import { registerCatalog } from './commands/catalog.js';
 import { registerApps } from './commands/apps.js';
@@ -21,6 +24,9 @@ import { registerBackup } from './commands/backup.js';
 import { registerAccount } from './commands/account.js';
 import { registerSystem } from './commands/system.js';
 import { registerStorage } from './commands/storage.js';
+import { registerDrives } from './commands/drives.js';
+import { registerNotifications } from './commands/notifications.js';
+import { registerUpdates } from './commands/updates.js';
 import { registerNetwork } from './commands/network.js';
 import { registerAppearance } from './commands/appearance.js';
 import { registerSelfUpdate } from './commands/self-update.js';
@@ -29,14 +35,18 @@ import { registerRootSteps } from './commands/root-steps.js';
 import { registerRecovery } from './commands/recovery.js';
 
 // One file per command group in commands/. Each registers its commands on the program and gets what they share (deps).
-function buildProgram() {
+function buildProgram(json: boolean) {
   const program = new Command();
+  // Commands copy these two when they are made, so they come first: a usage error is thrown (runCli reports it) and
+  // with --json the parser's own text stays out of the way.
+  program.exitOverride();
+  if (json) program.configureOutput({ writeErr: () => undefined });
   program
     .name(PRODUCT.cliName)
-    .description(`${PRODUCT.displayName} — local self-hosted application manager (preview)`)
+    .description(`${PRODUCT.displayName} — the apps on your own machine`)
     .version(productVersion())
-    .option('--url <url>', 'daemon URL', process.env['HARBOR_URL'] ?? readCliState()?.url ?? `http://localhost:${PRODUCT.defaults.managementPort}`)
-    .option('--json', 'machine-readable output', false)
+    .option('--url <url>', 'the address of Harbor', process.env['HARBOR_URL'] ?? readCliState()?.url ?? `http://localhost:${PRODUCT.defaults.managementPort}`)
+    .option('--json', 'print JSON, also for errors', false)
     .option('--accept-permissions', 'accept the permissions a plan lists (a VPN app asking to create network tunnels, an app asking for the graphics card); needed with --yes', false)
     .showHelpAfterError();
   const deps = createDeps(program);
@@ -56,6 +66,9 @@ function buildProgram() {
   registerAccount(program, deps);
   registerSystem(program, deps);
   registerStorage(program, deps);
+  registerDrives(program, deps);
+  registerNotifications(program, deps);
+  registerUpdates(program, deps);
   registerNetwork(program, deps);
   registerAppearance(program, deps);
   registerSelfUpdate(program, deps);
@@ -63,29 +76,20 @@ function buildProgram() {
   registerRootSteps(program);
   registerRecovery(program, deps);
   program.addOption(new Option('--no-color').hideHelp());
+  groupHelp(program);
   return { program, deps };
 }
 
 export async function runCli(argv: string[]): Promise<number> {
-  const { program, deps } = buildProgram();
+  const args = renameOldOptions(argv.slice(2));
+  const { program, deps } = buildProgram(wantsJson(args));
+  process.exitCode = undefined;
   try {
-    await program.parseAsync(argv);
-    return Number(process.exitCode ?? 0);
+    await program.parseAsync(args, { from: 'user' });
+    return Number(process.exitCode ?? 0); // a check that said no sets it
   } catch (e) {
-    if (e instanceof HarborError) {
-      if (deps.reported()) return e.exitCode;
-      if (deps.globals().json) process.stdout.write(JSON.stringify(e.toBody(), null, 2) + '\n');
-      else {
-        process.stderr.write(`error ${e.code}: ${e.message}\n`);
-        for (const d of e.details.slice(0, 5)) process.stderr.write(`  - ${d}\n`);
-        if (e.nextAction) process.stderr.write(`next: ${e.nextAction}\n`);
-        if (e.operationId) process.stderr.write(`operation: ${e.operationId}\n`);
-      }
-      return e.exitCode;
-    }
-    if ((e as { code?: string }).code === 'commander.helpDisplayed' || (e as { code?: string }).code === 'commander.version') return 0;
-    process.stderr.write(`error: ${(e as Error).message}\n`);
-    return 1;
+    if (deps.reported() && e instanceof HarborError) return e.exitCode; // the operation was printed, with its error
+    return reportError(e, program, args, wantsJson(args));
   }
 }
 

@@ -17,6 +17,17 @@ export async function resolveInstance(api: ApiClient, ref: string): Promise<Inst
   throw new HarborError('NOT_FOUND', `no instance named ${ref}`, { nextAction: `Run \`${PRODUCT.cliName} list\`.` });
 }
 
+/** A file the person named: "there is no such file" instead of ENOENT, and exit code 2 like every wrong argument. */
+export function readUserFile(file: string): Buffer {
+  try {
+    return readFileSync(file);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    const why = code === 'ENOENT' || code === 'ENOTDIR' ? 'there is no such file' : code === 'EISDIR' ? 'it is a folder, not a file' : code === 'EACCES' || code === 'EPERM' ? 'you may not read it' : (e as Error).message;
+    throw new HarborError('INVALID_REQUEST', `cannot read ${file}: ${why}`, { nextAction: 'Check the path and run the command again; nothing was changed.' });
+  }
+}
+
 // Decision 125: operator-provided secrets come from a file (`id=@path`) or stdin (`id=-`), never from the
 // command line itself (shell history, `ps`). One trailing newline is dropped, like `--password-stdin`.
 export async function readSecretFlags(flags: string[], stdinTaken = false): Promise<Record<string, string>> {
@@ -32,7 +43,7 @@ export async function readSecretFlags(flags: string[], stdinTaken = false): Prom
       usedStdin = true;
       out[id] = await readStdinAll();
     } else if (src.startsWith('@')) {
-      out[id] = readFileSync(src.slice(1), 'utf8').replace(/\r?\n$/, '');
+      out[id] = readUserFile(src.slice(1)).toString('utf8').replace(/\r?\n$/, '');
     } else {
       throw new HarborError('INVALID_REQUEST', `--secret ${id}: pass the value from a file (${id}=@path) or stdin (${id}=-), never on the command line`, { nextAction: 'Command lines end up in shell history and process lists.' });
     }
@@ -91,4 +102,9 @@ export function internetFlag(v: string, allowDefault: boolean): string {
   const allowed = allowDefault ? ['direct', 'vpn', 'offline', 'default'] : ['direct', 'vpn', 'offline'];
   if (!allowed.includes(v)) throw new HarborError('INVALID_REQUEST', `--internet expects ${allowed.join(', ')}, got ${v}`);
   return v;
+}
+
+export function onOff(word: string): boolean {
+  if (word !== 'on' && word !== 'off') throw new HarborError('INVALID_REQUEST', `expected on or off, got ${word}`);
+  return word === 'on';
 }

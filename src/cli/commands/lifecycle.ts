@@ -34,8 +34,8 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
     .option('--no-wait', 'return after submission')
     .option('--yes', 'approve without prompting', false)
     .option('--passphrase-stdin', 'read the app encryption passphrase from stdin (for plans with an install location; not needed for default-key plans)', false)
-    .option('--secret <id=@file|id=->', 'a value the plan asks for (decision 125), from a file or stdin (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
-    .option('--set <id=value>', 'a value for a setting the plan lists (decision 180; install: any, update: the new ones) (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
+    .option('--secret <id=@file|id=->', 'a value the plan asks for, from a file or stdin (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
+    .option('--set <id=value>', 'a value for a setting the plan lists (install: any, update: the new ones) (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .action(async (planId: string, opts: { idempotencyKey: string; wait: boolean; yes: boolean; passphraseStdin?: boolean; secret: string[]; set: string[] }) => {
       const api = client();
       const plan = await api.get<PlanDto>(`/v1/plans/${planId}`);
@@ -55,10 +55,10 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
     .option('--secret <id=@file|id=->', 'a value the app asks for (operator-provided secret), from a file or stdin; prompted on a terminal otherwise (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--link <id=app[/endpoint]>', 'which installed app satisfies a link of this app (repeatable; the only candidate is picked by itself)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--set <id=value>', 'choose a setting of the app instead of its default, e.g. --set context-length=16384 (repeatable; `harbor settings <app>` lists them once installed)', (v: string, acc: string[]) => [...acc, v], [] as string[])
-    .option('--internet <direct|vpn|offline>', 'internet access instead of the app\'s default: straight out, only through the VPN (harbor vpn), or none at all (decision 184)')
-    .option('--tailnet', 'also give it an address on your tailnet once it runs (not its main address; decision 186)')
+    .option('--internet <direct|vpn|offline>', 'internet access instead of the app\'s default: straight out, only through the VPN (harbor vpn), or none at all')
+    .option('--tailnet', 'also give it an address on your tailnet once it runs (not its main address)')
     .option('--no-tailnet', 'keep it off your tailnet even while every-app Tailscale addresses are on')
-    .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once; decision 195); already the default for an app that does not always ask for its own login")
+    .option('--app-password', "ask for one password first at every address (Harbor makes it and shows it once); already the default for an app that does not always ask for its own login")
     .option('--no-app-password', 'leave the app open to anyone who can reach its address, even if it has no login of its own')
     .option('--credentials-file <path>', 'write one-time values (admin login, shown-once secrets) to this new file (0600) instead of the terminal')
     .option('--yes', 'approve the shown plan non-interactively', false)
@@ -151,7 +151,7 @@ export function registerLifecycle(program: Command, { client, out, waitOperation
       const actions = (await resolveInstance(api, ref)).recovery?.actions ?? [];
       const step = repairStep(actions, opts.again);
       const secrets = await readSecretFlags(opts.secret);
-      await approveAndApply(api, await createPlan(api, step.kind, ref, undefined, step.location ? { location: step.location } : {}), { yes: opts.yes, wait: opts.wait, secrets });
+      await approveAndApply(api, await createPlan(api, step.kind, ref, undefined, step.location ? { location: step.location } : {}), { yes: opts.yes, wait: opts.wait, secrets, done: `${ref} is repaired.` });
     });
 
   for (const kind of ['start', 'stop', 'restart', 'remove', 'reinstall'] as const) {

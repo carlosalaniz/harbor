@@ -7,7 +7,7 @@ import { table } from '../text.js';
 import type { FoundAppDto, InstanceSummary, PassphraseCheckDto } from '../../contracts/api.js';
 import { HarborError } from '../../errors.js';
 
-export function registerEncryption(program: Command, { client, out, waitOperation, approveAndApply, createPlan }: CliDeps): void {
+export function registerEncryption(program: Command, { globals, client, out, waitOperation, requireSucceeded, approveAndApply, createPlan }: CliDeps): void {
   program
     .command('found-apps')
     .description('list encrypted apps found on attached drives that are not installed here yet')
@@ -19,17 +19,16 @@ export function registerEncryption(program: Command, { client, out, waitOperatio
 
   program
     .command('adopt <home>')
-    .description('adopt an encrypted app from a drive with its passphrase (works on any Harbor machine)')
+    .description('adopt an encrypted app from a drive with its passphrase (works on any Harbor machine); add --accept-permissions if its package asks for some (harbor found-apps lists them)')
     .option('--name <slug>', 'instance name')
     .option('--passphrase-stdin', 'read the app passphrase from stdin', false)
-    .option('--accept-permissions', 'accept the permissions its package asks for (harbor found-apps lists them)', false)
     .option('--no-wait', 'return the operation ID instead of waiting')
-    .action(async (home: string, opts: { name?: string; passphraseStdin?: boolean; acceptPermissions?: boolean; wait: boolean }) => {
+    .action(async (home: string, opts: { name?: string; passphraseStdin?: boolean; wait: boolean }) => {
       const api = client();
       const passphrase = opts.passphraseStdin ? (await readStdinAll()).trim() : await promptHidden('App passphrase: ');
-      const inst = await api.post<InstanceSummary>('/v1/found-apps/adopt', { home, passphrase, ...(opts.name ? { name: opts.name } : {}), ...(opts.acceptPermissions ? { acceptPermissions: true } : {}) });
+      const inst = await api.post<InstanceSummary>('/v1/found-apps/adopt', { home, passphrase, ...(opts.name ? { name: opts.name } : {}), ...(globals().acceptPermissions ? { acceptPermissions: true } : {}) });
+      if (opts.wait !== false && inst.operationId) requireSucceeded(await waitOperation(api, inst.operationId, true));
       out(inst, () => `Adopted ${inst.displayName ?? inst.name} (${inst.packageId}) from ${home}.`);
-      if (opts.wait !== false && inst.operationId) await waitOperation(api, inst.operationId, true);
     });
 
   // Decision 143: values come from a terminal prompt or stdin (line 1 current, line 2 new), never the command line.

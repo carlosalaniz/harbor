@@ -161,7 +161,7 @@ export function registerMachine(program: Command, { out }: CliDeps): void {
     .command('enroll')
     .description('enroll (or with --reset, replace) the single local administrator; requires the daemon to be stopped for --reset')
     .option('--config <file>', 'daemon config JSON', LOCAL_CONFIG)
-    .option('--username <name>')
+    .option('--username <name>', 'the administrator name')
     .option('--password-stdin', 'read the password from stdin (protected pipe only)')
     .option('--reset', 'replace existing credentials and revoke all sessions', false)
     .option('--i-understand-data-loss', 'required with --reset: encrypted apps and backups wait until you type your 12 recovery words once', false)

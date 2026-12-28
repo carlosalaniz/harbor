@@ -4,7 +4,7 @@ import { HarborError } from '../../errors.js';
 
 export function registerRootSteps(program: Command): void {
   program
-    .command('tools-install <tool>')
+    .command('tools-install <tool>', { hidden: true })
     .description('ROOT, run by harbor-tools-install@<tool>.service: install cockpit|portainer with the bootstrap recipe; the daemon records the result')
     .action(async (tool: string) => {
       const { applyToolInstall } = await import('../../bootstrap/tools-install-apply.js');
@@ -12,7 +12,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('device-mount <spec>')
+    .command('device-mount <spec>', { hidden: true })
     .description('ROOT, run by harbor-device-mount@<name:action>.service: mount or unmount removable media (spec is "<name>:mount" or "<name>:unmount")')
     .action(async (spec: string) => {
       const m = /^([a-z]+[0-9]+):(mount|unmount)$/.exec(spec);
@@ -22,7 +22,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('device-format <name>')
+    .command('device-format <name>', { hidden: true })
     .description('ROOT, run by harbor-device-mount@<name>:format.service: format a removable drive as ext4 (erases everything)')
     .action(async (name: string) => {
       if (!/^[a-z]+[0-9]+$/.test(name)) throw new HarborError('INVALID_REQUEST', `device-format expects a device name like sdb1, got ${name}`);
@@ -31,7 +31,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('device-dispatch <spec>')
+    .command('device-dispatch <spec>', { hidden: true })
     .description('ROOT, run by harbor-device-mount@.service: dispatch "<name>:mount", "<name>:unmount", "<name>:format" or "<name>:crypto-setup" to the right root step')
     .action(async (spec: string) => {
       const m = /^([a-z]+[0-9]+):(mount|unmount|takeover|format|crypto-setup)$/.exec(spec);
@@ -54,7 +54,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('device-crypto-setup <name>')
+    .command('device-crypto-setup <name>', { hidden: true })
     .description('ROOT, run by harbor-device-mount@<name>:crypto-setup.service: set up fscrypt metadata on a mounted drive')
     .action(async (name: string) => {
       if (!/^[a-z]+[0-9]+$/.test(name)) throw new HarborError('INVALID_REQUEST', `device-crypto-setup expects a device name like sdb1, got ${name}`);
@@ -63,7 +63,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('app-crypto <spec>')
+    .command('app-crypto <spec>', { hidden: true })
     .description('ROOT, run by harbor-app-crypto@<instanceId>:<action>.service: seal/unlock/lock/migrate one app home with fscrypt (request + key handed over by the daemon)')
     .action(async (spec: string) => {
       const { applyAppCrypto } = await import('../../bootstrap/app-crypto-apply.js');
@@ -71,7 +71,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('egress-step <action>')
+    .command('egress-step <action>', { hidden: true })
     .description('ROOT, run by harbor-egress@<action>.service: VPN and offline apps (firewall, routing, WireGuard tunnel; request + configuration handed over by the daemon)')
     .action(async (action: string) => {
       const { applyEgressStep } = await import('../../bootstrap/egress-apply.js');
@@ -79,7 +79,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('guard-step <action>')
+    .command('guard-step <action>', { hidden: true })
     .description('ROOT, run by harbor-guard@<action>.service: Access Guard (the allowed-addresses firewall for public apps; request handed over by the daemon)')
     .action(async (action: string) => {
       const { applyGuardStep } = await import('../../bootstrap/guard-apply.js');
@@ -87,15 +87,15 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('kernel-step <module>')
-    .description('ROOT, run by harbor-kernel@<module>.service: load a kernel driver an app asked for (binder, decision 193) now and at every boot')
+    .command('kernel-step <module>', { hidden: true })
+    .description('ROOT, run by harbor-kernel@<module>.service: load a kernel driver an app asked for (binder) now and at every boot')
     .action(async (module: string) => {
       const { applyKernelStep } = await import('../../bootstrap/kernel-apply.js');
       await applyKernelStep(module, (msg) => process.stderr.write(`[kernel-step] ${msg}\n`));
     });
 
   program
-    .command('egress-boot')
+    .command('egress-boot', { hidden: true })
     .description('ROOT, run by harbor-egress.service at boot (after nft loaded the firewall): routing rules for VPN apps')
     .action(async () => {
       const { egressBoot } = await import('../../bootstrap/egress-apply.js');
@@ -103,7 +103,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('egress-tunnel-up')
+    .command('egress-tunnel-up', { hidden: true })
     .description('ROOT, run by harbor-vpn.service once the network is online: bring the apps\' VPN tunnel up')
     .action(async () => {
       const { egressTunnelUp } = await import('../../bootstrap/egress-apply.js');
@@ -111,7 +111,7 @@ export function registerRootSteps(program: Command): void {
     });
 
   program
-    .command('backup-step <requestId>')
+    .command('backup-step <requestId>', { hidden: true })
     .description('ROOT, run by harbor-backup@<requestId>.service: one restic step for app backups (request + secrets handed over by the daemon)')
     .action(async (requestId: string) => {
       const { applyBackupStep } = await import('../../bootstrap/backup-apply.js');

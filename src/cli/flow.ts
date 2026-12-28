@@ -44,7 +44,7 @@ export function createFlow({ globals, out }: CliBase) {
     }
   }
 
-  async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string; backup?: boolean }): Promise<void> {
+  async function approveAndApply(api: ApiClient, plan: PlanDto, opts: { yes?: boolean; wait?: boolean; idempotencyKey?: string; passphrase?: string | undefined; secrets?: Record<string, string>; settings?: Record<string, string>; credentialsFile?: string; backup?: boolean; done?: string; extra?: { json: Record<string, unknown>; text: string } }): Promise<void> {
     refuseExistingFile(opts.credentialsFile);
     // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
     const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
@@ -86,19 +86,29 @@ export function createFlow({ globals, out }: CliBase) {
     }
     if (!submitted) throw new HarborError('STATE_UNAVAILABLE', 'submission failed');
     if (opts.wait === false) {
-      out({ operationId: submitted.operationId, planId: plan.id, submitted: true }, () => `Submitted operation ${submitted!.operationId} (not waiting). Check with: ${PRODUCT.cliName} operation ${submitted!.operationId}`);
+      out({ operationId: submitted.operationId, planId: plan.id, submitted: true, ...opts.extra?.json }, () => `Submitted operation ${submitted!.operationId} (not waiting). Check with: ${PRODUCT.cliName} operation ${submitted!.operationId}${opts.extra ? `\n${opts.extra.text}` : ''}`);
       return;
     }
     const op = await waitOperation(api, submitted.operationId, true);
     const once = opts.credentialsFile ? saveOneTimeValues(op, opts.credentialsFile, `${plan.kind} of ${plan.name}, operation ${op.id}`) : null;
-    out(once?.shown ?? op, () => operationSummary(op, once?.saved ? opts.credentialsFile : undefined));
-    if (op.state !== 'succeeded') {
+    const ok = op.state === 'succeeded';
+    const shown = once?.shown ?? op;
+    out(ok && opts.extra ? { ...shown, ...opts.extra.json } : shown, () => [...(ok && opts.done ? [opts.done] : []), operationSummary(op, once?.saved ? opts.credentialsFile : undefined), ...(ok && opts.extra ? [opts.extra.text] : [])].join('\n'));
+    if (!ok) {
       // The operation (with its error) was already printed; exit with the error's category without a second document.
       alreadyReported = true;
       throw new HarborError((op.error?.code as HarborError['code']) ?? 'OPERATION_FAILED', op.error?.message ?? `${op.kind} ${op.state}`, { nextAction: op.error?.nextAction ?? '', operationId: op.id });
     }
   }
   let alreadyReported = false;
+
+  // The end of a command that follows an operation itself: a failed one is printed with its error and sets the exit code.
+  function requireSucceeded(op: OperationDto): void {
+    if (op.state === 'succeeded') return;
+    out(op, () => operationSummary(op));
+    alreadyReported = true;
+    throw new HarborError((op.error?.code as HarborError['code']) ?? 'OPERATION_FAILED', op.error?.message ?? `${op.kind} ${op.state}`, { nextAction: op.error?.nextAction ?? '', operationId: op.id });
+  }
 
   // The app already runs an operation: wait for it, then plan (a plan is a snapshot of the app, so it is made once
   // the other operation is done) instead of failing with BUSY.
@@ -222,5 +232,5 @@ export function createFlow({ globals, out }: CliBase) {
     return false;
   }
 
-  return { waitOperation, approveAndApply, planWhenFree, createPlan, planOrQueue, startPlanOrQueue, reported: () => alreadyReported };
+  return { waitOperation, requireSucceeded, approveAndApply, planWhenFree, createPlan, planOrQueue, startPlanOrQueue, reported: () => alreadyReported };
 }

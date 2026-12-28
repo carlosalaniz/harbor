@@ -2,7 +2,7 @@
 import type { Command } from 'commander';
 import type { CliDeps } from '../context.js';
 import { gpuFact } from '../plan-summary.js';
-import { promptHidden, promptVisible, readStdinAll } from '../prompt.js';
+import { notDone, promptHidden, promptVisible, readStdinAll } from '../prompt.js';
 import { queueStatusLine } from '../queue-view.js';
 import { table } from '../text.js';
 import type { DiagnosticsDto, OperationQueueDto, PlatformToolDto, SystemDto, SystemHostDto } from '../../contracts/api.js';
@@ -47,17 +47,19 @@ export function registerSystem(program: Command, { client, out }: CliDeps): void
   const powerCmd = program.command('power').description('restart or shut down this machine through Harbor (needs the polkit rule installed by bootstrap)');
   powerCmd
     .command('restart')
+    .description('restart this machine (asks first)')
     .option('--yes', 'do not ask', false)
     .action(async (opts: { yes: boolean }) => {
-      if (!opts.yes && (await promptVisible('Restart this machine now? Apps come back after the reboot. [y/N] ')).trim().toLowerCase() !== 'y') return;
+      if (!opts.yes && (await promptVisible('Restart this machine now? Apps come back after the reboot. [y/N] ')).trim().toLowerCase() !== 'y') throw notDone();
       await client().post('/v1/system/power', { action: 'reboot' });
       out({ action: 'reboot' }, () => 'Restarting…');
     });
   powerCmd
     .command('shutdown')
+    .description('turn this machine off (asks first)')
     .option('--yes', 'do not ask', false)
     .action(async (opts: { yes: boolean }) => {
-      if (!opts.yes && (await promptVisible('Shut this machine down now? You will need physical access (or your provider console) to turn it back on. [y/N] ')).trim().toLowerCase() !== 'y') return;
+      if (!opts.yes && (await promptVisible('Shut this machine down now? You will need physical access (or your provider console) to turn it back on. [y/N] ')).trim().toLowerCase() !== 'y') throw notDone();
       await client().post('/v1/system/power', { action: 'poweroff' });
       out({ action: 'poweroff' }, () => 'Shutting down…');
     });
@@ -78,10 +80,10 @@ export function registerSystem(program: Command, { client, out }: CliDeps): void
   });
   tools
     .command('bind <tool>')
-    .description('record an already installed cockpit|portainer by its loopback URL (no ownership taken)')
-    .requiredOption('--url <url>', 'e.g. https://localhost:9090/')
-    .action(async (tool: string, opts: { url: string }) => {
-      const { items } = await client().post<{ items: PlatformToolDto[] }>(`/v1/platform-tools/${tool}`, { browserUrl: opts.url }, {}, 'PUT');
+    .description('record an already installed cockpit|portainer by its address on this machine (no ownership taken)')
+    .requiredOption('--address <url>', 'e.g. https://localhost:9090/')
+    .action(async (tool: string, opts: { address: string }) => {
+      const { items } = await client().post<{ items: PlatformToolDto[] }>(`/v1/platform-tools/${tool}`, { browserUrl: opts.address }, {}, 'PUT');
       out(items, () => toolsTable(items));
     });
   tools

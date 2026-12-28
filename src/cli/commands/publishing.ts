@@ -60,7 +60,7 @@ export function registerPublishing(program: Command, { globals, client, out, app
   program
     .command('expose [instance]')
     .description('publish an instance endpoint: --via tailnet (same port on your tailnet), --via public --host <fqdn> (Caddy, Let\'s Encrypt) or --via proxy --host <fqdn> --proxy-from <ip> (your own reverse proxy); --ui exposes the Harbor UI on the tailnet')
-    .requiredOption('--via <tailnet|public|proxy>')
+    .requiredOption('--via <tailnet|public|proxy>', 'tailnet (your Tailscale devices), public (the internet) or proxy (your own reverse proxy)')
     .option('--proxy-from <ip>', 'via proxy: the LAN address your reverse proxy connects from')
     .option('--endpoint <id>', 'endpoint id (default: the package primary endpoint)')
     .option('--host <fqdn>', 'public hostname (public/proxy); run again with another --host to add a second public name')
@@ -85,8 +85,8 @@ export function registerPublishing(program: Command, { globals, client, out, app
   program
     .command('unexpose [instance]')
     .description('withdraw a published address (--via tailnet|public|proxy; --host picks one of several public names); --ui withdraws the Harbor UI tailnet exposure')
-    .requiredOption('--via <tailnet|public|proxy>')
-    .option('--endpoint <id>')
+    .requiredOption('--via <tailnet|public|proxy>', 'tailnet (your Tailscale devices), public (the internet) or proxy (your own reverse proxy)')
+    .option('--endpoint <id>', 'endpoint id (default: the package primary endpoint)')
     .option('--host <fqdn>', 'the public hostname to withdraw (required when the app has several)')
     .option('--ui', 'withdraw the Harbor UI exposure', false)
     .option('--yes', 'approve without prompting', false)

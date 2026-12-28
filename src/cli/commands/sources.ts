@@ -19,7 +19,7 @@ async function readTokenStdin(): Promise<string> {
   return t;
 }
 
-export function registerSources(program: Command, { globals, client, out }: CliDeps): void {
+export function registerSources(program: Command, { client, out }: CliDeps): void {
   // GitHub accounts (decision 226): sign in with the Harbor GitHub App, list what it can read.
   async function githubAccount(login: string): Promise<GithubAccountDto> {
     const { items } = await client().get<GithubAccountsDto>('/v1/github/accounts');
@@ -156,8 +156,7 @@ export function registerSources(program: Command, { globals, client, out }: CliD
     .action(async (opts: { code: boolean }) => {
       const api = client();
       let r = await api.post<GithubSignInDto>('/v1/github/sign-in', opts.code ? { method: 'device' } : {});
-      if (!globals().json)
-        process.stdout.write(
+      process.stderr.write(
           `${r.method === 'relay' ? `Open this address, approve Harbor App Manager, then press Connect:\n  ${r.authorizeUrl}${r.matchCode ? `\nBefore Connect, check that the page shows this code: ${r.matchCode}` : ''}` : `Open ${r.verificationUri} and type the code ${r.userCode}`}\nWaiting for GitHub (Ctrl-C to stop)…\n`,
         );
       while (r.state === 'pending') {

@@ -33,7 +33,7 @@ export function registerAccount(program: Command, { client, out }: CliDeps): voi
 
   account
     .command('unlock')
-    .description("after a daemon restart, unlock this machine's key with your password (encrypted installs, restores and backups need it; decision 164)")
+    .description("after a daemon restart, unlock this machine's key with your password (encrypted installs, restores and backups need it)")
     .option('--stdin', 'read the password from stdin', false)
     .action(async (opts: { stdin: boolean }) => {
       const password = opts.stdin ? ((await readStdinAll()).split('\n')[0] ?? '') : await promptHidden('Password: ');
@@ -44,6 +44,7 @@ export function registerAccount(program: Command, { client, out }: CliDeps): voi
   const totp = account.command('totp').description('two-factor login (authenticator app)');
   totp
     .command('status')
+    .description('is two-factor login on?')
     .action(async () => {
       const s = await client().get<{ displayName: string | null; twoFactor: boolean; pending: boolean }>('/v1/account/security');
       out(s, () => (s.twoFactor ? 'Two-factor login is ON.' : s.pending ? 'Setup started but not confirmed; run: harbor account totp enable <code>' : 'Two-factor login is off.'));
@@ -60,6 +61,7 @@ export function registerAccount(program: Command, { client, out }: CliDeps): voi
     });
   totp
     .command('enable <code>')
+    .description('turn it on, with the current code of the authenticator')
     .action(async (code: string) => {
       await client().post('/v1/account/totp/enable', { code });
       out({ twoFactor: true }, () => 'Two-factor login is on. Every login now needs the current code from your authenticator.');

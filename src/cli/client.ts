@@ -39,6 +39,24 @@ export function clearCliState(): void {
   if (existsSync(file)) rmSync(file);
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function apiError(status: number, text: string): HarborError {
+  const err = (parseJson(text) as ApiErrorBody | null)?.error;
+  const opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {};
+  if (err?.nextAction) opts.nextAction = err.nextAction;
+  if (isErrorReason(err?.reason)) opts.reason = err.reason;
+  if (err?.details) opts.details = err.details;
+  if (err?.operationId) opts.operationId = err.operationId;
+  return new HarborError((err?.code as ErrorCode | undefined) ?? 'INTERNAL', err?.message ?? `HTTP ${status}`, opts);
+}
+
 export class ApiClient {
   constructor(
     readonly baseUrl: string,
@@ -60,29 +78,16 @@ export class ApiClient {
       });
     }
     const text = await res.text();
-    let parsed: unknown = null;
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = null;
-      }
-    }
     if (res.status >= 400) {
-      const err = (parsed as ApiErrorBody | null)?.error;
-      if (err?.code === 'CONFIRM_PASSWORD' && this.askPassword && !confirmed) {
+      const err = apiError(res.status, text);
+      if (err.code === 'CONFIRM_PASSWORD' && this.askPassword && !confirmed) {
         const { twoFactor } = await this.get<{ twoFactor: boolean }>('/v1/account/security');
         await this.call('POST', '/v1/account/confirm', await this.askPassword(twoFactor), {}, true);
         return this.call<T>(method, url, body, headers, true);
       }
-      const opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {};
-      if (err?.nextAction) opts.nextAction = err.nextAction;
-      if (isErrorReason(err?.reason)) opts.reason = err.reason;
-      if (err?.details) opts.details = err.details;
-      if (err?.operationId) opts.operationId = err.operationId;
-      throw new HarborError((err?.code as ErrorCode | undefined) ?? 'INTERNAL', err?.message ?? `HTTP ${res.status}`, opts);
+      throw err;
     }
-    return { status: res.status, body: parsed as T };
+    return { status: res.status, body: parseJson(text) as T };
   }
 
   get<T>(url: string): Promise<T> {
@@ -101,7 +106,7 @@ export class ApiClient {
       });
     }
     const text = await res.text();
-    if (res.status >= 400) throw new HarborError('INTERNAL', `HTTP ${res.status}`, {});
+    if (res.status >= 400) throw apiError(res.status, text);
     return text;
   }
   post<T>(url: string, body: unknown, headers: Record<string, string> = {}, method: 'POST' | 'PUT' | 'PATCH' = 'POST'): Promise<T> {

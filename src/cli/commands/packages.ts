@@ -1,7 +1,7 @@
 // `harbor packages …`: your own app packages.
 import type { Command } from 'commander';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { readUserFile } from '../args.js';
 import type { CliDeps } from '../context.js';
 import { table } from '../text.js';
 import type { CatalogItemDto, PackageImportResultDto } from '../../contracts/api.js';
@@ -25,7 +25,7 @@ export function registerPackages(program: Command, { client, out }: CliDeps): vo
     .command('add <zip>')
     .description('upload a package zip (manifest.yaml, compose.yaml, README.md, icon…); tag images are pinned by digest for you')
     .action(async (file: string) => {
-      const bytes = readFileSync(file);
+      const bytes = readUserFile(file);
       const r = await client().post<PackageImportResultDto>('/v1/packages', { fileName: path.basename(file), dataUrl: `data:application/zip;base64,${bytes.toString('base64')}` });
       out(r, () =>
         [
