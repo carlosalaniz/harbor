@@ -4,26 +4,20 @@ import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
 import { fenced } from './fence.js';
+import { InterruptedError, type OpRun, engineOrThrow } from './op-run.js';
 import { HarborError, needsReview, type ErrorCode } from '../errors.js';
 import { ComposeError, DockerError, type ContainerInfo } from '../docker/adapter.js';
 import { LABELS } from '../naming.js';
 import { renderedDns } from '../egress/rules.js';
 import { defaultNetworkName, identityFor, ownedVolumeName, volumeLabels, type InstanceIdentity } from '../planner/identity.js';
-import { HARBOR_SUBNET_BLOCK, isHarborSubnet, pickSubnet } from '../planner/subnets.js';
-import { renderCompose, type ConsumerLink } from '../planner/render.js';
+import { renderCompose } from '../planner/render.js';
 import { effectiveResources, renderedResourceKeys } from '../planner/resources.js';
-import { hardeningFromRendered, type ServiceHardening } from '../planner/hardening.js';
+import type { ServiceHardening } from '../planner/hardening.js';
 import { hostCapacity } from '../system/capacity.js';
-import { gpuChanges, gpuFromRendered, gpuServicesOf } from '../planner/gpu.js';
+import { gpuChanges, gpuServicesOf } from '../planner/gpu.js';
 import { needsBinder } from '../planner/permissions.js';
 import { appLoginOf, gateCookieName, gatedEndpoints, gatePasswordHash, gateService, GATE_PORT, LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, type GateRender } from '../planner/gate.js';
-import { linkAlias, linkAliasesDrift, linkExtraNames, linkNetworkLabels, linkValue } from '../planner/links.js';
-import { aliasesOn, linkMembers, ownsLinkNetwork } from './link-members.js';
-import { isGateService, ownsSpaceNetwork, readSpaces, spaceNamesOf, spaceOfInstance } from './space-members.js';
-import { SPACE_LABEL, spaceNetworkLabels, spaceNetworkName } from '../planner/spaces.js';
-import type { NetworkInfo } from '../docker/adapter.js';
 import { asNoSpaceError } from '../state/no-space.js';
-import type { LinkRow, PlannedLink } from '../state/repo.js';
 import { checkHostDirectory } from '../storage/host-path.js';
 import { verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { createAppHome, describeAppHome, stampInstallationRecovery, unlockAppHome, writeHomeManifest, unwrapMasterKeyForMachine, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
@@ -54,20 +48,22 @@ import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import { sealedDir, type VolumeImport } from '../storage/fscrypt.js';
 import { renderCaddyConfig, type CaddyLanConsole, type CaddyLanHttps, type CaddyRoute } from '../exposure/caddy.js';
 import { LAN_PEER_RANGES, lanAppHost, lanHostnames, lanNames, localSubnets, machineAddresses } from '../system/lan.js';
-import { HTTPS_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileTailnetRelays, runtimeLanAccess, tailnetServeTarget } from '../system/lan-https.js';
+import { HTTPS_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { splitOneTime } from '../state/one-time.js';
 import { packageVersionOf } from '../packages/version.js';
 import { isNeedsHarbor } from '../packages/min-harbor.js';
 import type { ExposureRow, PrimaryExposure } from '../state/repo.js';
 import bcrypt from 'bcryptjs';
+import { appSubnet } from './app-subnets.js';
+import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive, pruneLinks, afterProviderEndpointsChanged } from './link-changes.js';
+import { consumerLinkInputs, hasActiveLinks, ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
+import { inSharedSpace, spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
 
 // Local exhaustiveness check for the install-location secret switch (replaceable by a shared helper).
 // It never prints the value: it may be a secret.
 // Reserved secret id for the admin credential Harbor provisions at first install (decision 79).
 export const PROVISIONED_SECRET = 'provisioned-password';
 
-// Thrown when the daemon is shutting down while an operation waits. The operation is left in
-// its in-flight state on purpose; the next daemon start marks it needs_action without replay.
 type OpScope = {
   opId: string | null;
   opResult: Record<string, unknown> | null;
@@ -81,17 +77,11 @@ function newOpScope(opId: string | null): OpScope {
 // values and the log: an abandoned run may still log and read its configuration
 const UNFENCED_CTX: ReadonlySet<string> = new Set(['config', 'log', 'logBuffer', 'clock', 'ids', 'installationId', 'version']);
 
-export class InterruptedError extends Error {
-  constructor() {
-    super('daemon shutting down');
-    this.name = 'InterruptedError';
-  }
-}
-
 // One mutation at a time. Phase intent is persisted before side effects; created IDs after.
-export class OperationRunner {
+// The steps of the operations are functions in their own files; they reach back only through OpRun (op-run.ts).
+export class OperationRunner implements OpRun {
   private running = false;
-  private stopping = false;
+  stopping = false;
   private idle: Promise<void> = Promise.resolve();
   // Per-operation state lives in the operation's own async scope, never on the runner: an operation the watchdog
   // abandoned may resume later while the next one runs, and must not read or overwrite that one's values
@@ -102,21 +92,21 @@ export class OperationRunner {
     return this.scope.getStore() ?? this.outside;
   }
   // set by an operation to enrich the success result
-  private get opResult(): Record<string, unknown> | null { return this.cur().opResult; }
-  private set opResult(v: Record<string, unknown> | null) { this.cur().opResult = v; }
+  get opResult(): Record<string, unknown> | null { return this.cur().opResult; }
+  set opResult(v: Record<string, unknown> | null) { this.cur().opResult = v; }
   // decision 194: app-login passwords generated by this operation (shown once in its result)
-  private get freshLogins(): { id: string; label: string; value: string }[] { return this.cur().freshLogins; }
-  private set freshLogins(v: { id: string; label: string; value: string }[]) { this.cur().freshLogins = v; }
+  get freshLogins(): { id: string; label: string; value: string }[] { return this.cur().freshLogins; }
+  set freshLogins(v: { id: string; label: string; value: string }[]) { this.cur().freshLogins = v; }
   // Decision 125: operator-typed secret values handed over with this operation's submission (memory only).
-  private get supplied(): { store: Record<string, string>; clear: string[] } { return this.cur().supplied; }
-  private set supplied(v: { store: Record<string, string>; clear: string[] }) { this.cur().supplied = v; }
+  get supplied(): { store: Record<string, string>; clear: string[] } { return this.cur().supplied; }
+  set supplied(v: { store: Record<string, string>; clear: string[] }) { this.cur().supplied = v; }
   // Decision 180: setting values chosen with this operation's submission (install review Options, CLI --set)
-  private get chosenSettings(): Record<string, SettingValue> { return this.cur().chosenSettings; }
-  private set chosenSettings(v: Record<string, SettingValue>) { this.cur().chosenSettings = v; }
+  get chosenSettings(): Record<string, SettingValue> { return this.cur().chosenSettings; }
+  set chosenSettings(v: Record<string, SettingValue>) { this.cur().chosenSettings = v; }
 
   // Every call an abandoned operation makes through ctx (Docker, Compose, the repo, providers, the service) throws
   // InterruptedError, before the call and when a call it was waiting on settles late (see fence.ts).
-  private readonly ctx: Ctx;
+  readonly ctx: Ctx;
   constructor(ctx: Ctx) {
     this.ctx = fenced(ctx, () => this.isAbandonedScope(), () => new InterruptedError(), UNFENCED_CTX);
   }
@@ -264,7 +254,7 @@ export class OperationRunner {
     if (inst) this.ctx.notifier.notify({ kind: 'operation-failed', severity: 'error', title: `${op.kind} of ${inst.name} needs attention`, body: `${message}. Next: ${nextAction}`, instanceId: inst.id, dedupeKey: `operation-failed:${op.id}` });
   }
 
-  private fence(op: OperationRow): void {
+  fence(op: OperationRow): void {
     if (this.abandoned.has(op.id)) throw new InterruptedError();
   }
 
@@ -319,13 +309,13 @@ export class OperationRunner {
     });
   }
 
-  private event(op: OperationRow, phase: string, message: string): void {
+  event(op: OperationRow, phase: string, message: string): void {
     this.fence(op);
     this.ctx.repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase, message });
     this.ctx.log.info(message, { operationId: op.id, instanceId: op.instanceId, phase });
   }
 
-  private phase(op: OperationRow, state: 'applying' | 'verifying', phase: string, message: string): void {
+  phase(op: OperationRow, state: 'applying' | 'verifying', phase: string, message: string): void {
     this.fence(op);
     this.ctx.repo.setOperationPhase(op.id, state, phase);
     this.event(op, phase, message);
@@ -395,8 +385,8 @@ export class OperationRunner {
         case 'move': await this.move(op, plan, inst, secretValues); break;
         case 'backup': await this.backupCold(op, plan, inst); break;
         case 'restore': await this.restoreInPlace(op, plan, inst, secretValues); break;
-        case 'relink': await this.relink(op, inst, secretValues); break;
-        case 'space': await this.spaceSync(op, inst); break;
+        case 'relink': await relink(this, op, inst, secretValues); break;
+        case 'space': await spaceSync(this, op, inst); break;
         default: assertNever(op.kind, 'operation kind');
       }
       this.fence(op); // issue #12: an abandoned run records no outcome of its own
@@ -513,13 +503,8 @@ export class OperationRunner {
     return pkg;
   }
 
-  private dirs(inst: InstanceRow) {
+  dirs(inst: InstanceRow) {
     return ensureInstanceDirs(this.ctx.config.stateDir, inst.id);
-  }
-
-  private async engineOrThrow(): Promise<void> {
-    const ping = await this.ctx.docker.ping();
-    if (!ping.available) throw new HarborError('DOCKER_UNAVAILABLE', `Docker Engine is not reachable: ${ping.error ?? 'unknown error'}`);
   }
 
   // retry (#47): a first try already made some of them; those are kept and `verifyOwnedVolumes` checks them all after.
@@ -686,7 +671,7 @@ export class OperationRunner {
     else if (!opts.quietWhenSame) this.event(op, 'preparing', 'the settings already had these values');
   }
 
-  private readSecrets(pkg: LoadedPackage, secretsDir: string, sink: string[]): Record<string, string> {
+  readSecrets(pkg: LoadedPackage, secretsDir: string, sink: string[]): Record<string, string> {
     const values: Record<string, string> = {};
     for (const s of pkg.manifest.secrets ?? []) {
       if (s.source === 'operator') {
@@ -780,13 +765,13 @@ export class OperationRunner {
 
   // `binding`: how the ports are published. Default = what the settings want now (LAN mode, HTTPS only); a
   // re-render with no restart (rewriteCompose) passes the binding the running containers already have.
-  private async renderAndValidate(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, runtimeDir: string, secretValues: Record<string, string>, primary?: PrimaryExposure, provisioned?: { username: string; password: string } | null, binding?: { bindHost: string; lanRelay: boolean }, keepGpu?: HostGpu, keepHardening?: Record<string, ServiceHardening>): Promise<string> {
+  async renderAndValidate(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, runtimeDir: string, secretValues: Record<string, string>, primary?: PrimaryExposure, provisioned?: { username: string; password: string } | null, binding?: { bindHost: string; lanRelay: boolean }, keepGpu?: HostGpu, keepHardening?: Record<string, ServiceHardening>): Promise<string> {
     const externalStorage = Object.fromEntries(this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'bind').map((r) => [r.role, { hostPath: r.name, readOnly: Boolean(r.metadata?.['readOnly']) }]));
     const builtImages = Object.fromEntries(Object.entries(pkg.release.builds ?? {}).map(([svc, b]) => [svc, b.tag]));
     // Decision 126: every active link network exists before the containers start (Restart re-applies);
     // decision 171: the runner attaches them, so they are not in the Compose file.
-    await this.ensureLinkNetworks(op, inst);
-    const consumerLinks = this.consumerLinkInputs(inst, pkg);
+    await ensureLinkNetworks(this, op, inst);
+    const consumerLinks = consumerLinkInputs(this, inst, pkg);
     const volumeNames = Object.fromEntries(this.ctx.repo.resources(inst.id).filter((r) => r.kind === 'volume' && r.role !== '__home__').map((r) => [r.role, r.name]));
     const bind = binding ?? { bindHost: this.ctx.config.lan.enabled && !httpsOnlyOn(this.ctx) ? '0.0.0.0' : '127.0.0.1', lanRelay: httpsOnlyOn(this.ctx) };
     // Decision 179: fresh host facts on every render, so a toolkit installed (or a card added) since the last one
@@ -795,7 +780,7 @@ export class OperationRunner {
     const gpu = gpuServices.length ? (keepGpu ?? (await this.ctx.gpu.detect())) : undefined;
     // decision 180: the operator's setting overrides, read from the instance directory on every render
     const settingOverrides = settingsOf(pkg.manifest).length ? readSettingOverrides(this.ctx.config.stateDir, inst.id) : {};
-    const subnet = await this.appSubnet(op, identity);
+    const subnet = await appSubnet(this, op, identity);
     const gates = this.gatesFor(op, pkg, inst);
     const rendered = renderCompose({ manifest: pkg.manifest, compose: pkg.compose, identity, endpoints: inst.endpoints, secretValues, volumeNames, endpointUrls: this.endpointUrlsFor(inst, primary), externalStorage, bindHost: bind.bindHost, lanRelay: bind.lanRelay, provisioned: provisioned ?? this.provisionedFor(pkg, inst), builtImages, consumerLinks, ...(gpu ? { gpu } : {}), settingOverrides, internet: this.ctx.egress?.modeOf(inst, pkg.manifest) ?? 'direct', ...(subnet ? { subnet } : {}), ...(gates.length ? { gates } : {}), resources: readResourceChoice(this.ctx.config.stateDir, inst.id), host: hostCapacity(), logDriver: (await this.ctx.docker.info()).logDriver, ...(keepHardening ? { keepHardening } : {}) });
     if (gpu && !keepGpu) this.event(op, 'preparing', gpuChanges(pkg.manifest, gpu).join('; '));
@@ -1119,7 +1104,7 @@ export class OperationRunner {
     writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login!.choices);
     this.generateLogin(op, pkg, inst);
     if (inst.desired !== 'running') return; // its next start renders the login
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const identity = identityFor(this.ctx.installationId, inst.id);
     const values = this.readSecrets(pkg, dirs.secrets, sink);
     const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values, inst.primaryExposure);
@@ -1140,7 +1125,7 @@ export class OperationRunner {
       await this.hookAfterAddressChange(op, inst);
       return;
     }
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const identity = identityFor(this.ctx.installationId, inst.id);
     const values = this.readSecrets(pkg, dirs.secrets, sink);
     const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values, primary);
@@ -1152,374 +1137,11 @@ export class OperationRunner {
     repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
   }
 
-  // ---------- app links (decision 126)
-
-  // Ownership of a link network: this installation, the consumer instance, kind link, this link id.
-  private ownsLinkNetwork(net: NetworkInfo, l: LinkRow): boolean {
-    return ownsLinkNetwork(this.ctx, net, l);
-  }
-
-  // Render inputs: active links where `inst` is the consumer (its bound services' variables get the address).
-  // Which containers sit on the link networks is the runner's job (syncLinkMembers), never Compose's.
-  private consumerLinkInputs(inst: InstanceRow, pkg: LoadedPackage): ConsumerLink[] {
-    const { repo } = this.ctx;
-    const consumerLinks: ConsumerLink[] = [];
-    for (const l of repo.linksOfConsumer(inst.id)) {
-      if (l.state !== 'active' || !l.providerInstanceId || !(pkg.manifest.links ?? []).some((c) => c.id === l.linkId)) continue;
-      const alloc = repo.instance(l.providerInstanceId)?.endpoints.find((e) => e.id === l.providerEndpoint);
-      if (alloc) consumerLinks.push({ id: l.linkId, alias: linkAlias(l.linkId), containerPort: alloc.containerPort });
-    }
-    return consumerLinks;
-  }
-
-  private hasActiveLinks(inst: InstanceRow): boolean {
-    const { repo } = this.ctx;
-    return [...repo.linksOfConsumer(inst.id), ...repo.linksOfProvider(inst.id)].some((l) => l.state === 'active' && l.providerInstanceId);
-  }
-
-  // Create (or verify) the network of one active link. Never adopts a network Harbor did not label.
-  private async ensureLinkNetwork(op: OperationRow, l: LinkRow): Promise<NetworkInfo> {
-    const { docker, repo } = this.ctx;
-    const existing = await docker.inspectNetwork(l.networkName);
-    if (existing) {
-      if (!this.ownsLinkNetwork(existing, l)) throw new HarborError('OWNERSHIP_CONFLICT', `network ${l.networkName} exists but is not the one Harbor created for link ${l.linkId}`, { nextAction: 'Inspect the network manually (docker network inspect); Harbor never uses or deletes a network it did not create.' });
-      if (existing.id !== l.networkId) repo.upsertLink({ ...l, networkId: existing.id });
-      return existing;
-    }
-    const subnet = await this.freeSubnet(l.networkName);
-    const created = await docker.createNetwork(l.networkName, linkNetworkLabels(identityFor(this.ctx.installationId, l.consumerInstanceId), l.linkId, l.providerInstanceId ?? ''), { internal: true, subnet });
-    repo.upsertLink({ ...l, networkId: created.id });
-    this.event(op, 'preparing', `created the private link network ${l.networkName} on ${subnet} (internal: no route out, nothing published)`);
-    return created;
-  }
-
-  // Decision 191: a /24 from Harbor's own block for a network Harbor is about to make, never from Docker's default
-  // pools (about 30 networks, often full of other stacks' leftovers). Skips every subnet in use by a Docker network
-  // and every range this machine routes; the serial queue means nothing else picks one meanwhile.
-  private async freeSubnet(networkName: string): Promise<string> {
-    const { docker, net } = this.ctx;
-    const taken = [...(await docker.listNetworks()).flatMap((n) => n.subnets ?? []), ...(await net.hostRanges())];
-    const subnet = pickSubnet(taken);
-    if (!subnet) throw new HarborError('OPERATION_FAILED', `no free address range for network ${networkName}: all ${HARBOR_SUBNET_BLOCK} subnets are in use or overlap this machine's networks`, { nextAction: 'Remove Docker networks nothing uses any more (docker network ls; docker network rm <name>), or check that no VPN routes all of 10.200.0.0/13, then try again.' });
-    return subnet;
-  }
-
-  // The subnet the app's network gets in its Compose file: an existing network keeps what it has (a Harbor /24 is
-  // named again so the file matches it; one Docker picked before 0.39.0 is left out, exactly as before), a missing
-  // one gets a fresh Harbor /24.
-  private async appSubnet(op: OperationRow, identity: InstanceIdentity): Promise<string | undefined> {
-    const name = defaultNetworkName(identity);
-    const existing = await this.ctx.docker.inspectNetwork(name);
-    if (existing) return (existing.subnets ?? []).find(isHarborSubnet);
-    const subnet = await this.freeSubnet(name);
-    this.event(op, 'preparing', `the app network will use ${subnet}`);
-    return subnet;
-  }
-
-  private async ensureLinkNetworks(op: OperationRow, inst: InstanceRow): Promise<void> {
-    const { repo } = this.ctx;
-    for (const l of [...repo.linksOfConsumer(inst.id), ...repo.linksOfProvider(inst.id)]) if (l.state === 'active' && l.providerInstanceId) await this.ensureLinkNetwork(op, l);
-  }
-
-  // Decision 171: put the link members on their networks with exactly the names Harbor gives (consumer
-  // services none, the provider's endpoint service `<id>-link`). `own`: this instance's side only, before
-  // its containers start; `all`: both sides, the other app attached live (no restart for it). A member that
-  // answers to other names (a service name Compose added before 0.32.0) is detached and attached again:
-  // same container, same address, a moment without the link.
-  private async syncLinkMembers(op: OperationRow, inst: InstanceRow, which: 'own' | 'all'): Promise<void> {
-    const { repo, docker } = this.ctx;
-    const work: { l: LinkRow; side: 'consumer' | 'provider' }[] = [
-      ...repo.linksOfConsumer(inst.id).flatMap((l) => [{ l, side: 'consumer' as const }, ...(which === 'all' ? [{ l, side: 'provider' as const }] : [])]),
-      ...repo.linksOfProvider(inst.id).flatMap((l) => [{ l, side: 'provider' as const }, ...(which === 'all' ? [{ l, side: 'consumer' as const }] : [])]),
-    ];
-    for (const { l, side } of work) {
-      if (l.state !== 'active' || !l.providerInstanceId) continue;
-      const net = await docker.inspectNetwork(l.networkId ?? l.networkName);
-      if (!net || !this.ownsLinkNetwork(net, l)) continue;
-      for (const m of linkMembers(this.ctx, l, side)) {
-        const c = await docker.inspectContainer(m.id);
-        if (!c) continue;
-        const as = m.aliases.length ? ` as ${m.aliases.join(', ')} only` : ' under no name of its own';
-        const actual = aliasesOn(c, net);
-        if (actual !== undefined) {
-          // attached: keep it unless it answers to names Harbor did not give (unknown aliases: leave it)
-          if (!actual || !linkAliasesDrift(actual, m.aliases, c)) continue;
-          // Docker accepts a second connect of an attached, stopped container and keeps the old aliases,
-          // so it is always detached first.
-          await docker.disconnectNetwork(net.id, m.id);
-          await docker.connectNetwork(net.id, m.id, m.aliases);
-          const dropped = linkExtraNames(actual, m.aliases, c);
-          this.event(op, 'starting', `re-attached ${c.name} to link network ${l.networkName}${as}${dropped.length ? ` (it also answered there to ${dropped.join(', ')})` : ''}`);
-          continue;
-        }
-        await docker.connectNetwork(net.id, m.id, m.aliases);
-        this.event(op, 'starting', `attached ${c.name} to link network ${l.networkName}${as}`);
-      }
-    }
-  }
-
-  // ---------- spaces (decision 202)
-
-  private inSharedSpace(inst: InstanceRow): boolean {
-    return Boolean(spaceOfInstance(this.ctx, inst.id)?.shared);
-  }
-
-  // The `space` operation (actor space-policy): this app's containers on the network its space wants, live.
-  private async spaceSync(op: OperationRow, inst: InstanceRow): Promise<void> {
-    this.phase(op, 'applying', 'starting', `putting ${inst.name} on the network its space wants`);
-    await this.engineOrThrow();
-    await this.syncSpaceMembers(op, inst);
-    await this.pruneSpaceNetworks(op, 'starting');
-  }
-
-  // Create (or verify) the network of one shared space. Never adopts a network Harbor did not label.
-  private async ensureSpaceNetwork(op: OperationRow, spaceId: string, spaceName: string): Promise<NetworkInfo> {
-    const { docker } = this.ctx;
-    const name = spaceNetworkName(spaceId);
-    const existing = await docker.inspectNetwork(name);
-    if (existing) {
-      if (!ownsSpaceNetwork(this.ctx, existing, spaceId)) throw new HarborError('OWNERSHIP_CONFLICT', `network ${name} exists but is not the one Harbor created for space ${spaceName}`, { nextAction: 'Inspect the network manually (docker network inspect); Harbor never uses or deletes a network it did not create.' });
-      return existing;
-    }
-    const subnet = await this.freeSubnet(name);
-    const created = await docker.createNetwork(name, spaceNetworkLabels(this.ctx.installationId, spaceId), { internal: true, subnet });
-    this.event(op, 'preparing', `created the shared network ${name} of space ${spaceName} on ${subnet} (internal: no route out, nothing published)`);
-    return created;
-  }
-
-  // Every container of `inst` on exactly the space network it should be on (none when its space is not shared),
-  // under exactly the names Harbor gives (`<app>`, `<app>-<service>`); attached and detached live, nothing recreated.
-  private async syncSpaceMembers(op: OperationRow, inst: InstanceRow): Promise<void> {
-    const { docker, repo } = this.ctx;
-    const space = spaceOfInstance(this.ctx, inst.id);
-    const want = space?.shared ? space : null;
-    const nets = (await docker.listNetworks({ [LABELS.installation]: this.ctx.installationId, [LABELS.kind]: 'space' })).filter((n) => ownsSpaceNetwork(this.ctx, n));
-    const containers = repo.resources(inst.id).filter((r) => r.kind === 'container' && r.dockerId && !isGateService(r.role));
-    if (!want && !nets.length) return;
-    const target = want ? await this.ensureSpaceNetwork(op, want.id, want.name) : null;
-    const { names, conflicts } = want ? spaceNamesOf(this.ctx, want) : { names: {}, conflicts: [] as string[] };
-    if (conflicts.length) this.event(op, 'starting', `space ${want!.name}: names left out because ${conflicts.join('; ')}`);
-    for (const r of containers) {
-      const c = await docker.inspectContainer(r.dockerId!);
-      if (!c) continue;
-      for (const n of nets) {
-        if (target && n.id === target.id) continue;
-        if (aliasesOn(c, n) === undefined) continue;
-        await docker.disconnectNetwork(n.id, c.id);
-        this.event(op, 'starting', `detached ${c.name} from the shared network ${n.name}`);
-      }
-      if (!target) continue;
-      const aliases = names[inst.id]?.[r.role] ?? [];
-      const actual = aliasesOn(c, target);
-      if (actual !== undefined) {
-        if (!actual || !linkAliasesDrift(actual, aliases, c)) continue;
-        await docker.disconnectNetwork(target.id, c.id);
-      }
-      await docker.connectNetwork(target.id, c.id, aliases);
-      this.event(op, 'starting', `attached ${c.name} to the shared network ${target.name}${aliases.length ? ` as ${aliases.join(', ')}` : ''}`);
-    }
-  }
-
-  // Delete Harbor's space networks that no shared space wants and no container uses (ownership verified first).
-  // `leaving`: an app being removed right now (still `installed` until its remove finishes).
-  private async pruneSpaceNetworks(op: OperationRow, phase: string, leaving?: string): Promise<void> {
-    const { docker } = this.ctx;
-    const wanted = new Set(readSpaces(this.ctx).filter((s) => s.shared && s.apps.some((id) => id !== leaving && this.ctx.repo.instance(id)?.installState !== 'retained')).map((s) => s.id));
-    for (const n of await docker.listNetworks({ [LABELS.installation]: this.ctx.installationId, [LABELS.kind]: 'space' })) {
-      if (!ownsSpaceNetwork(this.ctx, n) || wanted.has(n.labels[SPACE_LABEL]!)) continue;
-      // the list API leaves out attached containers (Docker fills them only on inspect)
-      const full = await docker.inspectNetwork(n.id);
-      if (!full || full.containerIds.length) continue;
-      await docker.removeNetwork(n.id);
-      this.event(op, phase, `deleted the shared network ${n.name} (no shared space uses it any more)`);
-    }
-  }
-
-  // Decision 171: the one-time switch of links Compose attached before 0.32.0 (actor `link-guard`): both
-  // sides of every active link of `inst` are attached again with only the names Harbor gives, live (no
-  // container is recreated), and the Compose files of both apps are written without the link networks.
-  private async relink(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    this.phase(op, 'applying', 'starting', 'attaching its links again with only the names Harbor gives');
-    await this.engineOrThrow();
-    await this.ensureLinkNetworks(op, inst);
-    await this.syncLinkMembers(op, inst, 'all');
-    const others = new Set<string>([inst.id]);
-    for (const l of [...repo.linksOfConsumer(inst.id), ...repo.linksOfProvider(inst.id)]) {
-      if (l.state !== 'active' || !l.providerInstanceId) continue;
-      others.add(l.consumerInstanceId);
-      others.add(l.providerInstanceId);
-    }
-    for (const id of others) {
-      const other = repo.instance(id);
-      if (other) await this.rewriteCompose(op, other, sink, true);
-    }
-  }
-
-  // Detach everything and delete a link network (ownership verified first). The row is updated by the caller.
-  private async dropLinkNetwork(op: OperationRow, l: LinkRow, phase: string): Promise<void> {
-    const { docker } = this.ctx;
-    const net = (l.networkId ? await docker.inspectNetwork(l.networkId) : null) ?? (await docker.inspectNetwork(l.networkName));
-    if (!net) return;
-    if (!this.ownsLinkNetwork(net, l)) {
-      this.event(op, phase, `network ${net.name} is not the one Harbor created for link ${l.linkId}; left untouched`);
-      return;
-    }
-    for (const cid of net.containerIds) await docker.disconnectNetwork(net.id, cid);
-    await docker.removeNetwork(net.id);
-    this.event(op, phase, `deleted the private link network ${net.name}`);
-  }
-
-  // Re-render another app's Compose file after its links changed (no restart: the live attach/detach
-  // already applied it; the file keeps every later `up` consistent). Decision 167: the file keeps the port
-  // binding its containers run with (read back from the file it replaces), so the relay and rebindToApply keep
-  // describing the running app, not what its next restart will do.
-  private async rewriteCompose(op: OperationRow, other: InstanceRow, sink: string[], bestEffort: boolean, why = 'for its links'): Promise<void> {
-    try {
-      const fresh = this.ctx.repo.instance(other.id);
-      if (!fresh || fresh.purgedAt) return;
-      const dirs = this.dirs(fresh);
-      if (!existsSync(path.join(dirs.release, 'manifest.yaml'))) return;
-      const pkg = loadReleaseSnapshot(dirs.release, fresh.packageId);
-      const identity = identityFor(this.ctx.installationId, fresh.id);
-      const access = runtimeLanAccess(this.ctx.config.stateDir, fresh.id);
-      const binding = access === null ? undefined : { bindHost: access === 'lan' ? '0.0.0.0' : '127.0.0.1', lanRelay: access === 'relay' };
-      // decision 179: and the graphics card they run with (a toolkit installed since is used by the next Restart);
-      // issue #50: and the log, process and privilege limits they were made with (none before 0.58.0)
-      const running = readRuntimeModel(dirs.runtime);
-      const keepGpu = gpuServicesOf(pkg.manifest).length ? gpuFromRendered(running, gpuServicesOf(pkg.manifest)) : undefined;
-      await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink), undefined, undefined, binding, keepGpu, hardeningFromRendered(running));
-      this.event(op, 'preparing', `updated the private Compose file of ${fresh.name} ${why}`);
-    } catch (e) {
-      if (!bestEffort) throw e;
-      this.event(op, 'preparing', `could not update the Compose file of ${other.name} (${e instanceof Error ? e.message : String(e)}); its next Restart applies the change`);
-    }
-  }
-
-  private needsProviderNotice(consumer: InstanceRow, linkId: string, why: string): void {
-    this.ctx.notifier.notify({
-      kind: 'link-needs-provider',
-      severity: 'warning',
-      title: `${consumer.name} needs a provider for its link "${linkId}"`,
-      body: `${why} Pick another app on its page (Links → Change), or run: harbor configure ${consumer.name} --link ${linkId}=<app>`,
-      instanceId: consumer.id,
-      dedupeKey: `link-needs-provider:${consumer.id}:${linkId}`,
-    });
-  }
-
-  // Set up (or clear) the links a plan resolved. Provider side: attached live + its Compose file rewritten.
-  private async applyPlannedLinks(op: OperationRow, consumer: InstanceRow, planned: PlannedLink[], sink: string[]): Promise<void> {
-    const { repo, docker } = this.ctx;
-    for (const p of planned) {
-      if (p.change === 'keep') continue;
-      const old = repo.link(consumer.id, p.id);
-      // a different provider (or unlinking) starts from a clean network
-      if (old && old.networkId && (p.change === 'clear' || old.providerInstanceId !== p.provider?.instanceId || old.providerEndpoint !== p.provider?.endpointId)) {
-        await this.dropLinkNetwork(op, old, 'preparing');
-        const oldProv = old.providerInstanceId ? repo.instance(old.providerInstanceId) : null;
-        repo.upsertLink({ ...old, networkId: null, state: 'needs_provider', providerInstanceId: null, providerEndpoint: null, note: null });
-        if (oldProv) await this.rewriteCompose(op, oldProv, sink, true);
-      }
-      if (!p.provider) {
-        repo.upsertLink({ consumerInstanceId: consumer.id, linkId: p.id, providerInstanceId: null, providerEndpoint: null, networkName: p.network, networkId: null, state: 'needs_provider', note: p.change === 'clear' ? 'unlinked' : null });
-        this.event(op, 'preparing', p.change === 'clear' ? `unlinked ${p.id}` : `optional link ${p.id} has no provider yet`);
-        continue;
-      }
-      const prov = repo.instance(p.provider.instanceId);
-      const alloc = prov?.endpoints.find((e) => e.id === p.provider!.endpointId);
-      if (!prov || prov.purgedAt || prov.installState !== 'installed' || !alloc) throw new HarborError('STATE_CHANGED', `${p.provider.name}, the provider chosen for link ${p.id}, is no longer installed with endpoint ${p.provider.endpointId}`, { nextAction: 'Create a new plan and pick another provider.' });
-      repo.upsertLink({ consumerInstanceId: consumer.id, linkId: p.id, providerInstanceId: prov.id, providerEndpoint: alloc.id, networkName: p.network, networkId: null, state: 'active', note: null });
-      const row = repo.link(consumer.id, p.id)!;
-      const net = await this.ensureLinkNetwork(op, row);
-      for (const m of linkMembers(this.ctx, row, 'provider')) {
-        if (net.containerIds.includes(m.id) || !(await docker.inspectContainer(m.id))) continue;
-        await docker.connectNetwork(net.id, m.id, m.aliases);
-      }
-      await this.rewriteCompose(op, prov, sink, false);
-      this.ctx.notifier.resolve(`link-needs-provider:${consumer.id}:${p.id}`);
-      this.event(op, 'preparing', `linked ${p.id}: ${consumer.name} reaches ${prov.name} (${alloc.service}) at ${linkValue(linkAlias(p.id), alloc.containerPort)} on ${p.network}; nothing else joins that network`);
-    }
-  }
-
-  // Remove/purge of either side drops the link networks (consumer side: dormant, Reinstall brings them back;
-  // provider side: the consumer needs a provider). Other apps' Compose files are rewritten, never restarted.
-  private async unlinkOnRemove(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    for (const l of repo.linksOfConsumer(inst.id)) {
-      if (l.state !== 'active') continue;
-      await this.dropLinkNetwork(op, l, 'removing');
-      repo.upsertLink({ ...l, networkId: null, state: 'dormant' });
-      const prov = l.providerInstanceId ? repo.instance(l.providerInstanceId) : null;
-      if (prov) await this.rewriteCompose(op, prov, sink, true);
-    }
-    for (const l of repo.linksOfProvider(inst.id)) {
-      if (l.state === 'active') await this.dropLinkNetwork(op, l, 'removing');
-      repo.upsertLink({ ...l, networkId: null, state: 'needs_provider', providerInstanceId: null, providerEndpoint: null, note: `${inst.name} was removed` });
-      const consumer = repo.instance(l.consumerInstanceId);
-      if (!consumer) continue;
-      if (l.state === 'active') await this.rewriteCompose(op, consumer, sink, true);
-      this.event(op, 'removing', `${consumer.name} lost its link ${l.linkId}; it needs a provider now`);
-      if (consumer.installState !== 'retained') this.needsProviderNotice(consumer, l.linkId, `${inst.name}, which it reached through this link, was removed.`);
-    }
-  }
-
-  // Reinstall: dormant links come back when their provider is still installed; otherwise they need one.
-  private async revive(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    for (const l of repo.linksOfConsumer(inst.id)) {
-      if (l.state !== 'dormant') continue;
-      const prov = l.providerInstanceId ? repo.instance(l.providerInstanceId) : null;
-      const alloc = prov?.endpoints.find((e) => e.id === l.providerEndpoint);
-      if (prov && alloc && prov.installState === 'installed' && !prov.purgedAt) {
-        await this.applyPlannedLinks(op, inst, [{ id: l.linkId, purpose: '', optional: false, provider: { instanceId: prov.id, name: prov.name, endpointId: alloc.id, service: alloc.service, containerPort: alloc.containerPort }, network: l.networkName, alias: linkAlias(l.linkId), change: 'set' }], sink);
-      } else {
-        repo.upsertLink({ ...l, state: 'needs_provider', providerInstanceId: null, providerEndpoint: null, note: 'its provider is gone' });
-        this.needsProviderNotice(inst, l.linkId, 'The app it was linked to is no longer installed.');
-      }
-    }
-  }
-
-  // Links whose id the release no longer declares are removed for good.
-  private async pruneLinks(op: OperationRow, inst: InstanceRow, pkg: LoadedPackage, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    for (const l of repo.linksOfConsumer(inst.id)) {
-      if ((pkg.manifest.links ?? []).some((c) => c.id === l.linkId)) continue;
-      if (l.state === 'active') await this.dropLinkNetwork(op, l, 'preparing');
-      repo.deleteLink(inst.id, l.linkId);
-      this.ctx.notifier.resolve(`link-needs-provider:${inst.id}:${l.linkId}`);
-      const prov = l.providerInstanceId ? repo.instance(l.providerInstanceId) : null;
-      if (prov && l.state === 'active') await this.rewriteCompose(op, prov, sink, true);
-      this.event(op, 'preparing', `removed link ${l.linkId} (not part of revision ${pkg.revision})`);
-    }
-  }
-
-  // A provider's update may drop or move the endpoint a consumer links to.
-  private async afterProviderEndpointsChanged(op: OperationRow, inst: InstanceRow, before: InstanceRow['endpoints'], sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    for (const l of repo.linksOfProvider(inst.id)) {
-      const consumer = repo.instance(l.consumerInstanceId);
-      if (!consumer || l.state !== 'active') continue;
-      const now = inst.endpoints.find((e) => e.id === l.providerEndpoint);
-      if (!now) {
-        await this.dropLinkNetwork(op, l, 'checking');
-        repo.upsertLink({ ...l, networkId: null, state: 'needs_provider', providerInstanceId: null, providerEndpoint: null, note: `${inst.name} revision ${inst.revision} has no endpoint ${l.providerEndpoint}` });
-        await this.rewriteCompose(op, consumer, sink, true);
-        this.needsProviderNotice(consumer, l.linkId, `${inst.name} no longer offers the endpoint it linked to.`);
-        continue;
-      }
-      const was = before.find((e) => e.id === l.providerEndpoint);
-      if (was && was.containerPort !== now.containerPort) {
-        await this.rewriteCompose(op, consumer, sink, true);
-        this.event(op, 'checking', `${inst.name} now answers its link on port ${now.containerPort}; Restart ${consumer.name} to pick up the new address`);
-      }
-    }
-  }
-
   // Configure (decisions 125/126): new operator-secret values and/or link providers, then re-render + recreate.
   private async configure(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
     const { repo } = this.ctx;
     this.phase(op, 'applying', 'preparing', `applying new settings to ${inst.name}`);
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     this.fence(op); // the secret files below are written directly, not through ctx
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
@@ -1570,7 +1192,7 @@ export class OperationRunner {
         await this.applyResourcesInPlace(op, pkg, inst, res, sink);
         return;
       }
-      await this.applyPlannedLinks(op, inst, plan.proposal.links ?? [], sink);
+      await applyPlannedLinks(this, op, inst, plan.proposal.links ?? [], sink);
       const identity = identityFor(this.ctx.installationId, inst.id);
       const fresh = repo.instance(inst.id) ?? inst;
       const file = await this.renderAndValidate(op, pkg, identity, fresh, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
@@ -1606,7 +1228,7 @@ export class OperationRunner {
       this.event(op, 'preparing', `${inst.name} is stopped: its containers get the new limits when it next starts`);
       return;
     }
-    await this.rewriteCompose(op, inst, sink, false, 'with the new limits');
+    await rewriteCompose(this, op, inst, sink, false, 'with the new limits');
     const host = hostCapacity();
     const containers: ContainerInfo[] = [];
     for (const r of this.ctx.repo.resources(inst.id).filter((x) => x.kind === 'container')) {
@@ -1653,7 +1275,7 @@ export class OperationRunner {
   private async install(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[], retry = false): Promise<void> {
     const { repo, config } = this.ctx;
     this.phase(op, 'applying', 'preparing', retry ? 'checking what the first try left' : 'revalidating package and plan');
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     // Decision 120: refuse before anything is created when a default-key home could not get this
     // machine's wrapping (the daemon restarted between plan and apply, and nobody logged in since).
     if (plan.proposal.location?.defaultKey && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then install again.' });
@@ -1705,7 +1327,7 @@ export class OperationRunner {
     }
     // decision 186: Also on Tailscale; the policy publishes it once it runs (its own operation, after this one)
     if (plan.proposal.tailnet !== undefined) this.ctx.service.tailnetAll.installChoice(inst.id, plan.proposal.tailnet);
-    await this.applyPlannedLinks(op, inst, plan.proposal.links ?? [], sink);
+    await applyPlannedLinks(this, op, inst, plan.proposal.links ?? [], sink);
     const values = this.readSecrets(pkg, dirs.secrets, sink);
     const provisioned = this.readProvisioned(pkg, dirs.secrets, sink);
     const file = await this.renderAndValidate(op, pkg, identity, inst, dirs.runtime, values, undefined, provisioned);
@@ -2083,7 +1705,7 @@ export class OperationRunner {
     const cut = unfinishedOf(repo, inst.id);
     if (isSwap(cut)) return this.settleSwap(op, inst, cut, sink);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     // A cut seal or move: before the switch its unfinished copy goes first and the app runs on its original data;
     // after it the app runs on the new copy, and the old one goes once that has answered.
     if (cut?.stage === 'copying') await this.clearLeftovers(op, inst, 'preparing', false);
@@ -2125,7 +1747,7 @@ export class OperationRunner {
     const dirs = this.dirs(now);
     const pkg = loadReleaseSnapshot(dirs.release, now.packageId);
     const identity = identityFor(this.ctx.installationId, now.id);
-    await this.pruneLinks(op, now, pkg, sink);
+    await pruneLinks(this, op, now, pkg, sink);
     const file = await this.renderAndValidate(op, pkg, identity, now, dirs.runtime, this.readSecrets(pkg, dirs.secrets, sink));
     const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
     await this.fetchImages(op, pkg, inv, dirs.release, must);
@@ -2139,7 +1761,7 @@ export class OperationRunner {
   // #48 (REL-4, REL-5): Repair of a restore or an update that was cut short. Past the switch the new side is whole: it
   // is started, and only when that does not work the app goes back. Before it, the app always goes back.
   private async settleSwap(op: OperationRow, inst: InstanceRow, cut: Swap, sink: string[]): Promise<void> {
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const say = (m: string) => this.event(op, 'preparing', m);
     const unlock = async () => {
       const home = this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
@@ -2159,9 +1781,9 @@ export class OperationRunner {
         // links the update adds, which the cut may have kept from being made
         const planId = this.ctx.repo.operation(cut.operationId)?.planId;
         const links = (planId ? this.ctx.repo.plan(planId)?.proposal.links : null) ?? [];
-        if (cut.kind === 'update') await this.applyPlannedLinks(op, inst, links.filter((l) => l.change !== 'keep' && this.ctx.repo.link(inst.id, l.id)?.state !== 'active'), sink);
+        if (cut.kind === 'update') await applyPlannedLinks(this, op, inst, links.filter((l) => l.change !== 'keep' && this.ctx.repo.link(inst.id, l.id)?.state !== 'active'), sink);
         const now = await this.startStored(op, inst, sink, true);
-        if (cut.kind === 'update') await this.afterProviderEndpointsChanged(op, now, cut.before.endpoints, sink);
+        if (cut.kind === 'update') await afterProviderEndpointsChanged(this, op, now, cut.before.endpoints, sink);
         return done('new');
       } catch (e) {
         const engineAway = (e instanceof DockerError && (e.kind === 'unavailable' || e.kind === 'timeout')) || HarborError.is(e, 'DOCKER_UNAVAILABLE');
@@ -2274,9 +1896,9 @@ export class OperationRunner {
     try {
       await this.ensureKernel(op, inst);
       await this.removeDroppedGates(op, identity, inst, inv.projectDir);
-      const links = this.hasActiveLinks(inst);
+      const links = hasActiveLinks(this, inst);
       const egress = this.needsEgress(inst);
-      const space = this.inSharedSpace(inst);
+      const space = inSharedSpace(this, inst);
       if (links || egress || space) {
         // Decision 171: create (or recreate), put this app's link members on their networks, then start,
         // so a linked service can reach (and be reached) from its first second; `up --wait` would
@@ -2284,9 +1906,9 @@ export class OperationRunner {
         // its subnet is known and the app's rules go in before it starts.
         await this.ctx.compose.up(inv, this.ctx.config.startTimeoutMs, { ...opts, noStart: true });
         await this.recordProjectResources(op, identity, inst);
-        if (links) await this.syncLinkMembers(op, inst, 'own');
+        if (links) await syncLinkMembers(this, op, inst, 'own');
         // decision 202: a recreated container lost its live attachment to the space network
-        if (space) await this.syncSpaceMembers(op, inst);
+        if (space) await syncSpaceMembers(this, op, inst);
         if (egress) await this.applyEgress(op, inst);
         await this.ctx.compose.up(inv, this.ctx.config.startTimeoutMs);
       } else {
@@ -2302,7 +1924,7 @@ export class OperationRunner {
       throw e;
     }
     const containers = await this.recordProjectResources(op, identity, inst);
-    await this.syncLinkMembers(op, inst, 'all');
+    await syncLinkMembers(this, op, inst, 'all');
     return containers;
   }
 
@@ -2310,7 +1932,7 @@ export class OperationRunner {
     const { repo, config } = this.ctx;
     if (neverInstalled(inst)) return this.install(op, plan, inst, sink, true);
     this.phase(op, 'applying', 'preparing', 'loading stored release and verifying retained data');
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     // removed after a cut restore or update (#48): back to what it ran on before, or on with the new side
     const swap = unfinishedOf(repo, inst.id);
     if (isSwap(swap) && swap.stage === 'copying') {
@@ -2332,7 +1954,7 @@ export class OperationRunner {
     await this.verifyOwnedVolumes(op, pkg, identity, inst);
     const values = this.readSecrets(pkg, dirs.secrets, sink);
     this.event(op, 'preparing', `verified ${Object.keys(values).length} retained secret(s)`);
-    await this.revive(op, inst, sink);
+    await revive(this, op, inst, sink);
     // Decision 134: the addresses withdrawn by Remove come back first, so the rendered base URL is the main one
     if (await this.restoreExposures(op, inst, sink)) inst = repo.instance(inst.id) ?? inst;
     const existing = await this.ctx.docker.listContainers({ all: true, labels: { 'com.docker.compose.project': identity.project } });
@@ -2369,7 +1991,7 @@ export class OperationRunner {
   private async start(op: OperationRow, _plan: PlanRow, inst: InstanceRow): Promise<void> {
     const { repo, docker, config } = this.ctx;
     this.phase(op, 'applying', 'preparing', 'verifying release, data and secrets before start');
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     // Custom-passphrase homes must be unlocked for this boot before Docker
     // is touched: consume the single-use Start passphrase (submitted with the
     // operation) or reuse an existing ephemeral unlock. The key is held in
@@ -2421,14 +2043,14 @@ export class OperationRunner {
       return;
     }
     const file = path.join(dirs.runtime, 'compose.yaml');
-    await this.ensureLinkNetworks(op, inst);
-    await this.syncLinkMembers(op, inst, 'own');
-    await this.syncSpaceMembers(op, inst);
+    await ensureLinkNetworks(this, op, inst);
+    await syncLinkMembers(this, op, inst, 'own');
+    await syncSpaceMembers(this, op, inst);
     if (this.needsEgress(inst)) await this.applyEgress(op, inst);
     await this.ensureKernel(op, inst);
     await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file }, config.startTimeoutMs);
     const containers = await this.recordProjectResources(op, identity, inst);
-    await this.syncLinkMembers(op, inst, 'all');
+    await syncLinkMembers(this, op, inst, 'all');
     await this.checkReadiness(op, pkg, inst, containers);
     this.runsAgain(inst);
   }
@@ -2436,7 +2058,7 @@ export class OperationRunner {
   private async stop(op: OperationRow, inst: InstanceRow, actor: string): Promise<void> {
     const { repo, docker } = this.ctx;
     this.phase(op, 'applying', 'stopping', 'persisting desired state stopped');
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     // A drive-guard stop halts containers but leaves desired running: the app
     // was healthy and should come back by itself once its drive is back (the
     // observer's auto-start handles that). Operator stops keep desired stopped.
@@ -2476,7 +2098,7 @@ export class OperationRunner {
         repo.deleteExposure(e.id);
         this.event(op, 'purging', `withdrew ${e.via} address ${exposureUrl(e)}`);
       }
-      await this.unlinkOnRemove(op, inst, sink);
+      await unlinkOnRemove(this, op, inst, sink);
     }
     if (retainedExposures(repo, inst.id)) {
       setRetainedExposures(repo, inst.id, null);
@@ -2557,7 +2179,7 @@ export class OperationRunner {
     const u = plan.proposal.update;
     if (!u) throw new HarborError('STATE_CHANGED', 'plan carries no update');
     this.phase(op, 'applying', 'preparing', `loading revision ${u.toRevision} and verifying the installed app`);
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const next = this.planPackage(inst.packageId, u.toRevision, plan.proposal.releaseHashes);
     const dirs = this.dirs(inst);
     const current = loadReleaseSnapshot(dirs.release, inst.packageId);
@@ -2630,8 +2252,8 @@ export class OperationRunner {
         setUnfinished(repo, inst.id, (cut = { ...cut, stage: 'switched' }));
       });
       // Decision 126: links this release adds get their provider; links it dropped are removed.
-      await this.pruneLinks(op, inst, next, sink);
-      await this.applyPlannedLinks(op, inst, (plan.proposal.links ?? []).filter((l) => l.change !== 'keep'), sink);
+      await pruneLinks(this, op, inst, next, sink);
+      await applyPlannedLinks(this, op, inst, (plan.proposal.links ?? []).filter((l) => l.change !== 'keep'), sink);
       const values = this.readSecrets(next, dirs.secrets, sink);
       const file = await this.renderAndValidate(op, next, identity, updated, dirs.runtime, values);
       const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
@@ -2645,7 +2267,7 @@ export class OperationRunner {
       const containers = await this.upAndRecord(op, inv, identity, updated);
       await this.checkReadiness(op, next, updated, containers);
       this.event(op, 'checking', `${inst.name} now runs revision ${next.revision}${packageVersionOf(next) ? ` (${packageVersionOf(next)})` : ''}`);
-      await this.afterProviderEndpointsChanged(op, updated, before.endpoints, sink);
+      await afterProviderEndpointsChanged(this, op, updated, before.endpoints, sink);
       this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: false };
       const shown = shownOnce(next, values).filter((x) => !inst.secrets.some((r) => r.id === x.id));
       if (shown.length) this.opResult = { ...this.opResult, shownOnce: shown };
@@ -2693,7 +2315,7 @@ export class OperationRunner {
     if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
     await this.clearLeftovers(op, inst, 'preparing', true);
     this.phase(op, 'applying', 'preparing', `verifying the data of ${inst.name} before encrypting it`);
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const dirs = this.dirs(inst);
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
@@ -2809,7 +2431,7 @@ export class OperationRunner {
     let cut: Unfinished | null = null;
     try {
       this.phase(op, 'applying', 'preparing', `checking ${inst.name} before moving it to ${loc.dir}`);
-      await this.engineOrThrow();
+      await engineOrThrow(this);
       const dirs = this.dirs(inst);
       const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
       const identity = identityFor(this.ctx.installationId, inst.id);
@@ -2898,7 +2520,7 @@ export class OperationRunner {
     const backups = this.ctx.backups;
     if (!runId || !backups) throw new HarborError('STATE_CHANGED', 'plan carries no backup run');
     this.phase(op, 'applying', 'stopping', `stopping ${inst.name} for the last backup pass (containers and data stay)`);
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const started = Date.now();
     // REL-6: Harbor stops it, so Harbor starts it again, also when this operation is cut short
     setUnfinished(repo, inst.id, { kind: 'backup', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [] });
@@ -2919,15 +2541,15 @@ export class OperationRunner {
     const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
     const identity = identityFor(this.ctx.installationId, inst.id);
     repo.updateInstance(inst.id, { runtime: 'starting' });
-    await this.ensureLinkNetworks(op, inst);
-    await this.syncLinkMembers(op, inst, 'own');
-    await this.syncSpaceMembers(op, inst);
+    await ensureLinkNetworks(this, op, inst);
+    await syncLinkMembers(this, op, inst, 'own');
+    await syncSpaceMembers(this, op, inst);
     if (this.needsEgress(inst)) await this.applyEgress(op, inst);
     await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
     await this.ensureKernel(op, inst);
     await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file: path.join(dirs.runtime, 'compose.yaml') }, config.startTimeoutMs);
     const containers = await this.recordProjectResources(op, identity, inst);
-    await this.syncLinkMembers(op, inst, 'all');
+    await syncLinkMembers(this, op, inst, 'all');
     await this.checkReadiness(op, pkg, inst, containers);
     this.runsAgain(inst);
     const downtimeMs = Date.now() - started;
@@ -2972,7 +2594,7 @@ export class OperationRunner {
     if (isSwap(cutBefore) && !cutBefore.oldHome) await putBack(this.ctx, inst, cutBefore, (m) => this.event(op, 'preparing', m));
     const call = backups.callFor(r.targetId);
     this.phase(op, 'applying', 'preparing', `reading the restore point of ${r.time}`);
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     const meta = restoredFiles(await backups.engine.restoreMeta(call, r.snapshotId, r.sourceStage));
     const masterKey = restoredKey(meta);
     const dirs = this.dirs(inst);
@@ -3090,7 +2712,7 @@ export class OperationRunner {
   private async remove(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
     const { repo, docker } = this.ctx;
     this.phase(op, 'applying', 'removing', 'persisting removal intent (data and secrets are retained)');
-    await this.engineOrThrow();
+    await engineOrThrow(this);
     repo.updateInstance(inst.id, { desired: 'retained' });
     // Decision 134: remembered for Reinstall (merged with anything still remembered from before)
     const live = repo.exposures(inst.id);
@@ -3119,8 +2741,8 @@ export class OperationRunner {
       repo.deleteResource(inst.id, 'container', r.role);
       this.event(op, 'removing', `removed container ${c.name}`);
     }
-    await this.unlinkOnRemove(op, inst, sink);
-    await this.pruneSpaceNetworks(op, 'removing', inst.id);
+    await unlinkOnRemove(this, op, inst, sink);
+    await pruneSpaceNetworks(this, op, 'removing', inst.id);
     const netRec = resources.find((x) => x.kind === 'network' && x.role === 'default');
     if (netRec) {
       const net = await docker.inspectNetwork(netRec.dockerId ?? netRec.name);
