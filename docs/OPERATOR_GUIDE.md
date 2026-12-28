@@ -1485,6 +1485,10 @@ intentionally stopped instances stay stopped. Harbor re-observes and reports act
 Sealed apps are the exception: they stay locked (and down) until the first login after the
 reboot, and come back on their own once it happened — see §4a2 above.
 
+If Harbor itself meets an error it did not expect, it writes one line to the journal (`unexpected error: …`), closes and
+starts again within seconds. Your apps keep running. A change to an app that was not finished then waits for you in the
+console, like after a power cut.
+
 ## 6. Platform tools
 
 - **Cockpit** (OS console): installed from Ubuntu repositories; `cockpit.socket` restricted to

@@ -24,6 +24,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - Harbor copies its own database once a day. If the database breaks, the browser says so and names the command that
   goes back to a copy.
 - When the disk is full, Harbor says so, and you can still log in to make room.
+- If Harbor meets an unexpected error, it writes the reason in the journal, closes and starts again by itself.
 - Before an app with its data on a drive starts, Harbor checks that the drive and the folder are the right ones.
 
 **Finding things and getting help**

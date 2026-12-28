@@ -1,11 +1,14 @@
 import { statSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 import { LAN_PEER_RANGES } from '../system/lan.js';
 
 // Caddy admin API client (127.0.0.1:2019) plus the pure renderer that turns Harbor's exposure
 // records into one complete Caddy JSON config. Harbor owns the whole config (POST /load); nothing is
 // edited by hand. Shape verified with `caddy adapt` (v2.11) — see docs/design/EXPOSURE.md.
+
+const CONFIG_MAX = 16 * 1024 * 1024;
 
 export interface CaddyRoute {
   id: string; // exposure id → "@id"
@@ -179,9 +182,7 @@ export class CaddyAdminClient implements CaddyAdmin {
   private call(method: string, path: string, body?: string, timeoutMs = 15_000): Promise<{ status: number; body: string }> {
     return new Promise((resolve, reject) => {
       const req = this.request({ host: this.host, port: this.port, path, method, timeout: timeoutMs, headers: body ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {} }, (res) => {
-        let data = '';
-        res.on('data', (c: Buffer) => (data += c.toString()));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: data }));
+        readWithin(res, CONFIG_MAX).then((b) => (b ? resolve({ status: res.statusCode ?? 0, body: b.toString('utf8') }) : reject(new Error('the answer is too large'))), reject);
       });
       req.on('timeout', () => req.destroy(new Error('timeout')));
       req.on('error', reject);

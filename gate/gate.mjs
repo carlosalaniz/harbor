@@ -404,7 +404,7 @@ export function createGate(env, opts = {}) {
   // WebSockets and other upgrades: the same login, then the raw connection
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy()); // from the start: a visitor may leave while the login is checked
-    const how = await authed(req);
+    const how = await authed(req).catch(() => null);
     if (socket.destroyed) return;
     if (!how) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -435,6 +435,13 @@ export function createGate(env, opts = {}) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  // What nothing above caught: one line with the place (the message may quote what a visitor sent), then a clean start:
+  // the gate keeps nothing in memory that matters, and Docker starts it again (restart: unless-stopped).
+  process.on('uncaughtException', (e) => {
+    const place = String(e?.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l)).slice(0, 5).map((l) => l.trim()).join(' ');
+    process.stderr.write(`harbor gate: unexpected ${e?.code ?? e?.name ?? 'error'}, starting again ${place}\n`);
+    process.exit(1);
+  });
   const port = Number(process.env['GATE_PORT'] || 8080);
   const server = createGate(process.env);
   server.listen(port, '0.0.0.0', () => process.stdout.write(`harbor gate: ${process.env['GATE_APP'] ?? ''} on :${port} -> ${process.env['GATE_UPSTREAM']}\n`));

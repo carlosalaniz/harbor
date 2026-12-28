@@ -8,7 +8,15 @@ export interface UnexpectedErrorOptions {
   context: () => Record<string, unknown>;
   close: () => Promise<void>;
   exit?: (code: number) => void;
-  graceMs?: number; // closing waits up to 20 s for a running operation; systemd gives a stop 30 s
+  graceMs?: number;
+}
+
+// Closing gives a running operation 5 s (daemon.ts); whatever still hangs after this is cut. systemd gives a stop 30 s.
+const GRACE_MS = 10_000;
+
+/** An error's text without what it may quote: the start of a file that is not JSON, or the login in an address. */
+export function withoutQuotes(text: string): string {
+  return text.replace(/, (?:\.\.\.)?"[\s\S]*?"(?:\.\.\.)? is not valid JSON/g, ' in something that is not valid JSON').replace(/(\w:\/\/)[^/\s@]+@/g, '$1');
 }
 
 export function unexpectedErrorHandler(o: UnexpectedErrorOptions): (err: unknown, origin: string) => void {
@@ -22,10 +30,10 @@ export function unexpectedErrorHandler(o: UnexpectedErrorOptions): (err: unknown
       /* the error is worth logging without it */
     }
     const e = err instanceof Error ? err : new Error(String(err));
-    o.log.error(`unexpected error: ${e.message}${closing ? ' (while closing)' : '; Harbor closes and starts again'}`, { ...context, origin, error: e.name, stack: e.stack });
+    o.log.error(`unexpected error: ${withoutQuotes(e.message)}${closing ? ' (while closing)' : '; Harbor closes and starts again'}`, { ...context, origin, error: e.name, stack: withoutQuotes(e.stack ?? '') });
     if (closing) return;
     closing = true;
-    const timer = setTimeout(() => exit(1), o.graceMs ?? 25_000);
+    const timer = setTimeout(() => exit(1), o.graceMs ?? GRACE_MS);
     void o
       .close()
       .catch((c: unknown) => o.log.error(`closing after the unexpected error failed: ${c instanceof Error ? c.message : String(c)}`))

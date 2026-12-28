@@ -521,7 +521,7 @@ async function waitHealthy(url: string, timeoutMs: number): Promise<boolean> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (r.ok) return true;
     } catch {
       /* not yet */

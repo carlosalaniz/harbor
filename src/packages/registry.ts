@@ -1,3 +1,4 @@
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 
 // Resolve image tags to immutable digests over the OCI registry HTTP API (anonymous pull tokens, no
@@ -52,16 +53,30 @@ export function parseImageRef(ref: string): ParsedRef {
 
 const ACCEPT = ['application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json', 'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'].join(', ');
 
+// The largest manifest registries accept themselves; image configs and tokens are far smaller.
+const ANSWER_MAX = 4 * 1024 * 1024;
+
 export class RegistryResolver implements ImageResolver {
+  // for one request, its answer included
   constructor(private readonly timeoutMs = 30_000) {}
   private async fetch(url: string, headers: Record<string, string> = {}): Promise<Response> {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), this.timeoutMs);
+    return fetch(url, { headers: { 'user-agent': 'harbor-registry/0.6', ...headers }, signal: AbortSignal.timeout(this.timeoutMs), redirect: 'follow' }).catch((e: unknown) => this.gaveUp(new URL(url).host, e));
+  }
+  private gaveUp(host: string, e: unknown): never {
+    if ((e as Error).name === 'TimeoutError') throw new HarborError('INVALID_PACKAGE', `registry ${host} did not finish its answer within ${this.timeoutMs / 1000} seconds`);
+    throw e;
+  }
+  private async json<T extends object>(host: string, res: Response): Promise<T> {
+    const body = await readWithin(res.body, ANSWER_MAX).catch((e: unknown) => this.gaveUp(host, e));
+    if (!body) throw new HarborError('INVALID_PACKAGE', `registry ${host} answered with more than Harbor reads (${ANSWER_MAX / 1024 / 1024} MB)`);
+    let doc: unknown = null;
     try {
-      return await fetch(url, { headers: { 'user-agent': 'harbor-registry/0.6', ...headers }, signal: ctl.signal, redirect: 'follow' });
-    } finally {
-      clearTimeout(t);
+      doc = JSON.parse(body.toString('utf8'));
+    } catch {
+      /* said below */
     }
+    if (typeof doc !== 'object' || doc === null) throw new HarborError('INVALID_PACKAGE', `registry ${host} answered with something that is not JSON`);
+    return doc as T;
   }
   private async token(registry: string, repo: string): Promise<string | null> {
     const probe = await this.fetch(`https://${registry}/v2/`);
@@ -75,7 +90,7 @@ export class RegistryResolver implements ImageResolver {
     url.searchParams.set('scope', `repository:${repo}:pull`);
     const res = await this.fetch(url.toString());
     if (!res.ok) throw new HarborError('INVALID_PACKAGE', `registry ${registry} refused an anonymous pull token for ${repo} (HTTP ${res.status}); private images are not supported`);
-    const j = (await res.json()) as { token?: string; access_token?: string };
+    const j = await this.json<{ token?: string; access_token?: string }>(url.host, res);
     return j.token ?? j.access_token ?? null;
   }
   private async get(registry: string, repo: string, p: string, tok: string | null, accept = ACCEPT): Promise<Response> {
@@ -88,7 +103,7 @@ export class RegistryResolver implements ImageResolver {
     const tok = await this.token(registry, repo);
     const res = await this.get(registry, repo, `manifests/${digest ?? tag ?? 'latest'}`, tok);
     const topDigest = res.headers.get('docker-content-digest');
-    const body = (await res.json()) as { mediaType?: string; manifests?: { digest: string; platform?: { os?: string; architecture?: string }; annotations?: Record<string, string> }[]; config?: { digest: string } };
+    const body = await this.json<{ mediaType?: string; manifests?: { digest: string; platform?: { os?: string; architecture?: string }; annotations?: Record<string, string> }[]; config?: { digest: string } }>(registry, res);
     const mediaType = body.mediaType ?? res.headers.get('content-type') ?? '';
     let platformDigest = topDigest;
     let manifest = body;
@@ -96,13 +111,13 @@ export class RegistryResolver implements ImageResolver {
       const m = body.manifests?.find((x) => x.platform?.os === 'linux' && x.platform?.architecture === 'amd64' && !x.annotations?.['vnd.docker.reference.type']);
       if (!m) throw new HarborError('INVALID_PACKAGE', `${ref} has no linux/amd64 image`);
       platformDigest = m.digest;
-      manifest = (await (await this.get(registry, repo, `manifests/${m.digest}`, tok)).json()) as typeof body;
+      manifest = await this.json<typeof body>(registry, await this.get(registry, repo, `manifests/${m.digest}`, tok));
     }
     if (!topDigest || !/^sha256:[a-f0-9]{64}$/.test(topDigest)) throw new HarborError('INVALID_PACKAGE', `registry did not return a digest for ${ref}`);
     let created: string | null = null;
     if (manifest.config?.digest) {
       try {
-        const cfg = (await (await this.get(registry, repo, `blobs/${manifest.config.digest}`, tok, '*/*')).json()) as { created?: string };
+        const cfg = await this.json<{ created?: string }>(registry, await this.get(registry, repo, `blobs/${manifest.config.digest}`, tok, '*/*'));
         created = cfg.created ?? null;
       } catch {
         created = null;

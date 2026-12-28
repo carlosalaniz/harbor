@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { compareVersions } from '../packages/versions.js';
@@ -66,8 +67,8 @@ async function download(get: typeof fetch, url: string, maxBytes: number, signal
   const res = await get(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow', signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new HarborError('OPERATION_FAILED', `download of ${url} failed: HTTP ${res.status}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > maxBytes) throw new HarborError('OPERATION_FAILED', `${url} is larger than ${maxBytes} bytes`);
+  const bytes = await readWithin(res.body, maxBytes);
+  if (!bytes) throw new HarborError('OPERATION_FAILED', `${url} is larger than ${maxBytes} bytes`);
   return bytes;
 }
 
