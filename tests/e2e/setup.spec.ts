@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 
 // A daemon with no administrator: the console shows the first-run wizard instead of the login form.
 test('first-run wizard: name the machine, create the account with the setup code, pick a look, land in the console', async ({ page }) => {

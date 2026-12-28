@@ -1,13 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PORT } from './halves.js';
 
 // Issue #62: a person finds a setting, gets help, sees when Harbor does not answer, and sees who can reach an app.
 // Self-contained: the installed app it needs is made through the API, like in a11y.spec.ts.
 const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
-const PORT = Number(process.env['HARBOR_E2E_PORT'] ?? 18500);
 const APP_ID = 'uptime-kuma';
 let instanceName = '';
 

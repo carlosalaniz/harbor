@@ -1,10 +1,12 @@
 import { AxeBuilder } from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
+import { SETUP_PORT } from './halves.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
-// everything, and the words before a decision are true. Runs after ui.spec.ts on the same daemon, or alone.
+// everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
 const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
-const SETUP_URL = `http://localhost:${Number(process.env['HARBOR_E2E_PORT'] ?? 18500) + 200}`;
+const SETUP_URL = `http://localhost:${SETUP_PORT}`;
 const APP = 'Uptime Kuma';
 const APP_ID = 'uptime-kuma';
 
@@ -39,14 +41,21 @@ test.beforeAll(async ({ request }) => {
 // Reduced motion still runs every colour change as a 0.01 ms transition: a scan in that frame reads the old colour.
 const SETTLED = `new Promise(requestAnimationFrame).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null)))).then(() => true)`;
 
-async function scan(page: Page, where: string) {
+async function findings(page: Page) {
   await page.evaluate(SETTLED);
   // the drawn letter of an app without a picture is hidden from screen readers, but this rule reads it as part of the label
   const NAME_RULE = 'label-content-name-mismatch';
   const all = await new AxeBuilder({ page }).disableRules([NAME_RULE]).analyze();
   const names = await new AxeBuilder({ page }).exclude('.icon-btn:has(.monogram)').withRules([NAME_RULE]).analyze();
   const violations = [...all.violations, ...names.violations];
-  const bad = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
+  return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
+}
+
+// A page that gets its data in the middle of a scan has a button half way from greyed out to ready: look again then.
+// A real finding is still there.
+async function scan(page: Page, where: string) {
+  let bad = await findings(page);
+  if (bad.length) bad = await findings(page);
   expect.soft(bad, where).toEqual([]);
 }
 
@@ -85,7 +94,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
       await app.getByRole('button', { name: 'Close dialog' }).click();
       const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
       const openInstall = async () => {
         await page.goto('/#/store/jellyfin');
         const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
@@ -319,7 +328,7 @@ test('on a phone all five app tabs are on screen', async ({ page }) => {
 test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
   await login(page);
   const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // ui.spec.ts leaves one installed
+  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
   const openInstall = async () => {
     await page.goto('/#/store/jellyfin');
     const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });

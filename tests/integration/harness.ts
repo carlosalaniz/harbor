@@ -163,13 +163,13 @@ export class Api {
 
 // `pnpm gate` runs integration shards side by side (decision 231): each shard gets its own band of app ports
 // (HARBOR_IT_PORT_BAND="20000-21999"), handed out 40 at a time, so two shards never draw overlapping ranges. Without
-// it the band is 27000-31999 (clear of every gate slot, below the ports Linux and macOS hand out), from a place that depends on
-// the process. Never a range beside freePort(): macOS hands those out in order, so the next server anywhere that asks
-// for "any port" landed in it, and an app that a backup had stopped for a moment could not start again.
+// it the band is 19000-19999 (no gate slot uses it, scripts/gate.mjs), from a place that depends on the process. Never a
+// range beside freePort(): macOS hands those out in order, so the next server anywhere that asks for "any port" landed
+// in it, and an app that a backup had stopped for a moment could not start again.
 let bandNext = 0;
 function bandRange(): { from: number; to: number } {
   const m = /^(\d+)-(\d+)$/.exec(process.env['HARBOR_IT_PORT_BAND'] ?? '');
-  const [lo, hi] = m ? [Number(m[1]), Number(m[2])] : [27_000, 31_999];
+  const [lo, hi] = m ? [Number(m[1]), Number(m[2])] : [19_000, 19_999];
   const slots = Math.floor((hi - lo + 1) / 40);
   const from = lo + (((m ? 0 : process.pid * 7) + bandNext++) % slots) * 40;
   return { from, to: from + 39 };

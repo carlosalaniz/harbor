@@ -83,7 +83,7 @@ internet ──► :443 (tcp/udp) ──► nft inet harbor_guard (input, filter
 
 - Unit: `tests/unit/access-guard.test.ts` (addresses, ruleset, a real nft 1.0.9 counter answer, MMDB reader, lookup
   answers). Integration: `tests/integration/access-guard.test.ts` (fake provider: list, counters across reloads, tags,
-  expiry, fail closed, notifications, requireVpn, provides.ipLookup). E2E: `ui.spec.ts` decision 207.
+  expiry, fail closed, notifications, requireVpn, provides.ipLookup). E2E: `ui-manage.spec.ts` decision 207.
 - Kernel: the generated ruleset loaded and reloaded in an Ubuntu 24.04 container (nft 1.0.9, Docker Desktop,
   2026-11-20); the allowed and own addresses got HTTP 200, two others were dropped and counted (4 and 2 packets).
 - Not yet: a droplet run with Caddy and a real public domain (VERIFICATION.md says so).

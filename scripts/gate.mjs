@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The local gate in parallel (decision 231): the same commands CI runs, side by side like CI's jobs. Quick checks,
 // the integration suite in 4 shards (files still run one at a time inside each shard, as on CI's machines), and
-// build + e2e. Each group logs to its own file; a failed group prints its last lines. Exit 1 when any group failed.
+// build, then the two halves of the browser tests side by side. Each group logs to its own file; a failed group prints
+// its last lines. Exit 1 when any group failed.
 //   pnpm gate            everything
 //   pnpm gate --shards 2 fewer integration shards (a smaller machine)
 //   pnpm gate --slot 1   another block of ports (0, 1 or 2), so gates in different checkouts can run together
@@ -12,8 +13,8 @@ import path from 'node:path';
 
 const i = process.argv.indexOf('--shards');
 const shards = i > 0 ? Number(process.argv[i + 1]) : 4;
-if (!Number.isInteger(shards) || shards < 1 || shards > 10) {
-  console.error('--shards takes a whole number from 1 to 10');
+if (!Number.isInteger(shards) || shards < 1 || shards > 4) {
+  console.error('--shards takes a whole number from 1 to 4');
   process.exit(2);
 }
 
@@ -23,14 +24,17 @@ if (![0, 1, 2].includes(slot)) {
   console.error('--slot takes 0, 1 or 2');
   process.exit(2);
 }
-// Each slot: a block of 1000 for fixed test ports (e2e at +500), then bands of 400 app ports, one per shard. All stay
-// below 32768 (Linux's ephemeral ports) and below 45535, because LAN HTTPS adds 20000 (decision 235).
-const { fixed, bands } = [{ fixed: 18_000, bands: 20_000 }, { fixed: 24_000, bands: 25_000 }, { fixed: 12_000, bands: 13_000 }][slot];
+// Each slot: a block of 1000 for fixed test ports (both e2e halves at +500…+959, tests/e2e/halves.ts), then bands of
+// 400 app ports, one per shard. A Tailscale relay listens at an app's port + 10000 and LAN HTTPS at + 20000, so
+// everything lives between 12000 and 21999, each block once: slots, relays and HTTPS ports never meet (decision 331).
+// 19000-19999 is for a run without a gate (tests/integration/harness.ts).
+const { fixed, bands } = [{ fixed: 18_000, bands: 20_000 }, { fixed: 17_000, bands: 15_000 }, { fixed: 12_000, bands: 13_000 }][slot];
 
 const groups = [
   { name: 'quick', steps: ['pnpm lint', 'pnpm typecheck', 'pnpm test', 'pnpm catalog:verify tests/fixtures/catalog --quiet', 'pnpm catalog:hash --catalog tests/fixtures/catalog --check', 'pnpm openapi -- --check'] },
   ...Array.from({ length: shards }, (_, k) => ({ name: `integration ${k + 1}/${shards}`, env: { HARBOR_IT_FIXED_BASE: String(fixed), HARBOR_IT_PORT_BAND: `${bands + k * 400}-${bands + 399 + k * 400}` }, steps: [`pnpm test:integration --shard=${k + 1}/${shards}`] })),
-  { name: 'e2e', env: { HARBOR_E2E_PORT: String(fixed + 500) }, steps: ['pnpm build', 'pnpm test:e2e'] },
+  { name: 'build', steps: ['pnpm build'] },
+  ...[1, 2].map((half) => ({ name: `e2e ${half}/2`, after: 'build', env: { HARBOR_E2E_PORT: String(fixed + 500), HARBOR_E2E_HALF: String(half) }, steps: ['pnpm test:e2e'] })),
 ];
 
 const logs = mkdtempSync(path.join(tmpdir(), 'harbor-gate-'));
@@ -57,7 +61,9 @@ function run(g) {
 }
 
 console.log(`gate: ${groups.length} groups in parallel, logs in ${logs}`);
-const results = await Promise.all(groups.map(run));
+const running = {};
+for (const g of groups) running[g.name] = g.after ? running[g.after].then((r) => (r.ok ? run(g) : console.log(`skip  ${g.name.padEnd(16)} ${g.after} failed`))) : run(g);
+const results = (await Promise.all(Object.values(running))).filter(Boolean); // nothing for a skipped group
 const failed = results.filter((r) => !r.ok);
 for (const f of failed) {
   const tail = readFileSync(f.file, 'utf8').trimEnd().split('\n').slice(-30).join('\n');

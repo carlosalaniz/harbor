@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **331**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **333**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -113,7 +113,7 @@ Key separations (do not blur them):
    in-memory Docker with real loopback HTTP listeners. Real evidence comes only from
    `HARBOR_LIVE_DOCKER_SOCKET=… pnpm test:integration` (opt-in) and `pnpm test:vm` on a disposable
    droplet. Never claim a live result you did not run.
-2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e`,
+2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e` in 2 halves,
    `audit` (no High advisory in what ships), `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
    (decision 229; a push that did not bump the version releases nothing). A red `main` blocks releases. Keep it green.
 3. **Secrets never touch the repo.** Tokens/keys live in git-ignored `.env.vm.local` (0600).
@@ -151,7 +151,10 @@ Key separations (do not blur them):
    - What an API token may do with the new route → its line in `ROUTE_ACCESS` (same file); typecheck asks for it.
    - Any change to a DTO, an answer or an operation result → `pnpm openapi`. The integration harness checks every
      answer against these schemas and refuses a field its type does not name.
-   - New console flow → extend `tests/e2e/ui.spec.ts` (or `setup.spec.ts` for first-run).
+   - New console flow → extend `tests/e2e/ui.spec.ts` (Home, Store, installs, drives, settings, backups),
+     `ui-manage.spec.ts` (permissions, options, queue, Tailscale, VPN, passwords, spaces, limits, your repositories)
+     or `setup.spec.ts` (first run). Each half has its own daemons; a new spec file needs a line in `tests/e2e/halves.ts`
+     and takes `test` from `./fixtures.js`, never from Playwright (it removes `page.route` handlers when a test ends).
      Playwright selectors: prefer `{ exact: true }` on labels/buttons — the eye-toggle
      `aria-label="Show password"` and "Log out of other sessions" both caused strict-mode
      violations before. Buttons must stay **visible and clickable** (a clipped 1px submit broke
@@ -171,14 +174,15 @@ Key separations (do not blur them):
    ```
    It runs, side by side: lint, typecheck, unit (920 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
    `tests/fixtures/catalog`, `openapi -- --check`; integration (507 + 4 live-Docker skipped) in 4 shards, files
-   serial inside each; `build` + e2e (54 Playwright, ports 18500/18700). Each group
+   serial inside each; `build`, then e2e (54 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
+   ports 18500 to 18959). Each group
    logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine; `--slot 1` or `2` moves every
    port, so gates in other checkouts can run together (decision 235). A single step still
    runs alone (`pnpm test:integration tests/integration/x.test.ts`);
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **331**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **333**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes
