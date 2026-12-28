@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Ctx } from './context.js';
 import { fenced } from './fence.js';
@@ -12,32 +12,26 @@ import { effectiveResources, renderedResourceKeys } from '../planner/resources.j
 import { hostCapacity } from '../system/capacity.js';
 import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET } from '../planner/gate.js';
 import { asNoSpaceError } from '../state/no-space.js';
-import { zeroKey } from '../storage/app-home.js';
-import { protectorFor } from '../storage/crypto-provider.js';
-import { ensureClaimFolder } from '../storage/home-layout.js';
-import { assertHomeReady } from './home-guard.js';
-import { remakeHomeVolume } from './home-volumes.js';
 import type { LoadedPackage } from '../contracts/types.js';
 import { isPlanKind, type InstanceRow, type OperationRow, type PlanRow } from '../state/repo.js';
 import { assertNever } from '../assert-never.js';
-import { ensureInstanceDirs, instanceDir, loadReleaseSnapshot, readOperatorSecret, removeSecret, secretExists, SETTINGS_FILE, writeOperatorSecret, writeReleaseSnapshot, writeSettingsBytes, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
+import { ensureInstanceDirs, instanceDir, loadReleaseSnapshot, readOperatorSecret, removeSecret, secretExists, writeOperatorSecret, writeReleaseSnapshot, readInternetChoice, writeInternetChoice, writeLoginChoices, readResourceChoice, writeResourceChoice } from './instance-dir.js';
 import type { SettingValue } from '../contracts/types.js';
 import { exposureUrl } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
 import { HOME_ROLE, homeAway } from './drive-guard.js';
-import { healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf, type Swap } from './unfinished.js';
+import { healFalseHomes, isSwap, leftoversOf, setUnfinished, unfinishedOf } from './unfinished.js';
 import { cutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
 import { deleteKeptCopy } from './kept-copy.js';
-import { forgetBefore, keepBefore, putBack } from './cut-repair.js';
+import { forgetBefore, putBack } from './cut-repair.js';
 import { neverInstalled, retryRelease } from './retry-install.js';
-import { explain, reasonOf } from './plain-errors.js';
+import { explain } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import { splitOneTime } from '../state/one-time.js';
 import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive } from './link-changes.js';
-import { ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
-import { spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
-import { buildImages, recordProjectResources, ensureKernel, needsEgress, applyEgress, dropEgress, upAndRecord, stopContainers, teardownContainers } from './operations/containers.js';
+import { spaceSync, pruneSpaceNetworks } from './space-networks.js';
+import { buildImages, dropEgress, upAndRecord } from './operations/containers.js';
 import { planPackage } from './operations/plan-package.js';
 import { checkReadiness } from './operations/ready.js';
 import { endpointUrlsFor, renderAndValidate } from './operations/render.js';
@@ -45,11 +39,11 @@ import { generateSecrets, storeSettings, readSecrets, readProvisioned, generateL
 import { createOwnedVolumes, verifyOwnedVolumes } from './operations/volumes.js';
 import { restoreExposures, withdrawExposure, expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
 import { createAppHomeForInstall, clearLeftovers, ensureKernelUnlocked, reconcileAdoptedSeal, destroyHome } from './operations/app-home.js';
-import { restoredFiles, restoredKey, restoredManifest, replaceTree } from './operations/restore-files.js';
 import { seal, move } from './operations/seal-move.js';
-import { startStored } from './operations/swap-repair.js';
 import { update } from './operations/update.js';
-import { start, stop, restart, runsAgain } from './operations/start-stop.js';
+import { start, stop, restart } from './operations/start-stop.js';
+import { backupCold } from './operations/backup.js';
+import { restoreInPlace } from './operations/restore.js';
 
 type OpScope = {
   opId: string | null;
@@ -370,8 +364,8 @@ export class OperationRunner implements AddressRun {
         case 'configure': await this.configure(op, plan, inst, secretValues); break;
         case 'seal': await seal(this, op, plan, inst, secretValues); break;
         case 'move': await move(this, op, plan, inst, secretValues); break;
-        case 'backup': await this.backupCold(op, plan, inst); break;
-        case 'restore': await this.restoreInPlace(op, plan, inst, secretValues); break;
+        case 'backup': await backupCold(this, op, plan, inst); break;
+        case 'restore': await restoreInPlace(this, op, plan, inst, secretValues); break;
         case 'relink': await relink(this, op, inst, secretValues); break;
         case 'space': await spaceSync(this, op, inst); break;
         default: assertNever(op.kind, 'operation kind');
@@ -838,156 +832,6 @@ export class OperationRunner implements AddressRun {
     repo.purgeInstance(inst.id, `${inst.name}~purged~${inst.id.slice(0, 8)}`);
     if (notDeleted.length) this.opResult = { ...this.opResult, notDeleted };
     this.event(op, 'purging', notDeleted.length ? `${inst.name} is uninstalled, but this data was NOT deleted: ${notDeleted.join(', ')}; name and ports are free again` : `${inst.name} fully uninstalled; name and ports are free again`);
-  }
-
-  // Decision 151: the cold pass of a backup run. Containers stop (desired stays running), the backup worker
-  // sends what changed since its last warm pass to every place within the cap, and the app starts again
-  // whatever happened. A failed pass on an app that runs again is rolledBack: it stays installed.
-  private async backupCold(op: OperationRow, plan: PlanRow, inst: InstanceRow): Promise<void> {
-    const { repo, config } = this.ctx;
-    const runId = plan.proposal.backup?.runId;
-    const backups = this.ctx.backups;
-    if (!runId || !backups) throw new HarborError('STATE_CHANGED', 'plan carries no backup run');
-    this.phase(op, 'applying', 'stopping', `stopping ${inst.name} for the last backup pass (containers and data stay)`);
-    await engineOrThrow(this);
-    const started = Date.now();
-    // REL-6: Harbor stops it, so Harbor starts it again, also when this operation is cut short
-    setUnfinished(repo, inst.id, { kind: 'backup', operationId: op.id, stage: 'copying', newHome: null, newVolumes: [], oldHome: null, oldVolumes: [] });
-    await stopContainers(this, op, inst, 'stopping');
-    repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown', observedAt: repo.now() });
-    let cold: { succeeded: number; failed: string[] } | null = null;
-    let coldError: unknown = null;
-    this.phase(op, 'applying', 'backing-up', 'sending what changed since the last pass to every backup place');
-    try {
-      cold = await backups.coldPass(runId);
-      this.event(op, 'backing-up', `${cold.succeeded} place(s) took the last pass${cold.failed.length ? `; failed: ${cold.failed.join('; ')}` : ''}`);
-    } catch (e) {
-      coldError = e;
-      this.event(op, 'backing-up', `the last pass failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    this.phase(op, 'applying', 'starting', `starting ${inst.name} again`);
-    const dirs = this.dirs(inst);
-    const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    repo.updateInstance(inst.id, { runtime: 'starting' });
-    await ensureLinkNetworks(this, op, inst);
-    await syncLinkMembers(this, op, inst, 'own');
-    await syncSpaceMembers(this, op, inst);
-    if (needsEgress(this, inst)) await applyEgress(this, op, inst);
-    await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
-    await ensureKernel(this, op, inst);
-    await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file: path.join(dirs.runtime, 'compose.yaml') }, config.startTimeoutMs);
-    const containers = await recordProjectResources(this, op, identity, inst);
-    await syncLinkMembers(this, op, inst, 'all');
-    await checkReadiness(this, op, pkg, inst, containers);
-    runsAgain(this, inst);
-    const downtimeMs = Date.now() - started;
-    this.opResult = { downtimeMs, places: cold?.succeeded ?? 0, failed: cold?.failed ?? [] };
-    if (coldError || !cold || cold.succeeded === 0) {
-      this.opResult = { ...this.opResult, rolledBack: true };
-      if (coldError instanceof HarborError) throw coldError;
-      throw new HarborError('OPERATION_FAILED', `no backup place took the last pass${cold?.failed.length ? `: ${cold.failed.join('; ')}` : ''}`, { nextAction: `${inst.name} runs again. Check the places in Settings → Backups.` });
-    }
-  }
-
-  // Decision 153: restore in place. The current home is renamed aside (kept until the operator deletes it),
-  // a fresh home with the same manifest is sealed with the app's key from the restore point, root restores
-  // the data into it, the secrets and release come back, and the app starts. Any failure puts the old home
-  // back and starts the app as it was.
-  private async restoreInPlace(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    const r = plan.proposal.restore;
-    const backups = this.ctx.backups;
-    if (!r || !backups) throw new HarborError('STATE_CHANGED', 'plan carries no restore point');
-    const crypto = this.ctx.crypto;
-    if (!crypto) throw new HarborError('UNSUPPORTED_CAPABILITY', 'this machine has no app sealing', { nextAction: 'Re-run bootstrap so Harbor installs its sealing step.' });
-    const homeRow = repo.resources(inst.id).find((x) => x.kind === 'volume' && x.role === '__home__');
-    if (!homeRow) throw new HarborError('STATE_CHANGED', `${inst.name} is not encrypted`);
-    const home = homeRow.name;
-    // "Restore again": what a cut restore wrote goes first (the plan allows it only when there was no data before it)
-    const cutBefore = unfinishedOf(repo, inst.id);
-    if (isSwap(cutBefore) && !cutBefore.oldHome) await putBack(this.ctx, inst, cutBefore, (m) => this.event(op, 'preparing', m));
-    const call = backups.callFor(r.targetId);
-    this.phase(op, 'applying', 'preparing', `reading the restore point of ${r.time}`);
-    await engineOrThrow(this);
-    const meta = restoredFiles(await backups.engine.restoreMeta(call, r.snapshotId, r.sourceStage));
-    const masterKey = restoredKey(meta);
-    const dirs = this.dirs(inst);
-    const stamp = this.ctx.clock.now().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
-    const aside = `${home}.before-restore-${stamp}`;
-    const lost = !existsSync(home); // a new machine after `harbor recovery import`: there is no current data to keep aside
-    // the way back is written down before anything moves (REL-4)
-    const before = keepBefore(this.ctx, inst, 'restore', `${r.time.slice(0, 16).replace('T', ' ')} UTC`);
-    let cut: Swap = { kind: 'restore', operationId: op.id, stage: 'copying', newHome: home, newVolumes: [], oldHome: lost ? null : aside, oldVolumes: [], before };
-    setUnfinished(repo, inst.id, cut);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    try {
-      this.phase(op, 'applying', 'stopping', `stopping ${inst.name} and deleting its containers (data stays)`);
-      await teardownContainers(this, op, inst, 'stopping');
-      repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown' });
-      if (!lost) {
-        renameSync(home, aside);
-        this.event(op, 'preparing', `kept the current data aside at ${aside}`);
-      }
-      mkdirSync(home, { mode: 0o700, recursive: lost });
-      if (lost) writeFileSync(path.join(home, 'manifest.json'), restoredManifest(meta), { mode: 0o644 });
-      else cpSync(path.join(aside, 'manifest.json'), path.join(home, 'manifest.json'));
-      mkdirSync(path.join(home, 'vault'), { mode: 0o700 });
-      mkdirSync(path.join(home, 'volumes'), { mode: 0o700 });
-      await crypto.sealApp({ instanceId: inst.id, home }, masterKey.toString('hex'), protectorFor(inst.name, inst.id));
-      this.phase(op, 'applying', 'restoring', `restoring the data of ${r.time} into ${home} as root (written sealed)`);
-      await backups.engine.restoreData(call, { instanceId: inst.id, snapshotId: r.snapshotId, sourceHome: r.sourceHome, destHome: home });
-      replaceTree(dirs.secrets, meta, 'secrets/', false);
-      replaceTree(dirs.release, meta, 'release/', true);
-      // decision 180: the settings as they were at the restore point (none stored there = every default)
-      writeSettingsBytes(this.ctx.config.stateDir, inst.id, meta.get(SETTINGS_FILE) ?? null);
-      const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-      // Volumes an update added after this restore point have no folder in it; a new machine has no Docker volumes yet:
-      // they point into the home that was just filled.
-      for (const v of repo.resources(inst.id).filter((x) => x.kind === 'volume' && x.metadata?.['homePath'])) {
-        if (!existsSync(String(v.metadata!['homePath']))) {
-          ensureClaimFolder(home, v.role);
-          this.event(op, 'restoring', `the restore point holds no data for ${v.role}: that part starts empty`);
-        }
-        if (lost && !(await this.ctx.docker.inspectVolume(v.name))) await remakeHomeVolume(this.ctx, identity, v);
-      }
-      // everything of the restore point is in place: from here the app runs on it
-      repo.transaction(() => {
-        if (pkg.revision !== inst.revision) repo.updateInstanceRelease(inst.id, { revision: pkg.revision, releaseHashes: pkg.hashes, endpoints: inst.endpoints });
-        repo.upsertResource({ ...homeRow, metadata: { ...(homeRow.metadata ?? {}), kernelSealed: true } });
-        setUnfinished(repo, inst.id, (cut = { ...cut, stage: 'switched' }));
-      });
-      if (pkg.revision !== inst.revision) this.event(op, 'restoring', `back on package revision ${pkg.revision} (as at the restore point); Updates offers the newer one again`);
-      const fresh = repo.instance(inst.id) ?? inst;
-      const file = await renderAndValidate(this, op, pkg, identity, fresh, dirs.runtime, readSecrets(pkg, dirs.secrets, sink));
-      this.phase(op, 'applying', 'starting', `starting ${inst.name} as it was at ${r.time}`);
-      repo.updateInstance(inst.id, { runtime: 'starting', desired: 'running' });
-      const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, fresh);
-      await checkReadiness(this, op, pkg, fresh, containers);
-      forgetBefore(this.ctx, inst, cut, 'new');
-      this.opResult = { restoredFrom: r.time, ...(lost ? {} : { previous: aside }) };
-    } catch (e) {
-      if (e instanceof InterruptedError) throw e; // Harbor is stopping: "Put it back" settles it from the record
-      const reason = e instanceof Error ? e.message : String(e);
-      this.event(op, 'rollback', `restoring failed (${reason}); putting ${inst.name} back as it was`);
-      try {
-        await teardownContainers(this, op, inst, 'rollback');
-        await putBack(this.ctx, inst, cut, (m) => this.event(op, 'rollback', m));
-        if (lost) throw new HarborError('DATA_MISSING', `${inst.name} had no data on this machine before the restore`);
-        await ensureKernelUnlocked(this, op, inst, homeRow);
-        await startStored(this, op, inst, sink, false);
-        forgetBefore(this.ctx, inst, cut, 'old');
-        this.opResult = { rolledBack: true };
-      } catch (re) {
-        if (re instanceof InterruptedError) throw re;
-        if (lost) throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `Check the place in Settings → Backups. Then open ${inst.name} and choose Restore again.` });
-        this.event(op, 'rollback', `starting it as it was failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed (${reasonOf(e)}) and it could not be started as it was`, { nextAction: `Its data from before the restore is at ${existsSync(aside) ? aside : home}. Open ${inst.name} and choose Put it back (or run: harbor repair ${inst.name}).` });
-      }
-      throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `It runs as it was before. Check the place in Settings → Backups, then try again.` });
-    } finally {
-      zeroKey(masterKey);
-    }
   }
 
   private async remove(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
