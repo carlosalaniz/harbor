@@ -42,6 +42,19 @@ const send = (method: string, headers: Record<string, string>) =>
 const NODE = 'harbor-test.tail1234.ts.net';
 
 describe('tailnet relay (decision 196)', () => {
+  it('two reconciles at the same moment open a relay once; a failed one can be tried again', async () => {
+    const own = new LanHttpsServers(true);
+    const port = RELAY + 1;
+    await Promise.all([own.ensureTailnetProxy(port, upstreamPort), own.ensureTailnetProxy(port, upstreamPort)]);
+    expect(own.ports()).toEqual([port]);
+    await expect(own.ensureTailnetProxy(RELAY, upstreamPort)).rejects.toThrow(/EADDRINUSE/); // `relays` holds it
+    expect(own.ports()).toEqual([port]);
+    await own.closeAll();
+    await own.ensureTailnetProxy(port, upstreamPort);
+    expect(own.ports()).toEqual([port]);
+    await own.closeAll();
+  });
+
   it('tags the app\'s HttpOnly cookies and drops one app\'s HSTS for the shared host name', async () => {
     const r = await send('GET', { host: `${NODE}:18999` });
     expect(r.status).toBe(200);
