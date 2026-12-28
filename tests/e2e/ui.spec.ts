@@ -81,7 +81,16 @@ async function dismissRecovery(page: Page) {
   for (let n = await plain.count(); n > 0; n--) await plain.first().click();
 }
 
-// open: without Harbor's password in front, which a new install has by default (0.58.0)
+// on the install page: untick Harbor's password, which a new install has by default (0.58.0)
+async function withoutPassword(wiz: Locator, pkgName: string) {
+  await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
+  const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
+  await expect(ask).toBeChecked();
+  await ask.uncheck();
+  await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
+}
+
+// open: without Harbor's password in front
 async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
@@ -91,13 +100,7 @@ async function installFromStore(page: Page, pkgName: string, opts: { open?: bool
   // summary, defaults accepted) and continues to plan review.
   const wiz = page.getByRole('dialog');
   await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
-  if (opts.open) {
-    await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
-    const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
-    await expect(ask).toBeChecked();
-    await ask.uncheck();
-    await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
-  }
+  if (opts.open) await withoutPassword(wiz, pkgName);
   await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
 }
 
@@ -2285,6 +2288,7 @@ ui:
   await up.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('tab', { name: 'Your apps' }).click();
   await page.locator('.tile.store').filter({ hasText: 'Gate E2E' }).getByRole('button', { name: 'Install Gate E2E', exact: true }).click();
+  await withoutPassword(page.getByRole('dialog'), 'Gate E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Gate E2E now' }).click();
   await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
   await trayDone(page, 'Install');
