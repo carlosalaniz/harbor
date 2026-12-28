@@ -1,11 +1,13 @@
 // `harbor recovery …`: the recovery key, recovery files and database copies.
 import type { Command } from 'commander';
+import { writeFileSync } from 'node:fs';
 import type { CliDeps } from '../context.js';
 import { registerCopyCommands } from '../db-copies.js';
 import { LOCAL_CONFIG } from '../local-config.js';
+import { refuseExistingFile } from '../one-time.js';
 import { promptHidden, readStdinAll } from '../prompt.js';
 import { loadConfig } from '../../config.js';
-import type { RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../../contracts/api.js';
+import type { RecoveryKeyCheckDto, RecoveryKeyRotationDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../../contracts/api.js';
 import { productVersion } from '../../daemon.js';
 import { HarborError } from '../../errors.js';
 import { PRODUCT } from '../../naming.js';
@@ -16,7 +18,7 @@ export function registerRecovery(program: Command, { client, out }: CliDeps): vo
   //
   // Harbor-owned state + recovery secrets only (the spec's preserved backup boundary), never application data; the
   // operator guide says so out loud. What is in the file: storage/recovery-bundle.ts; writing and placing it: recovery-file.ts.
-  const recoveryCmd = program.command('recovery').description('disaster recovery: export or import a passphrase-wrapped bundle of Harbor state (daemon stopped)');
+  const recoveryCmd = program.command('recovery').description('your 12 recovery words, the recovery file of this Harbor (export, import), and the daily copies of its database');
   // Decision 233: check the 12 words of a recovery key against the running Harbor (changes nothing).
   recoveryCmd
     .command('check')
@@ -39,6 +41,32 @@ export function registerRecovery(program: Command, { client, out }: CliDeps): vo
       const password = opts.passwordStdin ? ((await readStdinAll()).split('\n')[0] ?? '') : await promptHidden('Your Harbor password: ');
       const r = await api.post<RecoveryKeyShownDto>('/v1/account/recovery-key/show', { password });
       out(r, () => `Your Harbor recovery key:\n  ${r.recoveryKey}\nWrite these 12 words on paper and keep them away from this machine. Then type them back once: ${PRODUCT.cliName} recovery check. Harbor does not show them after that.`);
+    });
+  recoveryCmd
+    .command('replace-key')
+    .description('make 12 new recovery words and show them once; the old words stop opening what Harbor can reach now (asks for your Harbor password)')
+    .option('--password-stdin', 'read the password from stdin instead of a hidden prompt', false)
+    .option('--credentials-file <path>', 'write the new words to this new file (0600) instead of the terminal')
+    .action(async (opts: { passwordStdin: boolean; credentialsFile?: string }) => {
+      refuseExistingFile(opts.credentialsFile); // before the old words go
+      const api = client();
+      const password = opts.passwordStdin ? ((await readStdinAll()).split('\n')[0] ?? '') : await promptHidden('Your Harbor password: ');
+      const { recoveryKey, ...r } = await api.post<RecoveryKeyRotationDto>('/v1/account/recovery-key', { password });
+      let file = opts.credentialsFile;
+      try {
+        if (file) writeFileSync(file, `# Harbor recovery key\n${recoveryKey}\n`, { mode: 0o600, flag: 'wx' });
+      } catch (e) {
+        file = undefined; // the old words are gone already: rather on the terminal than nowhere
+        process.stderr.write(`Could not write the file (${(e as Error).message}); the words are shown here instead.\n`);
+      }
+      out({ ...r, ...(file ? { oneTimeValuesFile: file } : { recoveryKey }) }, () =>
+        [
+          file ? `Your new Harbor recovery key is in ${file}.` : `Your new Harbor recovery key:\n  ${recoveryKey}`,
+          `Write these 12 words on paper and keep them away from this machine. Then type them back once: ${PRODUCT.cliName} recovery check`,
+          ...(r.restamped.length ? [`They open: ${r.restamped.join(', ')}`] : []),
+          ...(r.unreachable.length ? [`Still opening with the OLD words, because Harbor could not reach them now: ${r.unreachable.join(', ')}. Plug the drive in or unlock the app, then run this again. Keep the old words until then.`] : []),
+        ].join('\n'),
+      );
     });
   recoveryCmd
     .command('reconnect')

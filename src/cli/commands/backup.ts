@@ -19,7 +19,41 @@ async function resolvePlace(api: ApiClient, ref: string): Promise<BackupTargetDt
   return t;
 }
 
+interface PlaceAnswers {
+  set: string[];
+  secret: string[];
+  hostKey?: string;
+}
+async function placeAnswers(opts: PlaceAnswers): Promise<Record<string, string>> {
+  const values: Record<string, string> = {};
+  for (const kv of opts.set) {
+    const eq = kv.indexOf('=');
+    if (eq <= 0) throw new HarborError('INVALID_REQUEST', `--set expects key=value, got ${kv}`);
+    values[kv.slice(0, eq)] = kv.slice(eq + 1);
+  }
+  Object.assign(values, await readSecretFlags(opts.secret));
+  if (opts.hostKey) values['hostKey'] = opts.hostKey;
+  return values;
+}
+const placeText = (t: BackupTargetDto): string => `${t.name}: ${t.repo}${t.note ? ` — ${t.note}` : ''}`;
+
 export function registerBackup(program: Command, { globals, client, out, approveAndApply, createPlan }: CliDeps): void {
+  // Decision 169: no trust on first use. Show the fingerprint; trust it on an explicit yes (or --host-key).
+  async function withHostKey<T>(values: Record<string, string>, stopped: string, send: () => Promise<T>): Promise<T> {
+    try {
+      return await send();
+    } catch (e) {
+      if (!HarborError.is(e, 'HOST_KEY_UNCONFIRMED') || !e.details[0]) throw e;
+      const fingerprint = e.details[0];
+      if (globals().json || !process.stdin.isTTY) {
+        throw new HarborError('HOST_KEY_UNCONFIRMED', e.message, { details: e.details, nextAction: `Check it on the server (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub), then run the same command with --host-key ${fingerprint}` });
+      }
+      process.stderr.write(`${e.message}.\n  ${fingerprint}\n${e.nextAction}\n`);
+      if (!(await confirm('Trust this key?'))) throw new HarborError('INVALID_REQUEST', `the server key was not trusted; ${stopped}`, { nextAction: `Run the command again with --host-key ${fingerprint} once you checked it.` });
+      values['hostKey'] = fingerprint;
+      return send();
+    }
+  }
   const backupCmd = program.command('backup').description('app backups: places to back up to, the nightly policy, per-app backups and restore points');
   backupCmd.action(async () => {
     const o = await client().get<BackupsOverviewDto>('/v1/backups');
@@ -56,41 +90,37 @@ export function registerBackup(program: Command, { globals, client, out, approve
     .option('--set <key=value>', 'a non-secret answer (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--secret <key=@file|key=->', 'a secret answer from a file or stdin (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
     .option('--host-key <fingerprint>', 'SFTP: the server key you confirmed, as its SHA256:… fingerprint (or the key line itself)')
-    .action(async (type: string, name: string, opts: { set: string[]; secret: string[]; hostKey?: string }) => {
-      const values: Record<string, string> = {};
-      for (const kv of opts.set) {
-        const eq = kv.indexOf('=');
-        if (eq <= 0) throw new HarborError('INVALID_REQUEST', `--set expects key=value, got ${kv}`);
-        values[kv.slice(0, eq)] = kv.slice(eq + 1);
-      }
-      Object.assign(values, await readSecretFlags(opts.secret));
-      if (opts.hostKey) values['hostKey'] = opts.hostKey;
+    .action(async (type: string, name: string, opts: PlaceAnswers) => {
+      const values = await placeAnswers(opts);
       const api = client();
-      const add = () => api.post<{ target: BackupTargetDto; recoveryKey: string | null }>('/v1/backups/targets', { packageId: type, name, values });
-      let r: { target: BackupTargetDto; recoveryKey: string | null };
-      try {
-        r = await add();
-      } catch (e) {
-        // Decision 169: no trust on first use. Show the fingerprint; trust it on an explicit yes (or --host-key).
-        if (!HarborError.is(e, 'HOST_KEY_UNCONFIRMED') || !e.details[0]) throw e;
-        const fingerprint = e.details[0];
-        if (globals().json || !process.stdin.isTTY) {
-          throw new HarborError('HOST_KEY_UNCONFIRMED', e.message, { details: e.details, nextAction: `Check it on the server (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub), then run the same command with --host-key ${fingerprint}` });
-        }
-        process.stderr.write(`${e.message}.\n  ${fingerprint}\n${e.nextAction}\n`);
-        if (!(await confirm('Trust this key?'))) throw new HarborError('INVALID_REQUEST', 'the server key was not trusted; nothing was added', { nextAction: `Run the command again with --host-key ${fingerprint} once you checked it.` });
-        values['hostKey'] = fingerprint;
-        r = await add();
-      }
-      out(r, () => [`${r.target.name}: ${r.target.repo}${r.target.note ? ` — ${r.target.note}` : ''}`, r.recoveryKey ? `\nYour Harbor recovery key (shown once; it opens every backup of this Harbor):\n  ${r.recoveryKey}` : null].filter(Boolean).join('\n'));
+      const r = await withHostKey(values, 'nothing was added', () => api.post<{ target: BackupTargetDto; recoveryKey: string | null }>('/v1/backups/targets', { packageId: type, name, values }));
+      out(r, () => [placeText(r.target), r.recoveryKey ? `\nYour Harbor recovery key (shown once; it opens every backup of this Harbor):\n  ${r.recoveryKey}` : null].filter(Boolean).join('\n'));
+    });
+  backupCmd
+    .command('edit <place>')
+    .description('rename a place or change its answers; what you do not name stays, and the new answers are tested before they are saved')
+    .option('--name <name>', 'a new name')
+    .option('--set <key=value>', 'a non-secret answer (repeatable; harbor backup types lists them)', (v: string, acc: string[]) => [...acc, v], [] as string[])
+    .option('--secret <key=@file|key=->', 'a secret answer from a file or stdin (repeatable); give every secret again when you change another answer: a stored one only goes where it went before', (v: string, acc: string[]) => [...acc, v], [] as string[])
+    .option('--host-key <fingerprint>', 'SFTP: the server key you confirmed, as its SHA256:… fingerprint (or the key line itself)')
+    .action(async (ref: string, opts: PlaceAnswers & { name?: string }) => {
+      const changed = await placeAnswers(opts);
+      if (opts.name === undefined && !Object.keys(changed).length) throw new HarborError('INVALID_REQUEST', 'nothing to change', { nextAction: 'Give --name, --set, --secret or --host-key.' });
+      const api = client();
+      const place = await resolvePlace(api, ref);
+      // the API replaces all answers at once; the stored secrets come back masked, which keeps them
+      const values = { ...place.values, ...changed };
+      const t = await withHostKey(values, 'nothing was changed', () => api.post<BackupTargetDto>(`/v1/backups/targets/${place.id}`, { ...(opts.name !== undefined ? { name: opts.name } : {}), ...(Object.keys(changed).length ? { values } : {}) }, {}, 'PUT'));
+      out(t, () => placeText(t));
     });
   backupCmd
     .command('test <place>')
-    .description('test a place again')
+    .description('test a place again (exit 1 when it cannot be reached)')
     .action(async (ref: string) => {
       const api = client();
       const t = await api.post<BackupTargetDto>(`/v1/backups/targets/${(await resolvePlace(api, ref)).id}/test`, {});
-      out(t, () => `${t.name}: ${t.repo}${t.note ? ` — ${t.note}` : ''}`);
+      if (t.repo === 'unreachable') process.exitCode = 1;
+      out(t, () => placeText(t));
     });
   backupCmd
     .command('open <place>')
