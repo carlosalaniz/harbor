@@ -12,7 +12,7 @@ import { effectiveResources, renderedResourceKeys } from '../planner/resources.j
 import { hostCapacity } from '../system/capacity.js';
 import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET } from '../planner/gate.js';
 import { asNoSpaceError } from '../state/no-space.js';
-import { unlockAppHome, zeroKey } from '../storage/app-home.js';
+import { zeroKey } from '../storage/app-home.js';
 import { protectorFor } from '../storage/crypto-provider.js';
 import { ensureClaimFolder } from '../storage/home-layout.js';
 import { assertHomeReady } from './home-guard.js';
@@ -37,18 +37,19 @@ import { splitOneTime } from '../state/one-time.js';
 import { relink, rewriteCompose, applyPlannedLinks, unlinkOnRemove, revive } from './link-changes.js';
 import { ensureLinkNetworks, syncLinkMembers } from './link-networks.js';
 import { spaceSync, syncSpaceMembers, pruneSpaceNetworks } from './space-networks.js';
-import { buildImages, fetchImages, recordProjectResources, ensureKernel, needsEgress, applyEgress, dropEgress, upAndRecord, stopContainers, teardownContainers } from './operations/containers.js';
+import { buildImages, recordProjectResources, ensureKernel, needsEgress, applyEgress, dropEgress, upAndRecord, stopContainers, teardownContainers } from './operations/containers.js';
 import { planPackage } from './operations/plan-package.js';
 import { checkReadiness } from './operations/ready.js';
-import { endpointUrlsFor, renderAndValidate, renderedResourcesStale, renderedInternetStale } from './operations/render.js';
+import { endpointUrlsFor, renderAndValidate } from './operations/render.js';
 import { generateSecrets, storeSettings, readSecrets, readProvisioned, generateLogin, provisionedLabel, shownOnce } from './operations/secrets.js';
 import { createOwnedVolumes, verifyOwnedVolumes } from './operations/volumes.js';
 import { restoreExposures, withdrawExposure, expose, unexpose, reconfigure, hookAfterAddressChange, type AddressRun } from './operations/addresses.js';
 import { createAppHomeForInstall, clearLeftovers, ensureKernelUnlocked, reconcileAdoptedSeal, destroyHome } from './operations/app-home.js';
 import { restoredFiles, restoredKey, restoredManifest, replaceTree } from './operations/restore-files.js';
 import { seal, move } from './operations/seal-move.js';
-import { startStored, settleSwap } from './operations/swap-repair.js';
+import { startStored } from './operations/swap-repair.js';
 import { update } from './operations/update.js';
+import { start, stop, restart, runsAgain } from './operations/start-stop.js';
 
 type OpScope = {
   opId: string | null;
@@ -357,9 +358,9 @@ export class OperationRunner implements AddressRun {
       switch (op.kind) {
         case 'install': await this.install(op, plan, inst, secretValues); break;
         case 'reinstall': await this.reinstall(op, plan, inst, secretValues); break;
-        case 'start': await this.start(op, plan, inst); break;
-        case 'stop': await this.stop(op, inst, plan.actor); break;
-        case 'restart': await this.restart(op, inst, secretValues); break;
+        case 'start': await start(this, op, plan, inst); break;
+        case 'stop': await stop(this, op, inst, plan.actor); break;
+        case 'restart': await restart(this, op, inst, secretValues); break;
         case 'remove': await this.remove(op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'purge': await this.purge(op, inst, secretValues); await dropEgress(this, op, inst); break;
         case 'update': await update(this, op, plan, inst, secretValues); break;
@@ -703,36 +704,6 @@ export class OperationRunner implements AddressRun {
     return repo.instance(inst.id) ?? inst;
   }
 
-  // Restart (decision 116): today's addresses into the Compose file, every container recreated (same
-  // volumes, secrets, ports), readiness, then the package's after-start hook (inside checkReadiness).
-  private async restart(op: OperationRow, inst: InstanceRow, sink: string[]): Promise<void> {
-    const { repo } = this.ctx;
-    const dirs = this.dirs(inst);
-    const cut = unfinishedOf(repo, inst.id);
-    if (isSwap(cut)) return settleSwap(this, op, inst, cut, sink);
-    const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    await engineOrThrow(this);
-    // A cut seal or move: before the switch its unfinished copy goes first and the app runs on its original data;
-    // after it the app runs on the new copy, and the old one goes once that has answered.
-    if (cut?.stage === 'copying') await clearLeftovers(this, op, inst, 'preparing', false);
-    this.phase(op, 'applying', 'preparing', `re-rendering ${inst.name} with its current addresses`);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    const values = readSecrets(pkg, dirs.secrets, sink);
-    const file = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, values);
-    this.phase(op, 'applying', 'starting', 'recreating containers (same volumes, secrets and ports)');
-    repo.updateInstance(inst.id, { runtime: 'starting' });
-    const repair = inst.installState !== 'installed';
-    const home = repair ? this.ctx.repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__') : undefined;
-    if (home) await ensureKernelUnlocked(this, op, inst, home);
-    // whatever was cut short may have been the download (REL-5)
-    if (repair) await fetchImages(this, op, pkg, { projectDir: dirs.runtime, projectName: identity.project, file }, dirs.release, false);
-    const containers = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file }, identity, inst, { forceRecreate: true });
-    await checkReadiness(this, op, pkg, inst, containers);
-    repo.updateInstance(inst.id, { runtime: 'running', readiness: 'healthy', observedAt: repo.now(), ...(repair ? { installState: 'installed', desired: 'running' } : {}) });
-    if (repair) this.event(op, 'checking', `${inst.name} is repaired and runs revision ${inst.revision}`);
-    if (cut?.stage === 'switched') await clearLeftovers(this, op, inst, 'cleaning', false);
-  }
-
   private async reinstall(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
     const { repo, config } = this.ctx;
     if (neverInstalled(inst)) return this.install(op, plan, inst, sink, true);
@@ -782,112 +753,6 @@ export class OperationRunner implements AddressRun {
     repo.updateInstance(inst.id, { installState: 'installed', everInstalled: true, desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
     if (cut?.stage === 'switched') await clearLeftovers(this, op, inst, 'cleaning', false);
     if (isSwap(swap)) forgetBefore(this.ctx, inst, swap, swap.stage === 'switched' ? 'new' : 'old');
-  }
-
-  // Started, or started again after a backup: what a cut backup left to do is done.
-  private runsAgain(inst: InstanceRow): void {
-    const { repo } = this.ctx;
-    repo.transaction(() => {
-      repo.updateInstance(inst.id, { installState: 'installed', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
-      if (unfinishedOf(repo, inst.id)?.kind === 'backup') setUnfinished(repo, inst.id, null);
-    });
-  }
-
-  private async start(op: OperationRow, _plan: PlanRow, inst: InstanceRow): Promise<void> {
-    const { repo, docker, config } = this.ctx;
-    this.phase(op, 'applying', 'preparing', 'verifying release, data and secrets before start');
-    await engineOrThrow(this);
-    // Custom-passphrase homes must be unlocked for this boot before Docker
-    // is touched: consume the single-use Start passphrase (submitted with the
-    // operation) or reuse an existing ephemeral unlock. The key is held in
-    // memory only — never stored — so a reboot returns the app to locked.
-    // The kernel seal (where present) is unlocked with the same key right
-    // after, so Docker sees plaintext while the app runs.
-    const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-    if (home) {
-      const defaultKey = home.metadata?.['defaultKey'] === true;
-      const sealed = home.metadata?.['kernelSealed'] === true;
-      const kernelOpen = sealed && this.ctx.crypto ? this.ctx.crypto.kernelState(home.name) === 'open' : false;
-      const machineReachable = home.metadata?.['machineWrapped'] !== undefined && this.ctx.machineKey.unlocked;
-      if (!defaultKey && !this.ctx.service.isAppUnlocked(inst.id) && !kernelOpen && !machineReachable) {
-        const secret = this.ctx.service.takeInstallLocationSecret(_plan.id);
-        if (secret?.kind !== 'passphrase') {
-          throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: 'Unlock it with its encryption passphrase (or recovery key), then Start again.' });
-        }
-        const masterKey = await unlockAppHome(home.name, secret.value);
-        this.ctx.service.holdAppUnlock(inst.id, masterKey);
-        this.event(op, 'preparing', `unlocked ${inst.name} for this boot`);
-      }
-      await ensureKernelUnlocked(this, op, inst, home);
-    }
-    const dirs = this.dirs(inst);
-    const pkg = loadReleaseSnapshot(dirs.release, inst.packageId);
-    const identity = identityFor(this.ctx.installationId, inst.id);
-    await verifyOwnedVolumes(this, op, pkg, identity, inst);
-    await assertHomeReady(this.ctx.crypto, inst.id, repo.resources(inst.id));
-    readSecrets(pkg, dirs.secrets, []);
-    const recorded = repo.resources(inst.id).filter((r) => r.kind === 'container');
-    if (!recorded.length) throw new HarborError('DATA_MISSING', 'no recorded containers for this instance; start cannot recreate them', { nextAction: 'Use remove and then reinstall if the instance was previously installed.' });
-    for (const r of recorded) {
-      const c = await docker.inspectContainer(r.dockerId ?? r.name);
-      if (!c) throw new HarborError('DATA_MISSING', `recorded container ${r.name} no longer exists`, { nextAction: 'Containers are missing. Use remove, then reinstall into the retained instance.' });
-      if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${r.name} is not owned by this instance`);
-    }
-    repo.updateInstance(inst.id, { desired: 'running' });
-    this.phase(op, 'applying', 'starting', 'starting existing containers');
-    repo.updateInstance(inst.id, { runtime: 'starting' });
-    // decision 184: the containers carry the resolver of the internet access they were created with; when that changed
-    // while the app was stopped (every app through the VPN, an update of its default), start re-creates them
-    const resourcesStale = renderedResourcesStale(this, dirs.runtime, inst, pkg);
-    if (renderedInternetStale(this, dirs.runtime, inst, pkg) || resourcesStale) {
-      this.event(op, 'starting', `${inst.name}'s ${resourcesStale ? 'CPU or memory limits' : 'internet access'} changed while it was stopped: re-creating its containers (same data and addresses)`);
-      const fresh = await renderAndValidate(this, op, pkg, identity, inst, dirs.runtime, readSecrets(pkg, dirs.secrets, []));
-      const created = await upAndRecord(this, op, { projectDir: dirs.runtime, projectName: identity.project, file: fresh }, identity, inst);
-      await checkReadiness(this, op, pkg, inst, created);
-      this.runsAgain(inst);
-      return;
-    }
-    const file = path.join(dirs.runtime, 'compose.yaml');
-    await ensureLinkNetworks(this, op, inst);
-    await syncLinkMembers(this, op, inst, 'own');
-    await syncSpaceMembers(this, op, inst);
-    if (needsEgress(this, inst)) await applyEgress(this, op, inst);
-    await ensureKernel(this, op, inst);
-    await this.ctx.compose.start({ projectDir: dirs.runtime, projectName: identity.project, file }, config.startTimeoutMs);
-    const containers = await recordProjectResources(this, op, identity, inst);
-    await syncLinkMembers(this, op, inst, 'all');
-    await checkReadiness(this, op, pkg, inst, containers);
-    this.runsAgain(inst);
-  }
-
-  private async stop(op: OperationRow, inst: InstanceRow, actor: string): Promise<void> {
-    const { repo, docker } = this.ctx;
-    this.phase(op, 'applying', 'stopping', 'persisting desired state stopped');
-    await engineOrThrow(this);
-    // A drive-guard stop halts containers but leaves desired running: the app
-    // was healthy and should come back by itself once its drive is back (the
-    // observer's auto-start handles that). Operator stops keep desired stopped.
-    const guardStop = actor === 'drive-guard';
-    if (!guardStop) repo.updateInstance(inst.id, { desired: 'stopped' });
-    const recorded = repo.resources(inst.id).filter((r) => r.kind === 'container');
-    // Application services first, then infrastructure, so dependents shut down before their dependencies.
-    for (const r of recorded) {
-      const c = await docker.inspectContainer(r.dockerId ?? r.name);
-      if (!c) {
-        this.event(op, 'stopping', `container ${r.name} is already absent`);
-        continue;
-      }
-      if (c.labels[LABELS.instance] !== inst.id) throw new HarborError('OWNERSHIP_CONFLICT', `container ${r.name} is not owned by this instance; not stopping it`);
-      if (c.state === 'running' || c.state === 'restarting' || c.state === 'paused') {
-        await docker.stopContainer(c.id, 15);
-        this.event(op, 'stopping', `stopped ${c.name}`);
-      }
-    }
-    for (const r of recorded) {
-      const c = await docker.inspectContainer(r.dockerId ?? r.name);
-      if (c && c.state === 'running') throw new HarborError('OPERATION_FAILED', `container ${r.name} is still running after stop`);
-    }
-    repo.updateInstance(inst.id, { runtime: 'stopped', readiness: 'unknown', observedAt: repo.now() });
   }
 
   // Full uninstall: remove (if needed), then delete every Docker volume this instance created (ownership
@@ -1015,7 +880,7 @@ export class OperationRunner implements AddressRun {
     const containers = await recordProjectResources(this, op, identity, inst);
     await syncLinkMembers(this, op, inst, 'all');
     await checkReadiness(this, op, pkg, inst, containers);
-    this.runsAgain(inst);
+    runsAgain(this, inst);
     const downtimeMs = Date.now() - started;
     this.opResult = { downtimeMs, places: cold?.succeeded ?? 0, failed: cold?.failed ?? [] };
     if (coldError || !cold || cold.succeeded === 0) {
