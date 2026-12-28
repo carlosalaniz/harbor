@@ -25,7 +25,7 @@ export function Notifications({ c, onOpenApp }: { c: Console; onOpenApp: (instan
     <section aria-labelledby="notif-h">
       <div className="row between">
         <div>
-          <h2 id="notif-h">Notifications</h2>
+          <h1 id="notif-h" className="page-h">Notifications</h1>
           <p className="muted">Updates, warnings and failures. Dismissing deletes a row; a problem that still exists comes back on the next check.</p>
         </div>
         {items.length > 0 && (

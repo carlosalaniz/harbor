@@ -50,7 +50,7 @@ export function SettingFields({ settings, draft, onChange }: { settings: Setting
               {isDefault ? (
                 <span>Default.</span>
               ) : (
-                <button type="button" className="btn small ghost" onClick={() => set(toDraft(s, s.default))} aria-label={`Reset ${s.label} to the default`}>
+                <button type="button" className="btn small ghost" onClick={() => set(toDraft(s, s.default))} aria-label={`Reset to default (${settingText(s, s.default)}): ${s.label}`}>
                   Reset to default ({settingText(s, s.default)})
                 </button>
               )}

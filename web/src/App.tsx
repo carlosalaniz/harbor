@@ -14,6 +14,7 @@ import { Publishing } from './app/pages/Publishing';
 import { Settings } from './app/pages/Settings';
 import { Store } from './app/pages/Store';
 import { useRoute, type Route } from './app/router';
+import { PAGE_NAME, pageTitle } from './app/page-title';
 import { applySurfacesOpacity, applyTheme, applyWallpaperPhoto, bootWallpaper, readSurfacesOpacity, readTheme, syncWallpaperPicture } from './app/theme';
 import { isMockUi } from './mock/api';
 import { Palette, usePaletteShortcut } from './app/Palette';
@@ -54,6 +55,7 @@ export function App() {
   const [setup, setSetup] = useState<SetupStatusDto | null | undefined>(undefined);
   useEffect(() => {
     if (view.kind !== 'login') return;
+    document.title = 'Log in · Harbor';
     api.setupStatus().then((s) => setSetup(s.needed ? s : null), () => setSetup(null));
   }, [view.kind]);
   const onAuthLost = useCallback((msg?: string) => {
@@ -378,10 +380,10 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const openPalette = useCallback(() => setPalette(true), []);
   usePaletteShortcut(openPalette);
 
-  // the browser tab carries the machine's name
+  // the browser tab carries the page and the machine's name
   useEffect(() => {
-    document.title = c.data.system?.deviceName ? `${c.data.system.deviceName} · Harbor` : 'Harbor';
-  }, [c.data.system?.deviceName]);
+    document.title = pageTitle(route.page, c.data.system?.deviceName);
+  }, [route.page, c.data.system?.deviceName]);
 
   // The wallpaper picture follows the daemon (uploaded or rotating); the version busts the cache when it changes.
   const wp = c.data.appearance?.wallpaper;
@@ -419,6 +421,17 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   }
   return (
     <div className="shell">
+      {/* focus moves by hand: the address after # belongs to the router */}
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
+        Skip to the page
+      </a>
       {c.data.system?.developerMode?.enabled && (
         <p className="devmode-banner" role="status">
           <span>
@@ -441,7 +454,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           </span>
           <span className="brand-name">Harbor</span>
         </div>
-        <button className="btn ghost search-btn" onClick={openPalette} aria-label="Search (Cmd+K)" title="Search apps, store and settings (⌘K)">
+        <button className="btn ghost search-btn" onClick={openPalette} title="Search apps, store and settings (⌘K)">
           <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
             <circle cx="9" cy="9" r="5.5" />
             <path d="m13.5 13.5 3 3" />
@@ -477,7 +490,8 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <span className="muted small">{c.data.system ? `Harbor ${c.data.system.version}` : ''}</span>
         </div>
       </nav>
-      <main className={`content ${page === 'settings' ? 'settings-page' : ''}`}>
+      <main id="main" tabIndex={-1} className={`content ${page === 'settings' ? 'settings-page' : ''}`}>
+        {(page === 'publishing' || page === 'platform') && <h1 className="visually-hidden">{PAGE_NAME[page]}</h1>}
         <HttpsBanner c={c} go={go} />
         {c.loadError && (
           <p className="error banner" role="alert">
@@ -672,7 +686,7 @@ function NotificationBell({ c, onOpenApp, onViewAll }: { c: ReturnType<typeof us
             <path d="M8.3 15.5c.3 1 1 1.5 1.7 1.5s1.4-.5 1.7-1.5" />
           </svg>
         </span>
-        <span>Notifications</span>
+        <span>Notifications</span>{' '}
         {unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
       </button>
       {open && (
@@ -846,7 +860,7 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
       {finishedInstall && inst && (
         <div className="next-step">
           {openUrl && (
-            <a className="btn primary" href={openUrl} target="_blank" rel="noopener noreferrer" aria-label={`Launch ${inst.name}`}>
+            <a className="btn primary" href={openUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open ${inst.packageName}: launch ${inst.name}`}>
               Open {inst.packageName}
             </a>
           )}

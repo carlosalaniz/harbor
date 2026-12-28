@@ -242,7 +242,7 @@ export function Guard() {
                         </button>
                       )}
                       {onlineApp && (
-                        <button className="btn ghost small" disabled={l === 'busy'} onClick={() => void lookup(b.address, true)} aria-label={`Ask ${onlineApp.name} about ${b.address}`}>
+                        <button className="btn ghost small" disabled={l === 'busy'} onClick={() => void lookup(b.address, true)} aria-label={`Ask online about ${b.address}, with ${onlineApp.name}`}>
                           Ask online
                         </button>
                       )}

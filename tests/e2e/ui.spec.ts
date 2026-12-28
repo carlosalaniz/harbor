@@ -202,9 +202,9 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await expect(about).toContainText(/After install/);
   await expect(about.getByRole('group', { name: 'Opens first at' })).toHaveCount(0);
   await about.getByRole('button', { name: 'How the encryption works' }).click();
-  await expect(about).toContainText("Linux's built-in encryption");
+  await expect(about).toContainText('a stolen drive cannot be read without the key');
   // the technical details wait behind Advanced
-  await about.getByText('More options: name, passphrase, folders, technical details').click();
+  await about.getByText(/^More options/).click();
   await expect(about.locator('code.path')).toContainText('excalidraw/excalidraw');
   await expect(about.getByRole('link', { name: 'Website ↗' })).toHaveAttribute('href', 'https://excalidraw.com');
   // Main address (decision 116) behind Change: only what is set up — this machine, plus the (fake) tailnet; full URLs, no ellipsis.
@@ -360,7 +360,8 @@ test('second package installs on a distinct port; drawer shows owned resources',
   await dismissRecovery(page);
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.instance')).toHaveCount(2);
-  const hrefs = await page.getByRole('link', { name: /^Open / }).evaluateAll((els) => els.map((e) => (e as { href: string }).href));
+  await expect(page.getByRole('link', { name: /: open / })).toHaveCount(2); // a tile is a link once its app runs
+  const hrefs = await page.getByRole('link', { name: /: open / }).evaluateAll((els) => els.map((e) => (e as { href: string }).href));
   expect(new Set(hrefs).size).toBe(2);
   await page.getByRole('button', { name: 'Details of bentopdf' }).click();
   const drawerOf = page.getByRole('dialog', { name: /bentopdf|BentoPDF/ }).first();
@@ -403,7 +404,7 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await page.getByRole('link', { name: 'Publishing' }).click();
   // decision 189: tailnet addresses sit in their own compact card
   const tailnet = page.getByRole('region', { name: 'On your tailnet' });
-  await expect(tailnet.getByRole('link', { name: /^https:\/\/harbor-test\.tail1234\.ts\.net:/ })).toBeVisible();
+  await expect(tailnet.getByRole('link', { name: /^:\d+$/ })).toHaveAttribute('href', /^https:\/\/harbor-test\.tail1234\.ts\.net:/);
   await expect(page.getByRole('region', { name: 'No domain yet' }).getByRole('button', { name: 'Publish excalidraw-2' })).toHaveCount(0);
   const published = page.getByRole('region', { name: 'On the internet' });
   // decision 195: Add a domain puts the app's one password up first, no basic auth
@@ -530,7 +531,7 @@ test('install page: a wrong-filesystem drive offers Format, not Mount or a passp
   await expect(dlg).toContainText(/erases everything/);
   const go = dlg.getByRole('button', { name: 'Format (erase everything)' });
   await expect(go).toBeDisabled();
-  await dlg.getByLabel(/Type .* to confirm/).fill('sdb1');
+  await dlg.getByLabel(/Type .* to confirm/).fill('USB20FD');
   await expect(go).toBeEnabled();
   await go.click();
   await expect(where.getByRole('button', { name: /Formatting/ })).toBeVisible();
@@ -538,7 +539,7 @@ test('install page: a wrong-filesystem drive offers Format, not Mount or a passp
   // (decision 106): the Harbor recovery key is what opens it elsewhere.
   await expect(where.locator('.choice-main strong').first()).toHaveText('USB20FD', { timeout: 30_000 });
   await expect(where).toContainText('Unplug the drive and BentoPDF pauses');
-  await where.getByText('More options: name, passphrase, folders, technical details').click();
+  await where.getByText(/^More options/).click();
   await expect(where.getByRole('button', { name: 'Use my own passphrase instead…' })).toBeVisible();
   await expect(where.getByLabel('Encryption passphrase for this app')).toHaveCount(0);
   await expect(where.getByRole('button', { name: 'Install BentoPDF' })).toBeEnabled();
@@ -560,7 +561,7 @@ test('install page: bring your own folder validates the path in the plan and mou
   await page.getByRole('button', { name: 'About Jellyfin' }).click();
   const about = page.getByRole('dialog');
   // decision 148: an own folder is an Advanced exception, labeled as not encrypted
-  await about.getByText('More options: name, passphrase, folders, technical details').click();
+  await about.getByText(/^More options/).click();
   await about.getByLabel(/Keep your media library in a folder of my own \(not encrypted\)/).check();
   // typed path (advanced) that does not exist
   await about.getByRole('button', { name: 'Choose folder for Your media library' }).click();
@@ -574,7 +575,7 @@ test('install page: bring your own folder validates the path in the plan and mou
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'About Jellyfin' }).click();
   const again = page.getByRole('dialog');
-  await again.getByText('More options: name, passphrase, folders, technical details').click();
+  await again.getByText(/^More options/).click();
   await again.getByLabel(/in a folder of my own/).check();
   // the picker: go to the Harbor data folder, create a folder, use it
   await again.getByRole('button', { name: 'Choose folder for Your media library' }).click();
@@ -670,7 +671,7 @@ test('storage: a wrong-filesystem drive offers Format first, then Eject once ext
   await expect(dlg).toContainText(/erases everything/);
   const go = dlg.getByRole('button', { name: 'Format (erase everything)' });
   await expect(go).toBeDisabled();
-  await dlg.getByLabel(/Type .* to confirm/).fill('sdb1');
+  await dlg.getByLabel(/Type .* to confirm/).fill('USB20FD');
   await expect(go).toBeEnabled();
   await go.click();
   // the row locks with a Formatting… spinner, then the drive is ext4 + mounted
@@ -723,10 +724,10 @@ test('storage: a non-ext4 drive offers Format as ext4 with typed confirmation', 
   await format.click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText(/erases everything/);
-  // the destructive button stays disabled until the device name is typed
+  // the destructive button stays disabled until the drive's label is typed
   const go = dlg.getByRole('button', { name: 'Format (erase everything)' });
   await expect(go).toBeDisabled();
-  await dlg.getByLabel(/Type .* to confirm/).fill('sdb1');
+  await dlg.getByLabel(/Type .* to confirm/).fill('USB20FD');
   await expect(go).toBeEnabled();
   await go.click();
   // the row locks with a Formatting… spinner, then the drive is ext4 + mounted
@@ -868,14 +869,14 @@ test('customize an app: name and emoji icon show on the launcher and in search; 
   // decision 131: Hide from Home — out of the launcher, behind a quiet "1 hidden app", and back
   await page.getByRole('button', { name: 'Details of memos' }).click();
   await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByLabel('Show memos on Home', { exact: true }).uncheck();
+  await page.getByRole('dialog').getByLabel('Show on Home: memos', { exact: true }).uncheck();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   const launcher = page.locator('.icons[aria-label="Installed apps"]');
   await expect(launcher.locator('.icon-tile[data-instance="memos"]')).toHaveCount(0);
   await page.getByText('1 hidden app', { exact: true }).click();
   await page.locator('.retained-list .icon-tile[data-instance="memos"]').getByRole('button', { name: 'Details of memos' }).click();
   await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByLabel('Show memos on Home', { exact: true }).check();
+  await page.getByRole('dialog').getByLabel('Show on Home: memos', { exact: true }).check();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   await expect(launcher.locator('.icon-tile[data-instance="memos"]')).toHaveCount(1);
   // decision 143: an encrypted app's passphrase — to my own, then back to Harbor's own key
@@ -1208,7 +1209,7 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await page.getByLabel('Device name').fill('Test Box');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Test Box' })).toBeVisible();
-  await expect(page).toHaveTitle('Test Box · Harbor');
+  await expect(page).toHaveTitle('Settings · Test Box · Harbor');
   await expect(page.getByText('Hostname')).toBeVisible();
 });
 
@@ -1651,7 +1652,7 @@ settings:
   const reviewBtn = form.getByRole('button', { name: 'Review', exact: true });
   await expect(reviewBtn).toBeDisabled(); // nothing changed yet
   await form.getByLabel('Memory cache precision', { exact: true }).selectOption('q8_0');
-  await form.getByRole('button', { name: 'Reset Context length (tokens) to the default', exact: true }).click();
+  await form.getByRole('button', { name: /^Reset to default .*Context length \(tokens\)$/ }).click();
   await expect(form.getByLabel('Context length (tokens)', { exact: true })).toHaveValue('8192');
   await reviewBtn.click();
   const plan = page.getByRole('dialog', { name: 'Review new settings' });
@@ -1675,7 +1676,7 @@ test('decision 170: a one-copy app shows only Open once installed, on its card a
   await expect(card.getByRole('link', { name: 'Open Tunnel E2E', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Install Tunnel E2E', exact: true })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Add another copy of Tunnel E2E', exact: true })).toHaveCount(0);
-  await card.getByRole('button', { name: 'About Tunnel E2E', exact: true }).click();
+  await card.getByRole('button', { name: /About Tunnel E2E$/ }).click();
   const about = page.getByRole('dialog');
   await expect(about).toContainText('runs as one copy per machine');
   await expect(about.getByRole('link', { name: 'Open Tunnel E2E', exact: true })).toBeVisible();
@@ -1697,7 +1698,7 @@ test('decision 170: a one-copy app shows only Open once installed, on its card a
   await expect(removed).toContainText('Removed · data kept');
   await expect(removed.getByRole('button', { name: 'Reinstall Tunnel E2E', exact: true })).toBeVisible();
   await expect(removed.getByRole('button', { name: 'Install Tunnel E2E', exact: true })).toHaveCount(0);
-  await removed.getByRole('button', { name: 'About Tunnel E2E', exact: true }).click();
+  await removed.getByRole('button', { name: /About Tunnel E2E$/ }).click();
   const page2 = page.getByRole('dialog');
   await expect(page2).toContainText('your removed copy still keeps its data');
   await expect(page2.getByRole('button', { name: 'Install Tunnel E2E now', exact: true })).toHaveCount(0);
@@ -1721,7 +1722,7 @@ test('decision 170: Store cards for 0, 1 and 2 copies; the second copy says so, 
   const first = page.getByRole('dialog');
   await expect(first.getByRole('note', { name: 'Another copy' })).toHaveCount(0);
   // a bad name typed under Advanced says why Install is greyed out (no silent dead button)
-  await first.getByText('More options: name, passphrase, folders, technical details', { exact: true }).click();
+  await first.getByText(/^More options/).click();
   const optional = first.getByLabel('Instance name for FreshRSS', { exact: true });
   await optional.fill('Bad_Name');
   await expect(first.getByRole('alert').filter({ hasText: 'Use lowercase letters' })).toBeVisible();
@@ -1892,7 +1893,7 @@ test.describe('queue', () => {
     const removeKuma = page.getByRole('dialog', { name: 'Remove uptime-kuma' });
     await removeKuma.getByRole('radio', { name: 'Delete everything', exact: true }).check();
     await removeKuma.getByLabel('Type uptime-kuma to confirm', { exact: true }).fill('uptime-kuma');
-    await removeKuma.getByRole('button', { name: 'Uninstall uptime-kuma completely', exact: true }).click();
+    await removeKuma.getByRole('button', { name: 'Uninstall uptime-kuma completely' }).click();
     let ask = page.getByRole('dialog');
     await expect(ask.getByRole('heading', { name: 'Queue: Uninstall Uptime Kuma', exact: true })).toBeVisible();
     await expect(ask).toContainText('Harbor is installing Uptime Kuma right now. Harbor will uninstall it as soon as that finishes');
@@ -1966,7 +1967,7 @@ test.describe('queue', () => {
     await expect(tray.getByRole('heading', { name: 'Immich is ready', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(tray.getByRole('list', { name: 'Waiting' })).toHaveCount(0);
     await expect(tray.getByRole('heading', { name: /^Queue · \d+ done$/ })).toBeVisible();
-    await expect(tray.getByRole('link', { name: 'Launch uptime-kuma', exact: true })).toBeVisible();
+    await expect(tray.getByRole('link', { name: 'Open Uptime Kuma: launch uptime-kuma', exact: true })).toBeVisible();
     // n8n was not stopped (its Stop was cancelled before it started)
     await page.getByRole('link', { name: 'Home' }).click();
     await expect(page.locator('.icon-tile[data-instance="n8n"]')).not.toContainText('Stopped');
@@ -2363,7 +2364,7 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   await expect(loose).toHaveCount(before - 2);
   // the app page: overview names the space, Access lists the names the other app uses
   await inSpace.first().getByRole('button', { name: /^Details of / }).click();
-  await page.getByRole('button', { name: 'Space: Productivity, shared network', exact: true }).click();
+  await page.getByRole('button', { name: /^Space Productivity, shared network/ }).click();
   const card = page.getByRole('region', { name: 'Space', exact: true });
   await expect(card.locator('code').first()).toHaveText(/^http:\/\/[a-z][a-z0-9-]*:\d+$/);
   await expect(card).toContainText('Shared network: not isolated');

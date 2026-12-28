@@ -129,7 +129,7 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
   *Picture of the day* (or your own) / flat *Harbor*.
 - Settings ≥ 1025 px: two columns that scroll on their own (the page itself does not); Overview starts with
   the Harbor version card (update button when a release is out).
-- Phones: Settings is a list; a section opens alone with *‹ Settings*. The dock uses short labels (Home,
+- Phones and tablets (up to 1024 px): Settings is a list; a section opens alone with *‹ Settings*. On phones the dock uses short labels (Home,
   Store, Publish, Platform, Alerts, Settings), carries the unread badge, and hides the duplicate bell.
 - Notifications carry their own buttons (`actions[]`, derived from the kind); the first is primary.
 - A locked machine key (daemon restarted) asks for the password inside the review dialog and carries on.

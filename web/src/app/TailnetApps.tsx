@@ -167,7 +167,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
                   <span className="muted small">not on Tailscale</span>
                 )}
                 {a.state === 'failed' && !a.url && (
-                  <button className="btn small" disabled={busy} onClick={() => void set(() => api.setTailnetAllIncluded(a.instanceId, true))} aria-label={`Try the Tailscale address of ${a.name} again`}>
+                  <button className="btn small" disabled={busy} onClick={() => void set(() => api.setTailnetAllIncluded(a.instanceId, true))} aria-label={`Try again: the Tailscale address of ${a.name}`}>
                     Try again
                   </button>
                 )}

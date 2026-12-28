@@ -3,6 +3,7 @@ import { appUrlFrom, type EndpointUrls } from './app-url';
 import { copiesOf, copyName, storeAction } from './copies';
 import type { CatalogItemDto, FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
 import { api } from '../api';
+import { FormatDriveDialog } from './FormatDriveDialog';
 import { fmtBytes, fmtTime, fmtVersion, monogram, plainStatus, updateLine } from './format';
 import { from12, minuteChoices, to12, uses12h, withHour24, withMinute } from './time-text';
 
@@ -51,8 +52,10 @@ export function StatusPill({ inst }: { inst: InstanceSummary }) {
   );
 }
 
-export function Dialog({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+// `bare` drops the heading row and closes on a click outside (the search box); the title is then only spoken.
+export function Dialog({ title, children, onClose, wide = false, bare = null }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; bare?: string | null }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const headingId = useId(); // dialogs can nest (install page → folder picker); each needs its own label
   // StrictMode-safe: the cleanup closes the element, but that close() must not
   // re-fire onClose (in dev StrictMode the mount → unmount → remount cycle
@@ -80,8 +83,16 @@ export function Dialog({ title, children, onClose, wide = false }: { title: stri
     el.addEventListener('close', handleClose);
     return () => {
       el.removeEventListener('close', handleClose);
+      // Removing an open <dialog> leaves the focus nowhere: give it back to what opened it (#61).
+      if (!el.isConnected && document.activeElement === document.body && opener?.isConnected) opener.focus({ preventScroll: true });
     };
-  }, []);
+  }, [opener]);
+  if (bare !== null)
+    return (
+      <dialog ref={ref} className={`dialog ${bare}`} aria-label={title} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        {children}
+      </dialog>
+    );
   return (
     <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''}`} aria-labelledby={headingId}>
       <div className="dialog-head">
@@ -118,8 +129,8 @@ export function StoreCard({ item, copies = [], removed = [], onOpen, onInstall, 
   const addCopy = action === 'open-or-copy';
   const outdated = outdatedCopy(copies);
   return (
-    <li className={`tile store ${addCopy || outdated ? 'two-actions' : ''}`}>
-      <button className="tile-main" onClick={onOpen} aria-label={`About ${item.name}`}>
+    <div className={`tile store ${addCopy || outdated ? 'two-actions' : ''}`}>
+      <button className="tile-main" onClick={onOpen}>
         <AppIcon packageId={item.id} icon={item.presentation.icon} name={item.name} size={56} />
         <div>
           <h3>{item.name}</h3>
@@ -142,6 +153,7 @@ export function StoreCard({ item, copies = [], removed = [], onOpen, onInstall, 
               <Pill tone={item.qualification === 'blocked' ? 'warn' : 'muted'}>{item.qualification === 'blocked' ? 'Live check failed' : 'Not yet live-checked'}</Pill>
             )}
           </p>
+          <span className="visually-hidden"> About {item.name}</span>
         </div>
       </button>
       {installed > 0 ? (
@@ -166,7 +178,7 @@ export function StoreCard({ item, copies = [], removed = [], onOpen, onInstall, 
           Install
         </button>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -250,7 +262,6 @@ export function FolderPicker({ title, hint, initial, onPick, onClose }: { title:
   const [typed, setTyped] = useState(initial ?? '');
   const [busyDevice, setBusyDevice] = useState<string | null>(null);
   const [formatTarget, setFormatTarget] = useState<HostStorageDto['devices'][number] | null>(null);
-  const [formatTyped, setFormatTyped] = useState('');
   const open = (p: string) => {
     setError(null);
     api.folders(p).then(setListing, (e: Error) => setError(e.message));
@@ -330,7 +341,6 @@ export function FolderPicker({ title, hint, initial, onPick, onClose }: { title:
     if (busyDevice) return;
     setBusyDevice(name);
     setFormatTarget(null);
-    setFormatTyped('');
     api.formatDevice(name).then(
       () => watchFormat(name),
       (e: Error) => {
@@ -454,7 +464,7 @@ export function FolderPicker({ title, hint, initial, onPick, onClose }: { title:
                         <button
                           className="btn small danger"
                           disabled={busyDevice !== null}
-                          onClick={() => (setFormatTyped(''), setFormatTarget(d))}
+                          onClick={() => setFormatTarget(d)}
                           aria-label={`Format ${d.label ?? d.name} as ext4`}
                         >
                           Format…
@@ -476,7 +486,7 @@ export function FolderPicker({ title, hint, initial, onPick, onClose }: { title:
                       <button
                         className="btn small danger"
                         disabled={busyDevice !== null}
-                        onClick={() => (setFormatTyped(''), setFormatTarget(d))}
+                        onClick={() => setFormatTarget(d)}
                         aria-label={busyDevice === d.name ? `Formatting ${d.label ?? d.name}` : `Format ${d.label ?? d.name} as ext4`}
                         aria-busy={busyDevice === d.name}
                       >
@@ -567,36 +577,12 @@ export function FolderPicker({ title, hint, initial, onPick, onClose }: { title:
         <button className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button className="btn primary" disabled={!listing || listing.path === '/'} onClick={() => listing && onPick(listing.path)} aria-label="Use this folder">
-          Use {listing ? listing.path : 'this folder'}
+        <button className="btn primary" disabled={!listing || listing.path === '/'} onClick={() => listing && onPick(listing.path)}>
+          Use this folder
         </button>
       </div>
       {formatTarget && (
-        <Dialog title={`Format ${formatTarget.label ?? formatTarget.name} as ext4?`} onClose={() => setFormatTarget(null)}>
-          <p>
-            This <strong>erases everything</strong> on {formatTarget.device} ({formatTarget.size}
-            {formatTarget.fsType ? `, currently ${formatTarget.fsType}` : ''}) and formats it as ext4 so Harbor can install encrypted apps on it. The drive is remounted at its usual place afterwards.
-          </p>
-          <p className="muted small">Harbor only formats removable drives — never the system disk. Formatting is refused while an app uses the drive.</p>
-          <label className="small">
-            <span>
-              Type <code>{formatTarget.name}</code> to confirm
-            </span>
-            <input value={formatTyped} onChange={(e) => setFormatTyped(e.target.value)} aria-label={`Type ${formatTarget.name} to confirm`} autoComplete="off" />
-          </label>
-          <div className="row end">
-            <button className="btn" onClick={() => setFormatTarget(null)}>
-              Cancel
-            </button>
-            <button
-              className="btn danger"
-              disabled={formatTyped.trim() !== formatTarget.name}
-              onClick={() => format(formatTarget.name)}
-            >
-              Format (erase everything)
-            </button>
-          </div>
-        </Dialog>
+        <FormatDriveDialog d={formatTarget} onClose={() => setFormatTarget(null)} onFormat={() => format(formatTarget.name)} />
       )}
     </Dialog>
   );
@@ -643,10 +629,10 @@ export function RecoveryCard({ words, note, title, onDismiss }: { words: string;
         </button>
       </p>
       <label className="row small">
-        <input type="checkbox" checked={acked} onChange={(e) => setAcked(e.target.checked)} aria-label="I wrote down the recovery key" /> I wrote it down
+        <input type="checkbox" checked={acked} onChange={(e) => setAcked(e.target.checked)} /> I wrote down the recovery key
       </label>
       <div className="row end">
-        <button className="btn primary small" type="button" disabled={!acked} onClick={onDismiss} aria-label="Dismiss recovery key" title={acked ? undefined : 'Confirm you wrote it down first'}>
+        <button className="btn primary small" type="button" disabled={!acked} onClick={onDismiss} aria-label="Done, dismiss recovery key" title={acked ? undefined : 'Confirm you wrote it down first'}>
           Done
         </button>
       </div>
