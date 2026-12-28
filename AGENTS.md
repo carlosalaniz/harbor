@@ -95,6 +95,8 @@ Key separations (do not blur them):
   A new exception is a decision, not a lint suppression.
 - Routes never touch Docker: `src/api/**` may not import a value from `src/docker/**` (lint-enforced);
   they go through plan → operation.
+- Programs are started through a function the unit tests replace (`exec`/`RootExec`, a `spawnFn`): a new import of
+  `node:child_process` in `src/` is a lint error; the files that have one are listed in `eslint.config.js` (#16).
 - A `switch` over a union lists every member and ends with `default: assertNever(x, '…')`
   (`src/assert-never.ts`, imported by `web/` too); `switch-exhaustiveness-check` (typed lint) does not
   count a catch-all `default` as handling the union.

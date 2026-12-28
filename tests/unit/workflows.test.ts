@@ -57,7 +57,7 @@ describe('GitHub workflows', () => {
 
   it('CI runs on the Node.js version a release ships', () => {
     const shipped = /NODE_PIN = \{ version: 'v([\d.]+)'/.exec(readFileSync(path.join(ROOT, 'scripts/package.mjs'), 'utf8'))![1];
-    const used = [...(read('ci.yml') + read('release.yml')).matchAll(/node-version: (\S+)/g)].map((m) => m[1]);
+    const used = [...(read('ci.yml') + read('release.yml') + read('live-docker.yml')).matchAll(/node-version: (\S+)/g)].map((m) => m[1]);
     expect(new Set(used)).toEqual(new Set([shipped]));
   });
 });
