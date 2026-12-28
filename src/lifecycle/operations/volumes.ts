@@ -38,8 +38,11 @@ export async function createOwnedVolumes(run: OpRun, op: OperationRow, pkg: Load
     const name = ownedVolumeName(identity, claim.composeVolume);
     const existing = await docker.inspectVolume(name);
     const token0 = existing?.labels[LABELS.token];
+    // This very app's volume, in the folder of the home it is about to use: Harbor made it, and then went back to an
+    // older copy of its database that does not know it (adopt after `recovery restore-copy`).
+    const inThisHome = homeDir !== null && !later && existing?.device === path.join(sealedDir(homeDir), claim.composeVolume);
     // (an update cannot tell whether such a volume is inside the app's home, so there it is refused below)
-    if ((retry || (later && !homeDir)) && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
+    if ((retry || inThisHome || (later && !homeDir)) && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
       // made by the cut try, which had no time to write it down
       const device = homeDir ? ensureClaimFolder(homeDir, claim.composeVolume) : null;
       record({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token: token0, metadata: { createdAt: existing.createdAt, storageId: claim.id, ...(device ? { homePath: device } : {}) } });

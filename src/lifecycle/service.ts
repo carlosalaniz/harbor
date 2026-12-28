@@ -1205,6 +1205,17 @@ export class ApplicationService {
     }
   }
 
+  // Every place this entry keeps its data in is gone: nothing is lost when the entry goes. A place that cannot be
+  // checked, and a folder of the operator's own, count as there.
+  private async dataIsGone(instanceId: string): Promise<boolean> {
+    const places = this.ctx.repo.resources(instanceId).filter((r) => r.kind === 'volume' || r.kind === 'bind');
+    if (!places.length || places.some((r) => r.kind === 'bind')) return false;
+    const home = places.find((r) => r.role === '__home__');
+    if (home) return !existsSync(home.name);
+    for (const v of places) if (await this.ctx.docker.inspectVolume(v.name)) return false;
+    return true;
+  }
+
   // Adopt a found app home onto this machine with its encryption passphrase
   // (or recovery key): verify once, then LEAVE LOCKED. The adopted instance
   // records the home with no machine wrapping, so it shows locked until the
@@ -1215,9 +1226,16 @@ export class ApplicationService {
     assertHomeFolders(home, [], { mayMiss: true });
     const masterKey = await unlockAppHome(home, passphrase);
     try {
-      // decision 183: a row freed by an adopt cancelled before it ran is not "adopted here" (acceptPlan brings it back)
+      // A row that is only history (an adopt cancelled before it ran, decision 183, or an app uninstalled completely while
+      // this folder stayed) is not "adopted here": acceptPlan brings it back.
       const here = this.ctx.repo.instance(manifest.instanceId);
-      if (here && !(here.purgedAt && !here.everInstalled)) throw new HarborError('NAME_CONFLICT', `this machine already has an instance for ${manifest.displayName}`, { nextAction: 'That app is already adopted here.' });
+      if (here && !here.purgedAt) {
+        // After going back to an older database copy, the entry may be from before the app was encrypted or moved here.
+        const leftover = await this.dataIsGone(here.id);
+        throw new HarborError('NAME_CONFLICT', `this machine already has an instance for ${manifest.displayName}`, {
+          nextAction: leftover ? `Its entry (${here.name}) is older than this folder, and the data it knew is gone. Choose Uninstall completely for ${here.name} (this folder stays), then adopt the folder again.` : 'That app is already adopted here.',
+        });
+      }
       const pkg = this.ctx.packages.load(manifest.packageId);
       // Decision 163/179: the person adopting accepts the package's permissions (gpu included) up front, before
       // anything touches the drive or this machine's records (adopt submits its own plan)
@@ -1871,10 +1889,10 @@ export class ApplicationService {
 
     if (plan.kind === 'install') {
       if (repo.instanceByName(plan.proposal.name)) throw new HarborError('NAME_CONFLICT', `instance name ${plan.proposal.name} is no longer free`);
-      // decision 183: an adopt's id comes from the drive; a row an earlier adopt left when it was cancelled before it
-      // ran is brought back for it (purged, never installed), any other existing row is a conflict
+      // decision 183: an adopt's id comes from the drive; a row that is only history (that app was uninstalled
+      // completely here, or an earlier adopt was cancelled before it ran) is brought back for it; any other row is a conflict
       const prior = repo.instance(plan.instanceId);
-      const revive = prior !== null && opts.adoptedHome !== undefined && prior.purgedAt !== null && !prior.everInstalled;
+      const revive = prior !== null && opts.adoptedHome !== undefined && prior.purgedAt !== null;
       if (prior && !revive) throw new HarborError('STATE_CHANGED', 'plan instance already exists');
       // Install-location plans need their passphrase at submit time (it is
       // never in the plan itself). Refuse here — not at apply — so a missing

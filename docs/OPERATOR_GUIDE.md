@@ -564,6 +564,11 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
   its data. Data you deleted with a full uninstall does not come back.
 - **An app you installed later** is not in Harbor any more. It keeps running with its data, but Harbor cannot manage it,
   and its internet limits and the password in front of it may stop working.
+  - Is it encrypted, or is the whole app on a drive? You get it back: Settings → Storage → *Adopt…*, or
+    `sudo /opt/harbor/bin/harbor adopt <folder of the app>`, with its passphrase or the 12 recovery words.
+- **An app you encrypted or moved later:** its old entry in Harbor knows only the place where the data was before. First
+  choose **Uninstall completely** for that entry; the encrypted folder stays, because the entry does not know it. Then
+  adopt the folder as above. *Adopt* itself tells you when this is the case; do not uninstall an app before it says so.
 - **Settings, addresses, backup places and history** go back to that day.
 
 ### Failure states

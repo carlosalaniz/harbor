@@ -26,6 +26,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 **When something goes wrong**
 
 - A failed install has a **Try again** button, and the reason is one plain sentence.
+- After going back to an older copy of the database, an encrypted app that is newer than the copy can be adopted again.
 - A drive you mounted yourself that Harbor may not write to: Harbor now gives the command that allows it. Before, the
   install page offered to format the drive, which erases it.
 - `harbor install`, `move` and `backup restore-app` take the drive itself: `--location /mnt/usb`. `harbor storage` lists

@@ -656,9 +656,9 @@ export class Repo {
         i.everInstalled ? 1 : 0, i.releaseDir, j(i.releaseHashes), j(i.endpoints), j(i.secrets), i.activeOperationId, now, now, i.autoUpdate ? 1 : 0,
       );
   }
-  // Decision 183: an adopt cancelled before it ran leaves its row freed (purged; its operations still point at it). The
-  // id comes from the drive, so adopting the same app again brings that row back as a fresh one (as insertInstance
-  // would write it). Only a row that never ran: a full uninstall of an app that did run keeps its history.
+  // Decision 183: an adopt cancelled before it ran leaves its row freed (purged; its operations still point at it), and
+  // so does a full uninstall whose data was not there to delete (an unplugged drive, an older copy of the database). The
+  // id comes from the folder, so adopting that app brings the row back as a fresh one (as insertInstance would write it).
   reviveInstance(i: Parameters<Repo['insertInstance']>[0]): boolean {
     const now = this.now();
     return (
@@ -667,7 +667,7 @@ export class Repo {
           `UPDATE instances SET name = ?, project = ?, package_id = ?, revision = ?, generation = ?, desired = ?, install_state = ?, runtime = ?, readiness = ?, observed_at = NULL,
             ever_installed = ?, release_dir = ?, release_hashes_json = ?, endpoints_json = ?, secrets_json = ?, active_operation_id = ?, last_operation_id = NULL,
             created_at = ?, updated_at = ?, auto_update = ?, purged_at = NULL, display_name = NULL, icon_json = NULL, primary_exposure = 'loopback', primary_host = NULL
-           WHERE id = ? AND purged_at IS NOT NULL AND ever_installed = 0`,
+           WHERE id = ? AND purged_at IS NOT NULL`,
         )
         .run(
           i.name, i.project, i.packageId, i.revision, i.generation, i.desired, i.installState, i.runtime, i.readiness,

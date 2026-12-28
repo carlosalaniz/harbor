@@ -10,6 +10,7 @@ import { serveNotStarted, type NotStartedServer } from '../../src/not-started.js
 import { listDbCopies, makeDbCopy } from '../../src/state/copies.js';
 import { DiskReserve } from '../../src/state/reserve.js';
 import { restoreDbCopy } from '../../src/storage/restore-copy.js';
+import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import { ADMIN, startHarness, type Harness } from './harness.js';
 
 // REL-15 and REL-16 through the daemon, the API and the CLI. "Full" is SQLite's page limit on the daemon's own
@@ -168,6 +169,58 @@ describe('apps after going back to an older copy', () => {
       await run({ kind: 'reinstall', instanceId: id });
       expect(await app(id)).toMatchObject({ runtime: 'running' });
     }
+  });
+
+  // Found on a real machine (2026-12-28): both refused, so the newest encrypted apps had no way back into Harbor.
+  it('encrypted apps: one installed later is adopted as it is; one encrypted later after Harbor forgot the old entry', async () => {
+    h = await startHarness({ overrides: { crypto: new FakeCryptoProvider() } });
+    const place = { dir: path.join(h.userDataDir, 'harbor-apps', 'memos') };
+    const first = await h.api.run({ kind: 'install', packageId: 'memos', name: 'first', location: place });
+    const words = first.op.result?.['installationRecoveryKey'] as string;
+    expect(words.split(' ')).toHaveLength(12);
+    const sealed = await run({ kind: 'install', packageId: 'memos', name: 'sealed' });
+    await copyNow();
+    await run({ kind: 'seal', instanceId: sealed });
+    const later = await run({ kind: 'install', packageId: 'memos', name: 'later', location: place });
+    for (const name of ['sealed', 'later']) writeFileSync(path.join(place.dir, name, 'volumes', 'data', 'note.txt'), `the data of ${name}`);
+
+    await h.daemon.close();
+    restoreDbCopy(h.stateDir, 'latest');
+    await h.restart();
+
+    const adopt = async (name: string, id: string) => {
+      const home = path.join(place.dir, name);
+      const inst = await h!.api.expect<InstanceSummary>(201, 'POST', '/v1/found-apps/adopt', { home, passphrase: words, name });
+      expect(inst.id).toBe(id);
+      const op = await h!.api.waitOperation(inst.operationId!);
+      expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+      expect(await app(id)).toMatchObject({ name, installState: 'installed', home: { path: home } });
+      expect(readFileSync(path.join(home, 'volumes', 'data', 'note.txt'), 'utf8')).toBe(`the data of ${name}`);
+      expect([...h!.fake.volumes.values()].filter((v) => v.labels['io.harbor.preview/instance'] === id && v.device?.startsWith(home)).length).toBeGreaterThan(0);
+    };
+    await adopt('later', later);
+
+    const refused = await h.api.expectError(409, 'NAME_CONFLICT', 'POST', '/v1/found-apps/adopt', { home: path.join(place.dir, 'sealed'), passphrase: words });
+    expect(refused.error.nextAction).toMatch(/Uninstall completely/);
+    await run({ kind: 'purge', instanceId: sealed }); // the old entry knows only the plain volume, which is gone
+    await adopt('sealed', sealed);
+  });
+
+  it('a volume of the same name that is not in the folder of the app stays refused', async () => {
+    h = await startHarness({ overrides: { crypto: new FakeCryptoProvider() } });
+    const place = { dir: path.join(h.userDataDir, 'harbor-apps', 'memos') };
+    const first = await h.api.run({ kind: 'install', packageId: 'memos', name: 'first', location: place });
+    const words = first.op.result?.['installationRecoveryKey'] as string;
+    await copyNow();
+    const later = await run({ kind: 'install', packageId: 'memos', name: 'later', location: place });
+    const vol = [...h.fake.volumes.values()].find((v) => v.labels['io.harbor.preview/instance'] === later)!;
+    vol.device = '/somewhere/else';
+    await h.daemon.close();
+    restoreDbCopy(h.stateDir, 'latest');
+    await h.restart();
+    const inst = await h.api.expect<InstanceSummary>(201, 'POST', '/v1/found-apps/adopt', { home: path.join(place.dir, 'later'), passphrase: words });
+    expect((await h.api.waitOperation(inst.operationId!)).error).toMatchObject({ code: 'OWNERSHIP_CONFLICT' });
+    expect(h.fake.volumes.has(vol.name)).toBe(true);
   });
 });
 

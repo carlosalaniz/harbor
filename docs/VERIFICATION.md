@@ -1388,6 +1388,10 @@ Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12
 | Backup, cut while it writes | the app starts again by itself after the login, the bell says so, the next backup works |
 | Update of Harbor to a build that does not start | back on the old version after 94 s; the app containers were not touched. **Found:** Settings said *Updating* for ever. Fixed (`tests/unit/web-self-update-text.test.ts`) |
 | A drive with a whole app on it is pulled out, then comes back | the app stops within 5 s, the bell says why; 10 s after the drive is back the app runs with its data. **Found:** an ext4 drive owned by root led to *Format*. Fixed (`tests/unit/install-location.test.ts`) |
+| The disk is full (0 bytes free) | login, a restart of Harbor and the apps work; the bell says it, and stops saying it when there is room |
+| The database is damaged | the page and `harbor` say so in plain words, the apps keep running; after `recovery restore-copy` Harbor was up in 10 s |
+| Encrypted apps newer than that copy | **Found:** no way back into Harbor. Fixed (`tests/integration/database-recovery.test.ts`); on the same machine `harbor adopt` then took back an app installed later and an app encrypted later, with their data |
+| `harbor uninstall --keep-data`, then a new install | all apps healthy after `harbor repair`, data there |
 | Password in front of an app | a browser is sent to the login page, a program gets 401 |
 | An app without internet | no way out, no `CAP_NET_RAW`, still answers on the network |
 
