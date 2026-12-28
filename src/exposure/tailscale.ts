@@ -80,9 +80,9 @@ export interface TailscaleProvider {
 
 export type TailscaleRunner = (bin: string, args: string[], timeoutMs?: number) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
-const run: TailscaleRunner = async (bin, args, timeoutMs = 30_000) => {
+const cliRunner = (spawnFn: typeof spawn): TailscaleRunner => async (bin, args, timeoutMs = 30_000) => {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    const child = spawnFn(bin, args, { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
     let stdout = '';
     let stderr = '';
     const t = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
@@ -102,9 +102,9 @@ const run: TailscaleRunner = async (bin, args, timeoutMs = 30_000) => {
 // `tailscale up` without an auth key blocks until the browser login completes; we only need the URL it prints,
 // so read its output until the URL appears (or the process ends), then let go of the CLI. The backend keeps the
 // login attempt open, and `status` reports Running once the operator approves it in the browser.
-function runUntilUrl(bin: string, args: string[], timeoutMs: number): Promise<{ code: number | null; output: string; url: string | null }> {
+function runUntilUrl(spawnFn: typeof spawn, bin: string, args: string[], timeoutMs: number): Promise<{ code: number | null; output: string; url: string | null }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    const child = spawnFn(bin, args, { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
     let output = '';
     let done = false;
     const finish = (code: number | null) => {
@@ -144,9 +144,10 @@ export class TailscaleCli implements TailscaleProvider {
   readonly description: string;
   // `runner` runs the CLI (tests hand in a fake transport so the real parsing below runs without a tailscale binary)
   private readonly run: TailscaleRunner;
-  constructor(private readonly bin = '/usr/bin/tailscale', runner: TailscaleRunner = run) {
+  // `spawnFn` starts it: the browser login reads the output while the CLI still runs, which a runner cannot
+  constructor(private readonly bin = '/usr/bin/tailscale', runner?: TailscaleRunner, private readonly spawnFn: typeof spawn = spawn) {
     this.description = `${bin}`;
-    this.run = runner;
+    this.run = runner ?? cliRunner(spawnFn);
   }
 
   async installed(): Promise<boolean> {
@@ -225,9 +226,9 @@ export class TailscaleCli implements TailscaleProvider {
       return { loginUrl: null };
     }
     // Interactive path: read the login URL as soon as the CLI prints it (the control server can take a while).
-    let r = await runUntilUrl(this.bin, ['up', ...base], 45_000);
+    let r = await runUntilUrl(this.spawnFn, this.bin, ['up', ...base], 45_000);
     const again = suggestedUpArgs(r.output);
-    if (!r.url && again) r = await runUntilUrl(this.bin, ['up', ...again], 45_000);
+    if (!r.url && again) r = await runUntilUrl(this.spawnFn, this.bin, ['up', ...again], 45_000);
     if (r.url) return { loginUrl: r.url };
     // an earlier attempt may still be pending inside tailscaled
     const st = await this.run(this.bin, ['status', '--json']).catch(() => null);

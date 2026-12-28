@@ -163,7 +163,7 @@ export async function runGuardStep(action: GuardAction, stateDir: string, log: L
 }
 
 // Uninstall: Harbor's table and its root files.
-export async function removeGuard(log: Log): Promise<void> {
-  await turnOff(GUARD_HOST, log).catch(() => undefined);
-  rmSync(GUARD_ROOT_DIR, { recursive: true, force: true });
+export async function removeGuard(log: Log, h: GuardHost = GUARD_HOST): Promise<void> {
+  await turnOff(h, log).catch(() => undefined);
+  rmSync(h.rootDir, { recursive: true, force: true });
 }

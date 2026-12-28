@@ -207,9 +207,12 @@ export class DockerodeAdapter implements DockerAdapter {
     // driverOpts root a named volume at an arbitrary path (local driver bind):
     // { type: 'none', o: 'bind', device: '/mnt/drive/harbor-apps/<app>/volumes/<claim>' }.
     // Used for install-location apps whose whole home lives on a drive.
-    const v = await this.docker.createVolume({ Name: name, Driver: 'local', Labels: labels, ...(opts.driverOpts ? { DriverOpts: opts.driverOpts } : {}) });
-    const info = v as unknown as { Name: string; Labels?: Record<string, string>; CreatedAt?: string; Driver: string };
-    return { name: info.Name, labels: info.Labels ?? {}, createdAt: info.CreatedAt ?? null, driver: info.Driver };
+    await this.docker.createVolume({ Name: name, Driver: 'local', Labels: labels, ...(opts.driverOpts ? { DriverOpts: opts.driverOpts } : {}) });
+    // dockerode answers with a handle, not the volume: read it back, its labels prove whose it is
+    const info = await this.inspectVolume(name);
+    if (!info) throw new Error(`volume ${name} vanished right after it was created`);
+    // createdAt stays unrecorded, as before: a recorded one is compared on every start
+    return { ...info, createdAt: null };
   }
 
   async removeVolume(name: string): Promise<void> {

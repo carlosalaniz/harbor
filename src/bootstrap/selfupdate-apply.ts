@@ -62,8 +62,8 @@ function writeStatus(stateDir: string, version: string, state: State, message: s
 
 // null: the file is not there (HTTP 404); only --allow-unsigned accepts that, and only for the signature.
 // `signal`: the shared download deadline (BUDGET.downloadMs), so a stalled connection cannot eat the unit's time.
-async function download(url: string, maxBytes: number, signal: AbortSignal): Promise<Buffer | null> {
-  const res = await fetch(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow', signal });
+async function download(get: typeof fetch, url: string, maxBytes: number, signal: AbortSignal): Promise<Buffer | null> {
+  const res = await get(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow', signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new HarborError('OPERATION_FAILED', `download of ${url} failed: HTTP ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());
@@ -149,13 +149,28 @@ export function readLocalRelease(local: { archive: string; sums: string; sig: st
 export async function applySelfUpdate(version: string, repo: string, log: (m: string) => void, local: { archive: string; sums: string; sig: string } | undefined, opts: ApplyOptions): Promise<void> {
   if (!RELEASE_VERSION.test(version)) throw new HarborError('INVALID_REQUEST', `not a release version: ${version}`);
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', 'self-update apply must run as root (it is started by harbor-self-update@.service)');
+  const stateDir = configuredStateDir();
+  await runSelfUpdate(version, repo, log, local, opts, { work: WORK, stateDir, get: fetch, execOk, install: (dir) => installWithRollback(version, dir, log, defaultSeams(stateDir)) });
+}
+
+// What a self-update reaches outside itself: its work folder, GitHub, tar and the install (tests pass fakes, issue #16).
+export interface UpdateHost {
+  work: string;
+  stateDir: string;
+  get: typeof fetch;
+  execOk: typeof execOk;
+  install: (dir: string) => Promise<'succeeded' | 'rolled-back'>;
+}
+
+// Everything after the root check (exported for the unit tests).
+export async function runSelfUpdate(version: string, repo: string, log: (m: string) => void, local: { archive: string; sums: string; sig: string } | undefined, opts: ApplyOptions, h: UpdateHost): Promise<void> {
   checkTargetVersion(version, opts.running, Boolean(opts.allowDowngrade));
   if (compareVersions(version, opts.running) < 0) log(`--allow-downgrade: installing ${version} over the running ${opts.running}`);
   const name = archiveName(version);
   const base = `https://github.com/${repo}/releases/download/v${version}`;
-  mkdirSync(WORK, { recursive: true, mode: 0o700 });
-  const archive = path.join(WORK, name);
-  const stateDir = configuredStateDir();
+  const { work, stateDir } = h;
+  mkdirSync(work, { recursive: true, mode: 0o700 });
+  const archive = path.join(work, name);
   try {
     let files: { archive: Buffer; sums: Buffer; sig: Buffer | null; local?: boolean };
     if (local) {
@@ -164,11 +179,11 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
     } else {
       writeStatus(stateDir, version, 'downloading', `downloading ${name} from GitHub`);
       const deadline = AbortSignal.timeout(BUDGET.downloadMs);
-      const sums = await download(`${base}/${SUMS_FILE}`, 64 * 1024, deadline);
+      const sums = await download(h.get, `${base}/${SUMS_FILE}`, 64 * 1024, deadline);
       if (!sums) throw new HarborError('OPERATION_FAILED', `release ${version} has no ${SUMS_FILE} (HTTP 404)`);
-      const sig = await download(`${base}/${SUMS_SIG_FILE}`, MAX_SIGNATURE_BYTES, deadline);
+      const sig = await download(h.get, `${base}/${SUMS_SIG_FILE}`, MAX_SIGNATURE_BYTES, deadline);
       log(`downloading ${base}/${name}`);
-      const bytes = await download(`${base}/${name}`, 400 * 1024 * 1024, deadline);
+      const bytes = await download(h.get, `${base}/${name}`, 400 * 1024 * 1024, deadline);
       if (!bytes) throw new HarborError('OPERATION_FAILED', `release ${version} has no ${name} (HTTP 404)`);
       files = { archive: bytes, sums, sig };
     }
@@ -178,12 +193,12 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
     // nothing is written before the signature and the checksum both check out
     log(`checksum verified (${checked.sha256.slice(0, 16)}…)`);
     writeFileSync(archive, files.archive, { mode: 0o600 });
-    const dir = path.join(WORK, name.replace(/\.tar\.gz$/, ''));
+    const dir = path.join(work, name.replace(/\.tar\.gz$/, ''));
     rmSync(dir, { recursive: true, force: true });
-    await execOk('/usr/bin/tar', ['-xzf', archive, '-C', WORK], { timeoutMs: BUDGET.tarMs });
+    await h.execOk('/usr/bin/tar', ['-xzf', archive, '-C', work], { timeoutMs: BUDGET.tarMs });
     if (!existsSync(path.join(dir, 'bin', 'harbor'))) throw new HarborError('OPERATION_FAILED', `archive did not extract to ${dir}`);
     refuseSchemaDowngrade(version, releaseSchemaVersion(dir), stateDir);
-    const outcome = await installWithRollback(version, dir, log, defaultSeams(stateDir));
+    const outcome = await h.install(dir);
     if (outcome === 'rolled-back') return;
     rmSync(archive, { force: true });
     rmSync(dir, { recursive: true, force: true });

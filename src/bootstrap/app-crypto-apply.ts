@@ -61,10 +61,12 @@ function requireRoot(what: string): void {
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', `${what} must run as root`);
 }
 
-// The host a step acts on: commands and binary checks (root-host.ts) plus the tmpfs folder for --key=FILE.
+// The host a step acts on: commands and binary checks (root-host.ts), the tmpfs folder for --key=FILE and the rule for
+// where an app home may be (a unit test has no /mnt).
 // Production always uses CRYPTO_HOST; unit tests pass a recording fake and a temp folder (issue #16).
 export interface CryptoHost extends RootExec {
   keyDir: string;
+  allowedHome: (home: string) => boolean;
 }
 
 // ---------------------------------------------------------------- filesystem readiness
@@ -170,7 +172,7 @@ async function readKeyFromFifo(h: CryptoHost, fifo: string): Promise<string> {
 // RAM only), never on a disk: zeroing a file on ext4 writes new blocks and leaves the key in the old ones (and in
 // the journal), where anyone imaging the disk later could carve every app's master key.
 export const KEY_FILE_DIR = '/run/harbor-crypto';
-const CRYPTO_HOST: CryptoHost = { ...ROOT_EXEC, keyDir: KEY_FILE_DIR };
+const CRYPTO_HOST: CryptoHost = { ...ROOT_EXEC, keyDir: KEY_FILE_DIR, allowedHome: isAllowedHomePath };
 function writeKeyFile(h: CryptoHost, masterKeyHex: string): string {
   // Releases before 0.31.0 put the file under /root; a crash could leave one behind.
   try {
@@ -205,7 +207,7 @@ async function withKeyFile<T>(h: CryptoHost, masterKeyHex: string, fn: (keyFile:
 
 // ---------------------------------------------------------------- fscrypt steps
 
-export async function dirStatus(dir: string, h: CryptoHost = CRYPTO_HOST): Promise<FscryptDirStatus> {
+export async function dirStatus(dir: string, h: Pick<CryptoHost, 'exec'> = CRYPTO_HOST): Promise<FscryptDirStatus> {
   const s = fscryptStatusArgs(dir);
   const r = await h.exec(s.file, s.args, { timeoutMs: 30_000 });
   if (r.code !== 0) {
@@ -299,6 +301,29 @@ function treeSummary(root: string): { entries: number; bytes: number } {
   return { entries, bytes };
 }
 
+// A migration cut by a power cut leaves <volumes>.plain-<time> beside the folder. While copying, the plain copy is
+// whole and the new folder has at most as much: put the plain copy back and start again. While deleting (only after
+// the sealed copy was checked and on the disk), the plain copy is the smaller one: finish deleting it. Entries and
+// sizes are readable without the key, so this works on a locked folder too.
+function settleCutMigration(home: string, dir: string, log: Log): void {
+  const left = readdirSync(home).filter((n) => /^volumes\.plain-\d+$/.test(n));
+  if (!left.length) return;
+  const plain = path.join(home, left[0]!);
+  if (left.length > 1 || !lstatSync(plain).isDirectory()) {
+    throw new HarborError('INVALID_STATE', `${home} holds more than one plain copy of this app's data (${left.join(', ')}); Harbor changed nothing`, { nextAction: 'Look into these folders on the machine, keep the one with your data and move the others away, then Start again.' });
+  }
+  const old = treeSummary(plain);
+  const sealed = existsSync(dir) ? treeSummary(dir) : { entries: 0, bytes: 0 };
+  if (old.entries <= sealed.entries && old.bytes <= sealed.bytes && (old.entries < sealed.entries || old.bytes < sealed.bytes)) {
+    log(`an earlier sealing was cut while deleting ${plain}; deleting the rest`);
+    rmSync(plain, { recursive: true, force: true });
+    return;
+  }
+  log(`an earlier sealing was cut before it finished; putting ${plain} back and starting again`);
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(plain, dir);
+}
+
 // Seal a home whose volumes dir already holds plaintext data (installed
 // before sealing worked, or on a host that could not seal at the time):
 // move the plaintext aside, seal a fresh empty dir under the same path,
@@ -308,6 +333,7 @@ function treeSummary(root: string): { entries: number; bytes: number } {
 // original dir back into place — the app keeps working unsealed and the
 // error says why.
 async function migrateDir(h: CryptoHost, home: string, dir: string, protectorName: string, masterKeyHex: string, log: Log): Promise<void> {
+  settleCutMigration(home, dir, log);
   const st = await dirStatus(dir, h);
   if (st.encrypted) {
     log(`${dir} is already sealed; unlocking`);
@@ -352,6 +378,8 @@ async function migrateDir(h: CryptoHost, home: string, dir: string, protectorNam
     if (after.entries !== before.entries || after.bytes !== before.bytes) {
       throw new HarborError('OPERATION_FAILED', `copied tree differs from the original (${after.entries}/${before.entries} entries, ${after.bytes}/${before.bytes} bytes)`);
     }
+    // on the disk before the only other copy goes: a delete can reach the disk ahead of the new files' contents
+    await h.execOk('/usr/bin/sync', ['-f', dir], { timeoutMs: 60 * 60_000 });
   } catch (e) {
     rollback(`copy-back failed (${e instanceof Error ? e.message : String(e)})`);
     throw e;
@@ -420,7 +448,7 @@ async function importVolumes(h: CryptoHost, instanceId: string, home: string, di
 // on a disk. Verified by entry count and bytes; a failure empties the target's volumes again. The source
 // is left as it was — the daemon deletes it only after the app has started from the target.
 async function transferHome(h: CryptoHost, instanceId: string, home: string, target: string, log: Log): Promise<void> {
-  checkHome(target, instanceId);
+  checkHome(h, target, instanceId);
   if (target === home) throw new HarborError('INVALID_REQUEST', 'source and target are the same home');
   const src = sealedDir(home);
   const dst = sealedDir(target);
@@ -471,8 +499,8 @@ function readRequest(file: string, expected: AppCryptoAction): AppCryptoRequest 
   return r as AppCryptoRequest;
 }
 
-function checkHome(home: string, instanceId: string): string {
-  if (!isAllowedHomePath(home)) throw new HarborError('INVALID_REQUEST', `${home} is not an app home path Harbor may seal (expected <drive>/harbor-apps/<package>/<instance> under /mnt, /media or ${PRODUCT.paths.data})`);
+function checkHome(h: CryptoHost, home: string, instanceId: string): string {
+  if (!h.allowedHome(home)) throw new HarborError('INVALID_REQUEST', `${home} is not an app home path Harbor may seal (expected <drive>/harbor-apps/<package>/<instance> under /mnt, /media or ${PRODUCT.paths.data})`);
   let real: string;
   try {
     real = realpathSync(home);
@@ -487,25 +515,29 @@ function checkHome(home: string, instanceId: string): string {
 }
 
 export async function applyAppCrypto(spec: string, log: Log): Promise<void> {
-  const { instanceId, action } = parseAppCryptoSpec(spec);
-  const h = CRYPTO_HOST;
+  parseAppCryptoSpec(spec);
   requireRoot('app-crypto');
-  const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
-  const files = appCryptoFiles(config.stateDir, instanceId);
+  await runAppCryptoStep(spec, loadConfig(`${PRODUCT.paths.etc}/harbor.json`).stateDir, log);
+}
+
+// Everything after the root check, against `h` (exported for the unit tests, issue #16).
+export async function runAppCryptoStep(spec: string, stateDir: string, log: Log, h: CryptoHost = CRYPTO_HOST): Promise<void> {
+  const { instanceId, action } = parseAppCryptoSpec(spec);
+  const files = appCryptoFiles(stateDir, instanceId);
   const now = () => new Date().toISOString();
   let request: AppCryptoRequest;
   try {
     request = readRequest(files.request, action);
     rmSync(files.request, { force: true });
-    checkHome(request.home, instanceId);
+    checkHome(h, request.home, instanceId);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    writeStatus(config.stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
+    writeStatus(stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
     throw e;
   }
   const home = request.home;
   const dir = sealedDir(home);
-  writeStatus(config.stateDir, files.status, { action, state: 'working', message: `${action} ${dir}`, at: now() });
+  writeStatus(stateDir, files.status, { action, state: 'working', message: `${action} ${dir}`, at: now() });
   try {
     let st: FscryptDirStatus | null = null;
     switch (action) {
@@ -574,10 +606,10 @@ export async function applyAppCrypto(spec: string, log: Log): Promise<void> {
         break;
       }
     }
-    writeStatus(config.stateDir, files.status, { action, state: 'ok', message: `${action} ok`, ...(st ? { encrypted: st.encrypted, unlocked: st.unlocked && !st.partiallyLocked } : {}), at: now() });
+    writeStatus(stateDir, files.status, { action, state: 'ok', message: `${action} ok`, ...(st ? { encrypted: st.encrypted, unlocked: st.unlocked && !st.partiallyLocked } : {}), at: now() });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    writeStatus(config.stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
+    writeStatus(stateDir, files.status, { action, state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), at: now() });
     throw e;
   }
 }

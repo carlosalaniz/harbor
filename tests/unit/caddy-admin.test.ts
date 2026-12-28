@@ -1,7 +1,8 @@
 // CaddyAdminClient against a loopback HTTP server standing in for Caddy's admin API (issue #16): the request it
 // sends for /load and /config/, and how answers, refusals and a dead socket become results or HarborErrors.
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, writeFileSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -121,6 +122,20 @@ describe('CaddyAdminClient reads', () => {
     status = 503;
     expect(await client.available()).toBe(false);
     expect(await new CaddyAdminClient('127.0.0.1', await deadPort()).available()).toBe(false);
+  });
+
+  it('gives /load 15 s and the liveness question 3 s; a request over its time is destroyed', async () => {
+    const asked: string[] = [];
+    // a Caddy that accepts the connection and never answers: node fires 'timeout' and leaves the request to the caller
+    const silent = ((o: { method: string; path: string; timeout: number }) => {
+      asked.push(`${o.method} ${o.path} ${o.timeout}`);
+      const req = Object.assign(new EventEmitter(), { write: () => true, destroy: (e: Error) => req.emit('error', e), end: () => setImmediate(() => req.emit('timeout')) });
+      return req;
+    }) as unknown as typeof httpRequest;
+    const client = new CaddyAdminClient('127.0.0.1', 2019, () => true, silent);
+    expect(await client.available()).toBe(false);
+    expect((await harborError(client.load({}))).message).toBe('Caddy admin API not reachable: timeout');
+    expect(asked).toEqual(['GET /config/ 3000', 'POST /load 15000']);
   });
 
   it('describes itself by its address', () => {

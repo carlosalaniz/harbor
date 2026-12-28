@@ -314,3 +314,6 @@ scope and behaviour come from [TDD.md](spec/TDD.md); these are the implementatio
 | 307 | 2026-12-28 | **Harbor not answering is a state, not an error (#62)** | The console keeps what it shows, disables nothing, tries again every 2.5 s and recovers by itself. A restart asked for in the console is named. |
 | 308 | 2026-12-28 | **The queue panel leaves room for the apps (#62)** | It gets its own column from 1200 px and one line below that, unless something needs reading. |
 | 309 | 2026-12-28 | **Settings and the terminal load when they are opened (#62)** | The first load is 40% smaller. While Harbor is down the page waits for it, because a browser remembers a failed load. |
+| 310 | 2026-12-28 | **Programs start through a function that tests can replace (#16)** | A new direct `child_process` import in `src/` is a lint error; the files that have one are listed by name in `eslint.config.js`. The arguments and order of every root step now run in CI. |
+| 311 | 2026-12-28 | **A cut encryption of existing data goes back to the plain copy (#16)** | The plain copy is deleted only after the sealed one was checked and is on the disk. Two plain copies stop the step, and nothing is changed. |
+| 312 | 2026-12-28 | **The live Docker test runs in CI, outside the release gate (#16)** | Its own workflow on GitHub's runner. A slow registry does not block a release. |
