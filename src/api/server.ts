@@ -1,46 +1,41 @@
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifySwagger from '@fastify/swagger';
 import fastifyWebsocket from '@fastify/websocket';
-import { existsSync } from 'node:fs';
+import { accessSync, constants as fsConstants, mkdirSync, existsSync as fsExists } from 'node:fs';
+import { hostname as osHostname } from 'node:os';
 import path from 'node:path';
-import type { DaemonConfig } from '../config.js';
-import { managementOrigin } from '../config.js';
+import { managementOrigin, type DaemonConfig } from '../config.js';
 import { HarborError } from '../errors.js';
-import { isNoSpace, noSpaceError } from '../state/no-space.js';
-import { sessionLimit, type SessionService } from '../auth/sessions.js';
-import { isApiToken, requireScope, type TokenCaller, type TokenService } from '../auth/tokens.js';
+import type { SessionService } from '../auth/sessions.js';
+import type { TokenService } from '../auth/tokens.js';
+import { watchSession } from '../auth/session-watch.js';
+import type { SetupService } from '../auth/setup.js';
 import { withoutOneTimeValues } from '../lifecycle/token-plans.js';
 import type { ApplicationService, SubmitOptions } from '../lifecycle/service.js';
 import type { Logger } from '../lifecycle/context.js';
 import { refuseWhileBusy } from '../lifecycle/busy.js';
+import type { SpacesService, SpaceChange } from '../lifecycle/spaces.js';
 import type { PlatformToolsService } from '../tools/service.js';
-import type { DeviceMountService } from '../system/device-mount.js';
 import type { AppearanceService } from '../appearance/service.js';
-import type { PowerControl } from '../system/power.js';
-import type { TerminalService, TerminalSession } from '../system/terminal.js';
-import { watchSession } from '../auth/session-watch.js';
-import type { ConfirmPasswordDto, SetupRequest, SetupStatusDto, TerminalClientMessage } from '../contracts/api.js';
-import type { SetupService } from '../auth/setup.js';
 import type { BackupService } from '../backups/service.js';
 import type { EgressService } from '../egress/service.js';
 import type { GuardService } from '../guard/service.js';
-import type { SpacesService, SpaceChange } from '../lifecycle/spaces.js';
-import type { BackupAppPolicyDto, BackupPolicyDto } from '../contracts/api.js';
-import { QUEUEABLE_KINDS, TOKEN_MAX_DAYS, TOKEN_SCOPES, type QueueableKind, type TokenScope } from '../contracts/api.js';
-import { isLanPeer, lanHostAllowed } from '../system/lan.js';
-import { cameOverTailnet, tailnetView } from '../system/tailnet-peer.js';
-import { hostname as osHostname } from 'node:os';
+import type { DeviceMountService } from '../system/device-mount.js';
+import type { PowerControl } from '../system/power.js';
+import type { TerminalService, TerminalSession } from '../system/terminal.js';
 import { hostFacts } from '../system/metrics.js';
+import { createFolder, listBlockDeviceNodes, listDevices, listFolders, listMounts } from '../system/host-storage.js';
+import { QUEUEABLE_KINDS, TOKEN_MAX_DAYS, TOKEN_SCOPES, type BackupAppPolicyDto, type BackupPolicyDto, type ConfirmPasswordDto, type QueueableKind, type SetupRequest, type SetupStatusDto, type TerminalClientMessage, type TokenScope } from '../contracts/api.js';
 import { ID_PATTERN, UUID_PATTERN } from '../contracts/patterns.js';
 import { HOSTNAME_RE } from '../exposure/urls.js';
 import { PRODUCT } from '../naming.js';
 import { API_DESCRIPTION, describeApi } from './describe.js';
-import { requestProblems } from './validation.js';
-import type { ErrorObject } from 'ajv';
-import { createFolder, listBlockDeviceNodes, listDevices, listFolders, listMounts } from '../system/host-storage.js';
-import { existsSync as fsExists, accessSync, constants as fsConstants, mkdirSync } from 'node:fs';
+import { errorAnswers } from './error-answers.js';
+import { arrivedOverHttps, clientOf, requestGuards } from './guards.js';
+import { consoleFiles } from './console-files.js';
 
+export { arrivedOverHttps, clientOf } from './guards.js';
+export { uiCsp } from './console-files.js';
 
 // App links (decision 126): a provider choice per link id.
 const LINK_ID_PATTERN = '^[a-z][a-z0-9-]{0,29}$';
@@ -73,57 +68,13 @@ export interface ApiDeps {
   makeRoom?: () => boolean;
 }
 
-declare module 'fastify' {
-  interface FastifyRequest {
-    actor?: string;
-    bearer?: string; // a session's token; never set for an API token
-    apiToken?: TokenCaller;
-  }
-}
-
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
-// style-src allows inline styles for the terminal (xterm.js injects a stylesheet); scripts stay strict.
-const UI_CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-// Decision 164: while LAN HTTPS is on, images may also load from the certificate's own names (the https probe).
-export function uiCsp(httpsHosts: string[]): string {
-  const extra = httpsHosts.filter((h) => /^[A-Za-z0-9.:-]{1,253}$/.test(h)).map((h) => ` https://${h.includes(':') ? `[${h}]` : h}`).join('');
-  return extra ? UI_CSP.replace("img-src 'self' data:", `img-src 'self' data:${extra}`) : UI_CSP;
-}
 const PROBE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
-
-// Decision 165: who is asking, for the login limits. Fastify never trusts X-Forwarded-For (trustProxy off), so
-// every request through Caddy or `tailscale serve` arrives from 127.0.0.1. Both set X-Forwarded-For to the real
-// client (Caddy drops a client-sent one), so a loopback peer with that header is that client and not local; a
-// loopback peer without it is a program on this machine (the CLI, a local browser).
-export function clientOf(req: { socket: { remoteAddress?: string | undefined }; headers: Record<string, string | string[] | undefined> }): { id: string; local: boolean } {
-  const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:(?=\d+\.)/, '');
-  const loopback = peer === '::1' || peer.startsWith('127.');
-  const raw = req.headers['x-forwarded-for'];
-  const forwarded = (Array.isArray(raw) ? raw.join(',') : raw ?? '').split(',').map((x) => x.trim()).filter(Boolean).pop();
-  if (loopback && forwarded) return { id: `via-proxy:${forwarded}`, local: false };
-  return { id: peer || 'unknown', local: loopback };
-}
-
-// Decision 167: the lock-out guard for HTTPS only. True when this request reached the daemon over TLS (its own
-// https console), through a proxy on this machine that says it served https (Caddy's :443, `tailscale serve`;
-// both overwrite a client's X-Forwarded-Proto), or from a program on this machine with no proxy in between.
-export function arrivedOverHttps(req: { socket: { remoteAddress?: string | undefined; encrypted?: boolean }; headers: Record<string, string | string[] | undefined> }): boolean {
-  if (req.socket.encrypted === true) return true;
-  const who = clientOf(req);
-  if (who.local) return true;
-  const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:(?=\d+\.)/, '');
-  const loopback = peer === '::1' || peer.startsWith('127.');
-  const raw = req.headers['x-forwarded-proto'];
-  const proto = (Array.isArray(raw) ? raw.join(',') : raw ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).pop();
-  return loopback && proto === 'https';
-}
 
 export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   const { config, service, sessions, tokens, tools, devices, log, appearance, power, terminals, setup, tailscaleFacts } = deps;
   const devices_ = devices; // the mount service, for routes that also list devices
   const origin = managementOrigin(config);
-  const allowedOrigins = new Set([origin, `http://127.0.0.1:${config.listen.port}`]);
-  const allowedHosts = new Set([`localhost:${config.listen.port}`, `127.0.0.1:${config.listen.port}`]);
 
   const app = Fastify({
     logger: false,
@@ -148,116 +99,9 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
 
   await app.register(fastifyWebsocket, { options: { maxPayload: 1024 * 1024 } });
 
-  // --- request guards
-  app.addHook('onRequest', async (req, reply) => {
-    reply.header('cache-control', 'no-store');
-    reply.header('x-content-type-options', 'nosniff');
-    reply.header('referrer-policy', 'no-referrer');
-    const host = req.headers.host ?? '';
-    const extra = tools.extraOrigins(); // tailnet UI exposure, when configured
-    // Decision 165: a LAN name only counts from a peer on a local network (Caddy, in front, checks the same).
-    const lanOk = (h: string) => config.lan.enabled && lanHostAllowed(h, config.lan.port, config.listen.port) && isLanPeer(req.socket.remoteAddress);
-    // LAN mode answers on every interface; over Tailscale the console follows its own switch.
-    if (config.lan.enabled && !tools.uiExposure()) {
-      const client = clientOf(req).id;
-      const proxiedFor = client.startsWith('via-proxy:') ? client.slice('via-proxy:'.length) : null;
-      if (cameOverTailnet(tailnetView(), { socket: req.socket, host, lanName: !allowedHosts.has(host), proxiedFor })) {
-        throw new HarborError('FORBIDDEN_ORIGIN', 'Harbor is not open to your Tailscale devices', { nextAction: 'From your home network, or on the machine itself, turn on Settings → Remote access → Harbor on your tailnet. Then open the address shown there.' });
-      }
-    }
-    if (!allowedHosts.has(host) && !extra.hosts.includes(host) && !lanOk(host)) {
-      throw new HarborError('FORBIDDEN_ORIGIN', `Host ${host || '(missing)'} is not the configured management address`, { nextAction: `Use ${origin}.` });
-    }
-    const reqOrigin = req.headers.origin;
-    if (reqOrigin !== undefined && !allowedOrigins.has(reqOrigin) && !extra.origins.includes(reqOrigin)) {
-      let originHost: string;
-      try {
-        originHost = new URL(reqOrigin).host;
-      } catch {
-        originHost = '';
-      }
-      if (!(originHost && lanOk(originHost))) throw new HarborError('FORBIDDEN_ORIGIN', `Origin ${reqOrigin} is not allowed`);
-    }
-    const site = req.headers['sec-fetch-site'];
-    // Decision 164: the https probe is loaded as an image from the console's http page, so the browser marks it
-    // cross-site; it is an open 1x1 PNG, the one /v1/ request exempt from this check (GET of that exact path only).
-    const probe = req.method === 'GET' && req.url.split('?')[0] === '/v1/network/https/probe';
-    if (site && site !== 'same-origin' && site !== 'none' && req.url.startsWith('/v1/') && !probe) {
-      throw new HarborError('FORBIDDEN_ORIGIN', `cross-site request (${site}) is not allowed`);
-    }
-    if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') && req.url.startsWith('/v1/')) {
-      const ct = (req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
-      if (ct !== 'application/json') throw new HarborError('INVALID_REQUEST', 'content-type must be application/json');
-    }
-  });
-
-  const requireAuth = async (req: FastifyRequest) => {
-    const header = req.headers.authorization;
-    const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
-    if (isApiToken(token)) {
-      const caller = tokens.authenticate(token);
-      requireScope(caller, req.method, req.routeOptions.url);
-      req.actor = caller.actor;
-      req.apiToken = caller;
-      return;
-    }
-    const session = sessions.authenticate(token);
-    req.actor = session.actor;
-    if (token !== undefined) req.bearer = token;
-  };
-
-  // The token is checked before the body is read (a body may be 72 MB), so requireAuth runs in onRequest wherever a
-  // route names it as its preHandler.
-  app.addHook('onRoute', (route) => {
-    if (route.preHandler !== requireAuth) return;
-    delete route.preHandler;
-    route.onRequest = requireAuth;
-  });
-  // The actions that amount to root on this machine want the password typed again (SessionService.confirm). A program on
-  // the machine itself (the CLI) is not asked; a browser there is, and browsers always say so in these headers.
-  const fromProgramHere = (req: FastifyRequest) => clientOf(req).local && req.headers.origin === undefined && req.headers['sec-fetch-site'] === undefined;
-  const requireConfirmed = async (req: FastifyRequest) => {
-    if (req.apiToken) throw new HarborError('TOKEN_NOT_ALLOWED', 'this asks for the password again, so an API token cannot do it', { nextAction: 'Log in to Harbor and do it there.' });
-    if (!fromProgramHere(req)) sessions.requireConfirmed(req.bearer!, clientOf(req).id);
-  };
-  // What a token may not send with a plan it submits: an app's password or passphrase, or a person's yes to permissions.
-  const refuseFromToken = (req: FastifyRequest, body: { passphrase?: string; secrets?: Record<string, string>; acceptPermissions?: boolean }) => {
-    if (!req.apiToken) return;
-    if (body.passphrase !== undefined || Object.keys(body.secrets ?? {}).some((id) => id.startsWith('harbor.'))) throw new HarborError('TOKEN_NOT_ALLOWED', 'an API token cannot send a password or passphrase of an app');
-    if (body.acceptPermissions === true) throw new HarborError('TOKEN_NOT_ALLOWED', 'an API token cannot accept permissions; a person has to');
-  };
+  const { requireAuth, requireConfirmed, passwordFirst, fromProgramHere, refuseFromToken, limitOf } = requestGuards(app, deps);
   const operationFor = (req: FastifyRequest, id: string) => (req.apiToken ? withoutOneTimeValues(service.operation(id)) : service.operation(id));
-  const limitOf = (req: FastifyRequest) => sessionLimit(req.bearer!);
-
-  // --- error mapping
-  app.setErrorHandler((err: unknown, req, reply) => {
-    if (err instanceof HarborError) {
-      if (err.code === 'UNAUTHENTICATED') reply.header('www-authenticate', 'Bearer');
-      return reply.status(err.httpStatus).send(err.toBody());
-    }
-    const e = err as { code?: string; statusCode?: number; validation?: unknown[]; message?: string };
-    if (e.validation) {
-      const details = requestProblems(e.validation as ErrorObject[], req.routeOptions.schema?.body);
-      return reply.status(422).send(new HarborError('INVALID_REQUEST', `invalid request: ${details[0] ?? ''}`, { details }).toBody());
-    }
-    if (e.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || e.code === 'FST_ERR_CTP_EMPTY_JSON_BODY') {
-      return reply.status(e.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' ? 400 : 422).send(new HarborError(e.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' ? 'MALFORMED_JSON' : 'INVALID_REQUEST', e.message ?? 'unsupported content type').toBody());
-    }
-    if (e.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || e.statusCode === 413) {
-      return reply.status(413).send(new HarborError('INVALID_REQUEST', 'request body exceeds 256 KiB').toBody());
-    }
-    if (e.statusCode === 400 || err instanceof SyntaxError) {
-      return reply.status(400).send(new HarborError('MALFORMED_JSON', 'request body is not valid JSON').toBody());
-    }
-    // The disk is full: say so, and free Harbor's reserve so that the next try (cleaning up) has room.
-    if (isNoSpace(err)) {
-      const full = noSpaceError({ freed: deps.makeRoom?.() ?? false });
-      log.error(`${req.method} ${req.url} failed: ${full.message}`);
-      return reply.status(full.httpStatus).send(full.toBody());
-    }
-    log.error(`unhandled error on ${req.method} ${req.url}: ${e.message ?? String(err)}`);
-    return reply.status(500).send(new HarborError('INTERNAL', 'internal error').toBody());
-  });
+  errorAnswers(app, deps);
 
   // --- this API's own description (docs/openapi.json, for the running version)
   app.get('/v1/openapi.json', { preHandler: requireAuth, schema: { description: 'The OpenAPI 3.1 document of this Harbor: every route, its request and its answers.' } }, async () => ({ ...app.swagger(), servers: [{ url: '/' }] }));
@@ -725,8 +569,6 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     },
     async (req) => sessions.setDisplayName((req.body as { name: string | null }).name),
   );
-  // Two-factor login decides who gets in from now on: the password first, on the machine itself too.
-  const passwordFirst = [requireAuth, async (req: FastifyRequest) => sessions.requireConfirmed(req.bearer!, clientOf(req).id)];
   // A token opens Harbor for as long as a year: the password first, on the machine itself too (issue #71).
   app.get('/v1/tokens', { preHandler: requireAuth, schema: { description: 'API tokens: name, rights, when each was made, last used (to the minute) and ends. Never the tokens themselves: Harbor stores only a hash.' } }, async () => ({ items: tokens.list() }));
   app.post(
@@ -817,7 +659,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     async (req) => service.instanceLogs((req.params as { id: string }).id, Number((req.query as { lines?: string }).lines ?? 300)),
   );
 
-  // --- terminal (WebSocket). Auth by the first message, never by URL. Same-origin/Host guards above apply to the upgrade.
+  // --- terminal (WebSocket). Auth by the first message, never by URL. Same-origin/Host guards (guards.ts) apply to the upgrade.
   app.get('/v1/terminal', { websocket: true, schema: { hide: true } }, (socket, req) => {
     let session: TerminalSession | null = null;
     let watch: { stop: () => void } | null = null;
@@ -1450,7 +1292,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
     '/v1/network/https/ca.crt',
     // Open on purpose: the CA cert is public key material and the trust sheet
     // downloads it from the plain-HTTP console (the HTTPS address warns until
-    // it is trusted). Same-origin/Host guards above still apply.
+    // it is trusted). Same-origin/Host guards (guards.ts) still apply.
     { schema: { description: 'The Harbor local CA certificate (PEM). Trust it once per device, then https://harbor.local/ opens with no warning.', security: [] } },
     async (_req, reply) => {
       try {
@@ -1693,26 +1535,7 @@ export async function buildApi(deps: ApiDeps): Promise<FastifyInstance> {
   );
   app.delete('/v1/spaces/:id', { preHandler: requireAuth, schema: { description: 'Delete a space. Its apps stay installed; a shared network is detached from them and deleted.', params: SPACE_ID } }, async (req) => spaces().remove((req.params as { id: string }).id));
 
-  // --- static UI
-  if (config.uiDir && existsSync(path.join(config.uiDir, 'index.html'))) {
-    await app.register(fastifyStatic, {
-      root: config.uiDir,
-      wildcard: false,
-      index: ['index.html'],
-      cacheControl: false,
-      setHeaders: (reply) => {
-        reply.header('content-security-policy', uiCsp(service.httpsHosts()));
-      },
-    });
-    app.setNotFoundHandler((req: FastifyRequest, reply: FastifyReply) => {
-      if (req.method === 'GET' && !req.url.startsWith('/v1/') && (req.headers.accept ?? '').includes('text/html')) {
-        return reply.header('content-security-policy', uiCsp(service.httpsHosts())).sendFile('index.html');
-      }
-      return reply.status(404).send(new HarborError('NOT_FOUND', `no route ${req.method} ${req.url}`).toBody());
-    });
-  } else {
-    app.setNotFoundHandler((req: FastifyRequest, reply: FastifyReply) => reply.status(404).send(new HarborError('NOT_FOUND', `no route ${req.method} ${req.url}`).toBody()));
-  }
+  await consoleFiles(app, deps);
 
   return app;
 }
