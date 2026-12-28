@@ -29,7 +29,7 @@ import { sampleMetrics } from '../system/metrics.js';
 import type { LoadedPackage } from '../contracts/types.js';
 import { compareRevisions, type LoadedPackageWithOrigin, type PackageStore } from '../packages/store.js';
 import { browserUrlFor, managementOrigin } from '../config.js';
-import { HarborError, personCanResolve } from '../errors.js';
+import { HarborError } from '../errors.js';
 import { LABELS } from '../naming.js';
 import { copyNote, identityFor, oneCopyNextAction, ownedVolumeName, proposeName, type InstanceIdentity } from '../planner/identity.js';
 import { allocateEndpoints } from '../planner/ports.js';
@@ -39,24 +39,18 @@ import { isRealDir } from '../storage/real-dir.js';
 import { assertHomeFolders } from '../storage/home-layout.js';
 import { assertMarkerWritable, verifyBindMarker, writeBindMarker } from '../storage/bind-marker.js';
 import { defaultInstallLocation, installCandidates } from '../storage/install-location.js';
-import { describeAppHome, opensAppHome, opensWithInstallationCard, parseRecoveryWords, RECOVERY_WORD_COUNT, rewrapAppHome, scanAppHomes, unwrapMasterKeyForMachine, unlockAppHome, wrapMasterKeyForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
-import { verifyPassword } from '../auth/password.js';
-import { zeroMachineKey } from '../auth/machine-key.js';
-import { protectorFor, type AppHomeRef } from '../storage/crypto-provider.js';
-import { INSTALLATION_RECOVERY_SETTING, newInstallationRecoveryKey, openInstallationRecovery, sealInstallationRecovery, type StoredInstallationRecovery } from '../storage/installation-recovery.js';
+import { describeAppHome, scanAppHomes, unlockAppHome, zeroKey } from '../storage/app-home.js';
 import { stampInstallationRecovery } from '../storage/app-home.js';
-import type { ResourceRow } from '../state/repo.js';
 import { listMounts } from '../system/host-storage.js';
 import { FINAL_OPERATION_STATES, type BackupRunRow, type EndpointAllocation, type FinalOperationState, type InstanceRow, type OperationRow, type PlanProposal, type PlanRow } from '../state/repo.js';
 import { addSeconds, rfc3339 } from '../util.js';
-import { afterManualUnlock, confirmRecoveryKey, keepHomeKeyFromCard, reconnectRecoveryKey, recoveryStatus, recoveryWordsNeeded, showRecoveryKey } from './recovery-words.js';
+import { recoveryStatus, recoveryWordsNeeded } from './recovery-words.js';
 import { ComposeError } from '../docker/adapter.js';
 import type { Ctx } from './context.js';
 import { exposureDto, instanceSummary, operationDto, operationInstanceName, planDto, protectedReason } from './dto.js';
 import { redactDiagnostics } from './diagnostics.js';
 import { ONE_TIME_TTL_MS } from '../state/one-time.js';
 import type { ExposureDto, ExposureVia, PackageAccessDto, PackageReadmeDto, PassphraseCheckDto, RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto } from '../contracts/api.js';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
 import { driveUnplugged, HOME_PURPOSE, homeAway, homeProblem } from './drive-guard.js';
@@ -73,16 +67,10 @@ import { assertNever } from '../assert-never.js';
 import { tokenNameOf } from '../contracts/api.js';
 import { personOnly, TokenPlans } from './token-plans.js';
 import { isNotificationKind } from '../notify/notifier.js';
-
-// decision 233: wrong recovery-key / passphrase checks allowed per window
-const SECRET_CHECK_LIMIT = 10;
-const SECRET_CHECK_WINDOW_MS = 10 * 60_000;
-// constant-time equality of two secrets of any length
-function sameSecret(a: string, b: string): boolean {
-  return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
-}
 // Decision 176: after a failed backup an automatic update tries again this much later.
 const AUTO_UPDATE_BACKUP_RETRY_MS = 4 * 60 * 60_000;
+import { AppKeys } from './app-keys.js';
+import { RecoveryKey } from './recovery-key.js';
 import { PackageSources } from './package-sources.js';
 import { TAILNET_POLICY_ACTOR, TailnetAllPolicy } from './tailnet-all.js';
 import { askForBackup, backupAfter, UPDATE_BACKUP_DEADLINE_MS, UpdatesAfterBackup, whyNot } from './update-after-backup.js';
@@ -127,12 +115,16 @@ export class ApplicationService {
   // issue #71: plans made with an API token, and the ones that wait for a person
   readonly tokenPlans: TokenPlans;
   private readonly sources: PackageSources;
+  readonly keys: AppKeys;
+  private readonly recoveryKey: RecoveryKey;
 
   constructor(readonly ctx: Ctx) {
     this.tailnetAll = new TailnetAllPolicy(ctx, this);
     this.updatesAfterBackup = new UpdatesAfterBackup(ctx, this);
     this.tokenPlans = new TokenPlans(ctx, this);
     this.sources = new PackageSources(ctx, this);
+    this.keys = new AppKeys(ctx, this);
+    this.recoveryKey = new RecoveryKey(ctx, this, this.keys);
   }
 
   onSubmit(wake: () => void): void {
@@ -410,7 +402,7 @@ export class ApplicationService {
     this.ctx.repo.setAutoUpdate(row.id, enabled);
     const meta = this.packageMeta(row);
     const fresh = this.ctx.repo.instance(row.id)!;
-    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
+    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.keys.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
   // One update plan per eligible instance, submitted through the normal queue ("Update all").
   // Failures roll back per instance and never stop the rest (the queue is serial anyway).
@@ -754,7 +746,7 @@ export class ApplicationService {
     const { repo, machineKey } = this.ctx;
     if (machineKey.unlocked) return false; // without a sealed key (password reset) the next password makes a new one
     if (this.ctx.backups?.hasTargets()) return true;
-    return repo.listInstances().some((i) => !i.purgedAt && this.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
+    return repo.listInstances().some((i) => !i.purgedAt && this.keys.homeRow(i.id)?.metadata?.['machineWrapped'] !== undefined);
   }
   async selfUpdateStatus(): Promise<SelfUpdateStatusDto> {
     await this.ctx.selfUpdate.refresh();
@@ -1194,455 +1186,77 @@ export class ApplicationService {
     const current = this.currentRevisionsSafe();
     return this.ctx.repo.listInstances().map((i) => {
       const meta = this.packageMeta(i);
-      return instanceSummary(i, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(i.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(i, current), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(i.id) ?? null, needsDrive: this.needsDrive(i.id), home: this.homeState(i.id), ...this.extraLook(i, meta) });
+      return instanceSummary(i, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(i.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(i, current), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(i.id) ?? null, needsDrive: this.needsDrive(i.id), home: this.keys.homeState(i.id), ...this.extraLook(i, meta) });
     });
   }
-  // Install-location read model: the encrypted home on the drive (null =
-  // system disk). Default-key homes (data folder) unlock silently via the
-  // machine wrapping while AFU; custom-passphrase homes stay locked until
-  // the operator unlocks them per-app at Start (ephemeral in-memory unlock,
-  // cleared on reboot). Computed at read time from the 'home' resource plus
-  // the ephemeral unlock cache — no migration.
-  // Default-key homes are never "locked" in the UX sense: the operator chose
-  // no passphrase, so there is nothing to type. They still report locked
-  // while BFU (the machine key is not in memory yet) — the drawer then says
-  // "log in again", never "type the passphrase".
-  // Ephemeral per-app unlocks (custom passphrase, verified at Start/unlock).
-  // In-memory only: a reboot returns every custom app to locked. Keyed by
-  // instance id, single master-key copy each, zeroed on lock/clear.
-  private unlockedApps = new Map<string, Buffer>();
-  /** Stash a verified master key for one app until lock/reboot. Caller hands over ownership. */
+  // ---- the keys of encrypted apps: app-keys.ts
   holdAppUnlock(instanceId: string, masterKey: Buffer): void {
-    this.lockApp(instanceId);
-    this.unlockedApps.set(instanceId, masterKey);
+    this.keys.holdAppUnlock(instanceId, masterKey);
   }
-  /** Drop one app's ephemeral unlock (explicit Lock). */
-  lockApp(instanceId: string): void {
-    const k = this.unlockedApps.get(instanceId);
-    if (k) {
-      zeroKey(k);
-      this.unlockedApps.delete(instanceId);
-    }
-  }
-  /** True while this boot holds the app's key (Start may proceed without a passphrase). */
   isAppUnlocked(instanceId: string): boolean {
-    return this.unlockedApps.has(instanceId);
+    return this.keys.isAppUnlocked(instanceId);
   }
-  /** A copy of this boot's held key (the runner kernel-unlocks with it). The caller zeroes it. */
   takeAppUnlockCopy(instanceId: string): Buffer | null {
-    const k = this.unlockedApps.get(instanceId);
-    return k ? Buffer.from(k) : null;
+    return this.keys.takeAppUnlockCopy(instanceId);
   }
-  private homeRow(instanceId: string): ResourceRow | undefined {
-    return this.ctx.repo.resources(instanceId).find((r) => r.kind === 'volume' && r.role === '__home__');
+  markHomeSealed(instanceId: string, sealed = true): void {
+    this.keys.markHomeSealed(instanceId, sealed);
+  }
+  homeUnreachable(inst: InstanceRow): boolean {
+    return this.keys.homeUnreachable(inst);
+  }
+  matchesAdminPassword(passphrase: string): Promise<boolean> {
+    return this.keys.matchesAdminPassword(passphrase);
+  }
+  unlockApp(instanceId: string, passphrase: string): Promise<InstanceSummary> {
+    return this.keys.unlockApp(instanceId, passphrase);
+  }
+  changeAppPassphrase(instanceId: string, current: string | undefined, next: string | null): Promise<{ instance: InstanceSummary; recoveryKey: string | null }> {
+    return this.keys.changeAppPassphrase(instanceId, current, next);
+  }
+  lockAppApi(instanceId: string): Promise<InstanceSummary> {
+    return this.keys.lockAppApi(instanceId);
+  }
+  onAppLocked(fn: (instanceId: string) => void): void {
+    this.keys.onAppLocked(fn);
+  }
+  onLogin(password: string): Promise<void> {
+    return this.keys.onLogin(password);
+  }
+  // ---- the Harbor recovery key and the checks of a key or passphrase: recovery-key.ts
+  installationRecoveryKey(): string | null {
+    return this.recoveryKey.installationRecoveryKey();
+  }
+  ensureInstallationRecoveryKey(): { words: string; minted: boolean } | null {
+    return this.recoveryKey.ensureInstallationRecoveryKey();
+  }
+  rotateInstallationRecoveryKey(): Promise<{ recoveryKey: string; restamped: string[]; unreachable: string[] }> {
+    return this.recoveryKey.rotateInstallationRecoveryKey();
+  }
+  confirmRecoveryKey(text: string): { confirmed: boolean } {
+    return this.recoveryKey.confirmRecoveryKey(text);
+  }
+  showRecoveryKey(): RecoveryKeyShownDto {
+    return this.recoveryKey.showRecoveryKey();
+  }
+  reconnectRecoveryKey(text: string): Promise<RecoveryReconnectDto> {
+    return this.recoveryKey.reconnectRecoveryKey(text);
+  }
+  checkRecoveryKey(text: string): Promise<RecoveryKeyCheckDto> {
+    return this.recoveryKey.checkRecoveryKey(text);
+  }
+  checkAppPassphrase(instanceId: string, secret: string): Promise<PassphraseCheckDto> {
+    return this.recoveryKey.checkAppPassphrase(instanceId, secret);
   }
   // REL-20: the app's encrypted home is on a drive that is not connected, so an uninstall cannot delete it.
   private dataAway(instanceId: string): boolean {
-    const home = this.homeRow(instanceId);
+    const home = this.keys.homeRow(instanceId);
     return home !== undefined && homeAway(home.name);
   }
-  /** Record whether <home>/volumes is kernel-sealed (set by the runner after seal/migrate/adopt-status). */
-  markHomeSealed(instanceId: string, sealed = true): void {
-    const home = this.homeRow(instanceId);
-    if (!home) return;
-    this.ctx.repo.upsertResource({ instanceId: home.instanceId, kind: home.kind, role: home.role, dockerId: home.dockerId, name: home.name, token: home.token, metadata: { ...(home.metadata ?? {}), kernelSealed: sealed } });
-  }
-  // Read model for the encrypted home. Sealed homes report KERNEL truth: a
-  // mkdir probe inside <home>/volumes answers ENOKEY while locked, for Docker
-  // as much as for us — so the tile says Locked exactly when the data on disk
-  // is unreadable, across daemon restarts, manual locks and reboots. Homes
-  // installed before sealing worked (`sealed: false`) keep the old memory
-  // model until their next Start seals them in place.
-  private homeState(instanceId: string): InstanceSummary['home'] {
-    try {
-      const home = this.homeRow(instanceId);
-      if (!home) return null;
-      const defaultKey = home.metadata?.['defaultKey'] === true;
-      const sealed = home.metadata?.['kernelSealed'] === true;
-      const crypto = this.ctx.crypto;
-      let state: 'locked' | 'unlocked';
-      if (sealed && crypto) {
-        state = crypto.kernelState(home.name) === 'locked' ? 'locked' : 'unlocked';
-      } else if (!defaultKey) {
-        state = this.unlockedApps.has(instanceId) ? 'unlocked' : 'locked';
-      } else {
-        const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-        const machineKey = this.ctx.machineKey.take();
-        state = 'locked';
-        if (wrapped && machineKey) {
-          try {
-            const master = unwrapMasterKeyForMachine(wrapped, machineKey);
-            master.fill(0);
-            state = 'unlocked';
-          } catch {
-            state = 'locked';
-          } finally {
-            zeroMachineKey(machineKey);
-          }
-        }
-      }
-      const silentUnlock = home.metadata?.['machineWrapped'] !== undefined;
-      const notEncrypted = notEncryptedParts(this.ctx.repo.resources(instanceId));
-      return { path: home.name, encrypted: true, state, sealed, silentUnlock, ...(defaultKey ? { defaultKey: true as const } : {}), ...(notEncrypted.length ? { notEncrypted } : {}) };
-    } catch {
-      return null;
-    }
-  }
-  /** True when the given app passphrase is the administrator's login password. */
-  async matchesAdminPassword(passphrase: string): Promise<boolean> {
-    const admin = this.ctx.repo.administrator();
-    if (!admin) return false;
-    try {
-      return await verifyPassword(passphrase, { hash: admin.passwordHash, salt: admin.salt, params: admin.params });
-    } catch {
-      return false;
-    }
-  }
-  // "Same password, no retyping": a custom-passphrase home whose passphrase
-  // is the Harbor password gains a machine wrapping of its key (like a
-  // default-key home), so this machine unlocks it at login. The passphrase
-  // envelope on the drive is untouched — it still travels. Nothing is stored
-  // that the login password alone would not already open.
-  async backfillLoginKey(instanceId: string, masterKey: Buffer, passphrase: string): Promise<boolean> {
-    const home = this.homeRow(instanceId);
-    if (!home || home.metadata?.['machineWrapped'] !== undefined) return false;
-    const wrapped = await this.loginWrapping(masterKey, passphrase);
-    if (!wrapped) return false;
-    this.ctx.repo.upsertResource({ instanceId: home.instanceId, kind: home.kind, role: home.role, dockerId: home.dockerId, name: home.name, token: home.token, metadata: { ...(home.metadata ?? {}), machineWrapped: wrapped, loginKey: true } });
-    this.ctx.log.info('app home now unlocks with the Harbor login on this machine (passphrase matches)', { instanceId });
-    return true;
-  }
-  // The machine wrapping of an app's key when its passphrase is the Harbor login password (null otherwise)
-  private async loginWrapping(masterKey: Buffer, passphrase: string): Promise<MachineWrappedKey | null> {
-    if (!(await this.matchesAdminPassword(passphrase))) return null;
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) return null;
-    try {
-      return wrapMasterKeyForMachine(masterKey, machineKey);
-    } finally {
-      zeroMachineKey(machineKey);
-    }
-  }
-  /** Unlock one custom-passphrase app for this boot: verify, hold the key, add it to the kernel. Hard: a kernel failure drops the hold and surfaces. */
-  async unlockApp(instanceId: string, passphrase: string): Promise<InstanceSummary> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} has no encrypted home`, { nextAction: 'This app lives on the system disk; there is nothing to unlock.' });
-    const defaultKey = home.metadata?.['defaultKey'] === true;
-    const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-    if (defaultKey && wrapped) throw new HarborError('INVALID_STATE', `${inst.name} unlocks silently at login`, { nextAction: 'Log in again if it shows locked.' });
-    const masterKey = await unlockAppHome(home.name, passphrase);
-    this.holdAppUnlock(inst.id, masterKey);
-    const sealed = home.metadata?.['kernelSealed'] === true;
-    const crypto = this.ctx.crypto;
-    if (sealed && crypto) {
-      try {
-        await crypto.unlockApp({ instanceId: inst.id, home: home.name }, masterKey.toString('hex'));
-      } catch (e) {
-        this.lockApp(inst.id);
-        throw e;
-      }
-    }
-    await this.backfillLoginKey(inst.id, masterKey, passphrase);
-    await afterManualUnlock(this.ctx, inst.id, masterKey, passphrase);
-    this.ctx.log.info(sealed ? 'app unlocked for this boot (kernel key added)' : 'app unlocked for this boot (not sealed yet; Start seals it)', { instanceId: inst.id });
-    return this.summaryOf(inst.id);
-  }
-  // Decision 143: change how an encrypted app opens without touching its data. `current` is its passphrase,
-  // its own 12 words or the Harbor card; without it the machine wrapping is used (Harbor's own key, or a
-  // passphrase equal to the Harbor password) while this machine's key is in memory. `next` null = Harbor's
-  // own key (unlocks at login on this machine). Values never reach a plan, a log or a DTO.
-  async changeAppPassphrase(instanceId: string, current: string | undefined, next: string | null): Promise<{ instance: InstanceSummary; recoveryKey: string | null }> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
-    if (inst.activeOperationId) throw new HarborError('BUSY', `${inst.name} has an active operation`, { operationId: inst.activeOperationId });
-    if (next !== null && (typeof next !== 'string' || next.length < 8)) throw new HarborError('INVALID_REQUEST', 'the new passphrase must be at least 8 characters');
-    if (next !== null && next.length > 256) throw new HarborError('INVALID_REQUEST', 'the new passphrase must be at most 256 characters');
-    const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-    let masterKey: Buffer | null = null;
-    if (current) masterKey = await unlockAppHome(home.name, current);
-    else if (wrapped) {
-      const machineKey = this.ctx.machineKey.take();
-      if (machineKey) {
-        try {
-          masterKey = unwrapMasterKeyForMachine(wrapped, machineKey);
-        } finally {
-          zeroMachineKey(machineKey);
-        }
-      }
-    }
-    if (!masterKey) throw new HarborError('INVALID_REQUEST', `type the current passphrase of ${inst.name} (or its 12 words, or your Harbor recovery key)`, { nextAction: wrapped ? 'Or log in again so this machine can open it by itself, then retry.' : 'Its passphrase is what you typed at install.' });
-    try {
-      const loginKey = next !== null && (await this.matchesAdminPassword(next));
-      // Harbor's own key and a passphrase equal to the Harbor password open at login: those keep (or get) the machine wrapping.
-      let machineWrapped: MachineWrappedKey | undefined;
-      if (next === null || loginKey) {
-        const machineKey = this.ctx.machineKey.take();
-        if (!machineKey) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then retry.' });
-        try {
-          machineWrapped = wrapMasterKeyForMachine(masterKey, machineKey);
-        } finally {
-          zeroMachineKey(machineKey);
-        }
-      }
-      const { recoveryKey } = await rewrapAppHome(home.name, masterKey, next);
-      const meta: Record<string, unknown> = { ...(home.metadata ?? {}) };
-      delete meta['machineWrapped'];
-      delete meta['defaultKey'];
-      delete meta['loginKey'];
-      if (machineWrapped) meta['machineWrapped'] = machineWrapped;
-      if (next === null) meta['defaultKey'] = true;
-      if (loginKey) meta['loginKey'] = true;
-      this.ctx.repo.upsertResource({ ...home, metadata: meta });
-      this.ctx.repo.addEvent({ instanceId: inst.id, phase: 'encryption', message: next === null ? `${inst.name} now opens with Harbor's own key (unlocks when you log in)` : `${inst.name} has a new passphrase${loginKey ? ' (your Harbor password: it unlocks when you log in)' : ''}${recoveryKey ? '; its own 12 words were issued' : ''}` });
-      this.ctx.log.info('app passphrase changed', { instanceId: inst.id, mode: next === null ? 'harbor-key' : loginKey ? 'login-password' : 'own-passphrase' });
-      return { instance: this.summaryOf(inst.id), recoveryKey };
-    } finally {
-      zeroKey(masterKey);
-    }
-  }
-  /** Lock one encrypted app: evict its key from the kernel (refused while it runs) and drop this boot's copy. */
-  async lockAppApi(instanceId: string): Promise<InstanceSummary> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} has no encrypted home`, { nextAction: 'This app lives on the system disk; there is nothing to lock.' });
-    if (inst.runtime === 'running' || inst.runtime === 'starting') {
-      throw new HarborError('INVALID_STATE', `${inst.name} is running; its files are open`, { nextAction: 'Stop the app first, then lock it.' });
-    }
-    const sealed = home.metadata?.['kernelSealed'] === true;
-    const crypto = this.ctx.crypto;
-    if (sealed && crypto) await crypto.lockApp({ instanceId: inst.id, home: home.name });
-    this.lockApp(inst.id);
-    for (const fn of this.lockListeners) fn(inst.id);
-    this.ctx.log.info('app locked', { instanceId: inst.id, sealed });
-    return this.summaryOf(inst.id);
-  }
-  // Every login: (1) add the machine-wrapped key of every sealed home that
-  // has one (data-folder apps, and drive apps sealed with the Harbor
-  // password) to the kernel; (2) try the login password itself on locked
-  // custom homes without a wrapping — when it opens the envelope, hold the
-  // key, unlock the kernel and record the wrapping for next time. The
-  // password is used for this call only and never stored. Failures are
-  // logged and notified; the tile stays Locked and Start says why.
-  async onLogin(password: string): Promise<void> {
-    const crypto = this.ctx.crypto;
-    if (!crypto) return;
-    let instances: InstanceRow[];
-    try {
-      instances = this.ctx.repo.listInstances();
-    } catch (e) {
-      // Login raced a shutdown (tests close the daemon right after logging in).
-      this.ctx.log.warn(`login-time app unlock skipped: ${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-    for (const inst of instances) {
-      const home = this.homeRow(inst.id);
-      if (!home) continue;
-      const sealed = home.metadata?.['kernelSealed'] === true;
-      const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-      const defaultKey = home.metadata?.['defaultKey'] === true;
-      if (wrapped) {
-        if (!sealed || crypto.kernelState(home.name) !== 'locked') continue;
-        const machineKey = this.ctx.machineKey.take();
-        if (!machineKey) return;
-        let master: Buffer | null = null;
-        try {
-          master = unwrapMasterKeyForMachine(wrapped, machineKey);
-          await crypto.unlockApp({ instanceId: inst.id, home: home.name }, master.toString('hex'));
-          this.ctx.log.info('kernel-unlocked app home at login (machine key)', { instanceId: inst.id });
-          this.ctx.notifier.resolve(`home-locked:${inst.id}`);
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          this.ctx.log.warn(`could not unlock ${inst.name} at login: ${msg}`, { instanceId: inst.id });
-          this.ctx.notifier.notify({ kind: 'home-locked', severity: 'warning', title: `${inst.displayName ?? inst.name} is still locked`, body: `${msg}${e instanceof HarborError ? ` ${e.nextAction}` : ''}`, instanceId: inst.id, dedupeKey: `home-locked:${inst.id}` });
-        } finally {
-          zeroMachineKey(machineKey);
-          if (master) zeroKey(master);
-        }
-        continue;
-      }
-      if (await keepHomeKeyFromCard(this.ctx, home)) continue;
-      if (defaultKey || this.unlockedApps.has(inst.id)) continue;
-      // Custom home with no wrapping: does the login password open it?
-      let master: Buffer;
-      try {
-        master = await unlockAppHome(home.name, password);
-      } catch {
-        continue; // a different passphrase: stays locked until the operator types it
-      }
-      try {
-        if (sealed && crypto.kernelState(home.name) === 'locked') await crypto.unlockApp({ instanceId: inst.id, home: home.name }, master.toString('hex'));
-        this.holdAppUnlock(inst.id, Buffer.from(master));
-        await this.backfillLoginKey(inst.id, master, password);
-        this.ctx.log.info('app home unlocked at login (passphrase is the Harbor password)', { instanceId: inst.id });
-        this.ctx.notifier.resolve(`home-locked:${inst.id}`);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        this.ctx.log.warn(`could not unlock ${inst.name} at login: ${msg}`, { instanceId: inst.id });
-      } finally {
-        zeroKey(master);
-      }
-    }
-  }
-  // ---- the Harbor recovery key (one card per installation, decision 105)
-  /** The installation's 12 words, or null while BFU or before one was issued. */
-  installationRecoveryKey(): string | null {
-    const stored = this.ctx.repo.setting<StoredInstallationRecovery>(INSTALLATION_RECOVERY_SETTING);
-    if (!stored) return null;
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) return null;
-    try {
-      return openInstallationRecovery(stored, machineKey);
-    } finally {
-      zeroMachineKey(machineKey);
-    }
-  }
-  // Issue the card if this installation has none yet (it predates decision
-  // 105). Returns the words plus whether they were minted just now, so the
-  // caller can show them once. Null when BFU: the caller then creates the
-  // home without the envelope and the next install stamps one.
-  ensureInstallationRecoveryKey(): { words: string; minted: boolean } | null {
-    const existing = this.installationRecoveryKey();
-    if (existing) return { words: existing, minted: false };
-    if (this.ctx.repo.setting(INSTALLATION_RECOVERY_SETTING)) return null; // present but unreadable (BFU or damaged)
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) return null;
-    try {
-      const words = newInstallationRecoveryKey();
-      this.ctx.repo.setSetting(INSTALLATION_RECOVERY_SETTING, sealInstallationRecovery(words, machineKey, this.ctx.clock.now()));
-      this.ctx.log.info('issued the Harbor recovery key for this installation', {});
-      return { words, minted: true };
-    } finally {
-      zeroMachineKey(machineKey);
-    }
-  }
-  // Replace the card (lost or leaked paper): mint new words, re-stamp every
-  // app home Harbor can reach right now, and name the ones it could not.
-  // An unreachable home keeps opening with the OLD card, so the operator is
-  // told rather than left with a silent gap.
-  async rotateInstallationRecoveryKey(): Promise<{ recoveryKey: string; restamped: string[]; unreachable: string[] }> {
-    const machineKey = this.ctx.machineKey.take();
-    if (!machineKey) throw new HarborError('INVALID_STATE', 'Harbor cannot reach its own keys right now', { nextAction: 'Log in again, then replace the recovery key.' });
-    const wordsLost = recoveryWordsNeeded(this.ctx.repo);
-    const words = newInstallationRecoveryKey();
-    const restamped: string[] = [];
-    const unreachable: string[] = [];
-    try {
-      for (const inst of this.ctx.repo.listInstances()) {
-        const home = this.homeRow(inst.id);
-        if (!home) continue;
-        const label = inst.displayName ?? inst.name;
-        const wrapped = home.metadata?.['machineWrapped'] as MachineWrappedKey | undefined;
-        // The master key has to come from somewhere without asking: this
-        // boot's held key, or the machine wrapping. Otherwise the home is a
-        // custom-passphrase app nobody unlocked this boot.
-        let master: Buffer | null = this.takeAppUnlockCopy(inst.id);
-        if (!master && wrapped) {
-          try {
-            master = unwrapMasterKeyForMachine(wrapped, machineKey);
-          } catch {
-            master = null;
-          }
-        }
-        if (!master) {
-          unreachable.push(label);
-          continue;
-        }
-        try {
-          await stampInstallationRecovery(home.name, master, words);
-          restamped.push(label);
-        } catch {
-          unreachable.push(label);
-        } finally {
-          zeroKey(master);
-        }
-      }
-      this.ctx.repo.setSetting(INSTALLATION_RECOVERY_SETTING, sealInstallationRecovery(words, machineKey, this.ctx.clock.now()));
-    } finally {
-      zeroMachineKey(machineKey);
-    }
-    if (wordsLost) this.ctx.backups?.oldWordsLost();
-    this.ctx.log.info('replaced the Harbor recovery key', { restamped: restamped.length, unreachable: unreachable.length });
-    return { recoveryKey: words, restamped, unreachable };
-  }
-  // ---- decision 233: check a recovery key or a passphrase without changing anything
-  // Wrong answers count against a small window (10 per 10 minutes) so a stolen session cannot use the checks
-  // to guess an app's passphrase quickly; malformed words (a typo the console points at) do not count.
-  private readonly checkMisses: number[] = [];
-  private guardSecretCheck(): void {
-    const now = this.ctx.clock.now().getTime();
-    while (this.checkMisses.length && this.checkMisses[0]! <= now - SECRET_CHECK_WINDOW_MS) this.checkMisses.shift();
-    if (this.checkMisses.length >= SECRET_CHECK_LIMIT) throw new HarborError('RATE_LIMITED', 'too many wrong checks', { nextAction: 'Wait ten minutes and check again.' });
-  }
-  private missedSecretCheck(): void {
-    this.checkMisses.push(this.ctx.clock.now().getTime());
-  }
-  /** Done was pressed on the card that showed these words: right ones are not shown again. */
-  confirmRecoveryKey(text: string): { confirmed: boolean } {
-    this.guardSecretCheck();
-    const stored = this.installationRecoveryKey();
-    const confirmed = stored !== null && sameSecret(stored, parseRecoveryWords(text).words);
-    if (confirmed) confirmRecoveryKey(this.ctx.repo);
-    else this.missedSecretCheck();
-    return { confirmed };
-  }
-  showRecoveryKey(): RecoveryKeyShownDto {
-    return showRecoveryKey(this.ctx);
-  }
-  /** The words, typed once after a password reset (lifecycle/recovery-words.ts). */
-  async reconnectRecoveryKey(text: string): Promise<RecoveryReconnectDto> {
-    this.guardSecretCheck();
-    return reconnectRecoveryKey(this.ctx, text, () => this.missedSecretCheck());
-  }
-  async checkRecoveryKey(text: string): Promise<RecoveryKeyCheckDto> {
-    this.guardSecretCheck();
-    const parsed = parseRecoveryWords(text);
-    if (parsed.count !== RECOVERY_WORD_COUNT || parsed.unknown.length) return { wordCount: parsed.count, unknownWords: parsed.unknown, current: null, apps: [] };
-    const stored = this.installationRecoveryKey();
-    const current = stored === null ? null : sameSecret(stored, parsed.words);
-    if (current) confirmRecoveryKey(this.ctx.repo); // whoever types them right has them: the reminder goes away
-    const apps: RecoveryKeyCheckDto['apps'] = [];
-    for (const inst of this.ctx.repo.listInstances()) {
-      if (inst.purgedAt) continue;
-      const home = this.homeRow(inst.id);
-      if (!home) continue;
-      let opens: boolean | null;
-      try {
-        // the Harbor card first (one scrypt); the app's own words only when that misses
-        opens = (await opensWithInstallationCard(home.name, parsed.words)) || (await opensAppHome(home.name, parsed.words));
-      } catch {
-        opens = null;
-      }
-      apps.push({ instanceId: inst.id, name: inst.displayName ?? inst.name, opens });
-    }
-    if (current !== true && !apps.some((a) => a.opens)) this.missedSecretCheck();
-    this.ctx.log.info('checked a recovery key', { current, opens: apps.filter((a) => a.opens).length, apps: apps.length });
-    return { wordCount: parsed.count, unknownWords: [], current, apps };
-  }
-  async checkAppPassphrase(instanceId: string, secret: string): Promise<PassphraseCheckDto> {
-    const inst = this.instanceRow(instanceId);
-    const home = this.homeRow(inst.id);
-    if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: 'Only encrypted apps have a passphrase.' });
-    this.guardSecretCheck();
-    const opens = await opensAppHome(home.name, secret);
-    if (!opens) this.missedSecretCheck();
-    this.ctx.log.info('checked an app passphrase', { instanceId: inst.id, opens });
-    return { opens };
-  }
-  /** Protector name for one app (stable per instance; shown by `fscrypt status`). */
-  protectorNameFor(inst: InstanceRow): string {
-    return protectorFor(inst.name, inst.id);
-  }
-  /** Ref for the crypto provider. */
-  homeRefOf(instanceId: string): AppHomeRef | null {
-    const home = this.homeRow(instanceId);
-    return home ? { instanceId, home: home.name } : null;
-  }
-  private summaryOf(instanceId: string): InstanceSummary {
+  summaryOf(instanceId: string): InstanceSummary {
     const fresh = this.ctx.repo.instance(instanceId)!;
     const meta = this.packageMeta(fresh);
-    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
+    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.keys.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
   currentRevisionsSafe(): ReturnType<PackageStore['currentRevisions']> {
     try {
@@ -1672,7 +1286,7 @@ export class ApplicationService {
     try {
       const inst = this.ctx.repo.instance(instanceId);
       if (!inst || inst.installState !== 'installed') return null;
-      const home = this.homeRow(instanceId);
+      const home = this.keys.homeRow(instanceId);
       const lost = home ? homeProblem(home.name, instanceId) : null;
       if (home && lost) return { path: home.name, purpose: HOME_PURPOSE, detail: lost };
       return this.lostFolder(inst);
@@ -1734,7 +1348,7 @@ export class ApplicationService {
     this.ctx.log.info('drive adopted', { instanceId, storageId, path: hostPath, actor });
     const meta = this.packageMeta(this.ctx.repo.instance(instanceId)!);
     const fresh = this.ctx.repo.instance(instanceId)!;
-    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.homeState(fresh.id), ...this.extraLook(fresh, meta) });
+    return instanceSummary(fresh, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(fresh.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(fresh, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(fresh.id) ?? null, needsDrive: this.needsDrive(fresh.id), home: this.keys.homeState(fresh.id), ...this.extraLook(fresh, meta) });
   }
 
   // ---- your own apps
@@ -1903,7 +1517,7 @@ export class ApplicationService {
       // seal and start the app — a reboot locks it again. No machine wrapping —
       // adopted apps unlock per-app with their own passphrase, never silently
       // (unless it is the Harbor login password: then the login opens it).
-      const loginWrapped = await this.loginWrapping(masterKey, passphrase);
+      const loginWrapped = await this.keys.loginWrapping(masterKey, passphrase);
       if (loginWrapped) this.ctx.log.info('app home now unlocks with the Harbor login on this machine (passphrase matches)', { instanceId });
       const homeResource = { name: home, metadata: { home: true, driveId: manifest.driveId, adopted: true, ...(loginWrapped ? { machineWrapped: loginWrapped, loginKey: true } : {}) } };
       this.holdAppUnlock(instanceId, Buffer.from(masterKey));
@@ -1924,13 +1538,13 @@ export class ApplicationService {
       try {
         this.submit(plan.id, this.ctx.ids.uuid(), actor, { acceptPermissions: opts?.acceptPermissions === true, adoptedHome: homeResource });
       } catch (e) {
-        this.lockApp(instanceId); // no instance: drop the held key
+        this.keys.lockApp(instanceId); // no instance: drop the held key
         throw e;
       }
       if (displayName) this.ctx.repo.setInstanceAppearance(instanceId, { displayName });
       const fresh = this.ctx.repo.instance(instanceId)!;
       const meta = this.packageMeta(fresh);
-      return instanceSummary(fresh, meta.name, meta.primaryEndpoint, [], { icon: meta.icon, category: meta.category, lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: null, needsDrive: null, home: this.homeState(instanceId), hiddenFromHome: this.extraLook(fresh, meta).hiddenFromHome, apiOnly: meta.apiOnly });
+      return instanceSummary(fresh, meta.name, meta.primaryEndpoint, [], { icon: meta.icon, category: meta.category, lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: null, needsDrive: null, home: this.keys.homeState(instanceId), hiddenFromHome: this.extraLook(fresh, meta).hiddenFromHome, apiOnly: meta.apiOnly });
     } finally {
       zeroKey(masterKey);
     }
@@ -1939,7 +1553,7 @@ export class ApplicationService {
   async instance(id: string): Promise<InstanceDetail> {
     const row = this.instanceRow(id);
     const meta = this.packageMeta(row);
-    const summary = instanceSummary(row, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(row.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(row, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(row.id) ?? null, needsDrive: this.needsDrive(row.id), home: this.homeState(row.id), ...this.extraLook(row, meta) });
+    const summary = instanceSummary(row, meta.name, meta.primaryEndpoint, this.ctx.repo.exposures(row.id), { icon: meta.icon, category: meta.category, updateAvailable: this.updateFor(row, this.currentRevisionsSafe()), lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), usage: this.usageCache.get(row.id) ?? null, needsDrive: this.needsDrive(row.id), home: this.keys.homeState(row.id), ...this.extraLook(row, meta) });
     const resources = this.ctx.repo.resources(row.id);
     const presence: (boolean | null)[] = [];
     for (const r of resources) {
@@ -2106,11 +1720,6 @@ export class ApplicationService {
   onOperationCancelled(fn: (instanceId: string) => void): void {
     this.cancelListeners.push(fn);
   }
-  // …and for an app locked again: its next unlock is a new chance for lock-guard's one start.
-  private lockListeners: ((instanceId: string) => void)[] = [];
-  onAppLocked(fn: (instanceId: string) => void): void {
-    this.lockListeners.push(fn);
-  }
   cancelOperation(id: string, actor: string): OperationDto {
     const op = this.ctx.repo.operation(id);
     if (!op) throw new HarborError('NOT_FOUND', `unknown operation ${id}`);
@@ -2162,7 +1771,7 @@ export class ApplicationService {
     });
     if (!done) return false;
     for (const planId of plans) this.dropHandovers(planId);
-    if (op.kind === 'install') this.lockApp(op.instanceId); // an adopt's held key
+    if (op.kind === 'install') this.keys.lockApp(op.instanceId); // an adopt's held key
     for (const fn of this.cancelListeners) {
       try {
         fn(op.instanceId);
@@ -2454,7 +2063,7 @@ export class ApplicationService {
         // per-app (Start carries the passphrase, or unlock first). Refuse a
         // locked start here so the drawer can prompt instead of failing deep
         // in the runner.
-        this.refuseUnreachableHome(inst, 'Start');
+        this.keys.refuseUnreachableHome(inst, 'Start');
         changes.push(`Verify release, retained volumes and secrets of "${inst.name}"`, `Start existing containers of project ${inst.project}`, 'Check readiness');
         break;
       }
@@ -2467,7 +2076,7 @@ export class ApplicationService {
         if (!repair && inst.runtime !== 'running') throw new HarborError('INVALID_STATE', `${inst.name} is not running`, { nextAction: 'Start it instead.' });
         const need = this.needsDrive(inst.id);
         if (repair && need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Re-insert the drive first.' });
-        if (repair) this.refuseUnreachableHome(inst, 'Repair');
+        if (repair) this.keys.refuseUnreachableHome(inst, 'Repair');
         const cut = unfinishedOf(repo, inst.id);
         if (cut?.kind === 'restore' && cut.stage === 'copying' && !cut.oldHome) throw new HarborError('INVALID_STATE', `${inst.name} has no data on this machine: its restore did not finish`, { nextAction: `Open ${inst.name} and choose Restore again.` });
         const pkg = loadReleaseSnapshot(releaseDirToRun(this.ctx.config.stateDir, inst.id, cut), inst.packageId);
@@ -2513,7 +2122,7 @@ export class ApplicationService {
       case 'reinstall':
         if (!inst.everInstalled) return this.retryInstallPlan(inst, actor, now, expiresAt);
         if (inst.installState !== 'retained') throw new HarborError('INVALID_STATE', `reinstall requires a removed (retained) instance; ${inst.name} is ${inst.installState}`);
-        this.refuseUnreachableHome(inst, 'reinstall');
+        this.keys.refuseUnreachableHome(inst, 'reinstall');
         // decision 193: putting a removed app back is an install again (its stored release; any source but the catalog)
         this.refuseUntrusted(loadReleaseSnapshot(releaseDirToRun(this.ctx.config.stateDir, inst.id, unfinishedOf(repo, inst.id)), inst.packageId).manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', inst.name, {});
         changes.push(`Reinstall ${pkgName} revision ${inst.revision} into "${inst.name}" using its stored release`, ...repairLines(unfinishedOf(repo, inst.id)), ...(isSwap(unfinishedOf(repo, inst.id)) ? [] : leftoverLines(unfinishedOf(repo, inst.id))), 'Verify retained volumes (ownership tokens) and secrets before starting', ...(retainedExposures(this.ctx.repo, inst.id)?.items ?? []).map((x) => `Publish ${exposureUrl(x)} again${x.via === 'tailnet' ? ' (on a fresh tailnet port)' : ''}`), `Recreate containers and network for project ${inst.project}`, ...this.ctx.repo.linksOfConsumer(inst.id).filter((l) => l.state === 'dormant').map((l) => `Re-create link ${l.linkId} (network ${l.networkName}) if its provider is still installed`), 'Check readiness');
@@ -2538,7 +2147,7 @@ export class ApplicationService {
         req.kind === 'remove'
           ? ['Data volumes and secrets are retained; nothing is deleted except containers and the private network.', ...(unfinishedOf(repo, inst.id)?.stage === 'switched' && leftoverLines(unfinishedOf(repo, inst.id)).length ? ['The old copy of its data from before the interrupted change stays on the disk too, until you reinstall it or uninstall it completely.'] : []), ...this.linkRemovalNotes(inst).warnings]
           : req.kind === 'purge'
-            ? [this.dataAway(inst.id) ? `The drive with ${inst.name}'s data is not connected, so that data is NOT deleted: it stays in ${this.homeRow(inst.id)!.name} on the drive. To delete it too, connect the drive before you uninstall.` : `This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...keptCopyPurgeLines(this.ctx, inst.id).warnings, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
+            ? [this.dataAway(inst.id) ? `The drive with ${inst.name}'s data is not connected, so that data is NOT deleted: it stays in ${this.keys.homeRow(inst.id)!.name} on the drive. To delete it too, connect the drive before you uninstall.` : `This deletes the app's data for good: ${resources.filter((r) => r.kind === 'volume').map((r) => r.name).join(', ') || 'no managed volumes'}. There is no undo.`, ...keptCopyPurgeLines(this.ctx, inst.id).warnings, ...(resources.some((r) => r.kind === 'bind') ? [`Your own folder(s) are not touched: ${resources.filter((r) => r.kind === 'bind').map((r) => r.name).join(', ')}.`] : []), ...this.linkRemovalNotes(inst).warnings]
             : [],
       releaseHashes: inst.releaseHashes,
     };
@@ -2560,10 +2169,10 @@ export class ApplicationService {
     const rows = repo.resources(inst.id);
     this.refuseUntrusted(manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', appName);
     // the encrypted home: the one already made is kept (it must open), one never made is made now
-    const home = this.homeRow(inst.id);
+    const home = this.keys.homeRow(inst.id);
     const need = this.needsDrive(inst.id);
     if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Connect the drive at the same place, then try again.' });
-    if (home) this.refuseUnreachableHome(inst, 'try');
+    if (home) this.keys.refuseUnreachableHome(inst, 'try');
     let location: PlanProposal['location'] = null;
     if (orig.location && !home) {
       if (orig.location.defaultKey && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
@@ -2704,30 +2313,13 @@ export class ApplicationService {
     return u && u.kind === kind && u.stage === 'copying' && inst.everInstalled && inst.installState !== 'retained' && inst.installState !== 'installing' ? u : null;
   }
 
-  // A locked encrypted app (kernel-locked, or never unlocked this boot) can only be touched when the runner can
-  // reach a key: this boot's held key, or the machine wrapping while AFU. Otherwise refuse at plan time, so the
-  // console prompts and a queued action waits for a person (decision 183) instead of failing deep in the runner.
-  homeUnreachable(inst: InstanceRow): boolean {
-    const hs = this.homeState(inst.id);
-    if (hs?.state !== 'locked') return false;
-    return !(this.unlockedApps.has(inst.id) || (hs.silentUnlock && this.ctx.machineKey.unlocked));
-  }
-  private refuseUnreachableHome(inst: InstanceRow, verb: string): void {
-    const hs = this.homeState(inst.id);
-    if (!hs || !this.homeUnreachable(inst)) return;
-    throw personCanResolve(new HarborError('INVALID_STATE', `${inst.name} is locked`, {
-      reason: 'home-locked',
-      nextAction: hs.defaultKey ? `Log in again to unlock apps on this machine, then ${verb} again.` : hs.silentUnlock ? `Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then ${verb} again.` : `Unlock it with its encryption passphrase (or recovery key), then ${verb} again.`,
-    }));
-  }
-
   // Update: same instance (name, ports, volumes, secrets, addresses), new release. New claims get new
   // volumes/secrets/ports; removed claims keep their data (never deleted); images change to the new digests.
   private async updatePlan(req: Extract<PlanRequest, { kind: 'update' }>, inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): Promise<PlanDto> {
     const { repo, ids } = this.ctx;
     if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `update requires an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? 'Reinstall it first, then update.' : inst.everInstalled && inst.installState !== 'installing' ? `Open ${inst.name} and choose ${recoveryOf(repo, inst)?.actions[0]?.label ?? 'Repair'} first, then update.` : 'Fix the app first (Details shows the last error).' });
     // decision 190: an update deletes the containers first, so a locked app must never get that far
-    this.refuseUnreachableHome(inst, 'update');
+    this.keys.refuseUnreachableHome(inst, 'update');
     const next = this.ctx.packages.load(inst.packageId);
     if (compareRevisions(next.revision, inst.revision) <= 0) throw new HarborError('INVALID_STATE', `${inst.name} already runs revision ${inst.revision}; the ${next.origin === 'local' ? 'uploaded' : 'built-in'} package is revision ${next.revision}`, { nextAction: next.origin === 'local' ? 'Upload a package with a higher release.revision.' : 'Nothing to do.' });
     const releaseDir = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release');
@@ -2740,7 +2332,7 @@ export class ApplicationService {
     // a claim an earlier release dropped still has its data: it comes back with it
     const stillThere = (c: { id: string; composeVolume: string }) => !req.storage?.[c.id] && resources.some((r) => (r.kind === 'volume' || r.kind === 'bind') && r.role === c.composeVolume);
     const newClaims = (next.manifest.storage ?? []).filter((c) => !existingClaims.has(c.composeVolume) && !stillThere(c));
-    const home = this.homeRow(inst.id)?.name;
+    const home = this.keys.homeRow(inst.id)?.name;
     const newStorage = this.resolveStorage({ ...next, manifest: { ...next.manifest, storage: newClaims } }, identity, req.storage ?? {}, instances).map((s) => (home && !s.hostPath ? { ...s, homePath: path.join(sealedDir(home), s.composeVolume) } : s));
     const keptStorage: PlanProposal['storage'] = resources
       .filter((r) => (r.kind === 'volume' || r.kind === 'bind') && (next.manifest.storage ?? []).some((c) => c.composeVolume === r.role))
@@ -3041,10 +2633,10 @@ export class ApplicationService {
     const { repo, ids } = this.ctx;
     const cut = this.cutCopy(inst, 'move');
     if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `moving needs an installed app; ${inst.name} is ${inst.installState}`);
-    const home = this.homeRow(inst.id);
+    const home = this.keys.homeRow(inst.id);
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted; only an encrypted app can move as a whole`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
-    const hs = this.homeState(inst.id);
-    const reachable = this.unlockedApps.has(inst.id) || Boolean(hs?.silentUnlock && this.ctx.machineKey.unlocked);
+    const hs = this.keys.homeState(inst.id);
+    const reachable = this.keys.isAppUnlocked(inst.id) || Boolean(hs?.silentUnlock && this.ctx.machineKey.unlocked);
     if (!reachable) throw new HarborError('INVALID_STATE', `${inst.name} is locked`, { nextAction: hs?.defaultKey ? 'Log in again so this machine can open it, then retry.' : 'Unlock it with its passphrase first, then retry.', reason: 'home-locked' });
     if (this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can move`);
     const dir = this.resolveInstallLocation(dirReq, repo.listInstances().filter((i) => i.id !== inst.id), inst.packageId);
@@ -3093,7 +2685,7 @@ export class ApplicationService {
     const { repo, ids } = this.ctx;
     if (!UUID_RE.test(runId)) throw new HarborError('INVALID_REQUEST', 'invalid backup run id');
     if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `backing up needs an installed app; ${inst.name} is ${inst.installState}`);
-    if (!this.homeRow(inst.id)) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
+    if (!this.keys.homeRow(inst.id)) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
     const cap = this.ctx.backups?.policy().maxDowntimeMinutes ?? 5;
     const proposal: PlanProposal = {
       packageId: inst.packageId,
@@ -3123,7 +2715,7 @@ export class ApplicationService {
     if (!['installed', 'needs_action', 'failed'].includes(inst.installState)) throw new HarborError('INVALID_STATE', `cannot restore ${inst.name} while it is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Wait for it to settle, then try again.' });
     const again = this.cutCopy(inst, 'restore')?.oldHome === null; // "Restore again": there was no data before the cut one
     if (!again) this.refuseUnfinished(inst, 'restore');
-    const home = this.homeRow(inst.id);
+    const home = this.keys.homeRow(inst.id);
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
     if (inst.installState === 'installed' && this.lostFolder(inst)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
     if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
@@ -3164,7 +2756,7 @@ export class ApplicationService {
     const inst = this.instanceRow(instanceId);
     const prev = this.ctx.backups?.previous(inst.id);
     if (!prev) throw new HarborError('NOT_FOUND', `${inst.name} keeps no copy from before a restore`);
-    if (prev.path === this.homeRow(inst.id)?.name) throw new HarborError('INVALID_STATE', 'that folder is the app\'s live home; refusing');
+    if (prev.path === this.keys.homeRow(inst.id)?.name) throw new HarborError('INVALID_STATE', 'that folder is the app\'s live home; refusing');
     if (existsSync(prev.path)) {
       if (this.ctx.crypto) await this.ctx.crypto.destroyHome({ instanceId: inst.id, home: prev.path });
       else rmSync(prev.path, { recursive: true, force: true });
@@ -3254,11 +2846,11 @@ export class ApplicationService {
     const cut = this.cutCopy(inst, 'seal');
     if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `sealing needs an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Repair it first (harbor repair).' });
     const resources = repo.resources(inst.id);
-    const has = this.homeRow(inst.id); // an encrypted app can still have a part that is not (home-guard.ts)
+    const has = this.keys.homeRow(inst.id); // an encrypted app can still have a part that is not (home-guard.ts)
     const plain = plainPartsOf(resources);
     if (has && !plain.length) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
     if (has && this.needsDrive(inst.id)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before the rest of it can be encrypted`);
-    if (has) this.refuseUnreachableHome(inst, 'encrypt');
+    if (has) this.keys.refuseUnreachableHome(inst, 'encrypt');
     const folders = resources.filter((r) => r.kind === 'bind');
     if (!plain.length) throw new HarborError('INVALID_STATE', `${inst.name} keeps no data in Harbor volumes${folders.length ? ' (only in your own folders, which Harbor never moves)' : ''}; there is nothing to seal`);
     if (!has && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
