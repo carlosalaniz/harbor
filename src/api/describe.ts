@@ -1,7 +1,7 @@
 // What the OpenAPI document says beyond the request schemas Fastify knows (issue #70): names, tags, summaries, the
 // answer of every operation and its errors, from API_ROUTES and the schemas generated from the DTO types.
 // The document is only decorated here. Routes keep no response schema, so an answer is never filtered by one.
-import { API_ROUTES, API_TAGS, type ApiRoute } from '../contracts/api-routes.js';
+import { API_ROUTES, API_TAGS, ROUTE_ACCESS, type ApiRoute, type RouteAccess } from '../contracts/api-routes.js';
 import { API_ANSWERS, API_SCHEMAS } from '../contracts/api-schemas.generated.js';
 import { ERROR_CODES, ERROR_REASONS } from '../errors.js';
 
@@ -17,6 +17,10 @@ export const API_DESCRIPTION = [
   '',
   '**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.',
   '',
+  '**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Account, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.',
+  '',
+  '**A person decides** what a token may not: every plan of a token without `operate`, and plans that lower a protection, delete or replace data, open an app to the internet or give it more of the machine. Such a plan has `approval`. Poll `GET /v1/plans/{id}` until `approval.state` is `approved` (then `approval.operationId` is the operation), `declined` or `expired`.',
+  '',
   '**Change an app:** `POST /v1/plans` says what would happen and changes nothing. `POST /v1/operations` with the plan id does it. Then poll `GET /v1/operations/{id}` until `state` is `succeeded`, `failed`, `needs_action` or `cancelled`.',
   '',
   '**Errors:** every error has the same shape. Decide by `error.code` (and `error.reason` when present); the texts are for people and may change.',
@@ -27,7 +31,7 @@ export const API_DESCRIPTION = [
 const ERROR_TEXT: Record<number, string> = {
   400: 'The body is not valid JSON, or a value is not allowed.',
   401: 'Not logged in, or the session ended.',
-  403: 'Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.',
+  403: 'Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.',
   404: 'There is no such thing.',
   409: 'Not possible in the current state; `error.nextAction` says what to do.',
   410: 'The plan expired; make a new one.',
@@ -66,6 +70,9 @@ function errorStatuses(op: Operation, route: ApiRoute<unknown>): number[] {
   return [...new Set([403, ...(open ? [] : [401]), ...(op.requestBody ? [400] : []), ...(inPath ? [404] : []), ...(input ? [422] : []), ...(route.errors ?? [])])].sort((a, b) => a - b);
 }
 
+// `token` with the rights that open the operation (any one of them), beside the session every such operation takes.
+const tokenSecurity = (access: RouteAccess): { security?: unknown[] } => (typeof access === 'string' ? {} : { security: [{ bearer: [] }, ...access.map((scope) => ({ token: [scope] }))] });
+
 // A route without an entry in API_ROUTES stays as it is: a running Harbor never fails over its documentation.
 // tests/unit/openapi.test.ts and `pnpm openapi` refuse one.
 export function describeApi(doc: Json): Json {
@@ -81,6 +88,7 @@ export function describeApi(doc: Json): Json {
         tags: [route.tag],
         summary: route.summary,
         ...op,
+        ...tokenSecurity(ROUTE_ACCESS[key as keyof typeof ROUTE_ACCESS]),
         responses: {
           [route.status]: { description: route.status === 204 ? 'Done; no body.' : route.status === 202 ? 'Accepted; it goes on in the background.' : route.status === 201 ? 'Made.' : 'OK', ...(content ? { content } : {}) },
           ...Object.fromEntries(errorStatuses(op, route).map((s) => [s, errorAnswer(ERROR_TEXT[s] ?? 'It did not work.')])),

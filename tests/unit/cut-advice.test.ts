@@ -68,7 +68,7 @@ it('the kinds of notification', () => {
     'app-degraded', 'app-part-failing', 'app-updated', 'apps-locked', 'auto-update-held', 'backup-failed', 'backup-skipped', 'backup-stale', 'backup-target',
     'database-damaged', 'delivery-failed', 'device-inserted', 'device-mount-failed', 'disk-pressure', 'drive-attention', 'egress-out-of-sync', 'exposure-degraded',
     'guard-book-unreadable', 'guard-busy', 'guard-expiring', 'harbor-update', 'home-locked', 'internet-unreadable', 'link-needs-provider',
-    'operation-failed', 'operation-interrupted', 'source-broken', 'source-commit', 'source-refused', 'storage-missing', 'tailnet-all-failed',
+    'operation-failed', 'operation-interrupted', 'plan-approval', 'source-broken', 'source-commit', 'source-refused', 'storage-missing', 'tailnet-all-failed',
     'tailnet-key-expiring', 'tailnet-moved', 'update-available', 'vpn-down',
   ]);
 });

@@ -6,7 +6,7 @@ import { rfc3339, type Clock, type Ids } from '../util.js';
 import { freeBytes, isNoSpace, noSpaceError } from './no-space.js';
 import { splitOneTime } from './one-time.js';
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 // Decision 126: one row per (consumer, link id). provider_instance_id NULL = needs a provider;
 // 'dormant' = the consumer is removed (retained) and Reinstall re-creates the link.
@@ -48,6 +48,17 @@ CREATE TABLE backup_runs (
 CREATE INDEX backup_runs_instance ON backup_runs(instance_id, started_at);
 `;
 
+// v14 (issue #71): API tokens, as a hash only. A table and not a `settings` row: each use stamps its own row, and an
+// older Harbor put back by hand would keep tokens in `settings` that its password reset does not know to revoke.
+const API_TOKENS_SQL = `CREATE TABLE api_tokens (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_used_at TEXT
+);`;
 // v13 (decision 183): plan_id NULL while a queued action waits to be planned at its turn (request_json holds
 // {kind, instanceId}, never a secret); 'cancelled' = a waiting item cancelled before it started. seq = run order
 // (insertion order, assigned as MAX(seq)+1 by the insert itself; never the wall clock, which can step back).
@@ -97,6 +108,7 @@ CREATE TABLE sessions (
   kind TEXT NOT NULL DEFAULT 'session' CHECK (kind IN ('session','remember')),
   last_seen_at TEXT
 );
+${API_TOKENS_SQL}
 CREATE TABLE instances (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
@@ -380,6 +392,10 @@ export function openState(stateDir: string, opts: { readonly?: boolean } = {}): 
           migrateV12toV13(db);
           version = 13;
         }
+        if (version === 13) {
+          migrateV13toV14(db);
+          version = 14;
+        }
       } finally {
         db.pragma('foreign_keys = ON');
       }
@@ -536,6 +552,14 @@ function migrateV12toV13(db: Db): void {
       ALTER TABLE operations_v13 RENAME TO operations;
     `);
     db.pragma('user_version = 13');
+  })();
+}
+
+// v14: API tokens (issue #71). A new table and nothing else, so every older row stays as it is.
+function migrateV13toV14(db: Db): void {
+  db.transaction(() => {
+    db.exec(API_TOKENS_SQL);
+    db.pragma('user_version = 14');
   })();
 }
 

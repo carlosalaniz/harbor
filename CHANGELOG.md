@@ -71,6 +71,13 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - Editors can check `manifest.yaml` and `compose.yaml` while you type: the schemas are in `docs/schemas/`.
 - An app from a git repository now gets its updates also when the `revision` line has a comment behind it.
 
+**Scripts and AI agents**
+
+- A token lets a script or an AI agent use Harbor without your password: Settings → Account → *Scripts and AI agents*. You
+  choose what it may do and when it ends.
+- With *plan*, a token can only suggest a change; it waits on Home until you approve it. Deleting data, opening an app to
+  the internet or lowering a protection always waits for you.
+
 **The command line**
 
 - New: `harbor updates` (all apps at once, and automatic updates), `harbor notifications` and where they are sent,

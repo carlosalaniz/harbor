@@ -77,6 +77,7 @@ const GROUPS: Record<string, Record<string, string>> = {
     login: 'log in to Harbor',
     logout: 'log out',
     account: 'the administrator: name, password, two-factor login',
+    tokens: 'let a script or an AI agent use Harbor',
   },
   'Plans and the queue:': {
     queue: 'what runs, what waits; cancel a waiting item',

@@ -181,8 +181,8 @@ export function registerMachine(program: Command, { out }: CliDeps): void {
         if (password !== again) throw new HarborError('INVALID_REQUEST', 'passwords do not match');
       }
       const r = await enrollAdministrator(cfg, username, password, { reset: opts.reset });
-      out({ username, created: r.created, revokedSessions: r.revokedSessions }, () => {
-        const base = `${r.created ? 'Enrolled' : 'Reset'} administrator ${username}${r.revokedSessions ? ` (revoked ${r.revokedSessions} session(s))` : ''}.`;
+      out({ username, created: r.created, revokedSessions: r.revokedSessions, revokedTokens: r.revokedTokens }, () => {
+        const base = `${r.created ? 'Enrolled' : 'Reset'} administrator ${username}${r.revokedSessions ? ` (revoked ${r.revokedSessions} session(s))` : ''}.${r.revokedTokens ? ` ${r.revokedTokens} token(s) of scripts and AI agents revoked.` : ''}`;
         return r.sealedDestroyed ? `${base}\nNext: start Harbor, log in, and type your 12 recovery words once (Settings → Account → Recovery key, or: harbor recovery reconnect). They open your encrypted apps and your backups again; until then those stay locked. An app with its own passphrase still opens with that passphrase.` : base;
       });
     });

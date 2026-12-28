@@ -73,6 +73,8 @@ import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, r
 import { gatePassHeader, instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
+import { tokenNameOf } from '../contracts/api.js';
+import { personOnly, TokenPlans } from './token-plans.js';
 import { isNotificationKind } from '../notify/notifier.js';
 
 // decision 233: wrong recovery-key / passphrase checks allowed per window
@@ -126,10 +128,13 @@ export class ApplicationService {
   readonly tailnetAll: TailnetAllPolicy;
   // #53: updates a person approved with "Back up first" (the observer drives them)
   readonly updatesAfterBackup: UpdatesAfterBackup;
+  // issue #71: plans made with an API token, and the ones that wait for a person
+  readonly tokenPlans: TokenPlans;
 
   constructor(readonly ctx: Ctx) {
     this.tailnetAll = new TailnetAllPolicy(ctx, this);
     this.updatesAfterBackup = new UpdatesAfterBackup(ctx, this);
+    this.tokenPlans = new TokenPlans(ctx, this);
   }
 
   onSubmit(wake: () => void): void {
@@ -2255,7 +2260,9 @@ export class ApplicationService {
       const secretsDir = path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'secrets');
       for (const s of p.proposal.secrets) secretStates[s.id] = secretExists(secretsDir, s.id) ? 'existing' : 'new';
     }
-    return planDto(p, storageStates, secretStates, { lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), onDrive: p.proposal.location ? !this.isDataFolderLocation(p.proposal.location.dir) : false });
+    const dto = planDto(p, storageStates, secretStates, { lanHost: this.lanPlainHost(), lanSecureHost: this.lanSecureHost(), onDrive: p.proposal.location ? !this.isDataFolderLocation(p.proposal.location.dir) : false });
+    const approval = this.tokenPlans.approvalOf(p);
+    return approval ? { ...dto, approval } : dto;
   }
 
   operation(id: string): OperationDto {
@@ -2287,6 +2294,7 @@ export class ApplicationService {
     // decision 202: Harbor's own `space` items (actor space-policy) are planned at their turn too; the API never takes them
     const internalKind = kind === 'space' && actor === 'space-policy';
     if (!internalKind && !(QUEUEABLE_KINDS as readonly string[]).includes(kind)) throw new HarborError('INVALID_REQUEST', `${kind} cannot be queued without a review`, { nextAction: `Queueable actions: ${QUEUEABLE_KINDS.join(', ')}. Make a plan for anything else.` });
+    if (kind === 'purge' && tokenNameOf(actor) !== null) throw new HarborError('TOKEN_NOT_ALLOWED', 'an API token cannot delete an app with its data', { nextAction: 'Make a plan for it (POST /v1/plans); a person can approve that in Harbor.' });
     const k = kind as QueueableKind;
     const result = repo.transaction((): SubmitResult => {
       const existing = repo.operationByIdempotencyKey(idempotencyKey);
@@ -2311,7 +2319,9 @@ export class ApplicationService {
       const same = sameQueuedAction(repo.activeOperationsOf(inst.id), k);
       if (same) {
         this.rememberQueueKey(idempotencyKey, { operationId: same.id, actor, kind: k, instanceId: inst.id });
-        return { operation: same, created: false };
+        // a person wants it too: it stays when the token that asked first is revoked
+        if (same.startedAt === null && tokenNameOf(same.actor) !== null && tokenNameOf(actor) === null) repo.setOperationActor(same.id, actor);
+        return { operation: repo.operation(same.id)!, created: false };
       }
       if (repo.activeOperationsOf(inst.id).some((o) => o.kind === 'purge')) throw new HarborError('INVALID_STATE', `${label} is being removed completely`, { nextAction: 'Wait for it to finish; there is nothing left to act on afterwards.' });
       const operationId = ids.uuid();
@@ -2344,6 +2354,8 @@ export class ApplicationService {
     try {
       const required = ((plan.proposal.secrets ?? []) as PlannedSecret[]).filter((s) => s.ask === 'required');
       if (required.length) throw new HarborError('REVIEW_NEEDED', `it needs a value only you can give: ${required.map((s) => s.prompt ?? s.id).join(', ')}`);
+      const person = tokenNameOf(op.actor) !== null ? personOnly(plan) : null;
+      if (person) throw new HarborError('REVIEW_NEEDED', `a person has to approve this ${op.kind} of ${plan.proposal.name}: ${person}`);
       repo.transaction(() => {
         const cur = repo.operation(op.id);
         if (!cur || cur.state !== 'queued' || cur.planId !== null) throw new HarborError('STATE_CHANGED', 'this queued item changed while it was planned');
@@ -2621,7 +2633,7 @@ export class ApplicationService {
         internet: internetPlan.internet,
         ...(alsoTailnet !== undefined ? { tailnet: alsoTailnet } : {}),
         ...(tailnet.publishes || mainExposure?.via === 'tailnet' ? { onTailnet: true } : {}),
-        ...(installLogin ? { login: installLogin.proposal } : {}),
+        ...(installLogin ? { login: installLogin.proposal } : packageAccessOf(pkg.manifest).askByDefault ? { withoutLogin: true } : {}),
         changes: [
           `Install ${pkg.manifest.metadata.name} (${pkg.id} revision ${pkg.revision}) as instance "${proposed.name}"`,
           `Create Compose project ${identity.project} with a private bridge network`,
@@ -3976,6 +3988,7 @@ export class ApplicationService {
       if (chosenLines.length) repo.addEvent({ operationId, instanceId: plan.instanceId, phase: 'queued', message: `with the settings you chose: ${chosenLines.join(', ')}` });
       return { operation: repo.operation(operationId)!, created: true };
     });
+    if (result.created) this.tokenPlans.approved(repo.plan(planId)!);
     if (result.created && checked) this.operatorValues.set(planId, checked);
     if (result.created && Object.keys(chosen).length) this.submittedSettings.set(planId, chosen);
     if (result.created) this.wake();
@@ -3986,7 +3999,11 @@ export class ApplicationService {
   reviewedPlan(planId: string, actor: string): PlanRow {
     const plan = this.ctx.repo.plan(planId);
     if (!plan) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
-    if (plan.actor !== actor) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
+    const token = tokenNameOf(actor);
+    // a person may approve what a token planned (issue #71); nobody else submits another's plan
+    if (plan.actor !== actor && !(token === null && tokenNameOf(plan.actor) !== null)) throw new HarborError('NOT_FOUND', `unknown plan ${planId}`);
+    const why = token === null ? null : (plan.proposal.approval?.why ?? personOnly(plan));
+    if (why) throw new HarborError('TOKEN_NOT_ALLOWED', `a person has to approve this plan: ${why}`, { nextAction: 'Ask the person to approve it on Harbor’s Home, and follow it with GET /v1/plans/{id}.' });
     if (plan.consumedOperationId) {
       throw new HarborError('IDEMPOTENCY_CONFLICT', `plan ${planId} was already submitted`, { operationId: plan.consumedOperationId, nextAction: 'Poll the existing operation instead of submitting again.' });
     }
@@ -4168,6 +4185,8 @@ export function notificationActions(kind: string, instanceId: string | null): No
       return app('Update now', 'update-app');
     case 'auto-update-held':
       return [...app('Update now', 'update-app'), route('Open Backups', '#/settings/backups')];
+    case 'plan-approval':
+      return [route('Look at it', '#/')];
     case 'app-updated':
     case 'app-degraded':
     case 'app-part-failing':

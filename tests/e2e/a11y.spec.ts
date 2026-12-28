@@ -106,6 +106,35 @@ for (const scheme of ['light', 'dark'] as const) {
       await scan(page, 'search');
     });
 
+    test(`no serious finding around tokens and the changes they ask for (${scheme})`, async ({ page, request }) => {
+      const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+      const headers = { authorization: `Bearer ${token}` };
+      await request.post('/v1/account/confirm', { headers, data: { password: ADMIN.password } });
+      const made = (await (await request.post('/v1/tokens', { headers, data: { name: `A11y ${scheme}`, scopes: ['read', 'plan'], days: 1 } })).json()) as { id: string; token: string };
+      const asked = await request.post('/v1/plans', { headers: { authorization: `Bearer ${made.token}` }, data: { kind: 'restart', instanceId } });
+      expect(asked.status()).toBe(201);
+      await login(page);
+      const asks = page.getByRole('region', { name: 'A program asks you for a change' });
+      await expect(asks).toBeVisible();
+      await scan(page, 'home, a change waits');
+      await asks.getByRole('button', { name: /^Look at it/ }).click();
+      await expect(page.getByRole('dialog', { name: 'Review restart' })).toContainText(`Asked by A11y ${scheme}`);
+      await scan(page, 'review of a waiting change');
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await asks.getByRole('button', { name: /^No thanks/ }).click();
+      await expect(asks).toHaveCount(0);
+      await page.goto('/#/settings/account');
+      const card = page.getByRole('region', { name: 'Scripts and AI agents' });
+      await card.getByRole('button', { name: 'Make a token' }).click();
+      await scan(page, 'make a token');
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await card.getByRole('button', { name: `Revoke A11y ${scheme}` }).click();
+      await scan(page, 'revoke a token');
+      await page.getByRole('dialog').getByRole('button', { name: 'Revoke token' }).click();
+      await expect(card.getByText(`A11y ${scheme}`)).toHaveCount(0);
+      await scan(page, 'settings, account');
+    });
+
     test(`no serious finding in Settings (${scheme})`, async ({ page }) => {
       await login(page);
       await page.goto('/#/settings');

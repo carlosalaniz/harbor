@@ -160,6 +160,8 @@ export class Observer {
         this.lastTailnetKeyCheck = Date.now();
         await checkTailnetKey(this.ctx);
       }
+      this.service.tokenPlans.sweep();
+      await this.service.tokenPlans.refresh();
       await this.service.updatesAfterBackup.tick();
       await this.service.runAutoUpdates();
       await this.verifyExposures(now);

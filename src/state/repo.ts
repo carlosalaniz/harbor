@@ -1,7 +1,7 @@
 import type { Db } from './db.js';
 import { isNoSpace } from './no-space.js';
 import { rfc3339, type Clock } from '../util.js';
-import type { GpuDto, PlanInternetDto, PlanSettingDto, ResourceLimitsDto, SettingValue } from '../contracts/api.js';
+import type { GpuDto, PlanInternetDto, PlanRequest, PlanSettingDto, ResourceLimitsDto, SettingValue, TokenScope } from '../contracts/api.js';
 import type { ResourceChoice } from '../planner/resources.js';
 
 // Thin typed data access. JSON columns hold small immutable nested records.
@@ -112,6 +112,16 @@ export interface ExposureRow {
   note: string | null;
   createdAt: string;
   proxyFrom: string | null; // via 'proxy': the address the operator's proxy connects from (decision 118)
+}
+
+export interface ApiTokenRow {
+  id: string;
+  name: string;
+  tokenHash: string;
+  scopes: TokenScope[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface PlanRow {
@@ -231,6 +241,11 @@ export interface PlanProposal {
   loginReview?: boolean;
   // decision 186: install: Also on Tailscale, recorded by the install operation (absent = the policy decides)
   tailnet?: boolean;
+  // issue #71: an install without the password Harbor would put up by default (a token may not ask for that)
+  withoutLogin?: boolean;
+  // issue #71: a token made this plan and only a person may approve it
+  // request: to plan it again when the app changed while it waited; ask: the first plan, whose notification they share
+  approval?: { why: string; request: PlanRequest; ask: string; state?: 'approved' | 'declined' | 'replaced'; replacedBy?: string };
   onTailnet?: boolean; // install: it will get a tailnet address, by that choice, the policy or its main address
   changes: string[];
   warnings: string[];
@@ -565,6 +580,31 @@ export class Repo {
     if (r && (r['state'] !== seen.state || (seen.note !== undefined && r['note'] !== seen.note))) this.updateExposure(id, { ...seen, observedAt: at });
   }
 
+  // API tokens (issue #71): the hash only. Revoking deletes the row.
+  insertApiToken(t: Omit<ApiTokenRow, 'createdAt' | 'lastUsedAt'>): void {
+    this.db.prepare('INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run(t.id, t.name, t.tokenHash, j(t.scopes), this.now(), t.expiresAt);
+  }
+  apiTokens(): ApiTokenRow[] {
+    return (this.db.prepare('SELECT * FROM api_tokens ORDER BY created_at DESC, rowid DESC').all() as Raw[]).map((r) => ({
+      id: r['id'] as string,
+      name: r['name'] as string,
+      tokenHash: r['token_hash'] as string,
+      scopes: JSON.parse(r['scopes_json'] as string) as TokenScope[],
+      createdAt: r['created_at'] as string,
+      expiresAt: r['expires_at'] as string,
+      lastUsedAt: (r['last_used_at'] as string | null) ?? null,
+    }));
+  }
+  touchApiToken(id: string): void {
+    this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(this.now(), id);
+  }
+  deleteApiToken(id: string): boolean {
+    return this.db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id).changes === 1;
+  }
+  deleteAllApiTokens(): number {
+    return this.db.prepare('DELETE FROM api_tokens').run().changes;
+  }
+
   // instances
   listInstances(): InstanceRow[] {
     return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map((r) => this.seen(instanceFrom(r)));
@@ -580,7 +620,7 @@ export class Repo {
       .all() as { name: string; displayName: string | null; packageId: string }[];
   }
   everyActor(): string[] {
-    return (this.db.prepare('SELECT actor FROM operations UNION SELECT actor FROM sessions UNION SELECT actor FROM plans').all() as { actor: string }[]).map((r) => r.actor);
+    return (this.db.prepare('SELECT actor FROM operations UNION SELECT actor FROM sessions UNION SELECT actor FROM plans UNION SELECT \'token:\' || name FROM api_tokens').all() as { actor: string }[]).map((r) => r.actor);
   }
   // Full uninstall: the row stays for audit (operations/events reference it) but leaves every namespace.
   purgeInstance(id: string, archivedName: string): void {
@@ -811,6 +851,14 @@ export class Repo {
   openPlans(nowIso: string): PlanRow[] {
     return (this.db.prepare('SELECT * FROM plans WHERE consumed_operation_id IS NULL AND expires_at > ? ORDER BY created_at').all(nowIso) as Raw[]).map(planFrom);
   }
+  // Issue #71: a token's plan waits longer for a person, and remembers why and how that ended.
+  setPlanApproval(id: string, approval: PlanProposal['approval'], expiresAt?: string): void {
+    this.db.prepare("UPDATE plans SET proposal_json = json_set(proposal_json, '$.approval', json(?)), expires_at = COALESCE(?, expires_at) WHERE id = ?").run(j(approval), expiresAt ?? null, id);
+  }
+  expirePlan(id: string): void {
+    const now = this.now();
+    this.db.prepare('UPDATE plans SET expires_at = ? WHERE id = ? AND expires_at > ?').run(now, id, now);
+  }
   consumePlan(id: string, operationId: string): void {
     this.db.prepare('UPDATE plans SET consumed_operation_id = ? WHERE id = ?').run(operationId, id);
   }
@@ -842,6 +890,9 @@ export class Repo {
   // The queued action now has its plan (consumed by it in the same transaction).
   attachPlan(operationId: string, planId: string): void {
     this.db.prepare('UPDATE operations SET plan_id = ? WHERE id = ? AND plan_id IS NULL').run(planId, operationId);
+  }
+  setOperationActor(id: string, actor: string): void {
+    this.db.prepare('UPDATE operations SET actor = ? WHERE id = ?').run(actor, id);
   }
   // Run order (decision 183): seq, the insertion order (created_at is the wall clock, which can step back, and has
   // second precision; id is random).

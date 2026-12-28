@@ -4,10 +4,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AppBackupsDto, BackupTargetDto, InstanceSummary, OperationDto, PackageImportResultDto, PlanDto, UpdateAfterBackupDto } from '../../src/contracts/api.js';
+import type { AppBackupsDto, BackupTargetDto, InstanceSummary, NewApiTokenDto, OperationDto, PackageImportResultDto, PlanDto, UpdateAfterBackupDto } from '../../src/contracts/api.js';
 import { FakeBackupEngine } from '../../src/backups/engine.js';
 import { writeZip } from '../../src/packages/zip.js';
-import { startHarness, type Harness } from './harness.js';
+import { ADMIN, Api, startHarness, type Harness } from './harness.js';
 
 // #53: an update a person approved with "Back up first" runs only after that backup succeeded. A failed or incomplete
 // backup, or a restart, holds it: nothing changes and the person is asked.
@@ -236,5 +236,34 @@ describe('an update after a fresh backup (#53)', () => {
     expect(good.code, good.stderr).toBe(0);
     expect(good.stderr).toContain('Backing notes up first');
     expect((await app()).revision).toBe('6');
+  }, 60_000);
+
+  it("a token's update (issue #71): a person approves it with the backup first; a revoked token's own does not start", async () => {
+    const make = async (scopes: string[]) => {
+      await h.api.expect(200, 'POST', '/v1/account/confirm', { password: ADMIN.password });
+      const t = await h.api.expect<NewApiTokenDto>(201, 'POST', '/v1/tokens', { name: `agent ${scopes.join(' ')}`, scopes, days: 1 });
+      return { id: t.id, api: new Api(h.baseUrl, t.token) };
+    };
+    await upload('notes', '7', 'nginx:alpine', SECRET);
+    const asks = await make(['plan']);
+    const plan = await asks.api.expect<PlanDto>(201, 'POST', '/v1/plans', { kind: 'update', instanceId: inst.id });
+    await asks.api.expectError(403, 'TOKEN_NOT_ALLOWED', 'POST', route(), { planId: plan.id });
+    await h.api.expect(202, 'POST', route(), { planId: plan.id });
+    const approval = async () => (await asks.api.expect<PlanDto>(200, 'GET', `/v1/plans/${plan.id}`)).approval!;
+    expect(await approval()).toMatchObject({ state: 'approved' });
+    await until(async () => (await app()).revision === '7' && (await app()).installState === 'installed');
+    expect((await h.api.expect<OperationDto>(200, 'GET', `/v1/operations/${(await approval()).operationId}`)).actor).toBe(ADMIN.username);
+
+    await upload('notes', '8', 'nginx:alpine', SECRET);
+    const acts = await make(['plan', 'operate']);
+    let release = () => {};
+    engine.wait = new Promise<void>((r) => (release = r));
+    const own = await acts.api.expect<PlanDto>(201, 'POST', '/v1/plans', { kind: 'update', instanceId: inst.id });
+    await acts.api.expect(202, 'POST', route(), { planId: own.id });
+    await h.api.expect(204, 'DELETE', `/v1/tokens/${acts.id}`);
+    release();
+    await new Promise((r) => setTimeout(r, 2500));
+    expect((await app()).updateAfterBackup).toBeUndefined();
+    expect((await app()).revision).toBe('7');
   }, 60_000);
 });

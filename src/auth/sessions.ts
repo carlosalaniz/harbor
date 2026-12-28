@@ -340,7 +340,7 @@ export class SessionService {
     this.repo.deleteSetting('security.totp.pending');
   }
 
-  async changePassword(token: string, currentPassword: string, newPassword: string): Promise<{ revokedSessions: number }> {
+  async changePassword(token: string, currentPassword: string, newPassword: string): Promise<{ revokedSessions: number; revokedTokens: number }> {
     const admin = this.repo.administrator();
     if (!admin) throw new HarborError('STATE_UNAVAILABLE', 'no administrator enrolled');
     (await this.checkPassword(currentPassword, sessionLimit(token), 'current password is wrong'))();
@@ -365,18 +365,21 @@ export class SessionService {
         live = null;
       }
     }
+    let revokedTokens = 0;
     try {
       const { resealMachineKey } = await import('./machine-key.js');
       const resealed = live ? await resealMachineKey(live, newPassword) : null;
       this.repo.transaction(() => {
         this.repo.setAdministrator({ username: admin.username, passwordHash: hashed.hash, salt: hashed.salt, params: hashed.params });
         if (resealed) this.repo.setSetting('security.machineKey', resealed);
+        // whoever knew the old password could have made one
+        revokedTokens = this.repo.deleteAllApiTokens();
       });
     } finally {
       if (live) zeroMachineKey(live);
     }
     const revokedSessions = this.repo.revokeOtherSessions(hashToken(token));
     this.announceRevoke();
-    return { revokedSessions };
+    return { revokedSessions, revokedTokens };
   }
 }

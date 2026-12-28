@@ -5,6 +5,7 @@ import type { ApiClient } from './client.js';
 import type { CliBase } from './context.js';
 import { refuseExistingFile, saveOneTimeValues } from './one-time.js';
 import { planSummary } from './plan-summary.js';
+import { stopForPerson } from './tokens.js';
 import { confirm, promptHidden, readStdinAll } from './prompt.js';
 import { busyQuestion, canQueueAction } from './queue-view.js';
 import { operationSummary } from './text.js';
@@ -49,6 +50,7 @@ export function createFlow({ globals, out }: CliBase) {
     // decision 180: --set values for the settings this plan asks about (install: all; update: the new ones)
     const settings = typedSettings((plan.settings ?? []).filter((x) => x.ask), opts.settings ?? {}, plan.kind === 'update' ? 'this update' : 'this plan', plan.kind === 'update' ? `An update only asks about settings it adds; change the others with ${PRODUCT.cliName} configure ${plan.name} --set <id>=<value>.` : undefined);
     if (!globals().json) process.stderr.write(planSummary(plan) + '\n');
+    stopForPerson(api, plan);
     // #53: `harbor update` (opts.backup given) backs the app up first when it can
     const backups = opts.backup === undefined ? null : await backupsBeforeUpdate(api, plan);
     const backupFirst = Boolean(opts.backup && backups?.can);

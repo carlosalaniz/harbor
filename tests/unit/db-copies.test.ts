@@ -27,6 +27,8 @@ function freshState(): string {
 function note(db: Db, text: string): void {
   db.prepare("INSERT OR REPLACE INTO settings (key, value_json, updated_at) VALUES ('note', ?, 'x')").run(JSON.stringify(text));
 }
+const addToken = (db: Db): void => void db.prepare("INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, expires_at) VALUES ('t', 'agent', 'h', '[\"operate\"]', 'x', '2099-01-01T00:00:00Z')").run();
+const tokenCount = (db: Db): number => (db.prepare('SELECT count(*) AS n FROM api_tokens').get() as { n: number }).n;
 const noteIn = (file: string): string => {
   const db = new Database(file, { readonly: true });
   try {
@@ -204,6 +206,7 @@ describe('putting a copy back', () => {
     const dir = freshState();
     const db = openState(dir);
     db.prepare("INSERT INTO sessions (token_hash, actor, created_at, expires_at) VALUES ('h', 'admin', 'x', '2099-01-01T00:00:00Z')").run();
+    addToken(db);
     for (const [i, text] of ['monday', 'tuesday'].entries()) {
       note(db, text);
       await makeDbCopy(db, dir, { now: day(i), free: roomy });
@@ -213,7 +216,7 @@ describe('putting a copy back', () => {
     return dir;
   }
 
-  it('replaces the database with the chosen copy, keeps the damaged file and the copies, and ends every session', async () => {
+  it('replaces the database with the chosen copy, keeps the damaged file and the copies, and ends every session and API token', async () => {
     const dir = await withCopies();
     const file = path.join(dir, 'harbor.db');
     writeFileSync(file, 'garbage '.repeat(2000));
@@ -225,6 +228,7 @@ describe('putting a copy back', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const db = openState(dir);
     expect((db.prepare('SELECT count(*) AS n FROM sessions').get() as { n: number }).n).toBe(0);
+    expect(tokenCount(db)).toBe(0);
     db.close();
     expect(noteIn(file)).toBe('monday');
     expect(listDbCopies(dir).map((c) => c.name)).toEqual(names);
@@ -272,6 +276,9 @@ describe('putting a copy back', () => {
   it('importing a recovery file moves the copies of the empty Harbor away too', async () => {
     const source = freshState();
     const file = path.join(tempDir(), 'x.harbor-recovery');
+    const before = openState(source);
+    addToken(before);
+    before.close();
     await exportRecoveryFile(source, file, 'correct horse recovery', '9.9.9');
     const target = freshState();
     const db = openState(target);
@@ -280,5 +287,9 @@ describe('putting a copy back', () => {
     const r = await importRecoveryFile(target, file, 'correct horse recovery');
     expect(listDbCopies(target)).toEqual([]);
     expect(lstatSync(path.join(r.movedAside!, DB_COPIES_DIR)).isDirectory()).toBe(true);
+    // a token revoked after the export must not come back with the file
+    const after = openState(target);
+    expect(tokenCount(after)).toBe(0);
+    after.close();
   });
 });

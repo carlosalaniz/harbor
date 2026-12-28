@@ -1,4 +1,4 @@
-import { INTERNAL_ACTORS, QUEUEABLE_KINDS, type InstanceSummary, type OperationDto, type QueueableKind } from '../../../src/contracts/api.js';
+import { INTERNAL_ACTORS, QUEUEABLE_KINDS, tokenNameOf, type InstanceSummary, type OperationDto, type QueueableKind } from '../../../src/contracts/api.js';
 
 // Decision 183: the words the queue speaks in (tray, Home tiles, the queue-mode review). Pure: no DOM, no relative imports.
 
@@ -102,10 +102,10 @@ export function reviewHasValues(v: { secrets?: Record<string, string>; acceptPer
 
 // What the tray keeps once an operation finishes: a person's operations (any outcome, until dismissed; decided by the
 // actor, so Update all, an adopt, another tab or a reload count too), anything accepted from this console, anything
-// with values shown once, and failures of any actor. A background operation (scheduler, auto-update, guards) that
-// went well drops out by itself (it stays in the queue's recent list).
+// with values shown once, and failures of any actor. A background operation (scheduler, auto-update, guards, a script or
+// AI agent with a token) that went well drops out by itself (it stays in the queue's recent list).
 export function keepFinished(op: Pick<OperationDto, 'state' | 'result' | 'actor'>, acceptedHere = false): boolean {
-  return acceptedHere || !byHarbor(op.actor) || hasShownOnce(op) || op.state === 'failed' || op.state === 'needs_action';
+  return acceptedHere || !(byHarbor(op.actor) || tokenNameOf(op.actor) !== null) || hasShownOnce(op) || op.state === 'failed' || op.state === 'needs_action';
 }
 
 // "Clear finished": every finished item goes, except those still showing a value once (they need their own yes).

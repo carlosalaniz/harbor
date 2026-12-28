@@ -21,6 +21,8 @@ export interface Data {
   notifications: NotificationsDto | null;
   // decision 202: spaces (groups on Home; a shared one lists the names its apps reach each other by)
   spaces: SpaceDto[];
+  // issue #71: plans an API token made that wait for a person
+  asks: PlanDto[];
 }
 
 export type Action =
@@ -39,7 +41,9 @@ export type Action =
   // decision 153: restore in place from a restore point (its run), optionally from one place
   | { kind: 'restore'; instance: InstanceSummary; runId: string; targetId?: string }
   // decision 153: restore an app from a place onto this machine (an install plan from /v1/backups/restore)
-  | { kind: 'restore-app'; targetId: string; instanceId: string; runId: string; dir: string; name?: string };
+  | { kind: 'restore-app'; targetId: string; instanceId: string; runId: string; dir: string; name?: string }
+  // issue #71: review a plan an API token made
+  | { kind: 'review-plan'; planId: string };
 
 export function planRequestFor(a: Action): PlanRequest {
   switch (a.kind) {
@@ -62,6 +66,8 @@ export function planRequestFor(a: Action): PlanRequest {
       return { kind: 'restore', instanceId: a.instance.id, runId: a.runId, ...(a.targetId ? { targetId: a.targetId } : {}) };
     case 'restore-app':
       throw new Error('restore-app plans come from /v1/backups/restore');
+    case 'review-plan':
+      throw new Error('this plan is already made');
     case 'start':
     case 'stop':
     case 'restart':
@@ -87,7 +93,7 @@ export function submitPassphraseFor(a: Action | null): string | undefined {
 // key per plan, and the queue (decision 183): what runs and waits, plus the operations this console saw finish,
 // each with its own results until dismissed. Everything comes from the daemon; nothing is cached across reloads.
 export function useConsole(onAuthLost: (msg?: string) => void) {
-  const [data, setData] = useState<Data>({ system: null, metrics: null, catalog: [], instances: [], tools: [], exposures: [], uiExposure: null, appearance: null, notifications: null, spaces: [] });
+  const [data, setData] = useState<Data>({ system: null, metrics: null, catalog: [], instances: [], tools: [], exposures: [], uiExposure: null, appearance: null, notifications: null, spaces: [], asks: [] });
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   // #62: Harbor does not answer. What was loaded stays on screen; a small check runs until it is back.
@@ -135,8 +141,8 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
         .tools()
         .then((tools) => setData((prev) => ({ ...prev, tools })))
         .catch(() => undefined);
-      const [system, catalog, instances, exp, metrics, appearance, notifications, spaces] = await Promise.all([api.system(), api.catalog(), api.instances(), api.exposures(), api.metrics().catch(() => null), api.appearance().catch(() => null), api.notifications().catch(() => null), api.spaces().catch(() => null)]);
-      setData((prev) => ({ ...prev, system, metrics, catalog, instances, exposures: exp.items, uiExposure: exp.ui, appearance: appearance ?? prev.appearance, notifications: notifications ?? prev.notifications, spaces: spaces?.items ?? prev.spaces }));
+      const [system, catalog, instances, exp, metrics, appearance, notifications, spaces, asks] = await Promise.all([api.system(), api.catalog(), api.instances(), api.exposures(), api.metrics().catch(() => null), api.appearance().catch(() => null), api.notifications().catch(() => null), api.spaces().catch(() => null), api.waitingPlans().catch(() => null)]);
+      setData((prev) => ({ ...prev, system, metrics, catalog, instances, exposures: exp.items, uiExposure: exp.ui, appearance: appearance ?? prev.appearance, notifications: notifications ?? prev.notifications, spaces: spaces?.items ?? prev.spaces, asks: asks ?? prev.asks }));
       setLoadError(null);
       setDown(false);
       setLoaded(true);
@@ -352,6 +358,11 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       key.current = newIdempotencyKey();
       return;
     }
+    if (action.kind === 'review-plan') {
+      setPlan(await api.getPlan(action.planId));
+      key.current = newIdempotencyKey();
+      return;
+    }
     const req = planRequestFor(action);
     if (req.kind === 'install' && req.location) req.location = { dir: req.location.dir, passphrase: req.location.passphrase };
     setPlan(await api.plan(req));
@@ -402,7 +413,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       } catch (e) {
         // Another operation started on the app since the review was made: queue it (decision 183), or wait for it
         // and review again (the kinds that need a plan, and any review the operator gave values in).
-        if (e instanceof ApiError && e.code === 'BUSY' && pending) {
+        if (e instanceof ApiError && e.code === 'BUSY' && pending && pending.kind !== 'review-plan') {
           submitting.current = false;
           return void start(pending, { wait: reviewHasValues(lastApprove.current) });
         }

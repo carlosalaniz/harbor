@@ -103,6 +103,9 @@ describe('what the tray keeps once an operation finishes (C12, C17, R9)', () => 
   it('keeps a person’s operations (any outcome, any tab, after a reload), shown-once values and failures of any actor; drops background successes', () => {
     expect(keepFinished(ok)).toBe(false);
     expect(keepFinished(op({ state: 'cancelled', actor: 'auto-update' }))).toBe(false);
+    // issue #71: what a script or an AI agent did well does not pile up in the tray; what failed stays
+    expect(keepFinished(op({ state: 'succeeded', actor: 'token:agent' }))).toBe(false);
+    expect(keepFinished(op({ state: 'failed', actor: 'token:agent' }))).toBe(true);
     expect(keepFinished(op({ state: 'succeeded', actor: 'drive-guard', kind: 'stop' }))).toBe(false);
     expect(keepFinished(op({ state: 'succeeded', actor: 'admin', kind: 'install' }))).toBe(true); // Update all, adopt, another tab, a reload
     expect(keepFinished(op({ state: 'cancelled', actor: 'admin' }))).toBe(true);

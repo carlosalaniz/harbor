@@ -4,6 +4,7 @@ import { promptHidden, promptVisible } from './prompt.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { createFlow } from './flow.js';
+import { tokenFromEnv } from './tokens.js';
 
 export interface Globals {
   url: string;
@@ -28,7 +29,7 @@ function createBase(program: Command) {
   function client(requireToken = true): ApiClient {
     const g = globals();
     const state = readCliState();
-    const token = state && state.url === g.url ? (state.token ?? null) : null;
+    const token = tokenFromEnv() ?? (state && state.url === g.url ? (state.token ?? null) : null);
     if (requireToken && !token) throw new HarborError('UNAUTHENTICATED', 'not logged in', { nextAction: `Run \`${PRODUCT.cliName} login\`.` });
     return new ApiClient(g.url, token, process.stdin.isTTY ? askPasswordAgain : undefined);
   }

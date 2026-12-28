@@ -1,6 +1,6 @@
 import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue, UpdateAfterBackupDto } from '../../src/contracts/api';
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
-import type { AddressOptionsDto, ApiErrorBody, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
+import type { AddressOptionsDto, ApiErrorBody, ApiTokenDto, NewApiTokenDto, TokenScope, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
   RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto,
   PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, PackageReadmeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
@@ -165,6 +165,12 @@ const realApi = {
     }
   },
   sessions: () => call<{ items: SessionInfoDto[] }>('GET', '/v1/sessions').then((r) => r.items),
+  tokens: () => call<{ items: ApiTokenDto[] }>('GET', '/v1/tokens').then((r) => r.items),
+  createToken: (name: string, scopes: TokenScope[], days: number) => call<NewApiTokenDto>('POST', '/v1/tokens', { name, scopes, days }),
+  revokeToken: (id: string) => call<void>('DELETE', `/v1/tokens/${id}`),
+  waitingPlans: () => call<{ items: PlanDto[] }>('GET', '/v1/plans').then((r) => r.items),
+  getPlan: (id: string) => call<PlanDto>('GET', `/v1/plans/${id}`),
+  declinePlan: (id: string) => call<void>('DELETE', `/v1/plans/${id}`),
   revokeOtherSessions: () => call<void>('DELETE', '/v1/sessions/others'),
   system: () => call<SystemDto>('GET', '/v1/system'),
   metrics: () => call<SystemMetricsDto>('GET', '/v1/system/metrics'),
@@ -232,7 +238,7 @@ const realApi = {
   // decision 183: cancel a waiting item (NOT_CANCELLABLE once it runs, or when Harbor queued it to protect something)
   cancelOperation: (id: string) => call<OperationDto>('POST', `/v1/operations/${id}/cancel`, {}),
   // settings
-  changePassword: (currentPassword: string, newPassword: string) => call<{ revokedSessions: number }>('PUT', '/v1/account/password', { currentPassword, newPassword }),
+  changePassword: (currentPassword: string, newPassword: string) => call<{ revokedSessions: number; revokedTokens: number }>('PUT', '/v1/account/password', { currentPassword, newPassword }),
   hostStorage: () => call<HostStorageDto>('GET', '/v1/host/storage'),
   setStoragePolicy: (p: { autoMount?: boolean; autoStart?: boolean }) => call<{ autoMount: boolean; autoStart: boolean }>('PUT', '/v1/host/storage/policy', p),
   mountDevice: (name: string) => call<{ device: string; state: string; message: string; mountpoint: string | null }>('POST', `/v1/host/devices/${name}/mount`, {}),

@@ -57,8 +57,9 @@ export function restoreDbCopy(stateDir: string, copy: string, opts: { owner?: Ow
     writeFileSync(dbPath(stage), readPlainFile(chosen.file), { mode: 0o600, flag: 'wx' });
     const db = openState(stage);
     try {
-      // sessions that were logged out after this copy was made must not open Harbor again
+      // sessions that were logged out and tokens that were revoked after this copy was made must not open Harbor again
       db.prepare('DELETE FROM sessions').run();
+      db.prepare('DELETE FROM api_tokens').run();
     } finally {
       db.close();
     }

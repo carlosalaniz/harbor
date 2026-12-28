@@ -1,3 +1,4 @@
+import { mockTokens } from './tokens';
 import type {
   AppearanceDto,
   CatalogItemDto,
@@ -362,6 +363,7 @@ export const mockApi = {
   logout: async (): Promise<void> => {
     await beat(100);
   },
+  ...mockTokens(() => planFor('update', instances[0]!.id, instances[0]!.packageId, instances[0]!.name)),
   sessions: async () => [{ createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(), lastSeenAt: new Date().toISOString(), kind: 'remember' as const, current: true }],
   revokeOtherSessions: async (): Promise<void> => {
     await beat(100);
@@ -622,7 +624,7 @@ export const mockApi = {
   operation: async (id: string): Promise<OperationDto> => queueState.find((o) => o.id === id) ?? finishedOps.get(id) ?? opFor('install', instances[0]!.id, id),
   changePassword: async () => {
     await beat();
-    return { revokedSessions: 1 };
+    return { revokedSessions: 1, revokedTokens: 0 };
   },
   hostStorage: async (): Promise<HostStorageDto> => storage,
   backups: async () => bkOverview(),

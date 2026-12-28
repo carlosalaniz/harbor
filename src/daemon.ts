@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApi } from './api/server.js';
 import { SessionService } from './auth/sessions.js';
+import { TokenService } from './auth/tokens.js';
 import { loadConfig, type DaemonConfig } from './config.js';
 import type { ComposeRunner, DockerAdapter } from './docker/adapter.js';
 import { ComposeCli } from './docker/compose-cli.js';
@@ -210,6 +211,10 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     ctx.service = service;
     const runner = new OperationRunner(ctx);
     const sessions = new SessionService(repo, clock, ids, config.sessionTtlSeconds, machineKey);
+    const tokens = new TokenService(repo, clock, ids);
+    // what a revoked token left waiting ends with it (a new password revokes every token)
+    tokens.onEnded(() => service.tokenPlans.sweep());
+    sessions.onRevoke(() => service.tokenPlans.sweep());
     // One-click tool installs: the harbor user may start harbor-tools-install@<id>.service
     // (polkit rule from bootstrap); in fake mode there is no systemd, so the endpoint refuses
     // with the exact root command instead.
@@ -311,7 +316,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
         return { installed: false, loggedIn: false };
       }
     };
-    const app = await buildApi({ config, service, sessions, tools, devices, appearance, power, terminals, setup, tailscaleFacts, log, version: ctx.version, backups: ctx.backups, egress: ctx.egress, guard: ctx.guard, spaces: new SpacesService(ctx), makeRoom: repo.makeRoom });
+    const app = await buildApi({ config, service, sessions, tokens, tools, devices, appearance, power, terminals, setup, tailscaleFacts, log, version: ctx.version, backups: ctx.backups, egress: ctx.egress, guard: ctx.guard, spaces: new SpacesService(ctx), makeRoom: repo.makeRoom });
     await app.listen({ host: config.listen.host, port: config.listen.port });
     // The HTTPS console listener serves these same routes (same Host/Origin
     // guards, same bearer auth) — stashed before the LAN listeners start.

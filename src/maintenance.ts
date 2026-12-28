@@ -25,7 +25,7 @@ export function initState(config: DaemonConfig): { installationId: string } {
   return result;
 }
 
-export async function enrollAdministrator(config: DaemonConfig, username: string, password: string, opts: { reset: boolean }): Promise<{ created: boolean; revokedSessions: number; sealedDestroyed: boolean }> {
+export async function enrollAdministrator(config: DaemonConfig, username: string, password: string, opts: { reset: boolean }): Promise<{ created: boolean; revokedSessions: number; revokedTokens: number; sealedDestroyed: boolean }> {
   const u = validateUsernameFormat(username);
   if (u) throw new HarborError('INVALID_REQUEST', u);
   const p = validatePasswordPolicy(password, username);
@@ -45,6 +45,7 @@ export async function enrollAdministrator(config: DaemonConfig, username: string
       if (reserved) throw new HarborError('INVALID_REQUEST', reserved);
       const hashed = await hashPassword(password);
       let revoked = 0;
+      let revokedTokens = 0;
       let sealedDestroyed = false;
       if (!existing) {
         // Fresh enrollment seals a machine key under the new password (AFU on
@@ -65,13 +66,14 @@ export async function enrollAdministrator(config: DaemonConfig, username: string
         repo.transaction(() => {
           repo.setAdministrator({ username, passwordHash: hashed.hash, salt: hashed.salt, params: hashed.params });
           revoked = repo.revokeAllSessions();
+          revokedTokens = repo.deleteAllApiTokens();
           // Password reset without the old password: the sealed machine key
           // can never be re-sealed, so destroy it (lifecycle/recovery-words.ts).
           repo.deleteSetting('security.machineKey');
         });
         sealedDestroyed = hadSealed;
       }
-      return { created: !existing, revokedSessions: revoked, sealedDestroyed };
+      return { created: !existing, revokedSessions: revoked, revokedTokens, sealedDestroyed };
     } finally {
       db.close();
     }

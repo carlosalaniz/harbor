@@ -10,6 +10,7 @@ import type { Console } from '../store';
 import { SHARED_WARNING, SpaceDialog } from '../Spaces';
 import { BackupCard } from '../BackupCard';
 import { RecoveryReminder } from '../RecoveryReminder';
+import { TokenAsks } from '../Tokens';
 import { UPDATE_NOTE, UpdateWait, updateWaits } from '../update-backup';
 import type { SpaceDto } from '../../../../src/contracts/api';
 
@@ -155,6 +156,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
         </div>
       </header>
       <SystemStrip m={data.metrics} dockerAvailable={data.system?.docker.available ?? null} />
+      <TokenAsks c={c} />
       <DrivesCard />
       <RecoveryReminder status={data.system?.recovery} onChanged={() => void c.refresh()} />
       {updates.length > 0 && (
