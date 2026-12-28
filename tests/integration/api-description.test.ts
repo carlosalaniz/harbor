@@ -30,6 +30,11 @@ describe('the document a running Harbor serves', () => {
     expect({ ...doc, servers: null }).toEqual({ ...committed, servers: null });
   });
 
+  it('calls no other file makes answer as described', async () => {
+    for (const url of ['/healthz', '/v1/host/devices/sdz1/status', '/v1/host/devices/sdz1/format-status']) await h.api.expect(200, 'GET', url);
+    await h.api.expect(200, 'POST', '/v1/vpn/check', {});
+  });
+
   it('the answer check refuses a field, a status and an error the document does not have', () => {
     const json = 'application/json; charset=utf-8';
     expect(answerProblem('GET', '/healthz', 200, json, '{"status":"ok"}')).toBeNull();

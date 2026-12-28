@@ -196,7 +196,7 @@ export const API_ROUTES = {
   'PUT /v1/host/storage/policy': route<{ autoMount: boolean; autoStart: boolean }>('setStoragePolicy', 'Storage', 'Choose what happens when a drive is plugged in'),
   'GET /v1/system/storage/usage': route<StorageUsageDto>('getStorageUsage', 'Storage', 'Get disk use for each app', { errors: [503] }),
   'GET /v1/host/folders': route<FolderListingDto>('listFolders', 'Storage', 'List the folders inside a folder'),
-  'POST /v1/host/folders': route<{ name: string; path: string; writable: boolean }>('createFolder', 'Storage', 'Create a folder', { status: 201 }),
+  'POST /v1/host/folders': route<{ name: string; path: string; writable: boolean }>('createFolder', 'Storage', 'Create a folder', { status: 201, errors: [409] }),
   'POST /v1/host/devices/{name}/mount': route<DeviceStatusDto>('mountDrive', 'Storage', 'Mount a removable drive', { status: 202, errors: [409] }),
   'POST /v1/host/devices/{name}/unmount': route<DeviceStatusDto>('unmountDrive', 'Storage', 'Unmount a removable drive', { status: 202, errors: [409] }),
   'POST /v1/host/devices/{name}/takeover': route<DeviceStatusDto>('takeOverDrive', 'Storage', 'Let Harbor manage a drive another program mounted', { status: 202, errors: [409] }),
@@ -257,7 +257,7 @@ export const API_ROUTES = {
   'PUT /v1/appearance/wallpaper': done('setWallpaper', 'Appearance', 'Upload a wallpaper'),
   'DELETE /v1/appearance/wallpaper': done('removeWallpaper', 'Appearance', 'Remove your wallpaper'),
   'PUT /v1/appearance/rotation': route<AppearanceDto>('setWallpaperRotation', 'Appearance', 'Change rotating wallpapers'),
-  'POST /v1/appearance/rotation/next': route<AppearanceDto>('nextWallpaper', 'Appearance', 'Show the next wallpaper'),
+  'POST /v1/appearance/rotation/next': route<AppearanceDto>('nextWallpaper', 'Appearance', 'Show the next wallpaper', { errors: [409] }),
   'PUT /v1/appearance/home': route<AppearanceDto>('setHomeOrder', 'Appearance', 'Set the order of apps on Home'),
 } satisfies Record<string, ApiRoute<unknown>>;
 

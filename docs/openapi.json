@@ -6182,6 +6182,9 @@
               {
                 "type": "object",
                 "properties": {
+                  "tool": {
+                    "type": "string"
+                  },
                   "state": {
                     "type": "string",
                     "enum": [
@@ -6199,6 +6202,7 @@
                   }
                 },
                 "required": [
+                  "tool",
                   "state",
                   "message",
                   "at"
@@ -15572,6 +15576,16 @@
               }
             }
           },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "The request is not valid; `error.details` lists the fields.",
             "content": {
@@ -17049,6 +17063,16 @@
           },
           "403": {
             "description": "Refused: an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
             "content": {
               "application/json": {
                 "schema": {

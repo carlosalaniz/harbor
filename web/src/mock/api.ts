@@ -406,7 +406,7 @@ export const mockApi = {
   installTool: async (id: string): Promise<PlatformToolDto> => {
     await beat();
     const t = mockTools().find((x) => x.id === id)!;
-    return { ...t, install: { state: 'succeeded', message: 'Mock install finished.', at: new Date().toISOString() } };
+    return { ...t, install: { tool: id, state: 'succeeded', message: 'Mock install finished.', at: new Date().toISOString() } };
   },
   exposures: async (): Promise<{ items: ExposureDto[]; ui: UiExposureDto | null }> => mockExposures(),
   links: async (): Promise<LinkDto[]> => [],
