@@ -1,14 +1,15 @@
 // The root half of VPN and offline apps on a fake exec boundary (issue #16): the nft and ip commands
 // `egress-step apply` runs and their order (firewall first, then routing), and that a failing command leaves a
 // `failed` status with nothing recorded, never `ok`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadWireguard, runEgressStep, type EgressHost } from '../../src/bootstrap/egress-apply.js';
+import { loadWireguard, removeEgress, runEgressBoot, runEgressStep, runEgressTunnelUp, type EgressHost } from '../../src/bootstrap/egress-apply.js';
 import { EGRESS_NFT_MODULES, MODPROBE_BIN } from '../../src/bootstrap/kernel-apply.js';
 import { egressFiles, IP_BIN, NFT_BIN, parseEgressStatus, WG_BIN, type EgressAction } from '../../src/egress/provider.js';
-import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, type EgressState } from '../../src/egress/rules.js';
+import { catchAllRouteArgs, flushRouteTableArgs, ipRuleArgs, ipRuleDeleteArgs, NFT_FAMILY, NFT_TABLE, nftDeleteScript, nftRuleset, tunnelRouteArgs, type EgressState } from '../../src/egress/rules.js';
 import { fakeRootExec } from './fake-transport.js';
 
 const dirs: string[] = [];
@@ -149,6 +150,140 @@ describe('egress-step tunnel-remove', () => {
     expect(existsSync(path.join(t.host.rootDir, 'tunnel.conf'))).toBe(false);
     expect(existsSync(path.join(t.host.rootDir, 'tunnel.json'))).toBe(false);
     expect(t.status()).toMatchObject({ action: 'tunnel-remove', state: 'ok', report: { configured: false, present: false } });
+  });
+});
+
+describe('egress-step tunnel-set and the boot steps', () => {
+  const PRIVATE = Buffer.alloc(32, 1).toString('base64');
+  const PUBLIC = Buffer.alloc(32, 2).toString('base64');
+  const PSK = Buffer.alloc(32, 3).toString('base64');
+  const CONF = `[Interface]\nPrivateKey = ${PRIVATE}\nAddress = 10.66.12.34/32\nDNS = 10.64.0.1\n\n[Peer]\nPublicKey = ${PUBLIC}\nPresharedKey = ${PSK}\nAllowedIPs = 0.0.0.0/0\nEndpoint = 198.51.100.7:51820\n`;
+  const IF = '/sys/class/net/hb-vpn0';
+  const MTU = '1420';
+
+  // like the kernel: the interface is there between `ip link add` and `ip link del`
+  function tunnel(answer: Parameters<typeof fakeRootExec>[0] = () => undefined) {
+    const t = setup((file, args) => {
+      const r = answer(file, args) ?? (args.includes('/usr/bin/cat') ? { stdout: CONF } : undefined);
+      if (file === IP_BIN && args[0] === 'link' && !r?.code) {
+        if (args[1] === 'add') t.fake.present.add(IF);
+        if (args[1] === 'del') t.fake.present.delete(IF);
+      }
+      return r;
+    });
+    mkdirSync(t.host.rootDir, { recursive: true });
+    writeFileSync(path.join(t.host.rootDir, 'state.json'), JSON.stringify(STATE));
+    const set = async () => {
+      t.request('tunnel-set');
+      execFileSync('/usr/bin/mkfifo', ['-m', '600', t.files.fifo]);
+      await t.run('tunnel-set').finally(() => rmSync(t.files.fifo, { force: true }));
+    };
+    const conf = path.join(t.host.rootDir, 'tunnel.conf');
+    const up = [
+      `${MODPROBE_BIN} wireguard`,
+      `${IP_BIN} link add dev hb-vpn0 type wireguard`,
+      `${WG_BIN} setconf hb-vpn0 ${conf}`,
+      `${IP_BIN} -4 address add 10.66.12.34/32 dev hb-vpn0`,
+      `${IP_BIN} link set dev hb-vpn0 mtu ${MTU} up`,
+      ip(tunnelRouteArgs()),
+    ];
+    const secretFree = () => {
+      for (const s of [PRIVATE, PSK]) expect(t.fake.argv().join('\n') + (existsSync(t.files.status) ? readFileSync(t.files.status, 'utf8') : '')).not.toContain(s);
+    };
+    return { ...t, set, conf, up, secretFree };
+  }
+  const routing = [...ipRuleDeleteArgs(), ...ipRuleArgs('10.64.0.1'), catchAllRouteArgs(), tunnelRouteArgs()].map(ip);
+
+  it('sets the tunnel up from a root-only file, then loads the rules that let the VPN apps use it', async () => {
+    const t = tunnel();
+    await t.set();
+    expect(t.fake.argv()).toEqual([
+      `/usr/bin/timeout 60 /usr/bin/cat ${t.files.fifo}`,
+      ...t.up,
+      ...MODS,
+      `${NFT_BIN} -f ${t.candidate}`,
+      ...routing,
+      `${WG_BIN} show hb-vpn0 dump`,
+    ]);
+    expect(t.loaded).toEqual([nftRuleset(STATE, { dns: '10.64.0.1', tunnel: true })]);
+    expect(readFileSync(t.conf, 'utf8')).toContain(PRIVATE);
+    expect(statSync(t.conf).mode & 0o777).toBe(0o600);
+    expect(readFileSync(path.join(t.host.rootDir, 'tunnel.json'), 'utf8')).not.toContain(PRIVATE);
+    expect(t.sys).toEqual(['/proc/sys/net/ipv4/conf/hb-vpn0/rp_filter']);
+    expect(t.status()).toMatchObject({ action: 'tunnel-set', state: 'ok', report: { configured: true, present: true } });
+    t.secretFree();
+  });
+
+  it.each([
+    ['wg refuses the server', WG_BIN, 'setconf', 'the VPN server could not be set up'],
+    ['the address cannot be set', IP_BIN, 'address', 'failed'],
+  ])('when %s the interface and the key are gone, and the rules without a tunnel are loaded again', async (_what, bin, word, message) => {
+    const t = tunnel((file, args) => (file === bin && args.includes(word) ? { code: 1, stderr: 'Name or service not known' } : undefined));
+    await expect(t.set()).rejects.toThrow(message);
+    expect(t.fake.present.has(IF)).toBe(false);
+    expect(existsSync(t.conf)).toBe(false);
+    expect(existsSync(path.join(t.host.rootDir, 'tunnel.json'))).toBe(false);
+    expect(t.loaded).toEqual([nftRuleset(STATE, { dns: null, tunnel: false })]);
+    expect(t.status()).toMatchObject({ state: 'failed', message: expect.stringContaining(message) });
+    t.secretFree();
+  });
+
+  it('rules that do not load with the tunnel take the tunnel down again', async () => {
+    let loads = 0;
+    const t = tunnel((file, args) => (file === NFT_BIN && args[0] === '-f' && loads++ === 0 ? { code: 1, stderr: 'Error: refused' } : undefined));
+    await expect(t.set()).rejects.toThrow('refused');
+    expect(t.fake.present.has(IF)).toBe(false);
+    expect(existsSync(t.conf)).toBe(false);
+    expect(t.loaded.at(-1)).toBe(nftRuleset(STATE, { dns: null, tunnel: false }));
+  });
+
+  it('takes the configuration from the FIFO only', async () => {
+    const t = tunnel();
+    t.request('tunnel-set');
+    writeFileSync(t.files.fifo, CONF);
+    await expect(t.run('tunnel-set')).rejects.toThrow('not a FIFO');
+    expect(t.fake.calls).toEqual([]);
+  });
+
+  it('at boot: routing first (the firewall is already loaded), then the tunnel; one that is up is left alone', async () => {
+    const none = tunnel();
+    await runEgressBoot(() => undefined, none.host);
+    await runEgressTunnelUp(() => undefined, none.host);
+    expect(none.fake.calls).toEqual([]);
+
+    const t = tunnel((file, args) => (file === WG_BIN && args.includes('peers') ? { stdout: `${PUBLIC}\n` } : undefined));
+    await t.set();
+    t.fake.present.delete(IF); // a reboot forgets the interface and the routing
+    t.fake.calls.length = 0;
+    await runEgressBoot(() => undefined, t.host);
+    expect(t.fake.argv()).toEqual(routing.slice(0, -1));
+    t.fake.calls.length = 0;
+    await runEgressTunnelUp(() => undefined, t.host);
+    expect(t.fake.argv()).toEqual(t.up);
+    t.fake.calls.length = 0;
+    await runEgressTunnelUp(() => undefined, t.host);
+    expect(t.fake.argv()).toEqual([`${WG_BIN} show hb-vpn0 peers`]);
+  });
+
+  it('a boot that cannot reach the server fails, so systemd tries again', async () => {
+    let online = true;
+    const t = tunnel((file, args) => (file === WG_BIN && args[0] === 'setconf' && !online ? { code: 1, stderr: 'Temporary failure in name resolution' } : undefined));
+    await t.set();
+    t.fake.present.delete(IF);
+    online = false;
+    await expect(runEgressTunnelUp(() => undefined, t.host)).rejects.toThrow('Temporary failure in name resolution');
+    expect(t.fake.present.has(IF)).toBe(false);
+    expect(existsSync(t.conf)).toBe(true); // still configured
+  });
+
+  it('uninstall removes the interface, the table, the routing and the stored key', async () => {
+    const t = tunnel();
+    await t.set();
+    t.fake.calls.length = 0;
+    await removeEgress(() => undefined, t.host);
+    expect(t.fake.argv()).toEqual([`${IP_BIN} link del dev hb-vpn0`, `${NFT_BIN} list table ${NFT_FAMILY} ${NFT_TABLE}`, ...MODS, `${NFT_BIN} -f ${t.candidate}`, ...ipRuleDeleteArgs().map(ip), ip(flushRouteTableArgs())]);
+    expect(t.loaded.at(-1)).toBe(nftDeleteScript());
+    expect(existsSync(t.host.rootDir)).toBe(false);
   });
 });
 
