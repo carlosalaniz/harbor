@@ -5,6 +5,7 @@ import { ApiError, api, forgetToken, hasToken, restoreRemembered } from './api';
 import { Copy, EventList, RecoveryCard, openUrl as appOpenUrl } from './app/components';
 import { EyeIcon, EyeOffIcon, Mark } from './app/icons';
 import { AppDrawer } from './app/AppDrawer';
+import { RecoveryButtons } from './app/Recovery';
 import { CustomizeDialog, InstallWizard, PlanDialog, PublishWizard, UploadPackageDialog, type PublishMode } from './app/dialogs';
 import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
@@ -897,7 +898,7 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
       {op.error && op.state === 'cancelled' && <p className="muted small">{[op.error.message, op.error.nextAction].filter(Boolean).join(' ')}</p>}
       {op.error && op.state !== 'cancelled' && (
         <p className="error">
-          {op.error.code}: {op.error.message}
+          {op.error.message}
           {op.error.nextAction && (
             <>
               <br />
@@ -906,9 +907,15 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
           )}
         </p>
       )}
+      {inst?.recovery && inst.operationId === op.id && !inst.needsDrive && (
+        <div className="row wrap">
+          <RecoveryButtons inst={inst} onAction={(a) => void c.start(a)} />
+        </div>
+      )}
       {op.events.length > 0 && (
         <details>
           <summary className="muted small">Technical steps</summary>
+          {op.error && <p className="muted small">{op.error.code}</p>}
           <EventList events={op.events} />
         </details>
       )}

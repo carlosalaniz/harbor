@@ -4038,7 +4038,7 @@
                               "pattern": "^[a-z][a-z0-9-]{0,62}$"
                             },
                             {
-                              "pattern": "^harbor\\.login$"
+                              "pattern": "^harbor\\.(login|passphrase)$"
                             }
                           ]
                         },

@@ -22,7 +22,7 @@
 // crypto: no Docker, no DB, no network.
 import { createCipheriv, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { gcmOpen, gcmShapeOk } from '../gcm.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { UUID_RE } from '../contracts/patterns.js';
@@ -216,8 +216,36 @@ function manifestPath(home: string): string {
   return path.join(home, APP_HOME_MANIFEST);
 }
 
+// The manifest holds the app's wrapped key: a half-written one makes the data unreadable. So it is written to a new
+// file, synced, and renamed over the old one; a cut or a full disk leaves the old manifest as it was.
 function writeManifest(home: string, manifest: AppHomeManifest): void {
-  writeFileSync(manifestPath(home), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o644 });
+  writeHomeManifest(home, JSON.stringify(manifest, null, 2) + '\n');
+}
+export function writeHomeManifest(home: string, bytes: string | Buffer): void {
+  const target = manifestPath(home);
+  const tmp = `${target}.tmp-${randomBytes(6).toString('hex')}`;
+  const fd = openSync(tmp, 'wx', 0o644);
+  try {
+    try {
+      const data = typeof bytes === 'string' ? Buffer.from(bytes, 'utf8') : bytes;
+      for (let at = 0; at < data.length; ) at += writeSync(fd, data, at);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, target);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+  const dir = openSync(home, 'r');
+  try {
+    fsyncSync(dir);
+  } catch {
+    /* some filesystems refuse a directory sync; the rename itself is still atomic */
+  } finally {
+    closeSync(dir);
+  }
 }
 
 // Wrap/unwrap the master key with a passphrase-derived KEK (scrypt → AES-256-GCM).
@@ -350,6 +378,8 @@ export async function createAppHome(input: CreateAppHomeInput): Promise<CreatedA
     mkdirSync(path.join(home, APP_HOME_VOLUMES), { recursive: false, mode: 0o700 });
     writeManifest(home, manifest);
   } catch (e) {
+    masterKey.fill(0);
+    rmSync(home, { recursive: true, force: true }); // made just above, still empty of data: a new try starts clean
     throw new HarborError('STATE_UNAVAILABLE', `cannot create app home ${home}: ${(e as Error).message}`);
   }
   return { descriptor: { home, manifest }, masterKey, recoveryKey };

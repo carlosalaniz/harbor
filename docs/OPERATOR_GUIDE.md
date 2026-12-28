@@ -246,7 +246,8 @@ harbor reinstall <name>           # exact same release into the retained instanc
 harbor seal <name>                # encrypt an app that runs on plain Docker volumes, in place
 harbor passphrase <name>          # change an encrypted app's passphrase (or --harbor-key)
 harbor move <name> --location /mnt/photos/harbor-apps   # an encrypted app to another place, same key
-harbor repair <name>              # an app stuck in needs_action/failed: run its stored release again (alias: retry)
+harbor repair <name>              # an app whose last change failed or was cut short: try its install again, or run its stored release again (alias: retry)
+harbor repair <name> --again      # after a cut encryption or move: delete the unfinished copy and start it over
 harbor plan install n8n && harbor apply <plan-id> --idempotency-key <key>
 harbor queue                      # what runs now, what waits (in order) and what finished lately
 harbor queue cancel <operation>   # take a waiting item out of the queue (nothing is changed)
@@ -380,7 +381,14 @@ Then bring back each app. Their containers were on the old machine, so *Start* c
 
 ### Failure states
 
-- `failed` install: resources are kept for inspection (`harbor inspect`); use `remove` to clean up.
+- An **install that failed or was cut short**: choose **Try again** (in the tray, on the app page, or `harbor repair
+  <app>`). It is reviewed like an install and goes on with the same app: the choices you made, its name, ports, data,
+  and the passwords already typed or made are kept. Harbor asks only for what is missing, and takes a free port if
+  something else took the first one. A half-made encrypted home is deleted first; the review says so. If the version
+  you started with is gone, or it keeps failing, **Uninstall completely** frees its name, ports and folder.
+- What went wrong is said in one sentence (no internet, disk full, download limit, slow start, a port in use). A health
+  check that fails says what came back and what the app's package expects. What Docker itself answered is under
+  **Technical steps** in the tray.
 - `needs_action`: an operation was interrupted (daemon restart), an ownership/data check failed, or an
   update failed and its rollback failed too. Nothing is replayed automatically. The way out (decision 135):
   if the error names a port or an address, withdraw that address first (`harbor unexpose <app> --via
@@ -388,6 +396,11 @@ Then bring back each app. Their containers were on the old machine, so *Start* c
   stored release again, recreates the containers and checks the app answers. `stop`/`remove`/`reinstall`
   stay available. A failed start removes the containers it half-created (never started, or left with no
   network), and a container with no network is never shown as running.
+- A power cut while an app is **encrypted or moved**: the app is called encrypted (or moved) only once the copy is
+  complete and checked. **Repair** then does one of two things and its review says which: the cut came before that, and
+  the app runs on its original data again while the unfinished copy is deleted; or it came after, and the app runs on
+  the new copy and the old one is deleted once the app answers. When the cut came before, **Clean up and try again**
+  deletes the unfinished copy and starts the encryption or move over (`harbor repair <app> --again`).
 - Docker unavailable: instances show `unavailable`/`unknown`, never a stale `healthy`.
 - Docker not answering (a wedged `dockerd`): every call Harbor makes to Docker gives up after a bound
   (30 s for most, a stop's own grace period plus 30 s, 5 min for volume sizes and deletes). An operation

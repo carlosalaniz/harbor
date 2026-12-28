@@ -2097,6 +2097,52 @@ test.describe('queue', () => {
   });
 });
 
+// #47 (UX-1): a failed first install is not a dead end.
+test('an install that failed says why in plain words; Try again works from the tray and from the app page', async ({ page }) => {
+  const control = process.env['HARBOR_E2E_FAKE_CONTROL'] ?? path.join(tmpdir(), `harbor-e2e-fake-control-${process.env['HARBOR_E2E_PORT'] ?? 18500}.json`);
+  const offline = () => writeFileSync(control, JSON.stringify({ fail: 'dial tcp: lookup registry-1.docker.io: no such host', match: 'excalidraw/excalidraw' }));
+  try {
+    await login(page);
+    offline();
+    await installFromStore(page, 'Excalidraw');
+    await page.getByRole('dialog').getByRole('button', { name: 'Install', exact: true }).click();
+    const tray = page.locator('aside.tray');
+    const failed = tray.locator('section.tray-item.failed').first();
+    await expect(failed).toContainText('Harbor could not reach the internet to download this app.', { timeout: 30_000 });
+    await expect(failed.locator('p.error')).not.toContainText(/OPERATION_FAILED|dial tcp/);
+    await failed.getByText('Technical steps').click();
+    await expect(failed).toContainText('no such host');
+
+    // from the tray, still offline: it fails again and offers the same
+    await failed.getByRole('button', { name: /^Try again: excalidraw/ }).click();
+    const dlg = page.getByRole('dialog');
+    await expect(dlg.getByRole('heading', { name: 'Review: try again', exact: true })).toBeVisible();
+    await expect(dlg).toContainText('Harbor will try the install of Excalidraw');
+    await dlg.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(tray.locator('section.tray-item.failed')).toHaveCount(2, { timeout: 30_000 });
+    // only the newest result carries the button
+    await expect(tray.getByRole('button', { name: /^Try again: / })).toHaveCount(1);
+
+    // from the app page, back online: it finishes
+    writeFileSync(control, '{}');
+    const name = (await tray.getByRole('button', { name: /^Try again: / }).getAttribute('aria-label'))!.replace('Try again: ', '');
+    await page.getByRole('link', { name: 'Home' }).click();
+    await page.getByRole('button', { name: `Details of ${name}`, exact: true }).click();
+    const drawer = page.getByRole('dialog');
+    await expect(drawer).toContainText('It did not finish');
+    await drawer.getByRole('button', { name: `Try again: ${name}`, exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(tray.getByRole('heading', { name: /^Excalidraw.* is back$/ })).toBeVisible({ timeout: 30_000 });
+    await expect(tray.getByRole('button', { name: /^Try again: / })).toHaveCount(0);
+    await dismissRecovery(page);
+    await page.getByRole('button', { name: `Details of ${name}`, exact: true }).click();
+    await expect(page.getByRole('dialog')).not.toContainText('It did not finish');
+    await page.getByRole('dialog').getByRole('button', { name: `Stop ${name}`, exact: true }).waitFor();
+  } finally {
+    writeFileSync(control, '{}');
+  }
+});
+
 // Last on purpose: with the policy on, the daemon publishes apps on the tailnet in the background.
 test('decision 177: every app on Tailscale — the switch asks first, lists the apps; the drawer keeps one off; off withdraws nothing', async ({ page }) => {
   await login(page);

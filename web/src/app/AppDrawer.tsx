@@ -4,6 +4,7 @@ import { api } from '../api';
 import { AppBackupsPanel } from './pages/Backups';
 import { Copy, Dialog, EventList, InstanceIcon, Pill, StatusPill, appLabel, openUrl } from './components';
 import { DefaultLogin, InternetDialog, MovePanel, PassphrasePanel, CheckPassphrasePanel, ResourcesDialog, RevealLoginDialog, RevealSecretsDialog, UnlockForm, limitsSummary, linkCandidates } from './dialogs';
+import { RecoveryButtons } from './Recovery';
 import { fmtBytes, fmtTime, fmtVersion, updateLine } from './format';
 import { gpuAppText } from './gpu-text';
 import { internetHint, internetSummary } from './internet-text';
@@ -229,27 +230,21 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       {detail?.lastError && (
         <div className="update-banner needs-drive" role="alert">
           <div>
-            <strong>{detail.lastError.code}</strong>
+            <strong>{inst.recovery ? 'It did not finish' : detail.lastError.code}</strong>
             <p className="muted small">
               {detail.lastError.message} Next: {detail.lastError.nextAction}
             </p>
           </div>
-          {(inst.installState === 'needs_action' || inst.installState === 'failed') && inst.hasRetainedData && !need && (
-            <button className="btn primary" onClick={() => onAction({ kind: 'restart', instance: inst })} aria-label={`Repair ${inst.name}`} title="Run it again from its stored release: re-render, recreate the containers, check it answers. Data, ports and addresses stay.">
-              Repair
-            </button>
-          )}
+          {!need && <RecoveryButtons inst={inst} onAction={onAction} />}
         </div>
       )}
-      {!detail?.lastError && (inst.installState === 'needs_action' || inst.installState === 'failed') && inst.hasRetainedData && !need && (
+      {!detail?.lastError && inst.recovery && !need && (
         <div className="update-banner needs-drive" role="alert">
           <div>
             <strong>It did not finish</strong>
-            <p className="muted small">Run it again from its stored release. Data and addresses stay.</p>
+            <p className="muted small">{inst.recovery.message}</p>
           </div>
-          <button className="btn primary" onClick={() => onAction({ kind: 'restart', instance: inst })} aria-label={`Repair ${inst.name}`}>
-            Repair
-          </button>
+          <RecoveryButtons inst={inst} onAction={onAction} />
         </div>
       )}
       {need && (
@@ -780,10 +775,11 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <>
           <div className="app-head">
             <InstanceIcon inst={inst} size={56} />
-            <p className="muted">Removed. Data volumes and secrets are retained; Reinstall restores the exact same release.</p>
+            <p className="muted">{inst.recovery ? 'Removed before its install finished. Try again goes on with what is there.' : 'Removed. Data volumes and secrets are retained; Reinstall restores the exact same release.'}</p>
           </div>
           <div className="row wrap actions">
-            {inst.hasRetainedData && (
+            <RecoveryButtons inst={inst} onAction={onAction} />
+            {inst.hasRetainedData && !inst.recovery && (
               <button className="btn primary" onClick={() => onAction({ kind: 'reinstall', instance: inst })} aria-label={`Reinstall ${inst.name}`}>
                 Reinstall
               </button>
