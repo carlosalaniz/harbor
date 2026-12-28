@@ -151,6 +151,21 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
 - No toggle and no extra confirmation: the install page is the confirmation, the label and button style differ
   (never color alone), and the required name is what keeps the copies apart on Home.
 
+## 7c. Find, help, and a Harbor that does not answer (#62)
+
+- **One table** (`web/src/app/places.ts`) holds every page and Settings section with its common words. The Settings list,
+  search and the tests read it; a new section goes there or a test fails.
+- **Search** (`search.ts`): names first, then common words, then descriptions; near matches only when nothing matches. On a phone
+  a search field sits on top of the main pages. An empty Store search offers near apps, *Clear the search* and *Add an app from GitHub…*.
+- **Help**: one quiet guide link under a section where people get stuck, never two. `guide.ts` names the headings of
+  `OPERATOR_GUIDE.md`; a test checks that they exist. `/guide.txt` is the same guide, built into the console, as plain text.
+- **Harbor not answering**: one line on top, nothing disabled, gone by itself (`DownBanner.tsx`). A restart or update that was asked
+  for here is named instead.
+- **The tray never covers apps**: from 1200 px Home and the Store leave it a column; below that it is one line once
+  everything went well, and the page always scrolls past it. A failure or a value shown once stays open.
+- **Plain status first**: what a tool is good for now; addresses, modes and commands behind *Technical details*.
+- **Loaded when opened**: Settings and the terminal are separate files (`lazy-page.tsx`).
+
 ## 8. Advanced access, troubleshoot, security (added 2026-09-15, v0.7.0)
 
 Advanced access hosts a real terminal (xterm.js over a WebSocket, shell of the service account), the SSH

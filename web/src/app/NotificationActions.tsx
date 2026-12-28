@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { NotificationActionDto, NotificationDto } from '../../../src/contracts/api';
 import { api, ApiError } from '../api';
-import { requestHarborUpdate } from './pages/Settings';
+import { requestHarborUpdate } from './harbor-update';
 import type { Console } from './store';
 
 // Decision 164: every notification brings its own buttons (the daemon derives them from its kind); the

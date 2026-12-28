@@ -15,6 +15,7 @@ import type { NetworkHttpsDto } from '../../../../src/contracts/api';
 import { assertNever } from '../../../../src/assert-never';
 import { ApiError, api } from '../../api';
 import { Copy, Dialog, Pill } from '../components';
+import { Technical } from '../help';
 import type { Console } from '../store';
 import { tabKeys } from '../tab-keys';
 
@@ -184,7 +185,18 @@ export function Network({ c }: { c: Console }) {
             </div>
           </Dialog>
         )}
-        {!lanOn && !st?.enabled && <p className="warn small">LAN mode is off, so there are no network addresses to secure. Turn on LAN mode first (bootstrap --lan on the machine).</p>}
+        {!lanOn && !st?.enabled && (
+          <>
+            <p className="warn small">Other devices in your home cannot open Harbor yet, so there is nothing to secure. It takes one command on the machine, once.</p>
+            <Technical label="Show the command">
+              <p className="small">LAN mode is off. This turns it on:</p>
+              <div className="cmd">
+                <pre className="code wrap">sudo /opt/harbor/bin/harbor bootstrap --yes --lan</pre>
+                <Copy text="sudo /opt/harbor/bin/harbor bootstrap --yes --lan" />
+              </div>
+            </Technical>
+          </>
+        )}
         {st?.enabled && st.url && (
           <dl className="kv">
             <dt>Secure address</dt>

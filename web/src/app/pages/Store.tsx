@@ -7,6 +7,7 @@ import type {
 } from "../../../../src/contracts/api";
 import { ApiError, api } from "../../api";
 import { StoreCard, copiesOf } from "../components";
+import { StoreEmpty } from "../StoreEmpty";
 import { categoryLabel, fmtAgo } from "../format";
 import { RefreshIcon } from "../icons";
 import type { Console } from "../store";
@@ -159,8 +160,20 @@ export function Store({
                   </li>
                 );
               })}
-              {items.length === 0 && <li className="muted">No apps match.</li>}
             </ul>
+          )}
+          {c.loaded && items.length === 0 && (
+            <StoreEmpty
+              q={q}
+              category={cat === "all" ? null : cat === "mine" ? "Your apps" : categoryLabel(cat)}
+              catalog={c.data.catalog}
+              onOpen={onOpen}
+              onClear={() => {
+                if (cat !== "all") setCat("all");
+                else setQ("");
+              }}
+              onUpload={onUpload}
+            />
           )}
         </>
       )}

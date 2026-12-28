@@ -3816,3 +3816,184 @@ fieldset.gh-step legend {
 .combo-empty {
   padding: 8px 10px;
 }
+
+/* ---- #62: search on a phone, help, Harbor not answering, who can reach my apps ---- */
+.phone-search {
+  display: none;
+}
+@media (max-width: 760px) {
+  .phone-search {
+    display: flex;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    color: var(--muted);
+  }
+}
+.palette-close {
+  margin: 0;
+  padding: 10px 14px 0;
+}
+.side-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sidebar .side-help {
+  display: inline;
+  padding: 0;
+  color: var(--muted);
+  text-decoration: underline;
+}
+.auth-help {
+  margin: 12px 0 0;
+  text-align: center;
+}
+.down-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 8;
+}
+.down-banner:empty {
+  display: none;
+}
+.down-banner .banner {
+  margin: 0;
+  background: var(--card-solid);
+  border: 1px solid var(--warn);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm);
+}
+.tile.tool .pill {
+  justify-self: start;
+}
+.technical > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.technical > :not(summary) {
+  margin: 4px 0 8px;
+}
+.section-guide {
+  margin: 0;
+}
+.section-guide .guide-link {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.help-topics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 4px 16px;
+}
+.help-topics li {
+  border: 0;
+  padding: 4px 0;
+}
+.reach-hint {
+  margin: 0;
+}
+.ways dd > span:not(.pill) {
+  margin-left: 4px;
+}
+.reach-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 2.4fr) auto;
+  gap: 4px 16px;
+  align-items: start;
+  padding: 12px 0;
+}
+.reach-app {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reach-what {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.reach-who {
+  font-weight: 600;
+}
+.reach-urls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .reach-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .reach-what {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+.store-empty {
+  display: grid;
+  gap: 10px;
+  padding: 16px 0;
+}
+.store-empty p {
+  margin: 0;
+}
+.near-app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+
+/* the queue panel leaves room for itself (tray-room.ts sets --tray-h while it is on screen) */
+html {
+  scroll-padding-bottom: calc(var(--tray-h, 0px) + 32px);
+}
+.shell.with-tray .content {
+  padding-bottom: calc(var(--tray-h, 0px) + 140px);
+}
+@media (min-width: 1025px) {
+  .shell.with-tray .content.settings-page {
+    padding-bottom: 24px;
+  }
+  .shell.with-tray .settings-body {
+    padding-bottom: calc(var(--tray-h, 0px) + 40px);
+    scroll-padding-bottom: calc(var(--tray-h, 0px) + 40px);
+  }
+}
+@media (min-width: 1200px) {
+  .shell.with-tray.on-home,
+  .shell.with-tray.on-store {
+    padding-right: 380px;
+  }
+  .with-tray.on-home > .tray,
+  .with-tray.on-store > .tray {
+    width: 360px;
+    max-height: calc(100vh - 40px);
+  }
+}
+@media (max-width: 1199px) {
+  .tray {
+    max-height: 50vh;
+  }
+}
+@media (max-width: 760px) {
+  .shell.with-tray .content {
+    padding-bottom: calc(var(--tray-h, 0px) + 100px);
+  }
+  html {
+    scroll-padding-bottom: calc(var(--tray-h, 0px) + 92px);
+  }
+}

@@ -22,6 +22,16 @@ describe('the built console', () => {
     for (const mark of ['harbor.ui-mock', 'VITE_HARBOR_UI_MOCK', 'op-mock-', 'inst-freshrss']) expect(js).not.toContain(mark);
   });
 
+  it('loads Settings and the terminal only when opened, and carries the guide (#62)', () => {
+    const js = files.filter((f) => f.fileName.endsWith('.js'));
+    const first = js.find((f) => /index-/.test(f.fileName))!;
+    const terminal = js.find((f) => /Terminal-/.test(f.fileName))!;
+    expect(js.some((f) => /Settings-/.test(f.fileName))).toBe(true);
+    expect(terminal.text).toContain('xterm-helper-textarea');
+    expect(first.text).not.toContain('xterm-helper-textarea');
+    expect(files.find((f) => f.fileName === 'guide.txt')!.text).toContain('# Harbor operator guide');
+  });
+
   it('lists the npm packages in it, each with licence terms', () => {
     const dirs = JSON.parse(files.find((f) => f.fileName === 'bundled-packages.json')!.text) as string[];
     const notices = dirs.map((d) => packageNotice(path.join(ROOT, d)));
