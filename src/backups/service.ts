@@ -120,7 +120,7 @@ export class BackupService {
   // ---------------------------------------------------------------- lifecycle
 
   start(tickMs = 30_000): void {
-    const n = this.ctx.repo.failRunningBackupRuns('the daemon restarted while this run was in flight; it was not resumed');
+    const n = this.ctx.repo.failRunningBackupRuns('cut short: Harbor stopped (a restart or a power cut) before it was complete');
     if (n) this.ctx.log.warn(`marked ${n} interrupted backup run(s) failed`);
     this.timer = setInterval(() => void this.tick().catch((e: Error) => this.ctx.log.warn(`backup scheduler tick failed: ${e.message}`)), tickMs);
     this.timer.unref();
@@ -1037,7 +1037,7 @@ export class BackupService {
         const opId = submitted.operationId;
         this.ctx.repo.updateBackupRun(runId, { operationId: opId });
         const op = await this.waitOperation(opId);
-        if (op === 'stopping') return this.finish(runId, inst, 'failed', `Harbor stopped while the cold pass of ${inst.name} was in flight; check that operation in the tray. The next window backs it up again.`, { ctx: run, operationId: opId });
+        if (op === 'stopping') return this.finish(runId, inst, 'failed', `cut short: Harbor stopped while it copied ${inst.name}. The next backup runs at its usual time.`, { ctx: run, operationId: opId });
         if (op === 'timeout') return this.finish(runId, inst, 'failed', `The cold pass of ${inst.name} did not end within ${WAIT_OPERATION_HOURS} hours; check that operation in the tray. The next window backs it up again.`, { ctx: run, operationId: opId });
         // decision 183: a cold pass cancelled before it ran stopped nothing and backed nothing up: the run ends there
         if (op.state === 'cancelled') return this.finish(runId, inst, 'failed', `The cold pass was cancelled before it ran; ${inst.name} was not stopped and not backed up. ${op.error?.message ?? ''}`.trim(), { ctx: run, downtimeMs: 0, operationId: opId });

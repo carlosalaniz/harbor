@@ -302,7 +302,7 @@ describe('the operation queue (decision 183)', () => {
     const runs = (await h.api.expect<AppBackupsDto>(200, 'GET', `/v1/instances/${app.id}/backups`)).runs;
     expect(runs[0]).toMatchObject({ kind: 'backup', state: 'failed' });
     // decision 218: the stopping backup worker ends its own run (before 0.51.0 the restart sweep did, with its generic text)
-    expect(runs[0]!.message).toMatch(/Harbor stopped while the cold pass of b5 was in flight/);
+    expect(runs[0]!.message).toMatch(/cut short: Harbor stopped while it copied b5/);
     expect(await byName('b5')).toMatchObject({ desired: 'running', installState: 'installed' });
     expect(generation(app.id)).toBe(gen);
     expect(h.daemon.ctx.repo.instance(app.id)!.activeOperationId).toBeNull();
