@@ -14,7 +14,8 @@ export interface PackagesInitResult {
   guide: string;
 }
 
-export function initPackageFolder(input: string, harborVersion: string): PackagesInitResult {
+/** `command`: how this program is called, for the next step. */
+export function initPackageFolder(input: string, harborVersion: string, command: string): PackagesInitResult {
   const dir = path.resolve(input);
   const refuse = (why: string, nextAction: string) => new HarborError('INVALID_REQUEST', `${input}: ${why}`, { nextAction });
   let entries: string[] = [];
@@ -36,7 +37,7 @@ export function initPackageFolder(input: string, harborVersion: string): Package
   } catch (e) {
     throw refuse(`cannot write here (${(e as NodeJS.ErrnoException).code ?? String(e)})`, 'Choose a folder you may write to.');
   }
-  return { dir, id, name, files: Object.keys(files), change: SCAFFOLD_CHANGES, next: `harbor packages validate ${shellWord(input)}`, guide: guideAddress(harborVersion) };
+  return { dir, id, name, files: Object.keys(files), change: SCAFFOLD_CHANGES, next: `${command} validate ${shellWord(input)}`, guide: guideAddress(harborVersion) };
 }
 
 export const shellWord = (s: string): string => (/^[\w./~+@%:,-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);

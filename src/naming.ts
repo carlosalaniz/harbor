@@ -38,6 +38,15 @@ export const LABELS = {
   provider: `${PRODUCT.labelPrefix}/provider`,
 } as const;
 
+// `harbor packages try`: what it makes on an author's own Docker. Never the labels or the project prefix above, so a
+// Harbor on the same machine does not take these for its own (its installer looks for every label under `labelPrefix`).
+export const TRY = {
+  projectPrefix: 'harbor-try-',
+  labels: { run: 'io.harbor.try/run', owner: 'io.harbor.try/owner', app: 'io.harbor.try/app' },
+} as const;
+// The npm package for authors without a Harbor (scripts/author-package.mjs) and its command.
+export const AUTHOR_TOOL = 'harbor-app';
+
 export function projectNameFor(instanceId: string): string {
   return `${PRODUCT.projectPrefix}${instanceId.replace(/-/g, '')}`;
 }

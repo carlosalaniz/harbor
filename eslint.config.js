@@ -18,7 +18,7 @@ const NO_CHILD_PROCESS_PATHS = [NO_CHILD_PROCESS, { ...NO_CHILD_PROCESS, name: '
 const STARTS_PROGRAMS = [
   ...['exec', 'backup-apply', 'backup-tools', 'tree-swap'].map((f) => `src/bootstrap/${f}.ts`),
   ...['power', 'logs', 'host-storage', 'terminal', 'selfupdate', 'lan-https'].map((f) => `src/system/${f}.ts`),
-  'src/docker/compose-cli.ts', 'src/exposure/tailscale.ts', 'src/storage/crypto-provider.ts', 'src/backups/engine.ts', 'src/egress/provider.ts', 'src/advertise/publisher.ts', 'src/packages/git.ts', 'src/daemon.ts',
+  'src/docker/compose-cli.ts', 'src/exposure/tailscale.ts', 'src/storage/crypto-provider.ts', 'src/backups/engine.ts', 'src/egress/provider.ts', 'src/advertise/publisher.ts', 'src/packages/git.ts', 'src/daemon.ts', 'src/try/docker.ts',
 ];
 
 export default tseslint.config(
