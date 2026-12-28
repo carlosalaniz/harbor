@@ -43,11 +43,11 @@ export function planRequestFor(a: Action): PlanRequest {
       // The passphrase is validated at plan time but never stored in the plan:
       // planRequestFor strips it for the plan call; the approve step sends it
       // with the submission (see submitPassphraseFor).
-      return { kind: 'install', packageId: a.packageId, ...(a.name ? { name: a.name } : {}), ...(a.storage && Object.keys(a.storage).length ? { storage: a.storage } : {}), ...(a.location ? { location: a.location } : {}), ...(a.main ? { main: a.main } : {}), ...(a.links && Object.keys(a.links).length ? { links: a.links } : {}), ...(a.internet ? { internet: a.internet } : {}), ...(a.login ? { login: true } : {}), ...(a.tailnet !== undefined ? { tailnet: a.tailnet } : {}) };
+      return { kind: 'install', packageId: a.packageId, ...(a.name ? { name: a.name } : {}), ...(a.storage && Object.keys(a.storage).length ? { storage: a.storage } : {}), ...(a.location ? { location: a.location } : {}), ...(a.main ? { main: a.main } : {}), ...(a.links && Object.keys(a.links).length ? { links: a.links } : {}), ...(a.internet ? { internet: a.internet } : {}), ...(a.login !== undefined ? { login: a.login } : {}), ...(a.tailnet !== undefined ? { tailnet: a.tailnet } : {}) };
     case 'configure':
       return { kind: 'configure', instanceId: a.instance.id, ...(a.secrets?.length ? { secrets: a.secrets } : {}), ...(a.links && Object.keys(a.links).length ? { links: a.links } : {}), ...(a.settings && Object.keys(a.settings).length ? { settings: a.settings } : {}), ...(a.internet ? { internet: a.internet } : {}), ...(a.login && Object.keys(a.login).length ? { login: a.login } : {}), ...(a.resources && Object.keys(a.resources).length ? { resources: a.resources } : {}) };
     case 'expose':
-      return { kind: 'expose', instanceId: a.instance.id, via: a.via, ...(a.via === 'public' ? { hostname: a.hostname, protection: a.protection, ...(a.login ? { login: true } : {}) } : {}), ...(a.via === 'proxy' ? { hostname: a.hostname, proxyFrom: a.proxyFrom ?? '' } : {}), makePrimary: a.makePrimary };
+      return { kind: 'expose', instanceId: a.instance.id, via: a.via, ...(a.via === 'public' ? { hostname: a.hostname, protection: a.protection, ...(a.login ? { login: true } : {}) } : {}), ...(a.via === 'proxy' ? { hostname: a.hostname, proxyFrom: a.proxyFrom ?? '', ...(a.login ? { login: true } : {}) } : {}), makePrimary: a.makePrimary };
     case 'unexpose':
       return { kind: 'unexpose', instanceId: a.instance.id, via: a.via, ...(a.hostname ? { hostname: a.hostname } : {}) };
     case 'reconfigure':

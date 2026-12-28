@@ -60,11 +60,6 @@ export function loginChoices(login: AppLogin, on: boolean): Record<string, boole
   return on ? Object.fromEntries(login.endpoints.map((e) => [e, true])) : {};
 }
 
-// Packages with their own onboarding or a Harbor-provisioned admin manage their own accounts (n8n, Nextcloud)
-export function packageHasOwnLogin(manifest: Manifest): boolean {
-  return manifest.setup !== undefined || manifest.provisionedCredentials !== undefined;
-}
-
 // The hash handed to the gate (format gate/gate.mjs verifies). The salt comes from the cookie key, so the same
 // password and key render the same file (no container is recreated by a re-render), and a new password (which gets
 // a new key) gets a new salt.

@@ -2497,6 +2497,8 @@ export class OperationRunner {
       repo.updateInstance(inst.id, { secrets: refs });
       // Decision 180: kept overrides stay; ones this release drops or no longer allows go; new ones as chosen.
       this.storeSettings(op, next.manifest, this.chosenSettings, { quietWhenSame: true });
+      // the password in front of it stays up when the new release leaves the choice to the operator (a rollback restores the file)
+      if (plan.proposal.login) writeLoginChoices(this.ctx.config.stateDir, inst.id, plan.proposal.login.choices);
       // Decision 126: links this release adds get their provider; links it dropped are removed.
       await this.pruneLinks(op, inst, next, sink);
       await this.applyPlannedLinks(op, inst, (plan.proposal.links ?? []).filter((l) => l.change !== 'keep'), sink);

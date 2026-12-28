@@ -2,7 +2,7 @@ import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOvervie
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
 import type { AddressOptionsDto, ApiErrorBody, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
   RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto,
-  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
+  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, PackageReadmeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
 export interface SpaceChange {
   name?: string;
@@ -148,6 +148,7 @@ const realApi = {
   system: () => call<SystemDto>('GET', '/v1/system'),
   metrics: () => call<SystemMetricsDto>('GET', '/v1/system/metrics'),
   catalog: () => call<{ items: CatalogItemDto[] }>('GET', '/v1/catalog').then((r) => r.items),
+  packageReadme: (id: string) => call<PackageReadmeDto>('GET', `/v1/catalog/${id}/readme`),
   // decision 158: the official catalog in use, and "check for new apps" now
   catalogStatus: () => call<CatalogStatusDto>('GET', '/v1/catalog/status'),
   catalogRefresh: () => call<CatalogStatusDto>('POST', '/v1/catalog/refresh', {}),

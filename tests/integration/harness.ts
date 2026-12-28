@@ -116,8 +116,12 @@ export class Api {
     return this.expect(201, 'POST', '/v1/sessions', { username, password }, { authorization: '' });
   }
 
+  // The frozen fixture apps say nothing about their own login, so a real install puts Harbor's password in front of them
+  // (0.58.0). Most files test something else and call the app directly: they install without it, like an operator who
+  // unticks the box. login-default.test.ts asks the API itself for what happens when nobody says.
   plan(req: unknown): Promise<PlanDto> {
-    return this.expect(201, 'POST', '/v1/plans', req);
+    const r = req as { kind?: string; login?: boolean };
+    return this.expect(201, 'POST', '/v1/plans', r.kind === 'install' && r.login === undefined ? { ...r, login: false } : req);
   }
 
   submit(planId: string, key = `key-${Math.random().toString(36).slice(2, 12)}`): Promise<{ operationId: string; created: boolean; operation: OperationDto }> {

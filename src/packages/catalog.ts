@@ -1,4 +1,5 @@
-import { appLoginOf, packageHasOwnLogin } from '../planner/gate.js';
+import { appLoginOf } from '../planner/gate.js';
+import { asksForOwnLogin, packageAccessOf, type PackageAccess } from '../planner/access.js';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { CATALOG_INDEX_SCHEMA, RELEASE_FILES } from '../contracts/release.schema.js';
@@ -10,6 +11,7 @@ import { parseReleaseInventory, sha256Hex, verifyInventory } from './inventory.j
 import { validateManifestReferences, validateManifestShape } from './manifest.js';
 import { isNeedsHarbor, missingHarbor, needsHarborError, peekMinHarbor } from './min-harbor.js';
 import { parseRestrictedYaml } from './yaml.js';
+import { installTestOf } from './qualification.js';
 import { packageVersionOf } from './version.js';
 
 const MAX_README_BYTES = 256 * 1024;
@@ -128,7 +130,9 @@ export interface CatalogItem {
   qualification: 'passed' | 'blocked' | 'pending' | 'invalid';
   requiresHttps: boolean;
   login: { locked: 'required' | 'never' | null; ownLogin: boolean } | null;
-  presentation: { tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
+  access?: PackageAccess;
+  installTest?: { date: string; harbor: string | null };
+  presentation: { keywords?: string[]; recommended?: true; tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
   defaultCredentials: { username: string; password: string; note: string | null } | null;
   setup: boolean;
   storage: number;
@@ -154,6 +158,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
   for (const id of Object.keys(index.packages).sort()) {
     try {
       const pkg = loadPackage(catalogDir, id, undefined, opts);
+      const installTest = installTestOf(pkg.release);
       items.push({
         id,
         name: pkg.manifest.metadata.name,
@@ -166,8 +171,10 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         qualification: pkg.release.qualification.status,
         requiresHttps: pkg.manifest.endpoints[pkg.manifest.ui.primaryEndpoint]?.httpsRequired === true,
         login: catalogLogin(pkg.manifest),
-        presentation: presentationOf(pkg),
+        access: packageAccessOf(pkg.manifest),
+        presentation: presentationOf(pkg, origin),
         defaultCredentials: defaultCredentialsOf(pkg.manifest),
+        ...(installTest ? { installTest } : {}),
         setup: Boolean(pkg.manifest.setup),
         storage: (pkg.manifest.storage ?? []).length,
         claims: (pkg.manifest.storage ?? []).map((s) => ({ id: s.id, purpose: s.purpose, external: s.external ? { hint: s.external.hint, required: s.external.required ?? false, readOnly: s.external.readOnly ?? false } : null })),
@@ -199,7 +206,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         qualification: 'invalid',
         requiresHttps: false,
         login: null,
-        presentation: peek ? { ...presentationOf(peek), icon: null, gallery: [] } : { tagline: null, category: 'other', icon: null, gallery: [], developer: null, website: null, source: null, releaseNotes: null, sizeHint: null, hasWidget: false },
+        presentation: peek ? { ...presentationOf(peek, origin), icon: null, gallery: [] } : { tagline: null, category: 'other', icon: null, gallery: [], developer: null, website: null, source: null, releaseNotes: null, sizeHint: null, hasWidget: false },
         defaultCredentials: null,
         setup: false,
         storage: 0,
@@ -215,9 +222,10 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
 
 export { RELEASE_FILES };
 
-export function presentationOf(pkg: LoadedPackage): CatalogItem['presentation'] {
+// `recommended` counts only from the official catalog: an uploaded package cannot put itself in that row
+export function presentationOf(pkg: LoadedPackage, origin: PackageOrigin): CatalogItem['presentation'] {
   const p = pkg.manifest.presentation ?? {};
-  return { tagline: p.tagline ?? null, category: p.category ?? 'other', icon: p.icon ?? null, gallery: p.gallery ?? [], developer: p.developer ?? null, website: p.website ?? null, source: p.source ?? null, releaseNotes: p.releaseNotes ?? null, sizeHint: p.sizeHint ?? null, hasWidget: p.widget != null };
+  return { ...(p.keywords ? { keywords: p.keywords } : {}), ...(origin === 'bundled' && p.recommended ? { recommended: true as const } : {}), tagline: p.tagline ?? null, category: p.category ?? 'other', icon: p.icon ?? null, gallery: p.gallery ?? [], developer: p.developer ?? null, website: p.website ?? null, source: p.source ?? null, releaseNotes: p.releaseNotes ?? null, sizeHint: p.sizeHint ?? null, hasWidget: p.widget != null };
 }
 
 export function defaultCredentialsOf(m: Manifest): CatalogItem['defaultCredentials'] {
@@ -227,5 +235,5 @@ export function defaultCredentialsOf(m: Manifest): CatalogItem['defaultCredentia
 // decision 195: what the install page says about the app's one login
 function catalogLogin(manifest: Manifest): { locked: 'required' | 'never' | null; ownLogin: boolean } | null {
   const login = appLoginOf(manifest, {});
-  return login ? { locked: login.locked, ownLogin: packageHasOwnLogin(manifest) } : null;
+  return login ? { locked: login.locked, ownLogin: asksForOwnLogin(manifest) } : null;
 }

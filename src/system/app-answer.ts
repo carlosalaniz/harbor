@@ -26,7 +26,7 @@ export async function readCapped(res: Answer, max = APP_ANSWER_MAX): Promise<str
 }
 
 /** One widget read (decision 81): the text the app answered, or null when it refused, moved or sent too much. */
-export async function widgetAnswer(hostPort: number, path: string): Promise<string | null> {
-  const res = await fetch(`http://127.0.0.1:${hostPort}${path}`, { signal: AbortSignal.timeout(2000), redirect: 'error', headers: { accept: 'application/json', connection: 'close' } }).catch(() => null);
+export async function widgetAnswer(hostPort: number, path: string, headers: Record<string, string> = {}): Promise<string | null> {
+  const res = await fetch(`http://127.0.0.1:${hostPort}${path}`, { signal: AbortSignal.timeout(2000), redirect: 'error', headers: { accept: 'application/json', connection: 'close', ...headers } }).catch(() => null);
   return res?.ok ? readCapped(res) : null;
 }
