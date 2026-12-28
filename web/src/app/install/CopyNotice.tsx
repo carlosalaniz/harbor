@@ -11,7 +11,7 @@ export function CopyNotice({ item, copies, name, setName, nameTrim, nameError, n
       </p>
       <label className="small">
         Name for this copy
-        <input value={name} onChange={(e) => setName(e.target.value)} required pattern="[a-z][a-z0-9-]{0,62}" aria-label="Name for this copy" aria-invalid={nameBlocked} autoComplete="off" spellCheck={false} />
+        <input value={name} onChange={(e) => setName(e.target.value)} required aria-label="Name for this copy" aria-invalid={nameBlocked} autoComplete="off" spellCheck={false} />
       </label>
       {nameError && nameTrim !== '' ? (
         <p className="error small" role="alert">

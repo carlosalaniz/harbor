@@ -32,7 +32,7 @@ export function AdvancedStep({ item, copyMode, name, setName, nameError, nameBlo
         {!copyMode && (
           <label className="small">
             Instance name (optional)
-            <input value={name} onChange={(e) => setName(e.target.value)} pattern="[a-z][a-z0-9-]{0,62}" placeholder={item.id} aria-label={`Instance name for ${item.name}`} aria-invalid={nameBlocked} />
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={item.id} aria-label={`Instance name for ${item.name}`} aria-invalid={nameBlocked} />
             {nameError && (
               <span className="error small" role="alert">
                 {nameError}

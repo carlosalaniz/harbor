@@ -109,7 +109,7 @@ export function SetupWizard({ status, onDone, resume }: { status: SetupStatusDto
             <p className="muted small">This is the only account on this Harbor. Choose a strong password; you can add two-factor login later in Settings.</p>
             <label>
               Username
-              <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" pattern="[A-Za-z][A-Za-z0-9._-]{1,31}" required aria-label="Username" />
+              <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" pattern="[A-Za-z][A-Za-z0-9._\-]{1,31}" title="2 to 32 letters, digits, dots, dashes or underscores, starting with a letter" required aria-label="Username" />
             </label>
             <label>
               What should Home call you? <span className="muted small">(optional — the greeting name, not the login)</span>
