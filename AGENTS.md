@@ -34,6 +34,10 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
   planner/      identity, port allocation, Compose rendering, gpu facts → Docker keys, app settings (PURE functions, no I/O)
   state/        SQLite (better-sqlite3, SCHEMA_VERSION 14, migrations v1→v14; v9 = `links`, v10 = several public names per endpoint, v11 = `backup_runs`, v12 = recovery words stripped from operation results, v13 = the operation queue: `cancelled`, nullable `plan_id`, `request_json`, `seq`, v14 = `api_tokens`), repositories
   docker/       adapter interface, Dockerode adapter, Compose CLI runner, FAKE adapter, port probe
+  lifecycle/operations/  what an operation does (issue #79): install, update, start-stop, remove, configure, addresses,
+              app-home, seal-move, restore, backup, swap-repair, and the steps they share (volumes, secrets, render,
+              containers, ready). Functions on `OpRun` (lifecycle/op-run.ts); beside them link-networks.ts,
+              link-changes.ts, space-networks.ts. runner.ts keeps the queue, the watchdog, the fence and `execute`
   lifecycle/    plans/operations service, serial runner, readiness, observer (drive-guard stop,
               auto-mount on insert, auto-start on return, lock-guard start once a sealed app's
               key is back), DTO mapping
@@ -92,7 +96,7 @@ docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package 
 Key separations (do not blur them):
 
 - `src/planner/*` and `src/packages/*` are **pure**: no Docker, no DB, no network. I/O lives in
-  `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`. Enforced by `pnpm lint`
+  `src/docker/*`, `src/lifecycle/runner.ts` and the steps it runs (`src/lifecycle/operations/*`), providers, and `src/state/*`. Enforced by `pnpm lint`
   (`eslint.config.js`, direct imports only; type-only imports are allowed): these folders may not import
   `node:fs`, `child_process`, `net`, `http(s)`, `http2`, `dgram`, `dns`, `tls`, `worker_threads`, `better-sqlite3`,
   `dockerode` or a value from `src/docker|state|lifecycle|system|bootstrap`, nor call `fetch`. Five

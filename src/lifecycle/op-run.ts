@@ -11,7 +11,8 @@ export interface OpRun {
   readonly ctx: Ctx;
   // the daemon is shutting down: stop waiting. Read it each time, never copy it.
   readonly stopping: boolean;
-  // Values of the current operation, looked up in its own async scope on every read and write (never copy them aside).
+  // Values of the current operation, looked up in its own async scope on every read and write (never keep them in a
+  // variable that outlives the operation).
   opResult: Record<string, unknown> | null; // enriches the success result
   readonly freshLogins: { id: string; label: string; value: string }[]; // decision 194: shown once in the result
   readonly supplied: { store: Record<string, string>; clear: string[] }; // decision 125: operator-typed secrets
