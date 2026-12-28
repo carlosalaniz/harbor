@@ -1918,8 +1918,9 @@ test.describe('queue', () => {
     await dismissRecovery(page);
 
     // Uptime Kuma's download is held: it keeps the queue's single runner busy while the rest happens
+    // (installed open: a card that shows a new password would stay after Clear finished)
     holdPulls('louislam/uptime-kuma');
-    await installFromStore(page, 'Uptime Kuma');
+    await installFromStore(page, 'Uptime Kuma', { open: true });
     await approve(page, 'Install');
     const tray = page.locator('aside.tray');
     await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
