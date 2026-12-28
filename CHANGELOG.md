@@ -77,6 +77,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
   choose what it may do and when it ends.
 - With *plan*, a token can only suggest a change; it waits on Home until you approve it. Deleting data, opening an app to
   the internet or lowering a protection always waits for you.
+- [A page for scripts and AI agents](docs/AUTOMATION.md) shows how, with a script that installs an app.
+- [A page](docs/STABILITY.md) says what stays the same from Harbor 1.0, and what can change.
 
 **The command line**
 

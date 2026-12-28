@@ -95,11 +95,13 @@ The pictures show example data.
 - **A question or a problem with Harbor:** [open an issue](https://github.com/carlosalaniz/harbor/issues/new/choose).
 - **A problem with one app:** [the apps repository](https://github.com/carlosalaniz/harbor-apps/issues).
 - **What is new:** [CHANGELOG.md](CHANGELOG.md).
+- **What stays the same from 1.0:** [STABILITY.md](docs/STABILITY.md).
 
 ## Work on it
 
 [CONTRIBUTING.md](CONTRIBUTING.md) takes you from a clone to a running Harbor, without Docker.
-[DEVELOPER_PACKAGES.md](docs/DEVELOPER_PACKAGES.md) is for making an app.
+[DEVELOPER_PACKAGES.md](docs/DEVELOPER_PACKAGES.md) is for making an app, and
+[AUTOMATION.md](docs/AUTOMATION.md) for using Harbor from a script or an AI agent.
 [docs/](docs/README.md) lists everything else, and [FUTURE.md](docs/FUTURE.md) what Harbor leaves out on purpose.
 
 ## Licence

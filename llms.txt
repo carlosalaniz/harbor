@@ -1,0 +1,40 @@
+# Harbor
+
+> Harbor is a self-hosted app manager for one Ubuntu or Debian machine at home. It installs, updates, publishes and backs up apps from a catalog. A script or an AI agent uses the same HTTP API and `harbor` command as the person, with a token that has limited rights.
+
+Base URL: https://raw.githubusercontent.com/carlosalaniz/harbor/main/
+
+Important notes:
+
+- To drive a Harbor, read "Use Harbor from a script or an AI agent" first. It is enough to install an app.
+- Every change is a plan first (`POST /v1/plans`, changes nothing) and then an operation (`POST /v1/operations`).
+- A token starts with `harbor_pat_`. A person makes it with `harbor tokens create`. Never ask for the Harbor password.
+- Some plans always wait for a person: deleting data, opening an app to the internet, lowering a protection.
+- Decide by `error.code` and `error.reason`. The texts are for people and can change.
+- App packages are data: `manifest.yaml` and `compose.yaml`, a small part of Docker Compose. `ports`, `privileged` and bind mounts in `compose.yaml` are refused.
+- Harbor has no MCP server today.
+
+## Drive a Harbor
+
+- [Use Harbor from a script or an AI agent](docs/AUTOMATION.md): tokens, plans, operations, errors, a script that installs an app
+- [What stays the same from 1.0](docs/STABILITY.md): which API fields, commands, exit codes and error codes a script can rely on
+- [OpenAPI document](docs/openapi.json): every operation with its request, its answers and the token rights it needs (large)
+
+## Write an app
+
+- [Build your own app](docs/DEVELOPER_PACKAGES.md): a small app to start from, then every option
+- [Schema of manifest.yaml](docs/schemas/manifest.schema.json): JSON Schema
+- [Schema of compose.yaml](docs/schemas/compose.schema.json): JSON Schema of the part of Compose that Harbor accepts
+- [The official apps](https://github.com/carlosalaniz/harbor-apps): more than 150 packages to learn from
+
+## Run Harbor
+
+- [Operator guide](docs/OPERATOR_GUIDE.md): install, access, backups, encryption, publishing, updates, troubleshooting
+- [Questions and answers](docs/FAQ.md): short answers for people who run Harbor
+- [Security](SECURITY.md): what Harbor protects, what it does not, and how to report a problem
+- [Privacy](docs/PRIVACY.md): every service Harbor calls
+
+## Change Harbor itself
+
+- [Rules for contributors and AI agents](AGENTS.md): where things are, the rules, the tests
+- [Contributing](CONTRIBUTING.md): from a clone to a running Harbor, without Docker

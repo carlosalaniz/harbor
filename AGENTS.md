@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **333**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **335**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -182,7 +182,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **333**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **335**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes
@@ -192,7 +192,11 @@ Key separations (do not blur them):
      Live-run folders (`docs/evidence/vm-<ts>/`) are git-ignored by default (most are iteration
      scratch): commit ONLY the run VERIFICATION cites, with `git add -f docs/evidence/vm-<ts>`
      and a README.md inside saying what it proves.
+   - What a script does (tokens, plans, operations, errors, `--json`) → `docs/AUTOMATION.md`; its shell blocks run as printed in
+     `tests/integration/automation-doc.test.ts`. A new page for users → `llms.txt` too.
    - New routes → `docs/openapi.json` via `pnpm openapi` (never hand-edit).
+   - `tests/unit/stability.test.ts` fails → the change breaks a promise of `docs/STABILITY.md` (API for tokens, commands, exit
+     codes, error codes, files): keep the old form too. **[Maintainer]** Before a release, `UPDATE_STABLE=1` on that test takes in what is new.
    - A new address Harbor calls → `docs/PRIVACY.md` (a unit test compares it with the code).
 6. **Contributors**: a branch and a pull request, with the reasons in its text. Leave the version and the logs alone.
    **[Maintainer] Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`

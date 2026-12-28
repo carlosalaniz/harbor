@@ -34,7 +34,7 @@ export async function waitForUpdateStart(api: ApiClient, plan: Updating, wait = 
     try {
       u = await api.get<UpdateAfterBackupDto>(route(plan));
     } catch (e) {
-      if (HarborError.is(e, 'NOT_FOUND')) throw new HarborError('OPERATION_FAILED', `${plan.name} was not updated: the update was cancelled, or another one replaced it`, { nextAction: `See ${PRODUCT.cliName} status ${plan.name}.` });
+      if (HarborError.is(e, 'NOT_FOUND')) throw new HarborError('OPERATION_FAILED', `${plan.name} was not updated: the update was cancelled, or another one replaced it`, { nextAction: `See ${PRODUCT.cliName} inspect ${plan.name}.` });
       throw e;
     }
     if (u.state === 'held') throw new HarborError('OPERATION_FAILED', `${plan.name} was not updated. ${u.message ?? ''}`.trim(), { nextAction: again });
