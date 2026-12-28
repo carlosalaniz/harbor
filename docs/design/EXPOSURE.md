@@ -1,6 +1,14 @@
 # Design addendum: exposure (private tailnet and public HTTPS)
 
-**Status:** approved direction (Carlos, 2026-09-14), implementation on branch `exposure`.
+**Status:** built (approved by Carlos, 2026-09-14). The text below is the original design plus later additions. What
+changed since, and wins over the older sentences:
+
+- **LAN mode** exists (`bootstrap --lan`; decided by itself on a first install, decision 236): the console on port 80
+  and app ports on every interface, plain http. *Secure addresses* add https on the home network, and *HTTPS only*
+  (decision 167) closes the plain-http ones. Without LAN mode apps bind to 127.0.0.1, as below.
+- **Your own reverse proxy** is a third way to publish (`via: proxy`, decision 118).
+- **Tailnet ports** are their own, from the top of the app range, never the app's own port (decision 133).
+- **Tailnet addresses are isolated** like the LAN ones since 0.42.0 (decision 196, §4.1a).
 **Extends:** [TDD.md](../spec/TDD.md) sections 2, 5, 7, 8, 10. Everything the TDD says about the MVP
 stays true; this adds an *exposure* layer on top of the loopback-only baseline.
 
@@ -29,7 +37,7 @@ The Harbor UI/API itself may be exposed on the tailnet (so you can administer re
 3. **Every change is a plan → operation** through the same serial queue, idempotency and ownership
    checks. Provider config is owned by Harbor and reconciled from state; nothing is edited by hand.
 4. **Off-loopback means HTTPS.** n8n's session cookie is `Secure`, BentoPDF needs a secure context.
-   Both providers terminate TLS; there is no plain-HTTP LAN mode.
+   Both providers terminate TLS. (LAN mode came later and does offer plain http, see the top.)
 5. **Honest state.** An exposure is `active` only after Harbor has verified the provider answers on
    the published address; DNS not resolving, certificate pending or provider down are visible states.
 
@@ -43,10 +51,10 @@ rows, one per hostname** — tailnet and your-own-proxy stay one per endpoint, e
 
 | Column | Meaning |
 |---|---|
-| `via` | `tailnet` \| `public` |
+| `via` | `tailnet` \| `public` \| `proxy` |
 | `endpoint_id` | manifest endpoint |
 | `hostname` | tailnet: the node's MagicDNS name (read from `tailscale status`), public: administrator-supplied FQDN |
-| `port` | tailnet: same number as the loopback host port (443 is reserved for the Harbor UI when exposed); public: 443 |
+| `port` | tailnet: a port of its own (decision 133; 443 is reserved for the Harbor UI when exposed); public: 443 |
 | `protection` | `none` \| `basic` (generated username/password stored as a retained instance secret; Caddy basic_auth). Default `basic` for endpoints whose package declares no own authentication (all three MVP packages except n8n). |
 | `state` | `pending` \| `active` \| `degraded` \| `removing` |
 | `observed_at`, `note` | last verification result |
@@ -90,8 +98,8 @@ public address, provider, protection, and DNS/firewall prerequisites as `changes
   DNS name and tailnet, and checks that MagicDNS + HTTPS certificates are enabled (`tailscale status`
   reports it); otherwise the tool card says `setup_required` with the exact admin-console step.
 - Publishing: `tailscale serve --bg --https=<port> http://127.0.0.1:<hostPort>` per exposure; the
-  port number equals the loopback port, so the mental model is "same port, three addresses":
-  `http://localhost:18086`, `https://<node>.<tailnet>.ts.net:18086`, `https://n8n.example.com`.
+  port is the exposure's own (decision 133), and since 0.42.0 the target is Harbor's relay (§4.1a):
+  `http://localhost:18086`, `https://<node>.<tailnet>.ts.net:18999`, `https://n8n.example.com`.
   Harbor UI: `--https=443 → 127.0.0.1:18000` when the administrator runs `harbor expose --ui`.
 - Harbor reconciles the full serve configuration from its own state (`tailscale serve status --json`
   is the observation); entries it did not create are reported, never removed.
@@ -206,8 +214,9 @@ created by Harbor are never touched. Uninstalling a provider requires no active 
   the running containers. *HTTPS only* (`network.httpsOnly`) renders app ports on
   127.0.0.1 with `x-harbor: {lanAccess: relay}` in the runtime file (the relay serves those) and turns the
   plain-http console (daemon `:80` and Caddy's `harbor_lan`) into a 307 to https except
-  `GET /v1/network/https/ca.crt` and `/probe`. Not covered: plain-http app ports while HTTPS only is off,
-  tailnet addresses (`tailscale serve` targets the app port directly, decision 133), non-HttpOnly cookies.
+  `GET /v1/network/https/ca.crt` and `/probe`. The tailnet addresses go
+  through the same filter since 0.42.0 (decision 196, §4.1a). Not covered: plain-http app ports while HTTPS only is
+  off, and non-HttpOnly cookies.
 
 ## 7. Acceptance additions (B-matrix, live on the designated VM)
 
@@ -226,5 +235,5 @@ created by Harbor are never touched. Uninstalling a provider requires no active 
 
 ## 8. Out of scope for this addendum
 
-Tailscale Funnel, LAN plain-HTTP, path-based routing (`/app` prefixes), wildcard certificates,
+Tailscale Funnel, path-based routing (`/app` prefixes), wildcard certificates,
 per-user access control inside apps, NPM management, exposing infrastructure services (PostgreSQL).

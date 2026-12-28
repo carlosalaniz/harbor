@@ -91,7 +91,9 @@ Two keys are added at `init`:
    every backup of this Harbor, on any machine, even with plain `restic`.
 
 Rotating the card (`POST /v1/account/recovery-key`) re-keys every target on its next run: add the new
-card, remove the old one. What the host learns: sizes and timing of uploads. Nothing else.
+card, remove the old one. What the host learns: the sizes and times of
+uploads, the IP address they come from, and what restic writes in a key file in clear: the machine's name and the
+name of the system account.
 
 **The app key travels inside the snapshot** (`app-key` in the state slice). Whoever opens the
 repository already reads the app's data in clear, so this adds no exposure, and a restore never depends
