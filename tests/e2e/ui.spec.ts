@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { ADMIN, approve, dismissRecovery, installFromStore, login, passwordAgain, tab, trayDone } from './helpers.js';
 import { PORT } from './halves.js';
 

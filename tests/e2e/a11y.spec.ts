@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { SETUP_PORT } from './halves.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches

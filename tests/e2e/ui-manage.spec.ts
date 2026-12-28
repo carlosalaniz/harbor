@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from '@playwright/test';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import { ADMIN, approve, clearTray, dismissRecovery, installFromStore, login, tab, trayDone, withoutPassword } from './helpers.js';
 import { fakeControl, PORT_2 } from './halves.js';

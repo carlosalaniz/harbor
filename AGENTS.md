@@ -153,7 +153,8 @@ Key separations (do not blur them):
      answer against these schemas and refuses a field its type does not name.
    - New console flow → extend `tests/e2e/ui.spec.ts` (Home, Store, installs, drives, settings, backups),
      `ui-manage.spec.ts` (permissions, options, queue, Tailscale, VPN, passwords, spaces, limits, your repositories)
-     or `setup.spec.ts` (first run). Each half has its own daemons; a new spec file needs a line in `tests/e2e/halves.ts`.
+     or `setup.spec.ts` (first run). Each half has its own daemons; a new spec file needs a line in `tests/e2e/halves.ts`
+     and takes `test` from `./fixtures.js`, never from Playwright (it removes `page.route` handlers when a test ends).
      Playwright selectors: prefer `{ exact: true }` on labels/buttons — the eye-toggle
      `aria-label="Show password"` and "Log out of other sessions" both caused strict-mode
      violations before. Buttons must stay **visible and clickable** (a clipped 1px submit broke

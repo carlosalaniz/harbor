@@ -14,6 +14,14 @@ describe('the two halves of the browser tests', () => {
     expect(SPECS.map((s) => s.file).sort()).toEqual(files.sort());
   });
 
+  it('every spec takes test from fixtures.ts, which removes its route handlers before the page closes', () => {
+    for (const { file } of SPECS) {
+      const text = readFileSync(path.join(ROOT, 'tests/e2e', file), 'utf8');
+      expect(text, file).toContain("import { expect, test } from './fixtures.js';");
+      expect(text, file).not.toMatch(/import \{[^}]*\btest\b[^}]*\} from '@playwright\/test'/);
+    }
+  });
+
   it('no daemon serves both halves', () => {
     const ports = (half: number) => SPECS.filter((s) => s.half === half).map((s) => s.port);
     expect(ports(1).filter((p) => ports(2).includes(p as never))).toEqual([]);
