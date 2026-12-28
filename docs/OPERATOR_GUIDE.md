@@ -46,7 +46,8 @@ installs Tailscale and the HTTPS proxy, and prints a **setup code** as soon as H
 parts. If one of them fails, Harbor still works: the end of the output says what failed and the command that tries it
 again. Then open the printed address in a browser (the name, or the IP address next to it) and follow the wizard: name your Harbor, create your account (type the code, pick a login name,
 tell Home what to call you), pick a look. Nothing
-is typed on the terminal.
+is typed on the terminal. A new password needs at least 8 characters, and Harbor refuses the ones everybody tries first
+(*password*, *12345678*, your username); the short list is built in, nothing is sent anywhere.
 
 - **Before it changes anything** the installer checks the machine, and stops with the next step when: another program
   uses port 80 and LAN mode needs it (free it, or `HARBOR_LAN_PORT=8080` gives Harbor another port); Docker was
@@ -518,9 +519,9 @@ harbor install jellyfin --storage media=/mnt/media          # Jellyfin sees it a
 harbor inspect immich                                       # `bind` resources show the folder and whether it is present
 ```
 
-In the console, open **Advanced** on the install page and tick *Keep … in a folder of my own (not
-encrypted)* for the claim, then choose the folder. Without that, the data lives inside the app's
-encrypted home like everything else.
+In the console, tick *Keep … in a folder of my own (not encrypted)* on the install page, then choose the
+folder. Media and file apps ask it under **Where are your files?**; the others keep it under **More
+options**. Without that, the data lives inside the app's encrypted home like everything else.
 
 Rules and behaviour:
 
@@ -569,21 +570,22 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   (*Automatically start apps when their drive returns*, on by default) and the
   bell row disappears.
 - A drive on the wrong filesystem (exFAT, NTFS, vfat — shown as *cannot hold
-  apps as-is*) can be converted in place: **Format as ext4…** next to the drive
+  apps as-is*) can be converted in place: **Format…** next to the drive
   erases everything on it and formats it as ext4, then remounts it at the usual
   place so it qualifies for whole-app installs. Mounting such a drive would only
   dead-end (an app database on exFAT/NTFS is corruption, not portability), so
-  Harbor does not offer Mount there — only Format. Formatting is refused while an
-  app uses the drive, and asks for the device name (e.g. `sdb1`) as typed
-  confirmation. System disks are never offered.
+  Harbor does not offer Mount there — only Format. On a drive that can already hold
+  apps, Format is behind **More…**. Formatting is refused while an app uses the drive,
+  and asks you to type the drive's label (its device name, e.g. `sdb1`, when it has
+  none) as confirmation. System disks are never offered.
 - **A drive that needs you** (decision 122) gets a card on Home and, after a minute, a bell warning
   that opens Settings → Storage:
   - *Mounted by your desktop* — a desktop (KDE, GNOME) grabbed it at `/media/<you>/<label>`, where
-    Harbor cannot write, so apps cannot use it. **Let Harbor manage it** unmounts it there (refused
+    Harbor cannot write, so apps cannot use it. **Let Harbor manage …** unmounts it there (refused
     while a program has files open on it — close it and retry), mounts it the Harbor way at
     `/mnt/<label>`, and tells the desktop not to automount that drive again (a udev rule,
     `/etc/udev/rules.d/90-harbor-drive-<uuid>.rules`; delete it to give the drive back for good).
-  - *Plugged in but not mounted* (a Linux filesystem that could hold apps) — **Mount it**. A drive you
+  - *Plugged in but not mounted* (a Linux filesystem that could hold apps) — **Mount**. A drive you
     ejected in Harbor never nags.
   The × on the card hides it (and the bell row) until something changes — the drive is fixed,
   unplugged, or has a different problem.
@@ -599,23 +601,23 @@ move. The install page shows one **Storage** line: where the whole app will live
 (*This machine* or a drive, with its free space and, when the package says, how
 much room the app needs) and *Encrypted — unlocks automatically when you sign in*.
 *Change* lists this machine and every drive in one list (a drive that is not
-mounted, or not ext4, offers *Mount it* or *Format as ext4…* right there). Apps
+mounted, or not ext4, offers *Mount* or *Format…* right there). Apps
 that keep a media library (Immich, Jellyfin, Nextcloud, …) start out on the
 plugged-in drive with the most free space, when it has more room than this
 machine; everything else starts on this machine. Either way the app is sealed, this machine unlocks it when you log in,
 and your Harbor recovery key opens it on any other machine. Neither choice asks
 you to invent a passphrase.
 
-The **Access** line says who can reach the app right after install (*Only you, on
-this machine*, or *Devices on your home network* in LAN mode); its *Change* picks
+The **Access** line says who can reach the app right after install (for example *Only
+you, on this machine* or *Your home network and Tailscale*); its *Change* picks
 the main address (Tailscale or a domain also publishes it there; a domain another
 app already uses is not offered). The review step that follows repeats the same
 two lines — where it lives and who can reach it — and keeps the exact path and
 every step under *Exactly what Harbor will do*. Everything else
-— instance name, your own passphrase, your own folders, versions and the exact
-path — is under **Advanced**.
+— instance name, your own passphrase, versions and the exact path — is under
+**More options**.
 
-*Use my own passphrase instead…* (under Advanced) opts into one, for either location. Give an app
+*Use my own passphrase instead…* (under More options) opts into one, for either location. Give an app
 its own passphrase for one of two reasons: you want to open that one app on a
 machine that does not have your Harbor recovery key, or you want to hand that
 one app over along with its drive without giving away everything else. A
@@ -630,7 +632,9 @@ example `/mnt/photos/harbor-apps/immich/immich`). *Sealed* means the kernel's
 own directory encryption (fscrypt, v2 policy, one key per app): the app's data
 under `volumes/` is ciphertext on the disk — file names included — and stays
 that way for every reader, root and Docker included, until Harbor adds the
-app's key to the kernel. Unplug the drive and the app stops; plug it into
+app's key to the kernel. Not sealed: the passwords Harbor generates for the app, its generated
+Compose file and its container logs, which stay on the system disk (swap can hold copies of what an app
+has in memory). Unplug the drive and the app stops; plug it into
 another Harbor machine and it appears under **Settings → Storage → Found
 apps**, where *Adopt* (with the passphrase) installs it there with fresh
 ports. Only ext4 drives qualify for sealing (Harbor turns on the ext4 `encrypt`
@@ -638,7 +642,7 @@ feature and sets fscrypt up by itself, at format time and again at install; a
 database on exFAT/NTFS is corruption, not portability — those show a *needs
 formatting as ext4* warning with a Format button instead of Mount or a
 passphrase, and Install stays disabled until the drive is ext4; a plugged-in
-but unmounted drive on an eligible filesystem offers *Mount it* right in the
+but unmounted drive on an eligible filesystem offers *Mount* right in the
 wizard, and a folder picked on an unmounted drive blocks Install with a mount
 prompt until the drive is mounted). A machine that cannot seal (no ext4, no
 `fscrypt`) refuses the install with the exact fix — Harbor never installs an
@@ -662,7 +666,7 @@ When an install issues words (the Harbor key the first time, or an app's own wor
 them (`--credentials-file` saves them to a file instead). Harbor keeps an app's own words in memory for a day and
 never writes them to its database, so a restart before you have copied them loses them: then use
 *Change passphrase…* on that app. Settings → Account tells you when the Harbor key was issued and
-lets you *Replace it…* if the paper is lost or
+lets you *Replace…* if the paper is lost or
 someone saw it. Replacing re-stamps every app Harbor can reach at that moment
 and names any it could not, for example an app on an unplugged drive: those
 keep opening with the old words until you plug the drive in and replace again,
@@ -709,6 +713,9 @@ once and Harbor starts them again; drive apps with a custom passphrase each need
 once). This is deliberate: the unlock key lives behind your login, not on the disk, and while
 locked the data is ciphertext — Docker cannot even find the app's folder. Automatic unlock
 without a login (keyfile/TPM) is a 1.0 item, not a beta one — for now, log in once after a reboot.
+Harbor sends one notification, *Log in to start your apps*, naming the apps that wait; with a phone
+channel set up (Settings → Notifications) it reaches you when the machine restarted while you were away.
+It goes away by itself after the login.
 
 A browser that stayed logged in (*Stay logged in on this browser*) does not skip this step: after a
 reboot, or any restart of Harbor itself (a Harbor update included), it opens on a **lock screen** that
@@ -755,7 +762,7 @@ only the key that opens it is wrapped anew, so it takes a second.
 Harbor recovery key right also stops the reminder on Home.)
 - App details → *Check passphrase…*, or `harbor passphrase <app> --check`: does this passphrase, the app's own
   12 words or your Harbor recovery key open the app? It works while the app is locked, too.
-- Settings → Account → Recovery key → *Check it…*, or `harbor recovery check`: are these 12 words your current
+- Settings → Account → Recovery key → *Check…*, or `harbor recovery check`: are these 12 words your current
   Harbor recovery key, and which encrypted apps do they open? Case and spacing do not matter; a word that is
   not on the list is named by its position, so a misspelling is easy to find.
 - After ten wrong answers in ten minutes Harbor waits before checking again.
@@ -789,7 +796,7 @@ The console's **Settings** page covers what a household operator needs after boo
 
 The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
 
-On a desktop the section list and the section scroll separately. On a phone Settings opens as a list;
+On a desktop the section list and the section scroll separately. On a phone or tablet Settings opens as a list;
 tap a section to open it, and *‹ Settings* goes back.
 
 Search everything with **⌘K / Ctrl+K** (or `/`): installed apps open on Enter, store apps show their page, settings sections jump straight there.

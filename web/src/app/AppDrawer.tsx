@@ -12,6 +12,7 @@ import type { Action } from './store';
 import { appActionGates, appQueueLine } from './queue';
 import { SettingsDialog } from './settings-fields';
 import { settingText } from './setting-draft';
+import { tabKeys } from './tab-keys';
 
 // Decision 198: the app page. A fixed header (status, Open, Start/Stop/Restart), one slot above the tabs for what
 // blocks the app, then four tabs that are the same for every app: sections appear only when the app has something to
@@ -268,7 +269,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                   .catch((e: Error) => setAdoptMsg(e.message))
                   .finally(() => setAdopting(false));
               }}
-              aria-label={`Accept the current folder as the new home for ${inst.name}`}
+              aria-label={`Use this folder instead, as the new home for ${inst.name}`}
               title={inst.runtime === 'running' || inst.runtime === 'starting' ? 'Stop the app first' : 'Stamp the current folder with a new identity and use it from now on'}
             >
               {adopting ? 'Accepting…' : 'Use this folder instead'}
@@ -343,7 +344,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                 hideSetup(inst.id);
                 setSetupDone(true);
               }}
-              aria-label={`Hide the setup steps of ${inst.name}`}
+              aria-label={`Done, hide this: the setup steps of ${inst.name}`}
             >
               Done, hide this
             </button>
@@ -437,10 +438,10 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                 </button>
                 {addOpen && (
                   <div className="menu-pop" role="group" aria-label="Add an address">
-                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('domain'))} aria-label={`Add a domain to ${inst.name}`}>
+                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('domain'))} aria-label={`A domain of yours for ${inst.name}`}>
                       A domain of yours…
                     </button>
-                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('proxy'))} aria-label={`Use your own proxy for ${inst.name}`}>
+                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('proxy'))} aria-label={`Through my own proxy: ${inst.name}`}>
                       Through my own proxy…
                     </button>
                   </div>
@@ -543,7 +544,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                         </option>
                       ))}
                     </select>
-                    <button className="btn small" disabled={!pick || (pick === l.provider?.instanceId && l.state === 'active')} onClick={() => onAction({ kind: 'configure', instance: inst, links: { [l.id]: { instanceId: pick } } })} aria-label={`Link ${l.id} to the chosen app`}>
+                    <button className="btn small" disabled={!pick || (pick === l.provider?.instanceId && l.state === 'active')} onClick={() => onAction({ kind: 'configure', instance: inst, links: { [l.id]: { instanceId: pick } } })} aria-label={`${l.provider ? 'Change' : 'Link'} ${l.id} to the chosen app`}>
                       {l.provider ? 'Change' : 'Link'}
                     </button>
                     {l.optional && l.provider && (
@@ -598,7 +599,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <Section title="Values you provided">
           {inst.operatorSecrets.map((s) => (
             <Row key={s.id} title={s.prompt} sub={s.set ? 'Set, never shown' : 'Not set'}>
-              <button className="btn small" disabled={busy} onClick={() => onAction({ kind: 'configure', instance: inst, secrets: [s.id] })} aria-label={`Change ${s.id}`}>
+              <button className="btn small" disabled={busy} onClick={() => onAction({ kind: 'configure', instance: inst, secrets: [s.id] })} aria-label={`${s.set ? 'Change' : 'Add'} ${s.id}`}>
                 {s.set ? 'Change…' : 'Add…'}
               </button>
             </Row>
@@ -639,7 +640,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               setAutoUpdate(e.target.checked); // optimistic; the poll corrects on failure
               void api.setAutoUpdate(inst.id, e.target.checked).catch(() => setAutoUpdate(!e.target.checked));
             }}
-            aria-label={`Automatic updates for ${inst.name}`}
+            aria-label={`Update automatically: ${inst.name}`}
           />
         </label>
         <label className="page-row">
@@ -655,13 +656,13 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               setHiddenFromHome(hidden);
               void api.setInstanceAppearance(inst.id, { hidden }).then((u) => onChanged?.(u), () => setHiddenFromHome(!hidden));
             }}
-            aria-label={`Show ${inst.name} on Home`}
+            aria-label={`Show on Home: ${inst.name}`}
           />
         </label>
       </Section>
       <Section title="Manage">
         <Row title="Technical details" sub="State, containers and volumes, recent events">
-          <button className="btn small" onClick={() => setTechOpen(true)} aria-label={`Technical details of ${inst.name}`}>
+          <button className="btn small" onClick={() => setTechOpen(true)} aria-label={`View technical details of ${inst.name}`}>
             View…
           </button>
         </Row>
@@ -685,7 +686,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         ) : (
           <Row title="Not encrypted" sub="Plain Docker volumes, readable on disk; starts on its own after a reboot">
             {inst.installState === 'installed' && (
-              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt ${inst.name}`} title="Move its data into a sealed home on this machine (Harbor's own key, unlocks when you log in)">
+              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt this app: ${inst.name}`} title="Move its data into a sealed home on this machine (Harbor's own key, unlocks when you log in)">
                 Encrypt this app…
               </button>
             )}
@@ -785,7 +786,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               </button>
             )}
             {gate.purge && (
-              <button className="btn danger" onClick={() => setRemoveOpen(true)} aria-label={`Delete the data of ${inst.name}`}>
+              <button className="btn danger" onClick={() => setRemoveOpen(true)} aria-label={`Delete data of ${inst.name}`}>
                 Delete data…
               </button>
             )}
@@ -796,9 +797,9 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <>
           {header}
           {blockers}
-          <div className="tabs" role="tablist" aria-label="App sections">
+          <div className="tabs" role="tablist" aria-label="App sections" onKeyDown={tabKeys}>
             {TABS.map((t) => (
-              <button key={t.id} role="tab" id={`app-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="app-tab-panel" className={`tab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
+              <button key={t.id} role="tab" id={`app-tab-${t.id}`} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} aria-controls="app-tab-panel" className={`tab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
                 {t.label}
               </button>
             ))}
@@ -856,8 +857,8 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
 
 function SummaryLink({ label, value, warn = false, onGo }: { label: string; value: string; warn?: boolean; onGo: () => void }) {
   return (
-    <button className="page-row summary-link" onClick={onGo} aria-label={`${label}: ${value}`}>
-      <span className="muted">{label}</span>
+    <button className="page-row summary-link" onClick={onGo}>
+      <span className="muted">{label}</span>{' '}
       <span className={warn ? 'warn' : undefined}>{value}</span>
       <span className="muted" aria-hidden="true">
         ›
@@ -904,7 +905,7 @@ function RemoveDialog({ inst, canKeep, canPurge, onClose, onAction }: { inst: In
           Cancel
         </button>
         <button className="btn danger" disabled={blocked} onClick={() => onAction({ kind: how === 'keep' ? 'remove' : 'purge', instance: inst })} aria-label={how === 'keep' ? `Review removing ${inst.name}` : `Uninstall ${inst.name} completely`}>
-          Review…
+          {how === 'keep' ? 'Review…' : 'Uninstall…'}
         </button>
       </div>
     </Dialog>

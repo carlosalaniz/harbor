@@ -344,7 +344,7 @@ export class SessionService {
     const admin = this.repo.administrator();
     if (!admin) throw new HarborError('STATE_UNAVAILABLE', 'no administrator enrolled');
     (await this.checkPassword(currentPassword, sessionLimit(token), 'current password is wrong'))();
-    const policy = validatePasswordPolicy(newPassword);
+    const policy = validatePasswordPolicy(newPassword, admin.username);
     if (policy) throw new HarborError('INVALID_REQUEST', policy);
     if (newPassword === currentPassword) throw new HarborError('INVALID_REQUEST', 'the new password must differ from the current one');
     const hashed = await hashPassword(newPassword);

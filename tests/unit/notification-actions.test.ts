@@ -28,5 +28,6 @@ describe('notification actions', () => {
     expect(notificationLink('tailnet-key-expiring')).toBe('#/settings/remote');
     expect(notificationActions('tailnet-key-expiring', null).map((a) => a.label)).toEqual(['Open Remote access']);
     expect(notificationActions('something-new', 'i1')).toEqual([]);
+    expect(notificationActions('apps-locked', null)).toEqual([]); // #60: the login itself is the action
   });
 });

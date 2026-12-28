@@ -41,6 +41,7 @@ describe('first-run setup in the browser (no administrator yet)', () => {
     const code = writeSetupCode(h.stateDir);
     await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/setup', { code: code === '000000' ? '000001' : '000000', username: 'admin', password: 'a-good-password-123' }, { authorization: '' });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/setup', { code, username: 'admin', password: 'short' }, { authorization: '' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/setup', { code, username: 'admin', password: 'password1' }, { authorization: '' }); // #61: the first thing anyone tries
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/setup', { code, username: '1bad name', password: 'a-good-password-123' }, { authorization: '' });
     const s = await h.api.expect<{ token: string }>(201, 'POST', '/v1/setup', { code: `${code.slice(0, 3)} ${code.slice(3)}`, username: 'carlos', password: 'a-good-password-123', everyAppOnTailscale: true, deviceName: '  Kitchen  server ' }, { authorization: '' });
     expect(s.token).toBeTruthy();

@@ -2535,6 +2535,7 @@ export class ApplicationService {
         ...(pkg.manifest.settings?.length ? { settings: plannedInstallSettings(pkg.manifest) } : {}),
         internet: internetPlan.internet,
         ...(alsoTailnet !== undefined ? { tailnet: alsoTailnet } : {}),
+        ...(tailnet.publishes || mainExposure?.via === 'tailnet' ? { onTailnet: true } : {}),
         ...(installLogin ? { login: installLogin.proposal } : {}),
         changes: [
           `Install ${pkg.manifest.metadata.name} (${pkg.id} revision ${pkg.revision}) as instance "${proposed.name}"`,
@@ -4062,6 +4063,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'device-mount-failed':
       return [route('Open Storage', '#/settings/storage')];
     // no call to action yet: the body says where to go
+    case 'apps-locked':
     case 'source-refused':
     case 'source-broken':
     case 'vpn-down':

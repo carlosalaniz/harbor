@@ -69,7 +69,7 @@ export class SetupService {
     if (!/^[a-z][a-z0-9._-]{1,31}$/i.test(username)) throw new HarborError('INVALID_REQUEST', 'the username must be 2-32 letters, digits, dots, dashes or underscores, starting with a letter');
     const reserved = reservedUsername(username); // decision 183: never one of Harbor's own actor names
     if (reserved) throw new HarborError('INVALID_REQUEST', reserved, { nextAction: 'Pick another username.' });
-    const policy = validatePasswordPolicy(req.password);
+    const policy = validatePasswordPolicy(req.password, username);
     if (policy) throw new HarborError('INVALID_REQUEST', policy);
     const deviceName = req.deviceName?.trim().replace(/\s+/g, ' ') ?? '';
     if (deviceName.length > 40) throw new HarborError('INVALID_REQUEST', 'the name can be at most 40 characters');

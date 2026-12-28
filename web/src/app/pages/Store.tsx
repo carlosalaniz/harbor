@@ -10,6 +10,7 @@ import { StoreCard, copiesOf } from "../components";
 import { categoryLabel, fmtAgo } from "../format";
 import { RefreshIcon } from "../icons";
 import type { Console } from "../store";
+import { tabKeys } from "../tab-keys";
 import { BackupPlaces } from "./Backups";
 
 type StoreTab = "apps" | "places" | "sources";
@@ -71,7 +72,7 @@ export function Store({
     <section className="card" aria-labelledby="store-h">
       <div className="row between wrap store-head">
         <div>
-          <h2 id="store-h">App Store</h2>
+          <h1 id="store-h" className="page-h">App Store</h1>
           <CatalogLine onLoaded={c.refresh} />
         </div>
         <div className="row wrap">
@@ -113,12 +114,14 @@ export function Store({
             className="row wrap chips"
             role="tablist"
             aria-label="Categories"
+            onKeyDown={tabKeys}
           >
             {cats.map((k) => (
               <button
                 key={k}
                 role="tab"
                 aria-selected={cat === k}
+                tabIndex={cat === k ? 0 : -1}
                 className={`chip ${cat === k ? "active" : ""}`}
                 onClick={() => setCat(k)}
               >

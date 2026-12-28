@@ -238,15 +238,16 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
         ) : data.instances.length === 0 ? (
           <div className="card welcome">
             <p className="empty-title">No apps yet</p>
-            <p className="muted">Popular picks to start with. One click installs; nothing leaves this machine until you publish it.</p>
+            <p className="muted">Popular picks to start with. Harbor shows you where an app is kept and who can reach it before it installs anything.</p>
             <ul className="grid picks">
               {picks.map((item) => (
                 <li key={item.id} className="tile pick">
-                  <button className="tile-main" onClick={() => onPick(item)} aria-label={`About ${item.name}`}>
+                  <button className="tile-main" onClick={() => onPick(item)}>
                     <AppIcon packageId={item.id} icon={item.presentation.icon} name={item.name} size={56} />
                     <div>
                       <h3>{item.name}</h3>
                       <p className="muted small">{item.presentation.tagline ?? item.description}</p>
+                      <span className="visually-hidden"> About {item.name}</span>
                     </div>
                   </button>
                 </li>
@@ -264,7 +265,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
               ))}
               {!re.arranging && (
                 <li className="icon-tile add">
-                  <button className="icon-btn" onClick={onGoStore} aria-label="Add an app">
+                  <button className="icon-btn" onClick={onGoStore}>
                     <span className="appicon large add-glyph" aria-hidden="true">
                       +
                     </span>
@@ -394,6 +395,8 @@ function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: 
   const copy = copyName(inst, all);
   const label = copy ? inst.packageName : appLabel(inst);
   const fullLabel = copy ? `${label} · ${copy}` : label;
+  // what a screen reader says starts with what the tile shows (#61)
+  const spoken = (does: string, state = status.label) => `${[label, copy, state].filter(Boolean).join(', ')}: ${does} ${inst.name}`;
   const usageText = inst.usage ? ` · CPU ${inst.usage.cpuPercent}% · ${fmtBytes(inst.usage.memoryBytes)}` : '';
   const tp = reorder?.tileProps(inst.id);
   const guard = (e: React.MouseEvent) => {
@@ -413,9 +416,9 @@ function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: 
       data-instance={inst.name}
     >
       {canOpen ? (
-        <a className="icon-btn" href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${inst.name}`} title={`${fullLabel} — ${status.label}${usageText}`} onClick={guard} draggable={false}>
+        <a className="icon-btn" href={url} target="_blank" rel="noopener noreferrer" aria-label={spoken('open')} title={`${fullLabel} — ${status.label}${usageText}`} onClick={guard} draggable={false}>
           <InstanceIcon inst={inst} size={64} />
-          <span className="icon-label">{label}</span>
+          <span className="icon-label">{label}</span>{' '}
           {copy && <span className="icon-copy">{copy}</span>}
           <span className="icon-status">
             <span className={`dot tone-${status.tone}`} aria-hidden="true" />
@@ -423,9 +426,9 @@ function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: 
           </span>
         </a>
       ) : (
-        <button className="icon-btn" onClick={(e) => (arranging || reorder?.suppressClick(inst.id) ? guard(e) : onDetails())} aria-label={arranging ? `Move ${inst.name}` : `Manage ${inst.name}`} title={`${fullLabel} — ${status.label}${usageText}`}>
+        <button className="icon-btn" onClick={(e) => (arranging || reorder?.suppressClick(inst.id) ? guard(e) : onDetails())} aria-label={arranging ? spoken('move', 'drag to move') : spoken('manage')} title={`${fullLabel} — ${status.label}${usageText}`}>
           <InstanceIcon inst={inst} size={64} />
-          <span className="icon-label">{label}</span>
+          <span className="icon-label">{label}</span>{' '}
           {copy && <span className="icon-copy">{copy}</span>}
           <span className="icon-status small">
             <span className={`dot tone-${status.tone}`} aria-hidden="true" /> {arranging ? 'drag to move' : status.label}
@@ -589,9 +592,9 @@ function DrivesCard() {
                       <span className="spin" aria-hidden="true" /> {d.attention === 'foreign' ? 'Taking over…' : 'Mounting…'}
                     </>
                   ) : d.attention === 'foreign' ? (
-                    'Let Harbor manage it'
+                    `Let Harbor manage ${label}`
                   ) : (
-                    'Mount it'
+                    'Mount'
                   )}
                 </button>
                 <button className="btn ghost" disabled={busy !== null} onClick={() => void api.dismissDevice(d.name).then(load)} aria-label={`Dismiss the notice about ${label}`} title="Hide until this changes">

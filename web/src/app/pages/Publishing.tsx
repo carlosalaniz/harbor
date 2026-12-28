@@ -145,7 +145,7 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
               <li key={e.id} className="row between">
                 <div>
                   <strong>{e.instanceName}</strong>{' '}
-                  <a href={e.url} target="_blank" rel="noopener noreferrer" aria-label={e.url}>
+                  <a href={e.url} target="_blank" rel="noopener noreferrer" title={e.url}>
                     {base === hostOf(e.url) ? `:${e.port}` : shortUrl(e.url)}
                   </a>
                   <Copy text={e.url} />
@@ -176,7 +176,7 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
                 {unpublished.map((i) => (
                   <li key={i.id} className="row between">
                     <AppName inst={i} name={i.name} />
-                    <button className="btn" onClick={() => onPublish(i)} aria-label={`Publish ${i.name}`}>
+                    <button className="btn" onClick={() => onPublish(i)} aria-label={`Add a domain: publish ${i.name}`}>
                       Add a domain…
                     </button>
                   </li>

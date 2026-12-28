@@ -4,6 +4,7 @@ import { Terminal } from '../Terminal';
 import type { LinkDto } from '../../../../src/contracts/api';
 import type { AppearanceDto, DomainsDto, FoundAppDto, HostStorageDto, InstanceLogsDto, LogsDto, NotificationChannelDto, PlatformToolDto, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, StorageUsageDto, SystemHostDto, WallpaperSource } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
+import { FormatDriveDialog } from '../FormatDriveDialog';
 import { Copy, Dialog, FolderPicker, InstanceIcon, Pill, RecoveryCard, appLabel } from '../components';
 import { Network } from './Network';
 import { Vpn } from './Vpn';
@@ -139,10 +140,10 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: 'about', label: 'About', blurb: 'Version and trust boundary' },
 ];
 
-// Phones (decision 164) get a list first and one section at a time with a way back; wider screens keep
-// the two columns, each scrolling on its own.
+// Phones (decision 164) and tablets (#61) get a list first and one section at a time with a way back; wider
+// screens keep the two columns, each scrolling on its own.
 function usePhone(): boolean {
-  const q = '(max-width: 760px)';
+  const q = '(max-width: 1024px)';
   const [phone, setPhone] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(q).matches);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -167,9 +168,10 @@ export function Settings({ c, initialSection, onSection }: { c: Console; initial
   const current = SECTIONS.find((x) => x.id === section);
   return (
     <div className={`settings ${phone ? (section ? 'phone-detail' : 'phone-list') : ''}`}>
+      {(!phone || section) && <h1 className="visually-hidden">Settings</h1>}
       {(!phone || !section) && (
         <nav className="settings-nav" aria-label="Settings sections">
-          {phone && <h2 className="settings-title">Settings</h2>}
+          {phone && <h1 className="settings-title">Settings</h1>}
           <ul className="plain">
             {SECTIONS.map((s) => (
               <li key={s.id}>
@@ -317,8 +319,8 @@ function HarborUpdate({ c }: { c: Console }) {
             Check now
           </button>
           {st.available && !running && (
-            <button className="btn primary" onClick={() => setConfirm(true)} disabled={busy} aria-label={`Update Harbor to ${st.latest?.version}`}>
-              Update to {st.latest?.version}
+            <button className="btn primary" onClick={() => setConfirm(true)} disabled={busy}>
+              Update Harbor to {st.latest?.version}
             </button>
           )}
         </div>
@@ -378,7 +380,6 @@ function AutoUpdateDefault() {
           setOn(e.target.checked);
           void api.setUpdatesPolicy(e.target.checked).catch(() => setOn(!e.target.checked));
         }}
-        aria-label="Automatic app updates for new installs"
       />
       <span className="muted small">Turn on automatic updates for newly installed apps (each app can be changed in its drawer; failed updates roll back)</span>
     </label>
@@ -508,8 +509,8 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
         </dl>
       </section>
       <div className="vitals">
-        <button className="card vital" onClick={() => go('storage')} aria-label="Storage details">
-          <span className="meter-label">Storage</span>
+        <button className="card vital" onClick={() => go('storage')}>
+          <span className="meter-label">Storage</span>{' '}
           <span className="meter-value">
             {m?.disk ? fmtBytes(m.disk.usedBytes) : '—'} <span className="muted">/ {m?.disk ? fmtBytes(m.disk.totalBytes) : '—'}</span>
           </span>
@@ -571,7 +572,7 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
       </section>
       {confirm && (
         <Dialog title={confirm === 'reboot' ? 'Restart this machine?' : 'Shut down this machine?'} onClose={() => setConfirm(null)}>
-          <p>{confirm === 'reboot' ? 'Apps stop for a moment and come back on their own after the restart. Harbor reconnects when it is up again.' : 'Everything stops. You will need to turn the machine on again yourself (its power button, or your provider’s console) before Harbor and your apps are back.'}</p>
+          <p>{confirm === 'reboot' ? 'Apps stop while the machine restarts. Your encrypted apps stay locked until you log in to Harbor again. This page reconnects when Harbor is up.' : 'Everything stops. You will need to turn the machine on again yourself (its power button, or your provider’s console) before Harbor is back. Your encrypted apps stay locked until you log in to Harbor again.'}</p>
           <div className="row end">
             <button className="btn" onClick={() => setConfirm(null)}>
               Cancel
@@ -682,8 +683,8 @@ function RecoveryKey() {
         </form>
       ) : (
         <div className="row">
-          <button className="btn" onClick={() => setAsking(true)} aria-label="Replace the recovery key">
-            {needed ? 'I lost them: make new words…' : 'Replace it…'}
+          <button className="btn" onClick={() => setAsking(true)} aria-label={needed ? 'I lost them: make new words. Replace the recovery key' : 'Replace the recovery key'}>
+            {needed ? 'I lost them: make new words…' : 'Replace…'}
           </button>
         </div>
       )}
@@ -716,7 +717,7 @@ function RecoveryCheck() {
     return (
       <div className="row">
         <button className="btn ghost" onClick={() => setOpen(true)} aria-label="Check a recovery key">
-          Check it…
+          Check…
         </button>
       </div>
     );
@@ -1560,7 +1561,6 @@ function FoundApps() {
   if (error) return <p className="error">{error}</p>;
   if (apps === null) return <p className="muted small">Looking for apps on your drives…</p>;
   const fresh = apps.filter((a) => !a.adopted);
-  const needsFormat = (fsType: string | null): boolean => !!fsType && !['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'zfs', 'f2fs', 'apfs', 'hfs'].includes(fsType.toLowerCase());
   const unmounted = (storage?.devices ?? []).filter((d) => !d.mounted || !d.mountpoint);
   if (fresh.length === 0 && unmounted.length === 0) return <p className="muted small">No apps waiting. Plug in a drive that holds an encrypted app and it appears here.</p>;
   return (
@@ -1575,7 +1575,7 @@ function FoundApps() {
             className="btn small"
             disabled={busyDevice !== null}
             onClick={() => mount(d.name)}
-            aria-label={busyDevice === d.name ? `Mounting ${d.label ?? d.name}` : `Mount ${d.label ?? d.name} to see its apps`}
+            aria-label={busyDevice === d.name ? `Mounting ${d.label ?? d.name}` : `Mount to see its apps: ${d.label ?? d.name}`}
             aria-busy={busyDevice === d.name}
           >
             {busyDevice === d.name ? (
@@ -1650,54 +1650,53 @@ function FoundApps() {
   );
 }
 
+const needsFormat = (fsType: string | null): boolean => !!fsType && !['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'zfs', 'f2fs', 'apfs', 'hfs'].includes(fsType.toLowerCase());
+
 // Format a removable drive as ext4 so it can hold encrypted apps. Two-step:
 // "Format…" opens the confirm dialog (names the drive, states the wipe, asks
-// for the typed drive name); the dialog's Format button runs the root oneshot.
+// for the drive's label); the dialog's Format button runs the root oneshot.
 function FormatDriveButton({ d, busy, formatting, onFormat }: { d: HostStorageDto['devices'][number]; busy: boolean; formatting: boolean; onFormat: () => void }) {
   const [confirm, setConfirm] = useState(false);
-  const [typed, setTyped] = useState('');
+  const [more, setMore] = useState(false);
   const name = d.label ?? d.name;
-  const expected = d.name;
+  // A drive that already holds apps has no reason to be erased: Format moves behind More (#60).
+  const usable = Boolean(d.fsType) && !needsFormat(d.fsType);
+  const button = (
+    <button className="btn small danger" disabled={busy} onClick={() => (setMore(false), setConfirm(true))} aria-label={formatting ? `Formatting ${name}` : `Format ${name} as ext4`} aria-busy={formatting}>
+      {formatting ? (
+        <>
+          <span className="spin" aria-hidden="true" /> Formatting…
+        </>
+      ) : (
+        'Format…'
+      )}
+    </button>
+  );
   return (
     <>
-      <button className="btn small danger" disabled={busy} onClick={() => (setTyped(''), setConfirm(true))} aria-label={formatting ? `Formatting ${name}` : `Format ${name} as ext4`} aria-busy={formatting}>
-        {formatting ? (
-          <>
-            <span className="spin" aria-hidden="true" /> Formatting…
-          </>
-        ) : (
-          'Format as ext4…'
-        )}
-      </button>
+      {usable && !formatting ? (
+        <div className="menu-wrap">
+          <button className="btn small ghost" disabled={busy} aria-expanded={more} onClick={() => setMore(!more)} aria-label={`More for ${name}`}>
+            More…
+          </button>
+          {more && (
+            <div className="menu-pop from-left" role="group" aria-label={`More for ${name}`}>
+              {button}
+            </div>
+          )}
+        </div>
+      ) : (
+        button
+      )}
       {confirm && (
-        <Dialog title={`Format ${name} as ext4?`} onClose={() => setConfirm(false)}>
-          <p>
-            This <strong>erases everything</strong> on {d.device} ({d.size}
-            {d.fsType ? `, currently ${d.fsType}` : ''}) and formats it as ext4 so Harbor can install encrypted apps on it. The drive is remounted at its usual place afterwards.
-          </p>
-          <p className="muted small">Harbor only formats removable drives — never the system disk. Formatting is refused while an app uses the drive.</p>
-          <label className="small">
-            <span>
-              Type <code>{expected}</code> to confirm
-            </span>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={`Type ${expected} to confirm`} autoComplete="off" />
-          </label>
-          <div className="row end">
-            <button className="btn" onClick={() => setConfirm(false)}>
-              Cancel
-            </button>
-            <button
-              className="btn danger"
-              disabled={typed.trim() !== expected}
-              onClick={() => {
-                setConfirm(false);
-                onFormat();
-              }}
-            >
-              Format (erase everything)
-            </button>
-          </div>
-        </Dialog>
+        <FormatDriveDialog
+          d={d}
+          onClose={() => setConfirm(false)}
+          onFormat={() => {
+            setConfirm(false);
+            onFormat();
+          }}
+        />
       )}
     </>
   );
@@ -1911,7 +1910,7 @@ function Storage() {
                         <span className="spin" aria-hidden="true" /> Taking over…
                       </>
                     ) : (
-                      'Let Harbor manage it'
+                      `Let Harbor manage ${d.label ?? d.name}`
                     )}
                   </button>
                 )}
@@ -2107,7 +2106,7 @@ function WallpaperPicker({ c, compact = false, onMore }: { c: Console; compact?:
       </div>
       <ul className="wallpapers" role="listbox" aria-label="Wallpaper">
         {WALLPAPERS.map((w) => (
-          <li key={w}>
+          <li key={w} role="none">
             <button role="option" aria-selected={active === w} className={`swatch wp-${w} ${active === w ? 'active' : ''}`} onClick={() => void choose(w)} aria-label={`Wallpaper ${w === 'photo' ? pictureName : 'Harbor'}`}>
               <span className="swatch-name">{w === 'photo' ? pictureName : 'Harbor'}</span>
             </button>
@@ -2542,7 +2541,7 @@ function Troubleshoot({ c }: { c: Console }) {
             {error}
           </p>
         )}
-        <pre className="code logbox" aria-label="Log output">
+        <pre className="code logbox" role="region" aria-label="Log output" tabIndex={0}>
           {text || (busy ? '' : '(nothing yet)')}
         </pre>
         <p className="muted small">Source: {source || '—'}</p>

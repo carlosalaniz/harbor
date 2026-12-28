@@ -13,6 +13,7 @@
   --fg: #eef2f7;
   --muted: #9aa8ba;
   --accent: #3d9cff;
+  --accent-fill: #0a6fd6; /* behind accent-fg text: the lighter accent gives white only 2.8:1 */
   --accent-fg: #ffffff;
   --ok: #34d399;
   --warn: #f5b942;
@@ -38,13 +39,15 @@
     --line: rgba(20, 30, 45, 0.09);
     --line-strong: rgba(20, 30, 45, 0.18);
     --fg: #16202c;
-    --muted: #5d6b7c;
-    --accent: #0a6fd6;
+    --muted: #556273;
+    --accent: #0a62be;
+    --accent-fill: #0a62be;
     --accent-fg: #ffffff;
-    --ok: #1a8f4a;
-    --warn: #9a6700;
+    --ok: #14713a;
+    --warn: #8a5c00;
     --bad: #c62828;
     --info: #3f4fc8;
+    --focus: #16202c;
     --shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 12px 36px rgba(20, 30, 45, 0.14);
     --shadow-sm: 0 1px 2px rgba(20, 30, 45, 0.08), 0 6px 16px rgba(20, 30, 45, 0.08);
     --scrim-top: rgba(240, 244, 248, 0.45);
@@ -60,13 +63,15 @@
   --line: rgba(20, 30, 45, 0.09);
   --line-strong: rgba(20, 30, 45, 0.18);
   --fg: #16202c;
-  --muted: #5d6b7c;
-  --accent: #0a6fd6;
+  --muted: #556273;
+  --accent: #0a62be;
+  --accent-fill: #0a62be;
   --accent-fg: #ffffff;
-  --ok: #1a8f4a;
-  --warn: #9a6700;
+  --ok: #14713a;
+  --warn: #8a5c00;
   --bad: #c62828;
   --info: #3f4fc8;
+  --focus: #16202c;
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 12px 36px rgba(20, 30, 45, 0.14);
   --shadow-sm: 0 1px 2px rgba(20, 30, 45, 0.08), 0 6px 16px rgba(20, 30, 45, 0.08);
   --scrim-top: rgba(240, 244, 248, 0.45);
@@ -104,7 +109,8 @@ h4 {
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-h2 {
+h2,
+.content h1.page-h {
   font-size: 16px;
 }
 h3 {
@@ -344,6 +350,15 @@ pre.code {
 .auth-wrap {
   gap: 32px;
 }
+.splash {
+  color: var(--accent);
+  animation: splash-in 0.3s 0.3s both;
+}
+@keyframes splash-in {
+  from {
+    opacity: 0;
+  }
+}
 .auth-hero {
   display: grid;
   gap: 10px;
@@ -398,6 +413,15 @@ pre.code {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+/* a labelled password field with the same eye, outside the login card */
+.field {
+  display: grid;
+  gap: 4px;
+}
+.with-eye {
+  width: 100%;
+  padding-right: 44px;
 }
 .auth-eye {
   position: absolute;
@@ -818,7 +842,7 @@ pre.code {
   transform: none;
 }
 .btn.primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: transparent;
   color: var(--accent-fg);
   font-weight: 600;
@@ -888,8 +912,8 @@ button:focus-visible {
   cursor: pointer;
 }
 .chip.active {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: var(--accent-fg);
 }
 .chips {
@@ -1565,6 +1589,25 @@ progress {
 }
 
 /* ---- launcher (Home) ---- */
+/* the first Tab stop: jumps over the menu; visible only while it has the focus */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--card-solid);
+  border: 1px solid var(--line-strong);
+  color: var(--fg);
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+.content:focus {
+  outline: none;
+}
 .visually-hidden {
   position: absolute !important;
   width: 1px;
@@ -2048,17 +2091,13 @@ progress {
   gap: 16px;
   min-width: 0;
 }
-/* mid widths: the 280px nav + body gets cramped (~320px body at 900px window),
-   so stack the sections above the content instead of squeezing side-by-side */
+/* mid widths: the 280px nav + body gets cramped (~320px body at 900px window), so one column */
 @media (max-width: 1024px) {
   .settings {
     grid-template-columns: minmax(0, 1fr);
   }
   .settings-nav {
     position: static;
-  }
-  .settings-nav .plain {
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   }
 }
 .stack {
@@ -2231,6 +2270,9 @@ button.vital:hover {
   flex-wrap: wrap;
   align-items: center;
 }
+.swatches > [role='listbox'] {
+  display: contents;
+}
 .swatch-dot {
   width: 28px;
   height: 28px;
@@ -2323,25 +2365,29 @@ button.vital:hover {
 }
 
 /* ---- spotlight palette ---- */
-.palette-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(4, 8, 14, 0.45);
-  backdrop-filter: blur(8px);
-  z-index: 30;
-  display: grid;
-  justify-items: center;
-  align-content: start;
-  padding-top: 12vh;
-}
-.palette {
+.dialog.palette {
   width: min(640px, calc(100% - 24px));
+  margin: 12vh auto auto;
+  padding: 0;
   background: color-mix(in srgb, var(--card-solid) 86%, transparent);
   border: 1px solid var(--line-strong);
   border-radius: 18px;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
   overflow: hidden;
-  animation: pop 0.2s var(--ease);
+}
+.dialog.palette::backdrop {
+  background: rgba(4, 8, 14, 0.45);
+}
+@media (max-width: 760px) {
+  /* a phone's dialogs fill the screen; the search box stays a box at the top */
+  .dialog.palette {
+    width: calc(100% - 16px);
+    height: fit-content;
+    min-height: 0;
+    margin: 8px auto auto;
+    border: 1px solid var(--line-strong);
+    border-radius: 18px;
+  }
 }
 .palette-input {
   width: 100%;
@@ -2708,7 +2754,7 @@ button.vital:hover {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-fg);
   font-size: 13px;
   margin-right: 8px;
@@ -2885,12 +2931,6 @@ button.vital:hover {
   .icon-tile .more {
     opacity: 1;
   }
-  .palette-backdrop {
-    padding-top: 8px;
-  }
-  .palette {
-    width: calc(100% - 16px);
-  }
   .palette-kind {
     display: none;
   }
@@ -2952,7 +2992,7 @@ button.vital:hover {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-fg);
   font-size: 13px;
   font-weight: 700;
@@ -3281,7 +3321,8 @@ input.narrow {
     padding: 0 6px 96px 2px;
   }
 }
-@media (max-width: 760px) {
+/* phones and tablets (#61): the list first, then one section with a way back */
+@media (max-width: 1024px) {
   .settings .settings-nav .plain {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -3314,13 +3355,21 @@ input.narrow {
     top: 0;
     z-index: 4;
     gap: 8px;
-    margin: -14px -14px 0;
-    padding: 10px 14px;
+    padding: 8px 12px;
     background: var(--card-solid);
-    border-bottom: 1px solid var(--line);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
   }
   .settings-back .settings-title {
     font-size: 17px;
+  }
+}
+@media (max-width: 760px) {
+  .settings-back {
+    margin: -14px -14px 0;
+    padding: 10px 14px;
+    border-width: 0 0 1px;
+    border-radius: 0;
   }
   /* the dock: solid enough to read, no duplicate bell (the Notifications tab carries the badge) */
   .sidebar {
@@ -3384,6 +3433,11 @@ input.narrow {
 .block { display: block; }
 .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); margin-top: 8px; overflow-x: auto; }
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 4px; cursor: pointer; white-space: nowrap; }
+@media (max-width: 760px) {
+  /* all five tabs fit a phone: nothing is cut off at the edge (#61) */
+  .tabs { gap: 4px; justify-content: space-between; }
+  .tab { font-size: 13px; }
+}
 .tab:hover { color: var(--fg); }
 .tab.on { color: var(--fg); border-bottom-color: var(--accent); }
 .tab-panel { display: flex; flex-direction: column; gap: 16px; padding-top: 16px; }
@@ -3399,6 +3453,7 @@ input.narrow {
 .address-row .grow { flex: 1; min-width: 160px; }
 .menu-wrap { position: relative; }
 .menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 6px; min-width: 220px; background: var(--card-2-solid); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-sm); }
+.menu-pop.from-left { left: 0; right: auto; min-width: 0; }
 .menu-pop .btn { justify-content: flex-start; text-align: left; }
 .space-card { padding: 16px; border-radius: var(--radius); background: var(--card-2); display: flex; flex-direction: column; gap: 10px; }
 .space-card p { margin: 0; }

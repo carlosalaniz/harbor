@@ -28,7 +28,7 @@ export function initState(config: DaemonConfig): { installationId: string } {
 export async function enrollAdministrator(config: DaemonConfig, username: string, password: string, opts: { reset: boolean }): Promise<{ created: boolean; revokedSessions: number; sealedDestroyed: boolean }> {
   const u = validateUsernameFormat(username);
   if (u) throw new HarborError('INVALID_REQUEST', u);
-  const p = validatePasswordPolicy(password);
+  const p = validatePasswordPolicy(password, username);
   if (p) throw new HarborError('INVALID_REQUEST', p);
   const lock = acquireLock(config.stateDir, 'enroll');
   try {

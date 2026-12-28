@@ -271,3 +271,9 @@ scope and behaviour come from [TDD.md](spec/TDD.md); these are the implementatio
 | 264 | 2026-12-28 | **A copy is recorded only once it is complete (#46)** | Encrypt and move keep an "unfinished" record in the settings table and switch the app to the new copy in one transaction, after the check. Repair deletes only the copy the app does not run on, and only what Harbor owns. |
 | 265 | 2026-12-28 | **Try again is a reinstall of an app that was never installed (#47)** | Same revision; volumes, passwords and settings already recorded are kept. When that revision is no longer whole or in the store, it refuses. |
 | 266 | 2026-12-28 | **Common failures have a plain sentence (#47)** | The original text always stays under Technical steps; an unknown error is not guessed at. |
+| 267 | 2026-12-28 | **One notification for locked apps after a restart (#60)** | "Log in to start your apps" replaces one row per app and goes away when they are unlocked. |
+| 268 | 2026-12-28 | **Easy passwords are refused (#61)** | A short built-in list plus the username, shared by the daemon and the console. Nothing is sent anywhere; existing passwords keep working. |
+| 269 | 2026-12-28 | **Accessibility is checked in e2e (#61)** | A serious or critical axe finding fails the suite. Text and buttons reach 4.5:1, and spoken names start with the visible words. |
+| 270 | 2026-12-28 | **Settings is a list up to 1024 px (#61)** | Tablets work like phones: the list, then one section. |
+| 271 | 2026-12-28 | **Format asks for the drive's label (#60)** | The name a person sees in the list, else the device name. It sits behind More on a drive that can already hold apps. |
+| 272 | 2026-12-28 | **Media and file apps ask for your folder up front (#60)** | "Where are your files?" is on the install page for these two categories; other apps keep it under More options. |

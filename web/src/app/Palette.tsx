@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CatalogItemDto, InstanceSummary } from '../../../src/contracts/api';
-import { AppIcon, InstanceIcon, appLabel, openUrl } from './components';
+import { AppIcon, Dialog, InstanceIcon, appLabel, openUrl } from './components';
 import { plainStatus } from './format';
 import type { Route } from './router';
 import type { Console } from './store';
@@ -93,47 +93,57 @@ export function Palette({ c, go, onOpenApp, onAbout, onClose }: { c: Console; go
     it.run();
   };
   return (
-    <div className="palette-backdrop" onMouseDown={onClose} role="presentation">
-      <div className="palette" role="dialog" aria-label="Search" onMouseDown={(e) => e.stopPropagation()}>
-        <input
-          ref={input}
-          className="palette-input"
-          value={q}
-          placeholder="Search apps, store and settings…"
-          aria-label="Search everything"
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              setCursor((i) => Math.min(items.length - 1, i + 1));
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              setCursor((i) => Math.max(0, i - 1));
-            } else if (e.key === 'Enter' && items[cursor]) pick(items[cursor]);
-            else if (e.key === 'Escape') onClose();
-          }}
-        />
-        <ul className="palette-list" role="listbox" aria-label="Results">
-          {items.map((it, i) => (
-            <li key={it.id} role="option" aria-selected={i === cursor} className={`palette-item ${i === cursor ? 'active' : ''}`} onMouseEnter={() => setCursor(i)} onClick={() => pick(it)}>
-              {it.inst ? (
-                <InstanceIcon inst={it.inst} size={28} />
-              ) : it.icon ? (
-                <AppIcon packageId={it.icon.packageId} icon={it.icon.icon} name={it.icon.name} size={28} />
-              ) : (
-                <span className="palette-dot" aria-hidden="true" />
-              )}
-              <span className="palette-text">
-                <span className="palette-title">{it.title}</span>
-                <span className="muted small">{it.subtitle}</span>
-              </span>
-              <span className="muted small palette-kind">{it.kind === 'app' ? 'Installed' : it.kind === 'store' ? 'Store' : it.kind === 'setting' ? 'Setting' : 'Page'}</span>
-            </li>
-          ))}
-          {items.length === 0 && <li className="muted small palette-empty">Nothing matches "{q}".</li>}
-        </ul>
-        <p className="muted small palette-hint">↑↓ to move · Enter to open · Esc to close · Cmd/Ctrl+K or / anywhere</p>
-      </div>
-    </div>
+    <Dialog title="Search" bare="palette" onClose={onClose}>
+      <input
+        ref={input}
+        className="palette-input"
+        value={q}
+        placeholder="Search apps, store and settings…"
+        aria-label="Search everything"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="palette-list"
+        aria-autocomplete="list"
+        aria-activedescendant={items[cursor] ? `palette-${cursor}` : undefined}
+        autoComplete="off"
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setCursor((i) => Math.min(items.length - 1, i + 1));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setCursor((i) => Math.max(0, i - 1));
+          } else if (e.key === 'Enter' && items[cursor]) {
+            e.preventDefault(); // closing gives the focus back to a button, which this same key press would activate
+            pick(items[cursor]);
+          }
+        }}
+      />
+      <ul id="palette-list" className="palette-list" role="listbox" aria-label="Results">
+        {items.map((it, i) => (
+          <li key={it.id} id={`palette-${i}`} role="option" aria-selected={i === cursor} className={`palette-item ${i === cursor ? 'active' : ''}`} onMouseEnter={() => setCursor(i)} onClick={() => pick(it)}>
+            {it.inst ? (
+              <InstanceIcon inst={it.inst} size={28} />
+            ) : it.icon ? (
+              <AppIcon packageId={it.icon.packageId} icon={it.icon.icon} name={it.icon.name} size={28} />
+            ) : (
+              <span className="palette-dot" aria-hidden="true" />
+            )}
+            <span className="palette-text">
+              <span className="palette-title">{it.title}</span>
+              <span className="muted small">{it.subtitle}</span>
+            </span>
+            <span className="muted small palette-kind">{it.kind === 'app' ? 'Installed' : it.kind === 'store' ? 'Store' : it.kind === 'setting' ? 'Setting' : 'Page'}</span>
+          </li>
+        ))}
+      </ul>
+      {items.length === 0 && (
+        <p className="muted small palette-empty" role="status">
+          Nothing matches "{q}".
+        </p>
+      )}
+      <p className="muted small palette-hint">↑↓ to move · Enter to open · Esc to close · Cmd/Ctrl+K or / anywhere</p>
+    </Dialog>
   );
 }

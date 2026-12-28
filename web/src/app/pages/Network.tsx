@@ -16,6 +16,7 @@ import { assertNever } from '../../../../src/assert-never';
 import { ApiError, api } from '../../api';
 import { Copy, Dialog, Pill } from '../components';
 import type { Console } from '../store';
+import { tabKeys } from '../tab-keys';
 
 type Trust = 'checking' | 'trusted' | 'untrusted' | 'unreachable' | 'unknown';
 
@@ -303,9 +304,9 @@ function TrustSheet({ state, onClose }: { state: NetworkHttpsDto; onClose: () =>
           Compare this fingerprint on the device before trusting: <code className="secret">{state.fingerprint}</code> <Copy text={state.fingerprint} />
         </p>
       )}
-      <div className="row wrap" role="tablist" aria-label="Device type">
+      <div className="row wrap" role="tablist" aria-label="Device type" onKeyDown={tabKeys}>
         {PLATFORMS.map((p) => (
-          <button key={p} role="tab" aria-selected={platform === p} className={`btn ghost small ${platform === p ? 'active' : ''}`} onClick={() => setPlatform(p)}>
+          <button key={p} role="tab" aria-selected={platform === p} tabIndex={platform === p ? 0 : -1} className={`btn ghost small ${platform === p ? 'active' : ''}`} onClick={() => setPlatform(p)}>
             {p}
           </button>
         ))}
