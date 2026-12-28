@@ -73,6 +73,7 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
                 per command group, flow.ts = plan → approve → operation, args.ts + text.ts = shared options and wording
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
 web/src/        React 19 + Vite, plain CSS tokens, strict CSP; App.tsx, app/pages/*, app/icons.tsx,
+                app/install/ (the install page: InstallWizard.tsx = its state and the order of its parts, one file per part),
                 mock/ fixtures for `pnpm dev:ui`
                 (the app catalog is NOT here: carlosalaniz/harbor-apps, checked out beside this repo as
                 ../harbor-apps; apps/<id>/ = manifest.yaml + compose.yaml + README.md + release.json (+ icon))
