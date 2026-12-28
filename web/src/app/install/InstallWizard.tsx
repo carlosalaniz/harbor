@@ -294,6 +294,7 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
             mainSel={mainSel}
             setMainPick={setMainPick}
             mainBlocked={mainBlocked}
+            onClose={onClose}
             offerTailnet={offerTailnet}
             alsoTailnet={alsoTailnet}
             tailnetPolicyOn={tailnetPolicyOn}

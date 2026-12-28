@@ -156,6 +156,24 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   expect(res.status()).toBe(200);
 });
 
+test('an app that needs HTTPS has a way to set it up on its install page', async ({ page }) => {
+  await page.route('**/v1/network/addresses', (route) => route.fulfill({ json: { local: { kind: 'http', host: 'harbor.local' }, tailnet: null, domains: [] } }));
+  await page.route('**/v1/catalog', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { id: string; requiresHttps: boolean }[] };
+    body.items.find((i) => i.id === 'bentopdf')!.requiresHttps = true;
+    await route.fulfill({ response: res, json: body });
+  });
+  await login(page);
+  await page.goto('/#/store');
+  await page.getByRole('button', { name: 'Install BentoPDF' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'BentoPDF needs HTTPS' })).toBeVisible();
+  await page.getByRole('link', { name: 'Set up secure addresses' }).click();
+  await expect(page).toHaveURL(/#\/settings\/network$/);
+  await expect(page.getByRole('heading', { name: 'Secure addresses', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 test('the App Store finds apps by the search words of their package, and shows what the catalog recommends', async ({ page }) => {
   await page.route('**/v1/catalog', async (route) => {
     const res = await route.fetch();

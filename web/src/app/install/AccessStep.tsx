@@ -25,11 +25,12 @@ interface Props {
   hasPassword: boolean;
   changing: Changing;
   setChanging: (changing: Changing) => void;
+  onClose: () => void; // a link to Settings leaves the install page
   children: ReactNode; // the internet choice, in the same section
 }
 
 // Who can reach it: the addresses it opens at, and the password in front of it.
-export function AccessStep({ item, sectionId, addr, mainChoices, mainSel, setMainPick, mainBlocked, offerTailnet, alsoTailnet, tailnetPolicyOn, setTailnetPick, askPassword, setAskPassword, hasPassword, changing, setChanging, children }: Props) {
+export function AccessStep({ item, sectionId, addr, mainChoices, mainSel, setMainPick, mainBlocked, offerTailnet, alsoTailnet, tailnetPolicyOn, setTailnetPick, askPassword, setAskPassword, hasPassword, changing, setChanging, onClose, children }: Props) {
   const onTs = Boolean(addr?.tailnet) && (mainSel === 'tailnet' || alsoTailnet);
   const reach = reachText({ home: addr !== null && addr.local.kind !== 'loopback', tailscale: onTs, internet: Boolean(mainSel?.startsWith('public:')) });
   const reachLine = [addr && addr.local.kind !== 'loopback' ? `${addr.local.kind}://${addr.local.host}` : null, onTs && addr?.tailnet ? `https://${addr.tailnet.hostname}` : null, mainSel?.startsWith('public:') ? `https://${mainSel.slice('public:'.length)}` : null].filter(Boolean).join(' · ');
@@ -51,7 +52,7 @@ export function AccessStep({ item, sectionId, addr, mainChoices, mainSel, setMai
           {reachLine ? <p className="muted small url">{reachLine}</p> : null}
           {addr && !addr.tailnet ? (
             <p className="muted small">
-              Tailscale is not connected. <a href="#/settings/remote">Connect it</a> to reach your apps from anywhere.
+              Tailscale is not connected. <a href="#/settings/remote" onClick={onClose}>Connect it</a> to reach your apps from anywhere.
             </p>
           ) : null}
         </div>
@@ -62,9 +63,19 @@ export function AccessStep({ item, sectionId, addr, mainChoices, mainSel, setMai
         )}
       </div>
       {mainBlocked && (
-        <p className="warn small" role="alert">
-          {item.name} needs HTTPS: browsers block what it needs on a plain http:// address. Turn on secure addresses in Settings → Network, or connect Tailscale, then install it.
-        </p>
+        <>
+          <p className="warn small" role="alert">
+            {item.name} needs HTTPS: browsers block what it needs on a plain http:// address. Set up secure addresses on this machine, or connect Tailscale. Then come back and install it.
+          </p>
+          <p className="row wrap">
+            <a className="btn small" href="#/settings/network" onClick={onClose}>
+              Set up secure addresses
+            </a>
+            <a className="btn small ghost" href="#/settings/remote" onClick={onClose}>
+              Connect Tailscale
+            </a>
+          </p>
+        </>
       )}
       {changing.access && (
         <fieldset className="storage-choices" id={`${sectionId}-main`}>

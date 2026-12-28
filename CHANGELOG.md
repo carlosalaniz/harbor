@@ -26,6 +26,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 **When something goes wrong**
 
 - A failed install has a **Try again** button, and the reason is one plain sentence.
+- An app that needs a secure address (https) shows the two ways to get one, right on its install page.
 - A power cut during an update of Harbor, or while an app is updated, restored, encrypted or moved, leaves nothing half
   done: Harbor says what happened and offers one button to finish or to go back. An app that was stopped for its backup
   starts again by itself.
