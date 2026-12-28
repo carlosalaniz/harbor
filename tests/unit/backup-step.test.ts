@@ -287,6 +287,13 @@ describe('backup-step reaching a place', () => {
     expect(t.verdict()).toMatchObject({ state: 'failed', code: 'host-key-unconfirmed', details: [ED_FP] });
   });
 
+  it.each([{ host: '-fixture' }, { host: 'nas example' }, { port: '0' }, { port: 'x' }, { user: '-l' }, { path: 'relative' }])('sftp: %o is refused before the server is asked for its key', async (config) => {
+    const t = setup(undefined, scan);
+    await expect(t.run({ action: 'test', target: sftp(config) }, { target: { privateKey: 'ssh-key-FIXTURE' } })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(t.fake.argv()).toEqual([]);
+    expect(t.argv()).toEqual([]);
+  });
+
   it('sftp: with the confirmed fingerprint the key is pinned, and ssh gets both files from /run', async () => {
     const seen: Record<string, string> = {};
     const t = setup((_a, _c, at) => {

@@ -254,9 +254,11 @@ async function prepareAccess(h: BackupHost, req: BackupRequest, secrets: BackupS
   // fingerprint back (HOST_KEY_UNCONFIRMED); with a confirmed fingerprint it pins the matching key. A pasted
   // key (what older places store) is used as it is.
   const given = (t.config['hostKey'] ?? '').trim();
+  const dirs = { run: runDir, rcloneConf: conf };
+  if (t.transport === 'sftp') repoAccess(t, secrets.target, dirs); // refuses a bad answer before the server is contacted
   if (t.transport === 'sftp' && (!given || isHostKeyFingerprint(given))) {
     const port = t.config['port'] ? Number(t.config['port']) : 22;
-    const r = await h.exec('/usr/bin/ssh-keyscan', ['-T', '10', '-p', String(port), t.config['host'] ?? ''], { timeoutMs: 30_000 });
+    const r = await h.exec('/usr/bin/ssh-keyscan', ['-T', '10', '-p', String(port), (t.config['host'] ?? '').trim()], { timeoutMs: 30_000 });
     hostKey = confirmHostKey(given, r.stdout, `${t.config['host']}:${port}`);
     t.config['hostKey'] = hostKey;
     log(`pinned the confirmed server key of ${t.config['host']}`);
@@ -275,7 +277,7 @@ async function prepareAccess(h: BackupHost, req: BackupRequest, secrets: BackupS
     chmodSync(h.root + BACKUP_ROOT_STATE, 0o700);
     writeFileSync(h.root + conf, rcloneConfig(t, secrets.target, obscured), { mode: 0o600 });
   }
-  const access = repoAccess(t, secrets.target, { run: runDir, rcloneConf: conf });
+  const access = repoAccess(t, secrets.target, dirs);
   for (const f of access.files) writeFileSync(h.root + f.path, f.content, { mode: 0o600 });
   mkdirSync(h.root + RESTIC_CACHE_DIR, { recursive: true, mode: 0o700 });
   return { access, ...(hostKey ? { hostKey } : {}) };
