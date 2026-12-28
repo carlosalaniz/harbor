@@ -1,0 +1,297 @@
+import { expect, test, type Page } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+// Issue #62: a person finds a setting, gets help, sees when Harbor does not answer, and sees who can reach an app.
+// Self-contained: the installed app it needs is made through the API, like in a11y.spec.ts.
+const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
+const PORT = Number(process.env['HARBOR_E2E_PORT'] ?? 18500);
+const APP_ID = 'uptime-kuma';
+let instanceName = '';
+
+async function login(page: Page, base = '') {
+  await page.goto(`${base}/#/home`);
+  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
+  await page.getByLabel(/Stay logged in/).uncheck();
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+}
+
+test.beforeAll(async ({ request }) => {
+  const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+  const headers = { authorization: `Bearer ${token}` };
+  type Inst = { id: string; name: string; packageId: string; installState: string; runtime: string };
+  const find = async () => ((await (await request.get('/v1/instances', { headers })).json()) as { items: Inst[] }).items.find((i) => i.packageId === APP_ID && i.installState === 'installed' && i.runtime === 'running');
+  if (!(await find())) {
+    const plan = (await (await request.post('/v1/plans', { headers, data: { kind: 'install', packageId: APP_ID } })).json()) as { id: string };
+    const op = await request.post('/v1/operations', { headers: { ...headers, 'idempotency-key': `help-${plan.id}` }, data: { planId: plan.id } });
+    expect(op.ok()).toBe(true);
+  }
+  await expect.poll(async () => Boolean(await find()), { timeout: 30_000 }).toBe(true);
+  instanceName = (await find())!.name;
+});
+
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Search' });
+
+test('search finds every Settings section by its name, and by the words people type', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/settings');
+  await expect(page.locator('.settings-label').first()).toBeVisible();
+  const names = await page.getByRole('navigation', { name: 'Settings sections' }).locator('.settings-label').allInnerTexts();
+  expect(names.length).toBeGreaterThan(14);
+  await page.getByRole('button', { name: /^Search/ }).click();
+  const box = palette(page).getByLabel('Search everything');
+  for (const name of names) {
+    await box.fill(name);
+    await expect(palette(page).getByRole('option', { name: `Settings · ${name}` }).first()).toBeVisible();
+  }
+  for (const [word, section] of [['wifi', 'Network'], ['password', 'Account'], ['https', 'Network'], ['disk', 'Storage'], ['restore', 'Backups'], ['phone', 'Remote access'], ['restart', 'Overview'], ['firewall', 'Allowed addresses'], ['email', 'Notifications']] as const) {
+    await box.fill(word);
+    await expect(palette(page).getByRole('option', { name: `Settings · ${section}` }), word).toBeVisible();
+  }
+  // Enter opens it
+  await box.fill('usb');
+  await expect(palette(page).getByRole('option').first()).toContainText('Settings · Storage');
+  await box.press('Enter');
+  await expect(page).toHaveURL(/#\/settings\/storage$/);
+  // a typing mistake is not a dead end
+  await page.keyboard.press('/');
+  await box.fill('bakcup');
+  await expect(palette(page).getByText('These are close:')).toBeVisible();
+  await expect(palette(page).getByRole('option', { name: /Settings · Backups/ })).toBeVisible();
+  await box.fill('zzzzzz');
+  await palette(page).getByRole('link', { name: 'Help' }).click();
+  await expect(page.getByRole('heading', { name: 'Ask for help' })).toBeVisible();
+});
+
+test('a phone has the search too', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await expect(page.getByRole('button', { name: 'Search apps and settings' })).toBeInViewport();
+  await page.goto('/#/settings');
+  await page.getByRole('button', { name: 'Search apps and settings' }).click();
+  await palette(page).getByLabel('Search everything').fill('wifi');
+  await palette(page).getByRole('option', { name: /Settings · Network/ }).click();
+  await expect(page.getByRole('heading', { name: 'Secure addresses' })).toBeVisible();
+});
+
+test('help: the guide of this version, the same guide from this machine, and where to ask', async ({ page, request }) => {
+  await page.goto('/#/home');
+  await expect(page.getByRole('link', { name: /Forgot your password/ })).toHaveAttribute('href', /OPERATOR_GUIDE\.md#if-you-forgot-your-password$/);
+  await login(page);
+  const footer = page.locator('.side-foot');
+  await expect(footer).toContainText(/Harbor \d/);
+  const version = (await footer.innerText()).match(/Harbor (\S+)/)![1]!;
+  await footer.getByRole('link', { name: 'Help' }).click();
+  await expect(page.getByRole('link', { name: 'Open the guide' })).toHaveAttribute('href', `https://github.com/carlosalaniz/harbor/blob/v${version}/docs/OPERATOR_GUIDE.md`);
+  await expect(page.getByRole('link', { name: 'Report a problem with Harbor' })).toHaveAttribute('href', /issues\/new\?template=bug\.yml$/);
+  const offline = await page.getByRole('link', { name: 'Read the same guide from this machine' }).getAttribute('href');
+  const text = await request.get(offline!);
+  expect(text.headers()['content-type']).toMatch(/^text\/plain/);
+  expect(await text.text()).toContain('## 7. Troubleshooting');
+  // the hard sections lead to their own part of it
+  for (const [section, part] of [['public', 'publishing-on-the-internet-step-by-step'], ['backups', '4g-backups-of-your-apps'], ['troubleshoot', '7-troubleshooting']] as const) {
+    await page.goto(`/#/settings/${section}`);
+    await expect(page.locator('.section-guide a')).toHaveAttribute('href', new RegExp(`/blob/v${version.replaceAll('.', '\\.')}/docs/OPERATOR_GUIDE\\.md#${part}`));
+  }
+});
+
+// A daemon of its own, really stopped and started again.
+test('Harbor stops: the console says so, keeps the page, and recovers by itself', async ({ page }) => {
+  test.setTimeout(120_000);
+  const port = PORT + 60;
+  const base = `http://localhost:${port}`;
+  const root = mkdtempSync(path.join(tmpdir(), 'harbor-e2e-stop-'));
+  let child: ChildProcess | null = null;
+  const start = async () => {
+    child = spawn(process.execPath, ['--import', 'tsx', 'src/dev.ts'], { cwd: path.resolve(import.meta.dirname, '../..'), stdio: 'ignore', env: { ...process.env, HARBOR_DEV_ROOT: root, HARBOR_DEV_PORT: String(port), HARBOR_DEV_PORT_FROM: String(port + 1), HARBOR_DEV_PORT_TO: String(port + 9), HARBOR_DEV_PASSWORD: ADMIN.password, HARBOR_DEV_LOG_LEVEL: 'error', HARBOR_DEV_FAKE_CONTROL: '' } });
+    await expect.poll(async () => fetch(`${base}/healthz`).then((r) => r.ok, () => false), { timeout: 60_000 }).toBe(true);
+  };
+  const stop = async () => {
+    const c = child;
+    child = null;
+    if (!c || c.exitCode !== null) return;
+    const gone = new Promise((r) => c.once('exit', r));
+    c.kill('SIGKILL');
+    await gone;
+  };
+  try {
+    await start();
+    await login(page, base);
+    await page.goto(`${base}/#/store`);
+    await expect(page.locator('.tile.store').first()).toBeVisible();
+    const cards = await page.locator('.tile.store').count();
+    await stop();
+    const says = page.getByRole('status').filter({ hasText: 'Harbor is not answering. Trying again…' });
+    await expect(says).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Failed to fetch|Cannot load/)).toHaveCount(0);
+    expect(await page.locator('.tile.store').count()).toBe(cards);
+    await expect(page.getByRole('button', { name: 'Install Memos', exact: true })).toBeEnabled();
+    // a page that was never opened waits, and opens by itself
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
+    await expect(page.getByText('This opens as soon as Harbor answers.')).toBeVisible();
+    await start();
+    await expect(says).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
+  } finally {
+    await stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a restart started here is called a restart; a proxy in front of a stopped Harbor reads the same', async ({ page }) => {
+  await page.route('**/v1/system/host', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { power: Record<string, unknown> };
+    await route.fulfill({ response: res, json: { ...body, power: { ...body.power, available: true } } });
+  });
+  let down = false;
+  await page.route(/\/(v1\/|healthz)/, (route) => {
+    if (route.request().url().includes('/v1/system/power')) {
+      down = true;
+      return route.fulfill({ status: 202, contentType: 'application/json', body: '{}' });
+    }
+    return down ? route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }) : route.fallback();
+  });
+  await login(page);
+  await page.goto('/#/settings/overview');
+  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Restart now' }).click();
+  const banner = page.locator('.down-banner');
+  await expect(banner).toContainText('This machine is restarting. Trying again…', { timeout: 20_000 });
+  await expect(page.getByText('Harbor is not answering')).toHaveCount(0);
+  down = false;
+  await expect(banner).toBeEmpty({ timeout: 20_000 });
+  await expect(page.getByText(/^Restarting… /)).toHaveCount(0);
+  // a later outage is not that restart any more
+  down = true;
+  // (after ui.spec.ts this daemon has a Harbor update asked for, and then says so)
+  await expect(banner).toContainText(/Harbor is (not answering\.|updating and restarts\.) Trying again…/, { timeout: 20_000 });
+  // Harbor is back only to say why it cannot start: its words, not "trying again"
+  await page.route(/\/(v1\/|healthz)/, (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'STATE_UNAVAILABLE', message: 'The disk is full', nextAction: 'Free some space.' } }) }));
+  await expect(page.getByRole('alert').filter({ hasText: 'The disk is full. Free some space.' })).toBeVisible({ timeout: 20_000 });
+  await expect(banner).toBeEmpty();
+});
+
+test('the finished-work panel covers no app: a column on a wide screen, one line on a phone', async ({ page }) => {
+  await login(page);
+  const tray = page.locator('aside.tray');
+  const restart = async () => {
+    await page.goto('/#/home');
+    await page.getByRole('button', { name: `Details of ${instanceName}`, exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: `Restart ${instanceName}` }).click();
+    await page.getByRole('dialog', { name: /^Review/ }).getByRole('button', { name: /^(Restart|Approve)/ }).click();
+    await expect(tray).toBeVisible();
+  };
+  // every tile, once scrolled to, is free of the panel
+  const covered = () =>
+    page.evaluate(`(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('.icon-tile, .store-wrap')) {
+        if (!el.checkVisibility({ contentVisibilityAuto: true })) continue; // removed apps wait in a closed list
+        el.scrollIntoView({ block: 'nearest' });
+        const a = el.getBoundingClientRect(), t = document.querySelector('.tray').getBoundingClientRect();
+        if (a.right > t.left && a.left < t.right && a.bottom > t.top && a.top < t.bottom) out.push(el.textContent);
+      }
+      return out;
+    })()`);
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await restart();
+  await expect(tray.getByRole('heading', { name: /restarted$/ })).toBeVisible({ timeout: 30_000 });
+  for (const route of ['home', 'store']) {
+    await page.goto(`/#/${route}`);
+    await expect(page.locator('.icon-tile, .store-wrap').first()).toBeVisible();
+    expect(await covered(), route).toEqual([]);
+    expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
+  }
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(tray.getByRole('heading', { name: /restarted$/ })).toHaveCount(0);
+  await expect(tray.getByRole('button', { name: /^Queue · 1 done/ })).toBeVisible();
+  expect((await tray.boundingBox())!.height).toBeLessThan(60);
+  for (const route of ['home', 'store']) {
+    await page.goto(`/#/${route}`);
+    await expect(page.locator('.icon-tile, .store-wrap').first()).toBeVisible();
+    expect(await covered(), route).toEqual([]);
+  }
+  await tray.getByRole('button', { name: /^Queue · / }).click();
+  await expect(tray.getByRole('heading', { name: /restarted$/ })).toBeVisible();
+  await tray.getByRole('button', { name: 'Clear finished' }).click();
+  await expect(tray).toHaveCount(0);
+});
+
+test('who can reach my apps: Harbor, every app and every way in on one page', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/publishing');
+  await page.getByRole('link', { name: 'Who can reach my apps?' }).click();
+  await expect(page).toHaveURL(/#\/settings\/reach$/);
+  const ways = page.getByRole('region', { name: 'Ways in' });
+  for (const way of ['Your home network', 'Tailscale', 'The internet']) await expect(ways.getByText(way, { exact: true })).toBeVisible();
+  const rows = page.locator('.reach-row');
+  await expect(rows.first()).toContainText('Always asks for your Harbor password');
+  await expect(rows.filter({ hasText: 'Uptime Kuma' }).first()).toContainText(/Only you, on this machine|This machine|Your home network/);
+  await rows.filter({ hasText: 'Uptime Kuma' }).first().getByRole('button', { name: /^Change / }).click();
+  await expect(page.getByRole('dialog').getByRole('tab', { name: 'Access' })).toBeVisible();
+});
+
+test('plain status first: the technical facts wait behind a click', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/platform');
+  const proxy = page.locator('.tool.proxy');
+  await expect(proxy).toBeVisible();
+  await expect(proxy.locator('details')).not.toHaveAttribute('open');
+  await expect(page.getByText(/^(managed|observed|Checked)/).first()).toBeHidden();
+  await proxy.getByText('Technical details').click();
+  await expect(proxy.getByText('Checked')).toBeVisible();
+  await page.goto('/#/settings/network');
+  await expect(page.getByText('Other devices in your home cannot open Harbor yet')).toBeVisible();
+  await expect(page.getByText(/bootstrap --yes --lan/)).toBeHidden();
+  await page.getByText('Show the command').click();
+  await expect(page.getByText(/bootstrap --yes --lan/)).toBeVisible();
+});
+
+test('an App Store search with no result shows close apps, a way back, and adding an app', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/store');
+  const search = page.getByLabel('Search apps');
+  await search.fill('jelyfin');
+  await expect(page.getByRole('status').filter({ hasText: 'No app matches “jelyfin”.' })).toBeVisible();
+  await page.getByRole('list', { name: 'These are close:' }).getByRole('button', { name: /^Jellyfin/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Jellyfin' })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close dialog' }).click();
+  await page.getByRole('button', { name: 'Add an app from GitHub…' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close dialog' }).click();
+  await page.getByRole('button', { name: 'Clear the search' }).click();
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.tile.store').nth(3)).toBeVisible();
+});
+
+test('Settings and the terminal load only when opened, under the same strict content policy', async ({ page }) => {
+  const files: string[] = [];
+  const refused: string[] = [];
+  page.on('request', (r) => r.url().includes('/assets/') && files.push(new URL(r.url()).pathname));
+  page.on('console', (m) => /Content Security Policy/i.test(m.text()) && refused.push(m.text()));
+  const home = await page.goto('/#/home');
+  expect(home!.headers()['content-security-policy']).toContain("script-src 'self';");
+  await login(page);
+  expect(files.filter((f) => /Settings|Terminal/.test(f))).toEqual([]);
+  await page.goto('/#/settings/access');
+  await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible();
+  expect(files.some((f) => /Settings/.test(f))).toBe(true);
+  expect(files.some((f) => /Terminal/.test(f))).toBe(false);
+  await page.getByRole('button', { name: 'Open terminal' }).click();
+  await expect(page.getByRole('application', { name: 'Terminal' })).toBeVisible();
+  expect(files.some((f) => /Terminal.*\.js/.test(f))).toBe(true);
+  expect(refused).toEqual([]);
+});
+
+test('a page whose file is gone (Harbor was updated meanwhile) asks for a reload', async ({ page }) => {
+  await login(page);
+  await page.route('**/assets/Settings-*.js', (route) => route.fulfill({ status: 404, body: '' }));
+  await page.goto('/#/settings');
+  await expect(page.getByRole('alert')).toContainText('Harbor was probably updated since you opened this page.');
+  await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
+});

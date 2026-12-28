@@ -12,8 +12,10 @@ import { Notifications } from './app/pages/Notifications';
 import { NotificationActions } from './app/NotificationActions';
 import { Platform } from './app/pages/Platform';
 import { Publishing } from './app/pages/Publishing';
-import { Settings } from './app/pages/Settings';
 import { Store } from './app/pages/Store';
+import { DownBanner } from './app/DownBanner';
+import { GuideLink } from './app/help';
+import { lazyPage } from './app/lazy-page';
 import { useRoute, type Route } from './app/router';
 import { PAGE_NAME, pageTitle } from './app/page-title';
 import { applySurfacesOpacity, applyTheme, applyWallpaperPhoto, bootWallpaper, readSurfacesOpacity, readTheme, syncWallpaperPicture } from './app/theme';
@@ -22,7 +24,11 @@ import { Palette, usePaletteShortcut } from './app/Palette';
 import { SetupWizard } from './app/Setup';
 import type { SetupStatusDto } from '../../src/contracts/api';
 import { useConsole, type Console } from './app/store';
+import { useNarrow, useTrayRoom } from './app/tray-room';
 import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf } from './app/queue';
+
+// #62: Settings (with the QR code maker) loads when it is opened, not with Home
+const Settings = lazyPage(() => import('./app/pages/Settings').then((m) => m.Settings));
 
 // setup-words: the setup wizard's recovery step again, after a reload (the words are in memory only)
 type View = { kind: 'login' } | { kind: 'console' } | { kind: 'setup-words'; words: string; status: SetupStatusDto };
@@ -235,6 +241,11 @@ function Login({ onDone, notice }: { onDone: (password: string) => void; notice:
         <button className="btn primary auth-submit" type="submit" disabled={busy || (!needCode && (!username || !password)) || (needCode && !code)}>
           {busy ? 'Logging in…' : 'Log in'}
         </button>
+        <p className="auth-help">
+          <GuideLink topic="password" version={null}>
+            Forgot your password?
+          </GuideLink>
+        </p>
       </form>
     </section>
   );
@@ -374,6 +385,13 @@ const NAV: { route: Route; label: string; short: string; icon: (active: boolean)
   },
 ];
 
+const SearchIcon = () => (
+  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
+    <circle cx="9" cy="9" r="5.5" />
+    <path d="m13.5 13.5 3 3" />
+  </svg>
+);
+
 function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const c = useConsole(onAuthLost);
   const [noticeError, setNoticeError] = useState<string | null>(null);
@@ -423,6 +441,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
 
   const page = route.page === 'app' ? 'home' : route.page;
   const mock = isMockUi();
+  const trayShown = c.queue.active.length > 0 || c.finished.length > 0;
   // Decision 190: Harbor restarted since the last password, so encrypted apps and backups wait for it. A remembered
   // session lands on the lock screen (like a phone after a reboot) instead of a console whose apps say Locked.
   if (c.data.system?.unlockNeeded) {
@@ -434,7 +453,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
     );
   }
   return (
-    <div className="shell">
+    <div className={`shell on-${page} ${trayShown ? 'with-tray' : ''}`}>
       {/* focus moves by hand: the address after # belongs to the router */}
       <a
         className="skip-link"
@@ -469,10 +488,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <span className="brand-name">Harbor</span>
         </div>
         <button className="btn ghost search-btn" onClick={openPalette} title="Search apps, store and settings (⌘K)">
-          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
-            <circle cx="9" cy="9" r="5.5" />
-            <path d="m13.5 13.5 3 3" />
-          </svg>
+          <SearchIcon />
           <span>Search</span>
           <kbd aria-hidden="true">⌘K</kbd>
         </button>
@@ -502,10 +518,21 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
         <NotificationBell c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} onViewAll={() => go({ page: 'notifications' })} />
         <div className="side-foot">
           <span className="muted small">{c.data.system ? `Harbor ${c.data.system.version}` : ''}</span>
+          <a className="small side-help" href="#/settings/help">
+            Help
+          </a>
         </div>
       </nav>
       <main id="main" tabIndex={-1} className={`content ${page === 'settings' ? 'settings-page' : ''}`}>
         {(page === 'publishing' || page === 'platform') && <h1 className="visually-hidden">{PAGE_NAME[page]}</h1>}
+        <DownBanner c={c} />
+        {/* phones have no sidebar, so the search sits on top of the page; the Store has its own (#62) */}
+        {page !== 'store' && !(route.page === 'settings' && route.section) && (
+          <button className="btn phone-search" onClick={openPalette}>
+            <SearchIcon />
+            <span>Search apps and settings</span>
+          </button>
+        )}
         <HttpsBanner c={c} go={go} />
         {c.loadError && (
           <p className="error banner" role="alert">
@@ -543,7 +570,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           />}
         {page === 'platform' && <Platform c={c} />}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}
-        {page === 'settings' && <Settings c={c} initialSection={route.page === 'settings' ? route.section : undefined} onSection={(s) => go(s ? { page: 'settings', section: s } : { page: 'settings' })} />}
+        {page === 'settings' && <Settings c={c} initialSection={route.page === 'settings' ? route.section : undefined} onOpenApp={setDrawer} onSection={(s) => go(s ? { page: 'settings', section: s } : { page: 'settings' })} />}
       </main>
 
       {uploading && (
@@ -768,6 +795,12 @@ function Tray({ c }: { c: ReturnType<typeof useConsole> }) {
   const [cancelling, setCancelling] = useState<string | null>(null);
   const active = c.queue.active;
   const finished = c.finished;
+  const box = useRef<HTMLElement>(null);
+  const narrow = useNarrow();
+  const shown = active.length > 0 || finished.length > 0;
+  // something to read (a password shown once, a failure) opens it on any screen
+  const collapsed = c.trayCollapsed ?? (narrow && finished.every((f) => f.state === 'succeeded' && !hasShownOnce(f)));
+  useTrayRoom(box, shown);
   if (!active.length && !finished.length) return null;
   const running = active.filter(isRunning);
   const waiting = active.filter((o) => !isRunning(o));
@@ -782,16 +815,16 @@ function Tray({ c }: { c: ReturnType<typeof useConsole> }) {
     });
   };
   return (
-    <aside className={`tray ${tone}`} aria-live="polite" aria-labelledby="tray-h">
+    <aside ref={box} className={`tray ${tone} ${collapsed ? 'folded' : ''}`} aria-live="polite" aria-labelledby="tray-h">
       <h2 id="tray-h" className="tray-head">
-        <button className="tray-toggle" aria-expanded={!c.trayCollapsed} onClick={() => c.setTrayCollapsed(!c.trayCollapsed)} title={c.trayCollapsed ? 'Show the queue' : 'Collapse to one line'}>
+        <button className="tray-toggle" aria-expanded={!collapsed} onClick={() => c.setTrayCollapsed(!collapsed)} title={collapsed ? 'Show the queue' : 'Collapse to one line'}>
           <span>{queueSummary(running.length, waiting.length, finished.length)}</span>
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={c.trayCollapsed ? 'chev up' : 'chev'}>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={collapsed ? 'chev up' : 'chev'}>
             <path d="M4 6l4 4 4-4" />
           </svg>
         </button>
       </h2>
-      {!c.trayCollapsed && (
+      {!collapsed && (
         <>
           {running.map((op) => (
             <section key={op.id} className="tray-item" aria-label={opTitle(op, who(op))}>
@@ -920,6 +953,10 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
               <span className="muted">Next: {op.error.nextAction}</span>
             </>
           )}
+          <br />
+          <GuideLink topic="failures" version={c.data.system?.version}>
+            What to do when it fails
+          </GuideLink>
         </p>
       )}
       {inst?.recovery && inst.operationId === op.id && !inst.needsDrive && (

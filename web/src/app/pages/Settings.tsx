@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import QRCode from 'qrcode';
-import { Terminal } from '../Terminal';
-import type { LinkDto } from '../../../../src/contracts/api';
+import { expectRestart } from '../connection';
+import type { GuideTopic } from '../guide';
+import { takeHarborUpdateRequest } from '../harbor-update';
+import { GuideLink, Technical } from '../help';
+import { lazyPage } from '../lazy-page';
+import { SECTIONS, type SectionId } from '../places';
+import { toolFacts, toolStatus } from '../tool-text';
+import type { InstanceSummary, LinkDto } from '../../../../src/contracts/api';
 import type { AppearanceDto, DomainsDto, FoundAppDto, HostStorageDto, InstanceLogsDto, LogsDto, NotificationChannelDto, PlatformToolDto, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, StorageUsageDto, SystemHostDto, WallpaperSource } from '../../../../src/contracts/api';
-import { ApiError, api } from '../../api';
+import { ApiError, api, isNoAnswer } from '../../api';
 import { FormatDriveDialog } from '../FormatDriveDialog';
 import { Copy, Dialog, FolderPicker, InstanceIcon, Pill, RecoveryCard, appLabel } from '../components';
 import { Network } from './Network';
 import { Vpn } from './Vpn';
 import { Guard } from './Guard';
+import { Help } from './Help';
+import { Reach } from './Reach';
 import { BackupsSettings } from './Backups';
 import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
@@ -19,7 +27,26 @@ import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
 import { DEFAULT_SURFACES_OPACITY, WALLPAPERS, applySurfacesOpacity, applyTheme, applyWallpaper, hasExplicitWallpaper, readSurfacesOpacity, readTheme, readWallpaper, syncWallpaperPicture, type Theme, type Wallpaper } from '../theme';
 
-type Section = 'overview' | 'account' | 'network' | 'vpn' | 'links' | 'remote' | 'public' | 'guard' | 'storage' | 'backups' | 'appearance' | 'notifications' | 'access' | 'troubleshoot' | 'about';
+type Section = SectionId; // names, blurbs and search words: ../places.ts (#62)
+// One guide link under each section where people get stuck
+const SECTION_GUIDE: Partial<Record<Section, [GuideTopic, string]>> = {
+  overview: ['update', 'How updates work'],
+  account: ['password', 'If you forgot your password'],
+  reach: ['publishing', 'All the ways to reach an app'],
+  network: ['settings', 'Secure addresses and certificates'],
+  vpn: ['vpn', 'VPN and offline apps'],
+  links: ['links', 'How apps talk to each other'],
+  remote: ['tailscale', 'Your apps on Tailscale'],
+  public: ['domains', 'Publishing on the internet, step by step'],
+  guard: ['guard', 'How the list works'],
+  storage: ['drives', 'Removable drives'],
+  backups: ['backups', 'Backups and restoring'],
+  access: ['access', 'Other ways to open Harbor'],
+  troubleshoot: ['troubleshooting', 'What each message means'],
+  about: ['limits', 'What Harbor protects, and what it does not'],
+};
+// xterm.js is a third of the console: it loads with the first terminal
+const Terminal = lazyPage(() => import('../Terminal').then((m) => m.Terminal));
 // One 16px stroke set for the settings rail: same weight, same box, no emoji.
 const SECTION_ICON: Record<Section, ReactNode> = {
   overview: (
@@ -114,6 +141,19 @@ const SECTION_ICON: Record<Section, ReactNode> = {
       <path d="M4.5 10.5h7" />
     </svg>
   ),
+  reach: (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4Z" />
+      <circle cx="8" cy="8" r="1.8" />
+    </svg>
+  ),
+  help: (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M6.4 6.6A1.7 1.7 0 1 1 8.6 8c-.4.2-.6.5-.6.9" />
+      <circle cx="8" cy="11" r=".9" fill="currentColor" stroke="none" />
+    </svg>
+  ),
   about: (
     <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
       <circle cx="8" cy="8" r="5.5" />
@@ -122,23 +162,6 @@ const SECTION_ICON: Record<Section, ReactNode> = {
     </svg>
   ),
 };
-const SECTIONS: { id: Section; label: string; blurb: string }[] = [
-  { id: 'overview', label: 'Overview', blurb: 'This machine at a glance' },
-  { id: 'account', label: 'Account', blurb: 'Password, recovery key and sessions' },
-  { id: 'network', label: 'Network', blurb: 'Secure addresses on your home network' },
-  { id: 'vpn', label: 'VPN', blurb: 'Send your apps\' internet traffic through a VPN' },
-  { id: 'links', label: 'Internal networks', blurb: 'Which apps talk to each other privately' },
-  { id: 'remote', label: 'Remote access', blurb: 'Reach Harbor from your other devices' },
-  { id: 'public', label: 'Public addresses', blurb: 'Publishing apps on the internet' },
-  { id: 'guard', label: 'Allowed addresses', blurb: 'Who can reach the apps you publish' },
-  { id: 'storage', label: 'Storage', blurb: 'Disks and folders your apps use' },
-  { id: 'backups', label: 'Backups', blurb: 'Encrypted copies of your apps, elsewhere' },
-  { id: 'appearance', label: 'Appearance', blurb: 'Theme and wallpapers' },
-  { id: 'notifications', label: 'Notifications', blurb: 'Reach you when something needs attention' },
-  { id: 'access', label: 'Advanced access', blurb: 'Developer mode, terminal, SSH forwarding, CLI' },
-  { id: 'troubleshoot', label: 'Troubleshoot', blurb: 'Harbor and app logs' },
-  { id: 'about', label: 'About', blurb: 'Version and trust boundary' },
-];
 
 // Phones (decision 164) and tablets (#61) get a list first and one section at a time with a way back; wider
 // screens keep the two columns, each scrolling on its own.
@@ -155,7 +178,7 @@ function usePhone(): boolean {
   return phone;
 }
 
-export function Settings({ c, initialSection, onSection }: { c: Console; initialSection?: string; onSection?: (s: string | null) => void }) {
+export function Settings({ c, initialSection, onSection, onOpenApp }: { c: Console; initialSection?: string; onSection?: (s: string | null) => void; onOpenApp: (i: InstanceSummary) => void }) {
   const phone = usePhone();
   const known = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
   const section: Section | null = known(initialSection) ? initialSection : phone ? null : 'overview';
@@ -206,6 +229,7 @@ export function Settings({ c, initialSection, onSection }: { c: Console; initial
           )}
           {section === 'overview' && <Overview c={c} go={setSection} />}
           {section === 'account' && <Account />}
+          {section === 'reach' && <Reach c={c} onOpenApp={onOpenApp} />}
           {section === 'network' && <Network c={c} />}
           {section === 'vpn' && <Vpn c={c} />}
           {section === 'links' && <InternalNetworks />}
@@ -218,18 +242,19 @@ export function Settings({ c, initialSection, onSection }: { c: Console; initial
           {section === 'notifications' && <Notifications />}
           {section === 'access' && <Access c={c} />}
           {section === 'troubleshoot' && <Troubleshoot c={c} />}
+          {section === 'help' && <Help c={c} />}
           {section === 'about' && <About c={c} />}
+          {SECTION_GUIDE[section] && (
+            <p className="section-guide">
+              <GuideLink topic={SECTION_GUIDE[section][0]} version={c.data.system?.version}>
+                {SECTION_GUIDE[section][1]}
+              </GuideLink>
+            </p>
+          )}
         </div>
       )}
     </div>
   );
-}
-
-// A notification's "Install now" (decision 164) lands on Overview with the update's confirm dialog open.
-let updateRequested = false;
-export function requestHarborUpdate(): void {
-  updateRequested = true;
-  window.dispatchEvent(new Event('harbor:update-now'));
 }
 
 // Harbor updating itself: newest GitHub release, one button, progress that survives the daemon's restart.
@@ -244,9 +269,7 @@ function HarborUpdate({ c }: { c: Console }) {
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     const take = () => {
-      if (!updateRequested) return;
-      updateRequested = false;
-      setConfirm(true);
+      if (takeHarborUpdateRequest()) setConfirm(true);
     };
     take();
     window.addEventListener('harbor:update-now', take);
@@ -293,6 +316,7 @@ function HarborUpdate({ c }: { c: Console }) {
     setCuts(false);
     try {
       setSt(await api.selfUpdateApply(anyway));
+      expectRestart('update');
       setWatching(true);
     } catch (e) {
       setCuts(cutsAnApp(e));
@@ -405,6 +429,11 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
   const [powerMsg, setPowerMsg] = useState<string | null>(null);
   const [powerCuts, setPowerCuts] = useState<'reboot' | 'poweroff' | null>(null); // refused because an app is being changed
   const [live, setLive] = useState(false);
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (wasDown.current && !c.down) setPowerMsg(null); // it is back
+    wasDown.current = c.down;
+  }, [c.down]);
   useEffect(() => {
     api.systemHost().then(setHost, () => setHost(null));
   }, []);
@@ -424,9 +453,12 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
     setConfirm(null);
     setPowerCuts(null);
     try {
+      expectRestart(a); // before the answer: the machine can be gone first
       await api.power(a, anyway);
       setPowerMsg(a === 'reboot' ? 'Restarting… this page will reconnect when Harbor is back (usually under a minute).' : 'Shutting down. Turn the machine back on to use Harbor again.');
     } catch (e) {
+      if (isNoAnswer(e)) return; // it went down: the line at the top says so
+      expectRestart(null);
       setPowerCuts(cutsAnApp(e) ? a : null);
       setPowerMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     }
@@ -1104,8 +1136,10 @@ function RemoteAccess({ c }: { c: Console }) {
         <StatusRow tool={ts} />
         {ts?.installationState === 'not_installed' || !ts ? (
           <div className="stack">
-            <p>Tailscale is not installed on this machine yet. Run this once on the machine (as root), then come back here:</p>
-            <pre className="code">sudo /opt/harbor/bin/harbor bootstrap --yes --with-tailscale</pre>
+            <p>Tailscale is not installed on this machine yet. It takes one command on the machine, once. Then come back here.</p>
+            <Technical label="Show the command">
+              <Command text="sudo /opt/harbor/bin/harbor bootstrap --yes --with-tailscale" />
+            </Technical>
           </div>
         ) : !loggedIn ? (
           <div className="stack">
@@ -1138,6 +1172,7 @@ function RemoteAccess({ c }: { c: Console }) {
               This machine is <strong>{String(facts['dnsName'] ?? 'connected')}</strong>
               {facts['tailnet'] ? ` on tailnet ${String(facts['tailnet'])}` : ''}.
             </p>
+            <Technical>
             <dl className="kv">
               <dt>Tailnet addresses</dt>
               <dd>{String(facts['tailscaleIps'] ?? '—')}</dd>
@@ -1152,6 +1187,7 @@ function RemoteAccess({ c }: { c: Console }) {
                 </a>
               </dd>
             </dl>
+            </Technical>
             {facts['httpsEnabled'] === false && (
               <p className="warn">
                 One more step in the Tailscale admin console: under <strong>DNS</strong>, turn on <strong>MagicDNS</strong> and click <strong>Enable HTTPS</strong>. Harbor needs it for the padlock on tailnet addresses.
@@ -1230,8 +1266,10 @@ function PublicAddresses({ c }: { c: Console }) {
         <StatusRow tool={px} />
         {!installed && (
           <div className="stack">
-            <p>The public proxy (Caddy) is not installed. Run this once on the machine (as root), then come back:</p>
-            <pre className="code">sudo /opt/harbor/bin/harbor bootstrap --yes --with-public-proxy</pre>
+            <p>The part that answers on the internet is not installed yet. It takes one command on the machine, once. Then come back here.</p>
+            <Technical label="Show the command">
+              <Command text="sudo /opt/harbor/bin/harbor bootstrap --yes --with-public-proxy" />
+            </Technical>
           </div>
         )}
       </section>
@@ -1322,18 +1360,34 @@ function PublicAddresses({ c }: { c: Console }) {
   );
 }
 
+// Plain status first; what the machine reported waits behind a click (#62).
 function StatusRow({ tool }: { tool: PlatformToolDto | undefined }) {
   if (!tool) return null;
-  const tone = tool.installationState === 'installed' ? (tool.availability === 'reachable' ? 'ok' : 'warn') : tool.installationState === 'setup_required' ? 'warn' : 'muted';
-  const label = tool.installationState === 'installed' ? 'Connected' : tool.installationState === 'setup_required' ? 'Needs one more step' : tool.installationState === 'not_installed' ? 'Not installed' : 'Unknown';
+  const st = toolStatus(tool);
+  const facts = toolFacts(tool.facts);
   return (
-    <p className="row wrap status-row">
-      <Pill tone={tone}>
-        <span className="dot" aria-hidden="true" />
-        {label}
-      </Pill>
-      {tool.note && <span className="muted small">{tool.note}</span>}
-    </p>
+    <>
+      <p className="row wrap status-row">
+        <Pill tone={st.tone}>
+          <span className="dot" aria-hidden="true" />
+          {st.label}
+        </Pill>
+        <span className="muted small">{st.text}</span>
+      </p>
+      {tool.id === 'proxy' && (tool.note || facts.length > 0) && (
+        <Technical>
+          <p className="muted small">{[tool.note, ...facts.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' ')}</p>
+        </Technical>
+      )}
+    </>
+  );
+}
+function Command({ text }: { text: string }) {
+  return (
+    <div className="cmd">
+      <pre className="code wrap">{text}</pre>
+      <Copy text={text} />
+    </div>
   );
 }
 

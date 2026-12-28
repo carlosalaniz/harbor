@@ -68,6 +68,15 @@ for (const scheme of ['light', 'dark'] as const) {
         await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
         await scan(page, route);
       }
+      // #62: an empty Store search, and Harbor not answering
+      await page.goto('/#/store');
+      await page.getByLabel('Search apps').fill('jelyfin');
+      await expect(page.getByText('These are close:')).toBeVisible();
+      await page.route(/\/(v1\/|healthz)/, (route) => route.abort());
+      await expect(page.locator('.down-banner')).toContainText('Trying again…', { timeout: 20_000 });
+      await scan(page, 'store, nothing found, Harbor not answering');
+      await page.unroute(/\/(v1\/|healthz)/);
+      await expect(page.locator('.down-banner')).toBeEmpty({ timeout: 20_000 });
       await page.goto(`/#/app/${instanceId}`);
       const app = page.getByRole('dialog');
       for (const tab of ['Overview', 'Access', 'Network', 'Settings', 'Data']) {
@@ -101,6 +110,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await login(page);
       await page.goto('/#/settings');
       const nav = page.getByRole('navigation', { name: 'Settings sections' });
+      await expect(nav).toBeVisible(); // Settings loads when opened (#62)
       const n = await nav.getByRole('button').count();
       expect(n).toBeGreaterThan(10);
       for (let i = 0; i < n; i++) {

@@ -91,13 +91,34 @@ export function askForPassword(): Promise<boolean> {
   return asking;
 }
 
+// #62: nobody answered at Harbor's address (stopped, restarting, or this browser is offline)
+const noAnswer = (status: number) => new ApiError(status, 'NO_ANSWER', 'Harbor is not answering', 'Try again in a moment.');
+export const isNoAnswer = (e: unknown): boolean => e instanceof ApiError && e.code === 'NO_ANSWER';
+// Whether anything answers now, without waiting long for a machine that is off.
+// `reasonToo`: also when it answers only to say why it cannot start (src/not-started.ts), in JSON unlike a proxy.
+export async function harborAnswers(ms = 4000, reasonToo = false): Promise<boolean> {
+  try {
+    const r = await fetch('/healthz', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(ms) });
+    return r.ok || (reasonToo && /json/.test(r.headers.get('content-type') ?? ''));
+  } catch {
+    return false;
+  }
+}
+
 async function call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}, confirmed = false): Promise<T> {
   const h: Record<string, string> = { accept: 'application/json', ...headers };
   if (token) h['authorization'] = `Bearer ${token}`;
   if (body !== undefined) h['content-type'] = 'application/json';
-  const res = await fetch(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+  let res: Response;
+  try {
+    res = await fetch(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+  } catch {
+    throw noAnswer(0);
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
+  // Tailscale or Caddy in front of a stopped Harbor: an error of their own, never one of Harbor's
+  if ([502, 503, 504].includes(res.status) && !text.startsWith('{')) throw noAnswer(res.status);
   const parsed = text ? (JSON.parse(text) as unknown) : null;
   if (!res.ok) {
     const e = (parsed as ApiErrorBody | null)?.error;

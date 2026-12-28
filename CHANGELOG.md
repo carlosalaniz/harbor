@@ -26,6 +26,14 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - When the disk is full, Harbor says so, and you can still log in to make room.
 - Before an app with its data on a drive starts, Harbor checks that the drive and the folder are the right ones.
 
+**Finding things and getting help**
+
+- Search finds every page and setting, also by common words such as *wifi* or *password*, and works on a phone.
+- Settings → Help opens the guide for your version, has it as plain text without internet, and says where to ask.
+- Settings → *Who can reach my apps* shows every app and every way in on one page.
+- When Harbor does not answer, the console says so, keeps what it shows and comes back by itself.
+- The queue takes one line on a phone and its own column on a wide screen, so you can reach every app under it.
+
 **Passwords and recovery**
 
 - After a password reset, the 12 recovery words connect your encrypted apps and backups again.

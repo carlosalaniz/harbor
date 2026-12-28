@@ -418,7 +418,7 @@ because something else is running: what you approve joins the **queue** and runs
   Restart). Other changes
   (publishing, settings, moving, restoring), and any review where you already typed a value or ticked a permission,
   wait for the app in their review, then show the plan again.
-- **The queue** sits at the bottom right: the running item with its progress, the waiting items in the order they
+- **The queue** sits at the bottom right (on a phone or a small window as one line above the tabs once all went well; tap it to open): the running item with its progress, the waiting items in the order they
   will run, and finished items: what you started here (whatever happened), anything that shows a password or
   recovery words once, and anything that failed. Background work that went fine (a nightly backup, an automatic
   update) leaves by itself. Fold the queue to one line, close an item with ×, or **Clear finished** (a password or
@@ -963,6 +963,7 @@ The console's **Settings** page covers what a household operator needs after boo
 | Section | What you can do |
 |---|---|
 | Account | change the administrator password (every other logged-in browser or CLI is signed out); *Remember this browser* (30-day session), the session list, *Log out of other sessions*, *Log out*; *What should Home call you?* sets the greeting name Home shows ("Good evening, Carlos") — the login name stays the credential, clearing it falls back to the login name |
+| Who can reach my apps | every app and every way in on one page: your home network, Tailscale, the internet, and whether a password is asked. It changes nothing itself; each line leads to the page that does |
 | Network | **secure addresses** on your home network: turn on HTTPS for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate); the card shows whether *this* browser already trusts it, and *How to trust it on a new device…* walks through macOS, iOS (install the profile, then enable full trust), Windows, Android and Linux, plus the Firefox note. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the card then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
 | Remote access | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the node name; turn *Harbor on your tailnet* on or off; **Every app on Tailscale** (give every app its own tailnet address, see §6a); **Apps on Tailscale** (tick the apps that get an address, *Select all* / *Select none*, review and apply in one go); log out of the tailnet |
 | Public addresses | the wizard for publishing on the internet: this machine's public address, your domains with a DNS check (*Points here* / *Points elsewhere* / *No DNS record yet*), which app uses each, re-check and forget; certificates are automatic |
@@ -975,13 +976,19 @@ The console's **Settings** page covers what a household operator needs after boo
 | Account (password again) | Harbor asks for your password again (and the two-factor code, if it is on) before anything that can change the whole machine: opening the terminal, *Restart* / *Shut down*, adding your own package or repository, *Uninstall completely*, turning on two-factor login. One answer lasts ten minutes in that browser. The `harbor` command on the machine itself is not asked, except to turn on two-factor login |
 | Account (two-factor) | turn on a 6-digit authenticator code at login (QR code or typed key; asks for your password first); turn off with the password; lost the app? on the machine: `sudo /opt/harbor/bin/harbor account totp reset --local --config /etc/harbor/harbor.json` |
 | Overview (name) | rename the machine (shown in Settings and the browser tab) |
+| Help | this guide, for the version you run (it opens on GitHub), the same guide as plain text from your own machine for when there is no internet, and where to ask a question or report a problem |
 
 The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
 
 On a desktop the section list and the section scroll separately. On a phone or tablet Settings opens as a list;
 tap a section to open it, and *‹ Settings* goes back.
 
-Search everything with **⌘K / Ctrl+K** (or `/`): installed apps open on Enter, store apps show their page, settings sections jump straight there.
+Search everything with **⌘K / Ctrl+K** (or `/`), or the search field on top of the page on a phone: installed apps open on
+Enter, store apps show their page, settings sections jump straight there. Common words work too: *wifi*, *password*,
+*disk* or *restore* find the right section, and a small typing mistake still finds what is close.
+
+When Harbor does not answer, the console says *Harbor is not answering. Trying again…* and keeps what it shows. The line
+goes away by itself when Harbor is back. After a restart or an update you started there, it says that instead.
 
 ### The notification bell
 
@@ -1481,9 +1488,9 @@ reboot, and come back on their own once it happened — see §4a2 above.
   within 5 minutes of start. Portainer 2.39 asks for a one-time **setup token** that it prints to its
   container log: `sudo docker logs hb_platform_portainer-portainer-1 2>&1 | grep setup_token`. If the
   5-minute window expires the instance locks itself; `sudo docker restart hb_platform_portainer-portainer-1`
-  re-opens it and prints a new token. The tools card shows `setup_required` until the admin exists.
-- Both cards report installed/not_installed/setup_required/unknown and reachable/unreachable/unknown
-  with observation times. "Reachable" means the login page answers, nothing more.
+  re-opens it and prints a new token. The tools card says *One more step* until the admin exists.
+- Each card says in plain words whether the tool works; *Technical details* has the rest: what Harbor
+  found, who set it up and when Harbor last looked. *Ready* means the login page answers, nothing more.
 - A Cockpit or Portainer you already have: run bootstrap again with `--bind-cockpit https://localhost:9090/` or
   `--bind-portainer https://localhost:9443/` (addresses on this machine only).
 - One-click install: when Cockpit or Portainer is absent, the Platform page shows **Set up** — one
