@@ -142,7 +142,7 @@ export function isErrorReason(v: unknown): v is ErrorReason {
 }
 
 export interface ErrorBody {
-  error: { code: ErrorCode; message: string; nextAction: string; operationId?: string; details?: string[]; reason?: ErrorReason };
+  error: { code: ErrorCode; message: string; nextAction: string; operationId?: string; planId?: string; details?: string[]; reason?: ErrorReason };
 }
 
 export class HarborError extends Error {
@@ -150,15 +150,17 @@ export class HarborError extends Error {
   readonly nextAction: string;
   readonly details: string[];
   readonly operationId: string | undefined;
+  readonly planId: string | undefined; // the CLI: a plan of a token that waits for a person
   readonly reason: ErrorReason | undefined;
 
-  constructor(code: ErrorCode, message: string, opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {}) {
+  constructor(code: ErrorCode, message: string, opts: { nextAction?: string; details?: string[]; operationId?: string; planId?: string; reason?: ErrorReason } = {}) {
     super(message);
     this.name = 'HarborError';
     this.code = code;
     this.nextAction = opts.nextAction ?? defaultNextAction(code);
     this.details = opts.details ?? [];
     this.operationId = opts.operationId;
+    this.planId = opts.planId;
     this.reason = opts.reason;
   }
 
@@ -173,6 +175,7 @@ export class HarborError extends Error {
   toBody(): ErrorBody {
     const error: ErrorBody['error'] = { code: this.code, message: this.message, nextAction: this.nextAction };
     if (this.operationId) error.operationId = this.operationId;
+    if (this.planId) error.planId = this.planId;
     if (this.details.length) error.details = this.details;
     if (this.reason) error.reason = this.reason;
     return { error };

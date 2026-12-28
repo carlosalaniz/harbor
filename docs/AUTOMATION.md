@@ -1,7 +1,7 @@
 # Use Harbor from a script or an AI agent
 
 This page is all you need to drive a Harbor with a program: read what runs, install and change apps, and write an app
-package. It works from Harbor 0.58.0. A test runs the commands on this page, so they work as they are.
+package. It works from Harbor 0.58.0 (`harbor --version`). A test runs the commands on this page, so they work as they are.
 
 **In short, for an AI agent:**
 
@@ -136,6 +136,9 @@ Run it:
 sh harbor-install.sh memos
 ```
 
+**Who may approve?** A plan with `"approval": null` is yours to approve, with an `operate` token. When `approval` is
+there, a person has to: see [below](#when-a-person-has-to-approve).
+
 **Read the plan before you approve it**, above all with an `operate` token, because then nobody else does. `changes`
 says what will happen, and `warnings` what to think about.
 
@@ -170,7 +173,8 @@ Meanwhile, ask for the plan again every few seconds: `GET /v1/plans/{id}`. `appr
 | `expired` | Nobody answered, or there is nothing left to do. Ask the person before you plan it again |
 | `replaced` | The app changed, or you asked again. Follow the plan in `approval.replacedBy` |
 
-A token can have 10 plans waiting.
+A token can have 10 plans waiting. It cannot take one back: if you asked for the wrong thing, tell the person to decline
+it. Approving the deletion of an app asks the person for the Harbor password.
 
 ### What always needs a person
 
@@ -223,7 +227,7 @@ Every refusal has this form, over HTTP and with `harbor --json`:
 
 `{"error": {"code": "NAME_CONFLICT", "message": "…", "nextAction": "…"}}`
 
-`details` and `operationId` are there when they help. `nextAction` says what to do, in words for a person: show it to them.
+`details`, `operationId` and `planId` are there when they help. `nextAction` says what to do, in words for a person: show it to them.
 An operation that failed has the same `code`, `message` and `nextAction` in its own `error`.
 
 | `code` | HTTP | Do this |
@@ -231,13 +235,14 @@ An operation that failed has the same `code`, `message` and `nextAction` in its 
 | `UNAUTHENTICATED` | 401 | The token is wrong, ended or was revoked. Ask the person for a new one |
 | `TOKEN_NOT_ALLOWED` | 403 | The token does not have this right, or only a person may do it. Do not try again |
 | `INVALID_REQUEST` | 422 | Fix the request; `details` names the fields |
+| `MALFORMED_JSON` | 400 | The body is not JSON. Fix the request |
 | `NOT_FOUND` | 404 | Check the id |
 | `NAME_CONFLICT` | 409 | An app with this name exists. Look at it, or choose another name |
 | `BUSY` | 409 | The app is doing something else. Wait for `operationId`, then plan again |
 | `STATE_CHANGED`, `PLAN_STALE` | 409 | Something changed after the plan. Make a new plan |
 | `PORT_CONFLICT` | 409 | Another program took the port. Make a new plan |
 | `PLAN_EXPIRED` | 410 | Make a new plan |
-| `IDEMPOTENCY_CONFLICT` | 409 | The plan or the key was used before. Follow `operationId` |
+| `IDEMPOTENCY_CONFLICT` | 409 | The plan or the key was used before, and **this request did nothing**. Read the operation in `operationId`: if its `planId` is your plan, follow it. If not, the key was used for something else: send your request again with a new key |
 | `MACHINE_KEY_LOCKED` | 409 | Ask the person to log in to Harbor once |
 | `REVIEW_NEEDED` | 409 | A person has to look at it. Tell them |
 | `INVALID_STATE` | 409 | Not possible now. Look at `reason`, and at the app |
@@ -263,20 +268,24 @@ Treat a code you do not know by its HTTP status. `reason` is there when one code
 waits for it:
 
 ```sh
-harbor --json install excalidraw --yes | jq -r .result.url
+harbor --json install excalidraw --name excalidraw --yes | jq -r .result.url
 ```
+
+With `--name`, a second run is refused with `NAME_CONFLICT`. Without it, a second run installs a second copy
+(`excalidraw-2`).
 
 Or in two steps, to look at the plan first:
 
 ```sh
-harbor --json plan install uptime-kuma > plan.json
+harbor --json plan install uptime-kuma --name uptime-kuma > plan.json
 jq '{changes, warnings, approval}' plan.json
 plan=$(jq -r .id plan.json)
 harbor --json apply "$plan" --idempotency-key "$plan" --yes | jq -r .state
 ```
 
-When a person has to approve, `install` and `apply` stop with exit code 3 and `REVIEW_NEEDED`. The plan then waits for
-them; run `harbor --json plan …` to get its id.
+When a person has to approve, `install` and `apply` stop with exit code 3 and `REVIEW_NEEDED`. The plan waits for them;
+its id is in `error.planId`. Do not run the command again: a new plan would take the place of the one the person is looking
+at. Ask for `GET /v1/plans/{id}` over HTTP to see what they decided.
 
 Exit codes: 0 done, 1 failed, 2 wrong command, 3 not now or it needs a person, 4 Harbor does not answer, 5 not allowed.
 [STABILITY.md](STABILITY.md) says which commands, fields and codes stay the same.
@@ -299,6 +308,8 @@ These are enough for most programs:
 | `POST /v1/operations` | `submitOperation` | `operate` |
 | `GET /v1/operations/{id}` | `getOperation` | `read` or `operate` |
 | `GET /v1/operations` | `listOperations` | `read` |
+
+Most lists are in `items`. `listOperations` answers with `active` (runs or waits) and `recent` (has ended).
 
 Harbor does not send events to a program. Ask again every few seconds while you wait.
 

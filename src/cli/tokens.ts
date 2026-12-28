@@ -25,5 +25,5 @@ export function tokenFromEnv(env: NodeJS.ProcessEnv = process.env): string | nul
 /** A token's plan that only a person may approve ends the command here: nothing was changed. */
 export function stopForPerson(api: ApiClient, plan: PlanDto): void {
   if (plan.approval?.state !== 'waiting' || !api.token?.startsWith(TOKEN_PREFIX)) return;
-  throw new HarborError('REVIEW_NEEDED', `a person has to approve this. ${plan.approval.why} The plan waits for them on Harbor's Home (plan ${plan.id})`, { nextAction: `They can also run: ${PRODUCT.cliName} tokens approve ${plan.id}. Nothing was changed yet.` });
+  throw new HarborError('REVIEW_NEEDED', `a person has to approve this. ${plan.approval.why} The plan waits for them on Harbor's Home (plan ${plan.id})`, { planId: plan.id, nextAction: `They can also run: ${PRODUCT.cliName} tokens approve ${plan.id}. Nothing was changed yet.` });
 }

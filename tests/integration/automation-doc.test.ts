@@ -83,6 +83,23 @@ const lastOperation = async (name: string) => {
 };
 
 describe('the commands of docs/AUTOMATION.md', () => {
+  // found by an agent that had only the public pages: following `operationId` then reports work that never ran
+  it('a key used for something else: the error names the other operation, and its planId says so', async () => {
+    const plan = (kind: string, more: object) => h.api.expect<PlanDto>(201, 'POST', '/v1/plans', { kind, ...more });
+    const send = (planId: string) => h.api.raw('POST', '/v1/operations', { planId }, { 'idempotency-key': 'the-same-key' });
+    const first = await plan('install', { packageId: 'memos', name: 'keyed' });
+    expect((await send(first.id)).status).toBe(202);
+    const other = await plan('install', { packageId: 'memos', name: 'never' });
+    const refused = await send(other.id);
+    expect(refused.status).toBe(409);
+    const { error } = (await refused.json()) as { error: { code: string; operationId: string } };
+    expect(error.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect((await h.api.expect<OperationDto>(200, 'GET', `/v1/operations/${error.operationId}`)).planId).toBe(first.id);
+    await h.daemon.runner.drain();
+    expect(await app('never')).toBeUndefined();
+    await h.api.run({ kind: 'purge', instanceId: (await app('keyed'))!.id });
+  }, 60_000);
+
   it('a person makes the two tokens', async () => {
     await h.api.expect(200, 'POST', '/v1/account/confirm', { password: ADMIN.password }); // typed when the command asks
     for (const [file, words] of [[AGENT, '--can read,plan '], [SCRIPT, '--can read,plan,operate ']] as const) {
@@ -140,12 +157,16 @@ describe('the commands of docs/AUTOMATION.md', () => {
 
   it('the harbor command: in one step, in two steps, and refused when a person has to approve', async () => {
     expect((await ok(block('harbor --json install excalidraw'), SCRIPT)).trim()).toBe((await app('excalidraw'))!.endpoints[0]!.urls.loopback);
+    const twice = await sh(block('harbor --json install excalidraw'), SCRIPT);
+    expect(twice.stdout + twice.stderr).not.toContain('http'); // --name: refused, no second copy
+    expect(await app('excalidraw-2')).toBeUndefined();
     const two = await ok(block('harbor --json plan install uptime-kuma'), SCRIPT);
     expect(two).toMatch(/"approval": null[\s\S]*\nsucceeded\n$/);
     const asks = await sh('harbor --json install jellyfin --yes', AGENT);
     expect(asks.code).toBe(3);
-    expect((JSON.parse(asks.stdout) as { error: { code: string } }).error.code).toBe('REVIEW_NEEDED');
-    await ok(person('decline', (await waitingPlan()).id));
+    const { error } = JSON.parse(asks.stdout) as { error: { code: string; planId: string } };
+    expect(error).toMatchObject({ code: 'REVIEW_NEEDED', planId: (await waitingPlan()).id });
+    await ok(person('decline', error.planId));
   }, 60_000);
 
   it('starts and checks a package without a Harbor', async () => {

@@ -69,7 +69,7 @@ services run those.
 | `harbor --json plan <kind> <app>` | `createPlan` |
 | `harbor --json operation <id>` | `getOperation` |
 | `harbor --json queue` | `listOperations` |
-| `harbor --json install`, `update`, `start`, `stop`, `restart`, `remove`, `reinstall` with `--yes` | `getOperation`, when the operation has ended |
+| `harbor --json install`, `update`, `start`, `stop`, `restart`, `remove`, `reinstall`, `apply` with `--yes` | `getOperation`, when the operation has ended |
 
 **Not promised:** the fields that other commands print.
 
