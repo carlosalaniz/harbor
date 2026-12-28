@@ -58,8 +58,14 @@ export function leftoverChange(u: Unfinished): string {
 export const WORD: Record<Unfinished['kind'], string> = { install: 'install', seal: 'encryption', move: 'move' };
 
 // What a restart (or the watchdog) says about an operation of these kinds it cut short. Null = nothing special.
-export function cutAdvice(repo: Repo, inst: { id: string; name: string }, kind: string): { message: string; nextAction: string } | null {
+export function cutAdvice(repo: Repo, inst: { id: string; name: string; everInstalled: boolean }, kind: string): { message: string; nextAction: string } | null {
   const u = unfinishedOf(repo, inst.id);
+  if (kind === 'install' || (kind === 'reinstall' && !inst.everInstalled)) {
+    return { message: `The install of ${inst.name} did not finish: Harbor stopped (a restart or a power cut) while it was running`, nextAction: `Open ${inst.name} and choose Try again (or run: harbor repair ${inst.name}): it goes on from there.` };
+  }
+  if (['start', 'stop', 'restart', 'reinstall', 'update', 'configure'].includes(kind)) {
+    return { message: `Harbor stopped (a restart or a power cut) before the ${kind} of ${inst.name} finished`, nextAction: `Open ${inst.name} and choose Repair (or run: harbor repair ${inst.name}).` };
+  }
   if (kind !== 'seal' && kind !== 'move') return null;
   if (u?.stage === 'switched') {
     return kind === 'seal'

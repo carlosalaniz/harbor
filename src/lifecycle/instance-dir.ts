@@ -1,6 +1,6 @@
 import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, legacyLoginKeySecret, legacyLoginPasswordSecret } from '../planner/gate.js';
 import { readChoice, type ResourceChoice } from '../planner/resources.js';
-import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import type { InternetMode, LoadedPackage, Manifest, SettingValue } from '../contracts/types.js';
 import { UUID_RE } from '../contracts/patterns.js';
@@ -31,15 +31,22 @@ export function ensureInstanceDirs(stateDir: string, instanceId: string): { root
 }
 
 function writeDurable(file: string, data: Buffer | string, mode: number, exclusive: boolean): void {
-  const tmp = exclusive ? file : `${file}.tmp-${process.pid}`;
-  const fd = openSync(tmp, exclusive ? 'wx' : 'w', mode);
+  // written beside it and put in place whole: a power cut never leaves half a file under the real name
+  const tmp = `${file}.tmp-${process.pid}`;
+  const fd = openSync(tmp, 'w', mode);
   try {
     writeSync(fd, typeof data === "string" ? Buffer.from(data, "utf8") : data);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
-  if (!exclusive) renameSync(tmp, file);
+  if (exclusive) {
+    try {
+      linkSync(tmp, file); // refuses an existing file, unlike a rename
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  } else renameSync(tmp, file);
   const dfd = openSync(path.dirname(file), 'r');
   try {
     fsyncSync(dfd);
@@ -71,7 +78,12 @@ export function writeReleaseSnapshot(releaseDir: string, pkg: LoadedPackage): vo
   // Git-sourced packages: snapshot the build contexts too (decision 80); reinstalls rebuild the same bytes.
   const buildSrc = path.join(pkg.dir, 'build');
   const buildDst = path.join(releaseDir, 'build');
-  if (existsSync(buildSrc) && !existsSync(buildDst)) cpSync(buildSrc, buildDst, { recursive: true });
+  if (existsSync(buildSrc) && !existsSync(buildDst)) {
+    // whole or not there: a cut copy is never taken for the real one
+    rmSync(`${buildDst}.partial`, { recursive: true, force: true });
+    cpSync(buildSrc, `${buildDst}.partial`, { recursive: true });
+    renameSync(`${buildDst}.partial`, buildDst);
+  }
 }
 
 export function loadReleaseSnapshot(releaseDir: string, packageId: string): LoadedPackage {

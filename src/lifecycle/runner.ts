@@ -37,6 +37,8 @@ import { waitReady } from './readiness.js';
 import { appAuthorities, exposureCheck, exposureUrl, primaryUrlFor } from '../exposure/urls.js';
 import { retainedExposures, setRetainedExposures, toRetained } from './retained-exposures.js';
 import { cutAdvice, discardLeftovers, healFalseHomes, setUnfinished, unfinishedOf, volumeRef, type Unfinished } from './unfinished.js';
+import { neverInstalled, retryRelease } from './retry-install.js';
+import { explain, notReady, reasonOf } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
 import type { VolumeImport } from '../storage/fscrypt.js';
 import { renderCaddyConfig, type CaddyLanConsole, type CaddyLanHttps, type CaddyRoute } from '../exposure/caddy.js';
@@ -239,7 +241,8 @@ export class OperationRunner {
     }
     const inst = repo.instance(op.instanceId);
     const message = `${op.kind} did not finish within ${minutes} min (stuck in ${cur.phase}); Harbor stopped waiting for it and its effects are unknown`;
-    const nextAction = 'Check Docker Engine (systemctl status docker), then inspect the app; use stop/remove after confirming ownership. Restart Harbor if Docker stays stuck.';
+    const next = (inst && cutAdvice(repo, inst, op.kind)?.nextAction) ?? 'Look at the app before you go on.';
+    const nextAction = `Check Docker Engine (systemctl status docker) and restart Harbor if Docker stays stuck. ${next}`;
     this.ctx.log.warn(message, { operationId: op.id, instanceId: op.instanceId });
     repo.transaction(() => {
       repo.finishOperation(op.id, 'needs_action', { errorCode: 'OPERATION_FAILED', errorMessage: message, nextAction });
@@ -409,7 +412,7 @@ export class OperationRunner {
         this.ctx.log.warn(`${op.kind} interrupted by shutdown; left in state ${repo.operation(op.id)?.state} for recovery`, { operationId: op.id });
         return;
       }
-      const { code, message, nextAction, state } = classify(e, secretValues);
+      const { code, message, state, raw, ...said } = classify(e, secretValues);
       // a failed update that was rolled back leaves the app installed and running on the previous release
       const rolledBack = (op.kind === 'update' || op.kind === 'seal' || op.kind === 'move' || op.kind === 'restore' || op.kind === 'backup') && this.opResult?.['rolledBack'] === true;
       // A stale plan (the catalog moved on before the queue reached it) changed nothing: the app keeps its state,
@@ -419,6 +422,10 @@ export class OperationRunner {
       if (stale && op.kind === 'install') this.ctx.service.takeInstallLocationSecret(plan.id);
       const split = rolledBack ? splitOneTime({ instanceId: inst.id, name: inst.name, ...(this.opResult ?? {}) }) : null;
       const result = split?.stored;
+      const installState = rolledBack ? 'installed' : stale && op.kind !== 'install' ? inst.installState : installStateAfterFailure(op.kind, repo.resources(inst.id).some((r) => r.kind === 'container'), inst.installState, code, inst.everInstalled);
+      // #47: end on the button that settles it
+      const button = !inst.everInstalled ? 'Try again' : installState === 'retained' ? 'Reinstall' : installState === 'failed' || installState === 'needs_action' ? 'Repair' : null;
+      const nextAction = said.retryable && !stale && !rolledBack ? `${said.nextAction} ${button ? `Then open ${inst.displayName ?? inst.name} and choose ${button} (or run: harbor ${button === 'Reinstall' ? 'reinstall' : 'repair'} ${inst.name}).` : 'Then try again.'}` : said.nextAction;
       if (split) this.ctx.service.keepOneTimeResult(op.id, split.memory);
       this.opResult = null;
       this.ctx.log.warn(`${op.kind} ${state}: ${message}`, { operationId: op.id, instanceId: inst.id, code });
@@ -426,7 +433,7 @@ export class OperationRunner {
         repo.finishOperation(op.id, state, { errorCode: code, errorMessage: message, nextAction, ...(result ? { result } : {}) });
         repo.updateInstance(inst.id, {
           lastOperationId: op.id,
-          installState: rolledBack ? 'installed' : stale && op.kind !== 'install' ? inst.installState : installStateAfterFailure(op.kind, repo.resources(inst.id).some((r) => r.kind === 'container'), inst.installState, code),
+          installState,
           readiness: rolledBack ? 'healthy' : stale ? inst.readiness : 'unknown',
         });
         repo.syncActiveOperation(inst.id); // decision 183: the next waiting item of this app, if any
@@ -441,6 +448,7 @@ export class OperationRunner {
         }
         repo.bumpGeneration(inst.id);
         repo.addEvent({ operationId: op.id, instanceId: inst.id, phase: state, message: `${op.kind} ${state}: ${message}` });
+        if (raw) repo.addEvent({ operationId: op.id, instanceId: inst.id, phase: state, message: `in its own words: ${raw}` });
       });
       // One row per failed operation (unique id in the key): auto-updates and background redeploys surface here.
       // A backup whose app runs again is reported by the backup worker itself (one row per app, resolved by the next success).
@@ -451,7 +459,7 @@ export class OperationRunner {
       this.ctx.notifier.notify({
         kind: 'operation-failed',
         severity: 'error',
-        title: rolledBack ? (op.kind === 'seal' ? `Encrypting ${inst.name} failed; it runs unencrypted as before` : op.kind === 'move' ? `Moving ${inst.name} failed; it runs where it was` : op.kind === 'restore' ? `Restoring ${inst.name} failed; it runs as it was before` : `Update of ${inst.name} failed; the previous version is back`) : `${op.kind} of ${inst.name} ${state === 'needs_action' ? 'needs attention' : 'failed'}`,
+        title: rolledBack ? (op.kind === 'seal' ? `Encrypting ${inst.name} failed; it runs unencrypted as before` : op.kind === 'move' ? `Moving ${inst.name} failed; it runs where it was` : op.kind === 'restore' ? `Restoring ${inst.name} failed; it runs as it was before` : `Update of ${inst.name} failed; the previous version is back`) : `${inst.everInstalled ? op.kind : op.kind.replace(/^reinstall$/, 'install')} of ${inst.name} ${state === 'needs_action' ? 'needs attention' : 'failed'}`,
         body: `${message} Next: ${nextAction}`,
         instanceId: inst.id,
         dedupeKey: `operation-failed:${op.id}`,
@@ -514,8 +522,10 @@ export class OperationRunner {
     return path.join(home, 'volumes', composeVolume);
   }
 
-  private async createOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, planned: PlanRow['proposal']['storage'], homeDir: string | null = null): Promise<void> {
+  // retry (#47): a first try already made some of them; those are kept and `verifyOwnedVolumes` checks them all after.
+  private async createOwnedVolumes(op: OperationRow, pkg: LoadedPackage, identity: InstanceIdentity, inst: InstanceRow, planned: PlanRow['proposal']['storage'], homeDir: string | null = null, retry = false): Promise<void> {
     const { docker, repo, ids } = this.ctx;
+    const recorded = new Set(retry ? repo.resources(inst.id).filter((r) => r.kind === 'volume').map((r) => r.role) : []);
     for (const claim of pkg.manifest.storage ?? []) {
       const choice = planned.find((s) => s.id === claim.id);
       if (choice?.hostPath) {
@@ -530,8 +540,17 @@ export class OperationRunner {
         this.event(op, 'preparing', `using your folder ${hostPath} for ${claim.purpose}${choice.readOnly ? ' (read-only)' : ''}`);
         continue;
       }
+      if (recorded.has(claim.composeVolume)) continue;
       const name = ownedVolumeName(identity, claim.composeVolume);
       const existing = await docker.inspectVolume(name);
+      const token0 = existing?.labels[LABELS.token];
+      if (retry && existing && token0 && existing.labels[LABELS.instance] === inst.id && existing.labels[LABELS.installation] === identity.installationId) {
+        // made by the cut try, which had no time to write it down
+        const device = homeDir ? this.homeVolumeDir(homeDir, claim.composeVolume) : null;
+        if (device) mkdirSync(device, { recursive: true, mode: 0o700 });
+        repo.upsertResource({ instanceId: inst.id, kind: 'volume', role: claim.composeVolume, dockerId: null, name, token: token0, metadata: { createdAt: existing.createdAt, storageId: claim.id, ...(device ? { homePath: device } : {}) } });
+        continue;
+      }
       if (existing) {
         throw new HarborError('OWNERSHIP_CONFLICT', `volume ${name} already exists and was not created by this instance`, {
           nextAction: 'Inspect the volume manually. Harbor never reuses or deletes a volume it did not create for this instance.',
@@ -609,12 +628,12 @@ export class OperationRunner {
 
   // restored (decision 153): the secrets came back with a restore point; a value that exists is the one the
   // app's data was created with, so it is kept instead of refused.
-  private generateSecrets(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow, secretsDir: string, opts: { restored?: boolean } = {}): void {
+  private generateSecrets(op: OperationRow, pkg: LoadedPackage, inst: InstanceRow, secretsDir: string, opts: { restored?: boolean; retry?: boolean } = {}): void {
     const refs = [...inst.secrets];
     for (const s of pkg.manifest.secrets ?? []) {
-      if (opts.restored && secretExists(secretsDir, s.id)) {
+      if ((opts.restored || opts.retry) && secretExists(secretsDir, s.id)) {
         if (!refs.some((r) => r.id === s.id)) refs.push({ id: s.id, file: path.join('secrets', s.id) });
-        this.event(op, 'preparing', `kept the restored secret ${s.id}`);
+        this.event(op, 'preparing', `kept the ${opts.retry ? '' : 'restored '}secret ${s.id}`);
         continue;
       }
       if (s.source === 'operator') {
@@ -625,7 +644,7 @@ export class OperationRunner {
             this.event(op, 'preparing', `optional secret ${s.id} was left empty; its variable stays unset`);
             continue;
           }
-          throw new HarborError('SECRET_MISSING', `the value you provided for ${s.id} is gone (Harbor restarted after you submitted)`, { nextAction: 'Remove this failed install, then install again and type the value in the review dialog.' });
+          throw new HarborError('SECRET_MISSING', `the value you provided for ${s.id} is gone (Harbor restarted after you submitted)`, { nextAction: 'Try again and type the value in the review.' });
         }
         writeOperatorSecret(secretsDir, s.id, v, { replace: false });
         if (!refs.some((r) => r.id === s.id)) refs.push({ id: s.id, file: path.join('secrets', s.id) });
@@ -873,7 +892,7 @@ export class OperationRunner {
     if (this.stopping && !result.ok) throw new InterruptedError();
     if (!result.ok) {
       repo.updateInstance(inst.id, { readiness: 'unhealthy', observedAt: repo.now() });
-      throw new HarborError('READINESS_TIMEOUT', `readiness check did not pass within ${health.deadlineSeconds}s (last: ${result.last.status ?? result.last.error}); containers were kept for inspection`);
+      throw new HarborError('READINESS_TIMEOUT', notReady(pkg.manifest.metadata.name, health, result.last));
     }
     this.event(op, 'checking', `readiness passed after ${result.attempts} attempt(s) with status ${result.last.status}`);
     await this.runAfterStartHook(op, pkg, inst, containers);
@@ -1624,18 +1643,33 @@ export class OperationRunner {
 
   // ---------- operations
 
-  private async install(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
+  // retry (#47, "Try again"): the first install never finished. The same steps, each going on from what is there.
+  private async install(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[], retry = false): Promise<void> {
     const { repo, config } = this.ctx;
-    this.phase(op, 'applying', 'preparing', 'revalidating package and plan');
+    this.phase(op, 'applying', 'preparing', retry ? 'checking what the first try left' : 'revalidating package and plan');
     await this.engineOrThrow();
     // Decision 120: refuse before anything is created when a default-key home could not get this
     // machine's wrapping (the daemon restarted between plan and apply, and nobody logged in since).
     if (plan.proposal.location?.defaultKey && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then install again.' });
-    const pkg = this.planPackage(inst.packageId, inst.revision, plan.proposal.releaseHashes);
+    if (retry) {
+      await this.clearLeftovers(op, inst, 'preparing', true);
+      inst = this.takeRetryPorts(op, plan, inst);
+    }
+    const release = retry ? retryRelease(this.ctx, inst) : { pkg: this.planPackage(inst.packageId, inst.revision, plan.proposal.releaseHashes), stored: false };
+    const { pkg } = release;
     const identity = identityFor(this.ctx.installationId, inst.id);
     const dirs = this.dirs(inst);
-    writeReleaseSnapshot(dirs.release, pkg);
-    this.event(op, 'preparing', `stored release snapshot for ${pkg.id} revision ${pkg.revision}`);
+    if (!release.stored) {
+      if (retry) {
+        rmSync(dirs.release, { recursive: true, force: true }); // incomplete: the cut try was writing it
+        this.dirs(inst);
+      }
+      writeReleaseSnapshot(dirs.release, pkg);
+      this.event(op, 'preparing', `stored release snapshot for ${pkg.id} revision ${pkg.revision}`);
+    }
+    // decision 180: the values chosen in the review (a restore brought back the ones it had instead); stored first, so a
+    // later try still has them
+    if (!plan.proposal.restore && Object.keys(this.chosenSettings).length) this.storeSettings(op, pkg.manifest, this.chosenSettings);
     // Install-location: create the encrypted app home first (manifest +
     // dual-key envelope), seal its volumes dir with fscrypt when the kernel
     // supports it, then root every managed volume inside it. The passphrase
@@ -1645,11 +1679,17 @@ export class OperationRunner {
     let homeDir: string | null = null;
     if (plan.proposal.location) {
       homeDir = await this.createAppHomeForInstall(op, plan, inst, pkg);
+    } else if (retry) {
+      const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
+      if (home) {
+        await this.reconcileAdoptedSeal(op, inst, home);
+        await this.ensureKernelUnlocked(op, inst, home);
+        homeDir = home.name;
+      }
     }
-    await this.createOwnedVolumes(op, pkg, identity, inst, plan.proposal.storage, homeDir);
-    this.generateSecrets(op, pkg, inst, dirs.secrets, { restored: Boolean(plan.proposal.restore) });
-    // decision 180: the values chosen in the review (a restore brought back the ones it had instead)
-    if (!plan.proposal.restore && Object.keys(this.chosenSettings).length) this.storeSettings(op, pkg.manifest, this.chosenSettings);
+    await this.createOwnedVolumes(op, pkg, identity, inst, plan.proposal.storage, homeDir, retry);
+    if (retry) await this.verifyOwnedVolumes(op, pkg, identity, inst);
+    this.generateSecrets(op, pkg, inst, dirs.secrets, { restored: Boolean(plan.proposal.restore), retry });
     // decision 184: the internet access chosen in the review (a restore brought back the one it had instead)
     if (!plan.proposal.restore && plan.proposal.internet?.choice) writeInternetChoice(this.ctx.config.stateDir, inst.id, plan.proposal.internet.choice);
     // decision 195: the password chosen on the install page (a restore brought back the login it had instead)
@@ -1681,6 +1721,8 @@ export class OperationRunner {
     // Decision 138: generated values the package marks as shown once (never in DTOs or logs afterwards)
     const shown = shownOnce(pkg, values);
     if (shown.length) this.opResult = { ...(this.opResult ?? {}), shownOnce: shown };
+    // a password the failed try made was never shown
+    if (retry && !this.freshLogins.length && secretExists(dirs.secrets, LOGIN_PASSWORD_SECRET)) this.freshLogins.push({ id: LOGIN_PASSWORD_SECRET, label: `${pkg.manifest.metadata.name} password`, value: readOperatorSecret(dirs.secrets, LOGIN_PASSWORD_SECRET) });
     // Main address chosen at install (decision 116): publish on the tailnet / a domain and make it primary,
     // in the same operation. The provisioned admin login (if any) wins the one `credentials` slot.
     if (plan.proposal.exposure) {
@@ -1688,6 +1730,24 @@ export class OperationRunner {
       await this.expose(op, plan, repo.instance(inst.id) ?? inst, sink);
       this.opResult = { ...prior, ...(this.opResult ?? {}), ...(prior['credentials'] ? { credentials: prior['credentials'], credentialsLabel: prior['credentialsLabel'] } : {}) };
     }
+  }
+
+  // A retry plan may bring new ports: something else took one of the first ones. Claimed and recorded before anything uses it.
+  private takeRetryPorts(op: OperationRow, plan: PlanRow, inst: InstanceRow): InstanceRow {
+    const { repo } = this.ctx;
+    const moved = plan.proposal.endpoints.filter((e) => inst.endpoints.some((o) => o.id === e.id && o.hostPort !== e.hostPort));
+    const claims = repo.claimedPorts();
+    for (const e of moved) if (claims.some((c) => c.port === e.hostPort)) throw new HarborError('PORT_CONFLICT', `port ${e.hostPort} was claimed by another app since planning`);
+    repo.transaction(() => {
+      for (const e of moved) {
+        repo.releasePort(inst.endpoints.find((o) => o.id === e.id)!.hostPort, inst.id);
+        repo.claimPort(e.hostPort, inst.id, e.id);
+      }
+      if (moved.length) repo.updateInstanceRelease(inst.id, { revision: inst.revision, releaseHashes: inst.releaseHashes, endpoints: plan.proposal.endpoints });
+      repo.updateInstance(inst.id, { installState: 'installing', desired: 'running' });
+    });
+    for (const e of moved) this.event(op, 'preparing', `using port ${e.hostPort} for ${e.id}: the first one is taken`);
+    return repo.instance(inst.id) ?? inst;
   }
 
   // Create the encrypted app home for an install-location install. Returns the
@@ -2160,8 +2220,9 @@ export class OperationRunner {
     return containers;
   }
 
-  private async reinstall(op: OperationRow, _plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
+  private async reinstall(op: OperationRow, plan: PlanRow, inst: InstanceRow, sink: string[]): Promise<void> {
     const { repo, config } = this.ctx;
+    if (neverInstalled(inst)) return this.install(op, plan, inst, sink, true);
     this.phase(op, 'applying', 'preparing', 'loading stored release and verifying retained data');
     await this.engineOrThrow();
     const dirs = this.dirs(inst);
@@ -2492,11 +2553,11 @@ export class OperationRunner {
         repo.updateInstance(inst.id, { installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', observedAt: repo.now() });
         this.event(op, 'rollback', `${inst.name} is back on revision ${before.revision}; your data was not changed by Harbor`);
         this.opResult = { fromRevision: u.fromRevision, toRevision: u.toRevision, rolledBack: true };
-        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reason}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again.', reason: 'rolled-back' });
+        throw new HarborError('OPERATION_FAILED', `the update to revision ${u.toRevision} failed (${reasonOf(e)}); ${inst.name} was rolled back to revision ${before.revision} and is running`, { nextAction: 'Check the new release (images, health path); the app keeps running on the previous revision until you try again.', reason: 'rolled-back' });
       } catch (re) {
         if (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back') throw re;
         this.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `the update failed (${reason}) and the rollback did not complete (${re instanceof Error ? re.message : String(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs the last stored release again (drawer → Repair, or harbor repair ${inst.name}).` });
+        throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs the last stored release again (drawer → Repair, or harbor repair ${inst.name}).` });
       }
     } finally {
       // leave the previous release around for one more look when the update succeeded; delete when it rolled back
@@ -2589,9 +2650,9 @@ export class OperationRunner {
       } catch (re) {
         if (re instanceof InterruptedError) throw re;
         this.event(op, 'rollback', `putting it back failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed (${reason}) and it could not be started on its plain volumes again`, { nextAction: `Its plain volumes are untouched. Repair it (harbor repair ${inst.name}).` });
+        throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed (${reasonOf(e)}) and it could not be started on its plain volumes again`, { nextAction: `Its plain volumes are untouched. Repair it (harbor repair ${inst.name}).` });
       }
-      throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed: ${reason}`, { nextAction: 'It runs unencrypted as before. Fix the cause (free space, sealing support on this disk), then try again.' });
+      throw new HarborError('OPERATION_FAILED', `encrypting ${inst.name} failed: ${reasonOf(e)}`, { nextAction: 'It runs unencrypted as before. Fix the cause (free space, sealing support on this disk), then try again.' });
     }
     this.phase(op, 'applying', 'cleaning', 'deleting the plain volumes now that the sealed copy runs');
     await this.clearOldCopy(op, inst, `${inst.name} is encrypted and runs, but the old unencrypted copy of its data`);
@@ -2694,9 +2755,9 @@ export class OperationRunner {
         } catch (re) {
           if (re instanceof InterruptedError) throw re;
           this.event(op, 'rollback', `starting it where it was failed too: ${re instanceof Error ? re.message : String(re)}`);
-          throw new HarborError('OPERATION_FAILED', `moving ${inst.name} failed (${reason}) and it could not be started where it was`, { nextAction: `Its data at ${source} is untouched. Repair it (harbor repair ${inst.name}).` });
+          throw new HarborError('OPERATION_FAILED', `moving ${inst.name} failed (${reasonOf(e)}) and it could not be started where it was`, { nextAction: `Its data at ${source} is untouched. Repair it (harbor repair ${inst.name}).` });
         }
-        throw new HarborError('OPERATION_FAILED', `moving ${inst.name} failed: ${reason}`, { nextAction: `It runs from ${source} as before. Fix the cause (free space, an ext4 drive), then try again.` });
+        throw new HarborError('OPERATION_FAILED', `moving ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `It runs from ${source} as before. Fix the cause (free space, an ext4 drive), then try again.` });
       }
     } finally {
       zeroKey(masterKey);
@@ -2848,9 +2909,9 @@ export class OperationRunner {
         this.opResult = { rolledBack: true };
       } catch (re) {
         this.event(op, 'rollback', `starting it as it was failed too: ${re instanceof Error ? re.message : String(re)}`);
-        throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed (${reason}) and it could not be started as it was`, { nextAction: movedAside ? `Its previous data is at ${existsSync(aside) ? aside : home}. Repair it (harbor repair ${inst.name}).` : `Repair it (harbor repair ${inst.name}).` });
+        throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed (${reasonOf(e)}) and it could not be started as it was`, { nextAction: movedAside ? `Its previous data is at ${existsSync(aside) ? aside : home}. Repair it (harbor repair ${inst.name}).` : `Repair it (harbor repair ${inst.name}).` });
       }
-      throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed: ${reason}`, { nextAction: `It runs as it was before. Check the place in Settings → Backups, then try again.` });
+      throw new HarborError('OPERATION_FAILED', `restoring ${inst.name} failed: ${reasonOf(e)}`, { nextAction: `It runs as it was before. Check the place in Settings → Backups, then try again.` });
     } finally {
       zeroKey(masterKey);
     }
@@ -3001,7 +3062,7 @@ export function caddyLanHttps(ctx: Ctx): CaddyLanHttps | null {
 
 // ---------- exposure helpers (module scope; used by the class below via prototype extension)
 
-// install: failed (Remove cleans up; never eligible for reinstall unless it once succeeded).
+// install (and its Try again): failed; Try again goes on from there, Uninstall completely cleans up.
 // reinstall: back to retained when nothing was created, so the operator can fix data and retry;
 //            failed once containers exist. start/stop/remove: needs_action (inspect, then stop/remove).
 // exposure kinds: the app itself is untouched by a failed publish/withdraw, so its install state stays.
@@ -3025,8 +3086,8 @@ export function operationDeadlineMs(kind: OperationRow['kind'], config: { imageP
   return 2 * config.startTimeoutMs + 30 * min;
 }
 
-function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boolean, current: InstanceRow['installState'], code?: ErrorCode): InstanceRow['installState'] {
-  if (kind === 'install') return 'failed';
+function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boolean, current: InstanceRow['installState'], code?: ErrorCode, everInstalled = true): InstanceRow['installState'] {
+  if (kind === 'install' || (kind === 'reinstall' && !everInstalled)) return 'failed';
   // Docker was unreachable: a start/stop/restart changed nothing, so the app keeps its state (found live: a
   // running app went needs_action for good because a start ran while Docker restarted).
   if (code === 'DOCKER_UNAVAILABLE' && (kind === 'start' || kind === 'stop' || kind === 'restart')) return current;
@@ -3035,7 +3096,16 @@ function installStateAfterFailure(kind: OperationRow['kind'], hasContainers: boo
   return 'needs_action';
 }
 
-export function classify(e: unknown, secrets: string[]): { code: ErrorCode; message: string; nextAction: string; state: 'failed' | 'needs_action' } {
+// UX-6: message = the plain sentence when Harbor knows what the failure means; raw = the original text then (it goes to
+// the technical steps). retryable = nextAction is only the cause to fix, and trying the same again is what follows.
+export function classify(e: unknown, secrets: string[]): { code: ErrorCode; message: string; nextAction: string; state: 'failed' | 'needs_action'; raw: string | null; retryable: boolean } {
+  const base = classifyRaw(e, secrets);
+  const plain = explain(e);
+  if (plain && !(e instanceof HarborError)) return { ...base, message: plain.message, nextAction: plain.fix, raw: base.message, retryable: true };
+  return { ...base, raw: null, retryable: HarborError.is(e, 'READINESS_TIMEOUT') || e instanceof ComposeError };
+}
+
+function classifyRaw(e: unknown, secrets: string[]): { code: ErrorCode; message: string; nextAction: string; state: 'failed' | 'needs_action' } {
   const redact = (s: string) => secrets.reduce((acc, v) => (v ? acc.split(v).join('[redacted]') : acc), s);
   if (e instanceof HarborError) {
     const needsAction: ErrorCode[] = ['OWNERSHIP_CONFLICT', 'DATA_MISSING', 'SECRET_MISSING', 'STATE_CHANGED'];
@@ -3046,7 +3116,7 @@ export function classify(e: unknown, secrets: string[]): { code: ErrorCode; mess
     return {
       code: 'OPERATION_FAILED',
       message: redact(e.message),
-      nextAction: timedOut ? 'The Compose command timed out; inspect the instance and Docker. Resources were kept.' : 'Inspect the operation events and Docker; resources were kept for diagnosis.',
+      nextAction: timedOut ? 'Docker did not finish in time. Nothing was deleted.' : 'The technical steps say what Docker answered. Nothing was deleted.',
       state: timedOut ? 'needs_action' : 'failed',
     };
   }

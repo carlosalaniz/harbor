@@ -291,6 +291,11 @@ export interface ExposureDto {
   isPrimary: boolean;
 }
 
+export interface AppRecoveryDto {
+  message: string;
+  actions: { kind: 'reinstall' | 'restart' | 'seal' | 'move'; label: string; location?: { dir: string } }[];
+}
+
 export interface InstanceSummary {
   id: string;
   name: string;
@@ -327,6 +332,9 @@ export interface InstanceSummary {
   // removed, unmounted, or swapped). The app is stopped; Start is refused
   // until the right folder is back or the operator adopts the new one.
   needsDrive: { path: string; purpose: string; detail: string } | null;
+  // set when the last change to this app failed or was cut short: what happened, and what settles it (first = primary).
+  // Each action is a plan of that kind (reviewed like any other). null = nothing to settle.
+  recovery?: AppRecoveryDto | null;
   // install-location apps: the encrypted home on the drive (null = system disk).
   // state locked means this machine cannot read it yet (BFU or foreign drive).
   home: AppHomeDto | null;

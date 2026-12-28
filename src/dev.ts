@@ -11,6 +11,7 @@ import { openState } from './state/db.js';
 import { Repo } from './state/repo.js';
 import { systemClock } from './util.js';
 import { devGpu } from './system/gpu.js';
+import { ComposeError } from './docker/adapter.js';
 import { FakeDocker, holdPull } from './docker/fake.js';
 import { homedir } from 'node:os';
 
@@ -77,6 +78,7 @@ const daemon = await startDaemon(config, socket ? {} : { gpu: devGpu(process.env
 // decision 183 (e2e, fake mode only): HARBOR_DEV_FAKE_CONTROL=<file> holds fake pulls. The file is read when a pull
 // starts and again every 150 ms while it waits, so a test releases a pull that already started:
 // {"hold": true, "match": "<image substring>"} holds until the file no longer matches (write {} to release);
+// {"fail": "no such host", "match": "…"} makes a matching pull fail with that text (#47).
 // {"pullDelayMs": 8000, "match": "…"} holds at most that long. No file, bad JSON or no match = instant.
 const control = process.env['HARBOR_DEV_FAKE_CONTROL'];
 if (control && daemon.ctx.docker instanceof FakeDocker) {
@@ -87,7 +89,11 @@ if (control && daemon.ctx.docker instanceof FakeDocker) {
       return null;
     }
   };
-  daemon.ctx.docker.behaviour.pullWait = (images) => holdPull(images, read);
+  daemon.ctx.docker.behaviour.pullWait = async (images) => {
+    const c = read() as { fail?: string; match?: string } | null;
+    if (typeof c?.fail === 'string' && images.some((i) => i.includes(c.match ?? ''))) throw new ComposeError(`docker compose pull failed (exit 1): ${c.fail}`, { command: ['pull'], exitCode: 1, stderrTail: c.fail, timedOut: false });
+    await holdPull(images, read);
+  };
 }
 console.error(`[dev] ${daemon.url}  docker=${daemon.ctx.docker.description}  ui=${config.uiDir ?? '(not built; run pnpm build:web)'}`);
 const stop = () => void daemon.close().then(() => process.exit(0));

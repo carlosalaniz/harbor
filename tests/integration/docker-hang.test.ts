@@ -66,6 +66,7 @@ describe('watchdogs for a wedged Docker Engine (issue #12)', () => {
     expect((await next).op.state).toBe('succeeded');
     await new Promise((r) => setTimeout(r, 300));
     expect(repo.operation(stopId)!.state).toBe('needs_action');
+    expect(repo.operation(stopId)!.nextAction).toMatch(/choose Repair/);
     expect(repo.eventsForOperation(stopId).length).toBe(events);
     const after = repo.instance(app.id)!;
     expect({ gen: after.generation, desired: after.desired, installState: after.installState }).toEqual({ gen: before.generation, desired: before.desired, installState: before.installState });

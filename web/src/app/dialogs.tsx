@@ -9,6 +9,7 @@ import { gpuReviewText } from './gpu-text';
 import { DriveIcon, GlobeIcon, LockIcon, PeopleIcon } from './icons';
 import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from './internet-text';
 import type { Action, Console } from './store';
+import { isRetry, retrySummary } from './Recovery';
 import { DOING, VERB, capitalize as cap, isRunning, notCancellableReason, whoOf } from './queue';
 import { SettingFields } from './settings-fields';
 import { GithubPicker } from './github-picker';
@@ -144,7 +145,8 @@ function SecretFields({ plan, values, onChange }: { plan: PlanDto; values: Recor
         </label>
       ))}
       <p className="muted small">
-        {asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's drawer shows it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
+        {asked.some((s) => s.id === 'harbor.passphrase') && 'Harbor does not keep the encryption passphrase: write it down. '}
+        {asked.every((s) => s.id === 'harbor.passphrase') ? null : asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's drawer shows it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
       </p>
     </fieldset>
   );
@@ -241,10 +243,10 @@ export function PlanDialog({ c }: { c: Console }) {
   const needsPermission = plan ? (plan.permissions.length > 0 || opensPorts.length > 0) && !permissionsAccepted : false;
   const settingProblem = chosenSettings.problem;
   const typed = Object.fromEntries(Object.entries(secretValues).filter(([id, v]) => v !== '' || plan?.secrets.find((s) => s.id === id)?.ask === 'optional' && plan.kind === 'configure'));
-  const title = plan ? (plan.kind === 'install' && pending.kind === 'restore-app' ? 'Review restore' : plan.kind === 'configure' && internetOnly(plan) ? 'Review internet access' : pending.kind === 'configure' && pending.login ? 'Review login' : `Review ${verb(plan.kind)}`) : `Planning ${pending.kind === 'restore-app' ? 'restore' : verb(pending.kind)}…`;
+  const title = plan ? (isRetry(pending) ? 'Review: try again' : plan.kind === 'install' && pending.kind === 'restore-app' ? 'Review restore' : plan.kind === 'configure' && internetOnly(plan) ? 'Review internet access' : pending.kind === 'configure' && pending.login ? 'Review login' : `Review ${verb(plan.kind)}`) : `Planning ${pending.kind === 'restore-app' ? 'restore' : verb(pending.kind)}…`;
   const appName = plan ? (c.data.catalog.find((i) => i.id === plan.packageId)?.name ?? plan.name) : '';
   const displayName = plan ? (plan.name === plan.packageId ? appName : `${appName} (${plan.name})`) : '';
-  const approveLabel = !plan ? '…' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? 'Update now' : plan.kind === 'expose' ? 'Publish' : plan.kind === 'unexpose' ? 'Withdraw' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
+  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? 'Update now' : plan.kind === 'expose' ? 'Publish' : plan.kind === 'unexpose' ? 'Withdraw' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
   return (
     <Dialog title={c.locked ? 'Type your password to continue' : title} onClose={c.cancel}>
       {c.locked && <UnlockPrompt onUnlock={c.unlockAndRetry} />}
@@ -260,7 +262,7 @@ export function PlanDialog({ c }: { c: Console }) {
       )}
       {plan && (
         <div className="plan">
-          <p className="lead">{humanSummary(plan, displayName)}</p>
+          <p className="lead">{isRetry(pending) ? retrySummary(displayName) : humanSummary(plan, displayName)}</p>
           <ul className="plain facts-list">
             {plan.endpoints.length > 0 && plan.kind === 'install' && (
               // decision 157: the same words as the install page — who can reach it, at which address

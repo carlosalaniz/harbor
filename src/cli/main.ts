@@ -4,6 +4,7 @@ import type { AppBackupsDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDt
 import { defaultInstallLocation } from '../storage/install-location.js';
 import { validatePackageFolder } from '../packages/validate-folder.js';
 import type { PassphraseCheckDto, RecoveryKeyCheckDto, SpaceDto, SpacesDto } from '../contracts/api.js';
+import { repairStep } from './repair.js';
 import { recoveryCheckLines } from '../recovery-check-text.js';
 import { SHARED_WARNING } from '../planner/spaces.js';
 import type { AddSourceResult, CatalogItemDto, GithubAccountDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, PackageSourceDto, PlanDto, PlatformToolDto, OperationQueueDto, QueueableKind, SystemDto, SystemHostDto, UiExposureDto, AppearanceDto, PackageImportResultDto, SelfUpdateStatusDto, CatalogStatusDto } from '../contracts/api.js';
@@ -1613,12 +1614,17 @@ program
 program
   .command('repair <instance>')
   .alias('retry')
-  .description('run an app left in needs_action/failed again from its stored release (re-render, recreate, check readiness); data, secrets, ports and addresses stay')
+  .description('settle an app whose last change failed or was cut short: an install that never finished is tried again, a cut encryption or move is cleaned up (and started over with --again), anything else runs again from its stored release; data, secrets, ports and addresses stay')
+  .option('--again', 'after a cut encryption or move: delete the unfinished copy and start it over, instead of only cleaning up', false)
+  .option('--secret <id=@file|id=->', 'a value the failed install still needs, from a file or stdin; prompted on a terminal otherwise (repeatable)', (v: string, acc: string[]) => [...acc, v], [] as string[])
   .option('--yes', 'approve without prompting', false)
   .option('--no-wait', 'return after submission')
-  .action(async (ref: string, opts: { yes: boolean; wait: boolean }) => {
+  .action(async (ref: string, opts: { yes: boolean; wait: boolean; again: boolean; secret: string[] }) => {
     const api = client();
-    await approveAndApply(api, await createPlan(api, 'restart', ref), { yes: opts.yes, wait: opts.wait });
+    const actions = (await resolveInstance(api, ref)).recovery?.actions ?? [];
+    const step = repairStep(actions, opts.again);
+    const secrets = await readSecretFlags(opts.secret);
+    await approveAndApply(api, await createPlan(api, step.kind, ref, undefined, step.location ? { location: step.location } : {}), { yes: opts.yes, wait: opts.wait, secrets });
   });
 
 for (const kind of ['start', 'stop', 'restart', 'remove', 'reinstall'] as const) {
@@ -1628,7 +1634,7 @@ for (const kind of ['start', 'stop', 'restart', 'remove', 'reinstall'] as const)
       kind === 'remove'
         ? 'stop and delete containers; retain data volumes, secrets, name and ports'
         : kind === 'reinstall'
-          ? 'reinstall the exact stored release into a removed (retained) instance'
+          ? 'reinstall the exact stored release into a removed (retained) instance, or try an install that never finished again'
           : kind === 'restart'
             ? 'recreate a running app with its current addresses (after changing network settings); data, secrets and ports stay. Also repairs an app left in needs_action/failed'
             : `${kind} an installed instance`,

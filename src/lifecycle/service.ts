@@ -28,6 +28,7 @@ import type { LoadedPackage } from '../contracts/types.js';
 import { compareRevisions, type LoadedPackageWithOrigin, type PackageStore } from '../packages/store.js';
 import { browserUrlFor, managementOrigin } from '../config.js';
 import { HarborError, personCanResolve } from '../errors.js';
+import { LABELS } from '../naming.js';
 import { copyNote, identityFor, oneCopyNextAction, ownedVolumeName, proposeName, type InstanceIdentity } from '../planner/identity.js';
 import { allocateEndpoints } from '../planner/ports.js';
 import { renderCompose } from '../planner/render.js';
@@ -55,7 +56,9 @@ import type { ExposureDto, ExposureVia, PassphraseCheckDto, RecoveryKeyCheckDto 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOSTNAME_RE, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
 import { retainedExposures } from './retained-exposures.js';
-import { leftoverChange, unfinishedOf } from './unfinished.js';
+import { leftoverChange, unfinishedOf, type Unfinished } from './unfinished.js';
+import { recoveryOf } from './recovery.js';
+import { originalInstall, PASSPHRASE_SECRET, passphraseQuestion, retryChanges, retryRelease } from './retry-install.js';
 import { instanceDir, loadReleaseSnapshot, loginSecretId, readLoginChoices, readOperatorSecret as readOperatorSecretFile, readResourceChoice, readRuntimeModel, readSecret, readSettingOverrides, secretExists } from './instance-dir.js';
 import { packageVersionOf } from '../packages/version.js';
 import { assertNever } from '../assert-never.js';
@@ -1246,12 +1249,12 @@ export class ApplicationService {
 
   // Read-time look that is not a column: links, operator secrets and Hide from Home (decision 131: the
   // operator's per-app choice in the `home.hidden` setting wins over the package's suggestion).
-  private extraLook(i: InstanceRow, meta: { version: string | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null }): ReturnType<ApplicationService['linkLook']> & { version: string | null; hiddenFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; settings: NonNullable<InstanceSummary['settings']>; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits'] } {
+  private extraLook(i: InstanceRow, meta: { version: string | null; operatorSecrets: SecretClaim[]; revealableSecrets: SecretClaim[]; links: LinkClaim[]; settings: ManifestSetting[]; hideFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; mainService: ComposeSourceService | null }): ReturnType<ApplicationService['linkLook']> & { version: string | null; hiddenFromHome: boolean; apiOnly: boolean; ports: FixedPortDto[]; settings: NonNullable<InstanceSummary['settings']>; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits']; recovery: InstanceSummary['recovery'] } {
     const choice = this.ctx.repo.setting<Record<string, boolean>>('home.hidden')?.[i.id];
     // decision 180: effective values (the operator's overrides, else the installed release's defaults)
     const settings = meta.settings.length ? settingDtos({ settings: meta.settings }, readSettingOverrides(this.ctx.config.stateDir, i.id)) : [];
     const login = i.installState === 'retained' ? null : this.appLogin(i);
-    return { ...this.linkLook(i, meta), version: meta.version, hiddenFromHome: choice ?? meta.hideFromHome, apiOnly: meta.apiOnly, ports: meta.ports, settings, ...(login ? { login } : {}), ...(this.ctx.egress ? { internet: this.ctx.egress.internetDto(i) } : {}), ...(this.ctx.advertise && i.installState !== 'retained' ? { announce: this.ctx.advertise.statusFor(i) } : {}), ...(meta.mainService ? { limits: this.resourcesDto(i, meta.mainService) } : {}) };
+    return { ...this.linkLook(i, meta), recovery: recoveryOf(this.ctx.repo, i), version: meta.version, hiddenFromHome: choice ?? meta.hideFromHome, apiOnly: meta.apiOnly, ports: meta.ports, settings, ...(login ? { login } : {}), ...(this.ctx.egress ? { internet: this.ctx.egress.internetDto(i) } : {}), ...(this.ctx.advertise && i.installState !== 'retained' ? { announce: this.ctx.advertise.statusFor(i) } : {}), ...(meta.mainService ? { limits: this.resourcesDto(i, meta.mainService) } : {}) };
   }
 
   // Decision 205: this machine's size; CPU and memory limits are bounded by it.
@@ -2640,8 +2643,8 @@ export class ApplicationService {
         );
         break;
       case 'reinstall':
+        if (!inst.everInstalled) return this.retryInstallPlan(inst, actor, now, expiresAt);
         if (inst.installState !== 'retained') throw new HarborError('INVALID_STATE', `reinstall requires a removed (retained) instance; ${inst.name} is ${inst.installState}`);
-        if (!inst.everInstalled) throw new HarborError('INVALID_STATE', `instance ${inst.name} never completed an installation; manual investigation is required`, { nextAction: 'Inspect the instance and its resources manually. Automatic reinstall only applies to previously successful instances.' });
         this.refuseUnreachableHome(inst, 'reinstall');
         // decision 193: putting a removed app back is an install again (its stored release; any source but the catalog)
         this.refuseUntrusted(loadReleaseSnapshot(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'release'), inst.packageId).manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', inst.name, {});
@@ -2676,11 +2679,160 @@ export class ApplicationService {
     return this.plan(plan.id);
   }
 
+  // "Try again" (#47): the first install never finished; go on with the same app and the same choices.
+  private async retryInstallPlan(inst: InstanceRow, actor: string, now: Date, expiresAt: string): Promise<PlanDto> {
+    const { repo, ids, config } = this.ctx;
+    if (inst.installState === 'installing' || inst.installState === 'installed') throw new HarborError('INVALID_STATE', `${inst.name} is ${inst.installState}; there is no failed install to try again`);
+    const orig = originalInstall(repo, inst);
+    const { pkg } = retryRelease(this.ctx, inst);
+    const { manifest } = pkg;
+    const appName = manifest.metadata.name;
+    const identity = identityFor(this.ctx.installationId, inst.id);
+    const others = repo.listInstances().filter((i) => i.id !== inst.id);
+    const rows = repo.resources(inst.id);
+    this.refuseUntrusted(manifest, this.ctx.packages.originOf(inst.packageId) ?? 'local', appName);
+    // the encrypted home: the one already made is kept (it must open), one never made is made now
+    const home = this.homeRow(inst.id);
+    const need = this.needsDrive(inst.id);
+    if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: 'Connect the drive at the same place, then try again.' });
+    if (home) this.refuseUnreachableHome(inst, 'try');
+    let location: PlanProposal['location'] = null;
+    if (orig.location && !home) {
+      if (orig.location.defaultKey && !this.ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
+      location = { ...orig.location, dir: this.resolveInstallLocation(orig.location.dir, others, pkg.id) };
+    }
+    const endpoints = await this.retryPorts(pkg, inst);
+    const ports = await this.checkFixedPorts(manifest, inst.id);
+    const permissions = permissionsOf(manifest);
+    const gpu = await this.planGpu(manifest);
+    const folders = Object.fromEntries(orig.storage.filter((s) => s.hostPath).map((s) => [s.id, { hostPath: s.hostPath! }]));
+    const homePathOf = (role: string) => rows.find((r) => r.kind === 'volume' && r.role === role)?.metadata?.['homePath'];
+    const storage = this.resolveStorage(pkg, identity, folders, others).map((s) => (typeof homePathOf(s.composeVolume) === 'string' ? { ...s, homePath: homePathOf(s.composeVolume) as string } : s));
+    // typed and generated values the first try stored are kept; only what is missing is asked for
+    const secretsDir = path.join(instanceDir(config.stateDir, inst.id), 'secrets');
+    const kept = (manifest.secrets ?? []).filter((s) => secretExists(secretsDir, s.id)).map((s) => s.id);
+    const secrets = [...plannedSecrets(manifest, new Set(kept)), ...(location && !location.defaultKey ? [passphraseQuestion(appName)] : [])];
+    const links = this.retryLinks(manifest, inst, identity, orig);
+    // a restore brings its settings, internet choice and login back itself
+    const overrides = readSettingOverrides(config.stateDir, inst.id);
+    const internet = orig.restore ? null : plannedInstallInternet(manifest, inst.name, orig.internet?.choice ?? undefined, this.internetContext());
+    const warnings: string[] = [];
+    let exposure: PlanProposal['exposure'];
+    if (orig.exposure) {
+      const x = orig.exposure;
+      const alloc = endpoints.find((e) => e.id === x.endpointId) ?? endpoints[0]!;
+      try {
+        const t = await this.exposureTarget(x.via, alloc, pkg, appName, x.via === 'public' ? { hostname: x.hostname, protection: x.protection, gated: orig.login !== undefined || appLoginOf(manifest, {})?.locked === 'required' } : {}, warnings, endpoints.map((e) => e.hostPort));
+        if (repo.exposureByAddress(x.via, t.hostname, t.port)) throw new HarborError('NAME_CONFLICT', 'another app uses that address now');
+        exposure = { ...x, ...t };
+      } catch (e) {
+        if (!HarborError.is(e)) throw e;
+        warnings.push(`It will not get the address you chose, ${exposureUrl(x)}: ${e.message}. You can add an address on its page once it runs.`);
+      }
+    }
+    const facts: Omit<PlanProposal, 'changes' | 'warnings'> = {
+      packageId: pkg.id,
+      revision: pkg.revision,
+      name: inst.name,
+      project: inst.project,
+      endpoints,
+      ports,
+      permissions,
+      ...(gpu ? { gpu } : {}),
+      storage,
+      location,
+      secrets,
+      links,
+      ...(!orig.restore && manifest.settings?.length ? { settings: settingDtos(manifest, overrides).map((s) => ({ ...s, change: 'new' as const, ask: true, previous: null })) } : {}),
+      ...(internet ? { internet: internet.internet } : {}),
+      ...(orig.tailnet !== undefined ? { tailnet: orig.tailnet } : {}),
+      ...(orig.login ? { login: orig.login } : {}),
+      ...(orig.restore ? { restore: orig.restore } : {}),
+      ...(exposure ? { exposure } : {}),
+      releaseHashes: inst.releaseHashes,
+    };
+    const newer = this.updateFor(inst, this.currentRevisionsSafe());
+    const proposal: PlanProposal = {
+      ...facts,
+      changes: retryChanges({
+        inst,
+        appName,
+        pkg,
+        cut: unfinishedOf(repo, inst.id),
+        proposal: facts,
+        home: home?.name ?? null,
+        keptSecrets: kept,
+        hasVolume: (role) => rows.some((r) => r.kind === 'volume' && r.role === role),
+        details: [
+          ...requiredLoginChanges(manifest),
+          ...(orig.login?.generate ? [`Ask for ${appName}'s password first: Harbor makes one and shows it once when this finishes`] : []),
+          ...this.fixedPortChanges(ports, permissions),
+          ...(gpu ? gpuChanges(manifest, gpu) : []),
+          ...this.linkChanges(links, appName),
+          ...(internet?.changes ?? []),
+          ...(exposure ? [`Publish it at ${exposureUrl(exposure)} and make that its main address`] : []),
+        ],
+      }),
+      warnings: [
+        ...warnings,
+        ...(internet?.warnings ?? []),
+        ...(location || home ? [] : [NOT_ENCRYPTED_WARNING]),
+        ...(newer ? [`The App Store has a newer ${appName}${newer.version ? ` (${newer.version})` : ''}. If this version fails again, uninstall this copy completely and install the new one.`] : []),
+      ],
+      notes: home && !['defaultKey', 'adopted', 'restored'].some((k) => home.metadata?.[k] === true) ? ['Its own 12 recovery words were not shown, because the first try did not finish. To get new ones, change its passphrase on its page once it runs. Your Harbor recovery key opens it too.'] : [],
+    };
+    await this.validateProspective(pkg, identity, endpoints);
+    const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'reinstall', instanceId: inst.id, proposal, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
+    repo.insertPlan(plan);
+    return this.plan(plan.id);
+  }
+
+  // The ports of the first try, except one something else took since (this app's own containers hold theirs).
+  private async retryPorts(pkg: LoadedPackage, inst: InstanceRow): Promise<EndpointAllocation[]> {
+    const { docker, ports } = this.ctx;
+    let own: Set<number>;
+    let published: number[];
+    try {
+      const mine = (await docker.listContainers({ all: true, labels: { [LABELS.instance]: inst.id } })).filter((c) => c.state === 'running');
+      own = new Set(mine.flatMap((c) => c.ports.map((p) => p.hostPort)));
+      published = await docker.publishedHostPorts();
+    } catch (e) {
+      throw new HarborError('DOCKER_UNAVAILABLE', `cannot query Docker port bindings: ${(e as Error).message}`);
+    }
+    const taken: string[] = [];
+    for (const e of inst.endpoints) if (!own.has(e.hostPort) && (published.includes(e.hostPort) || !(await ports.free(e.hostPort)))) taken.push(e.id);
+    if (!taken.length) return inst.endpoints;
+    const fresh = await this.allocatePorts(pkg);
+    return inst.endpoints.map((e) => (taken.includes(e.id) ? (fresh.find((f) => f.id === e.id) ?? e) : e));
+  }
+
+  // The providers chosen the first time, when they are still there.
+  private retryLinks(manifest: Manifest, inst: InstanceRow, identity: InstanceIdentity, orig: PlanProposal): PlannedLink[] {
+    const choices: Record<string, LinkChoice> = {};
+    for (const l of orig.links ?? []) {
+      const prov = l.provider ? this.ctx.repo.instance(l.provider.instanceId) : null;
+      if (prov && !prov.purgedAt && prov.installState === 'installed' && prov.endpoints.some((e) => e.id === l.provider!.endpointId)) choices[l.id] = { instanceId: prov.id, endpointId: l.provider!.endpointId };
+    }
+    try {
+      return this.resolveLinks(manifest, identity, choices, { selfId: inst.id, existing: this.ctx.repo.linksOfConsumer(inst.id) });
+    } catch (e) {
+      if (!HarborError.is(e)) throw e;
+      throw new HarborError(e.code, `${e.message}; the app you chose the first time is not there any more`, { nextAction: `Install that app again, then try again. Or uninstall ${inst.name} completely and install it with another choice.` });
+    }
+  }
+
   // A cut encryption or move is settled by Repair (or Uninstall completely) before anything else touches the data.
   private refuseUnfinished(inst: InstanceRow, verb: string): void {
     const u = unfinishedOf(this.ctx.repo, inst.id);
     if (!u || inst.installState === 'installed') return;
     throw new HarborError('INVALID_STATE', `cannot ${verb} ${inst.name}: its last ${u.kind === 'seal' ? 'encryption' : u.kind} was cut short`, { nextAction: `Repair it first (app page → Repair, or harbor repair ${inst.name}).` });
+  }
+
+  // "Clean up and try again": this kind of operation was cut before its copy was complete, so the app's data is still the
+  // original and the operation may start over (the runner deletes the unfinished copy first).
+  private cutCopy(inst: InstanceRow, kind: Unfinished['kind']): Unfinished | null {
+    const u = unfinishedOf(this.ctx.repo, inst.id);
+    return u && u.kind === kind && u.stage === 'copying' && inst.everInstalled && inst.installState !== 'retained' && inst.installState !== 'installing' ? u : null;
   }
 
   // A locked encrypted app (kernel-locked, or never unlocked this boot) can only be touched when the runner can
@@ -3000,7 +3152,8 @@ export class ApplicationService {
   // be able to seal. A plain-volume app is sealed first (decision 142).
   private movePlan(inst: InstanceRow, dirReq: string, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
     const { repo, ids } = this.ctx;
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `moving needs an installed app; ${inst.name} is ${inst.installState}`);
+    const cut = this.cutCopy(inst, 'move');
+    if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `moving needs an installed app; ${inst.name} is ${inst.installState}`);
     const home = this.homeRow(inst.id);
     if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted; only an encrypted app can move as a whole`, { nextAction: `Encrypt it first: harbor seal ${inst.name}` });
     const hs = this.homeState(inst.id);
@@ -3025,6 +3178,7 @@ export class ApplicationService {
       location: { dir },
       secrets: inst.secrets.map((s) => ({ id: s.id })),
       changes: [
+        ...(cut ? [leftoverChange(cut)] : []),
         `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
         `Create a sealed home at ${target}/ with the same app key (its passphrase, own words and your Harbor recovery key keep working)`,
         `Copy its data from ${home.name} as root: decrypted only inside the kernel, written sealed at the target, verified by entry counts and bytes`,
@@ -3200,7 +3354,8 @@ export class ApplicationService {
   // data folder (Harbor's own key), same instance: id, name, ports, links, addresses and secrets stay.
   private sealPlan(inst: InstanceRow, pkgName: string, actor: string, now: Date, expiresAt: string): PlanDto {
     const { repo, ids } = this.ctx;
-    if (inst.installState !== 'installed') throw new HarborError('INVALID_STATE', `sealing needs an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Repair it first (harbor repair).' });
+    const cut = this.cutCopy(inst, 'seal');
+    if (inst.installState !== 'installed' && !cut) throw new HarborError('INVALID_STATE', `sealing needs an installed app; ${inst.name} is ${inst.installState}`, { nextAction: inst.installState === 'retained' ? `Reinstall it first: harbor reinstall ${inst.name}` : 'Repair it first (harbor repair).' });
     const resources = repo.resources(inst.id);
     if (resources.some((r) => r.kind === 'volume' && r.role === '__home__')) throw new HarborError('INVALID_STATE', `${inst.name} is already encrypted`);
     const plain = resources.filter((r) => r.kind === 'volume' && !r.metadata?.['homePath']).sort((a, b) => a.role.localeCompare(b.role));
@@ -3218,6 +3373,7 @@ export class ApplicationService {
       location: { dir, defaultKey: true },
       secrets: inst.secrets.map((s) => ({ id: s.id })),
       changes: [
+        ...(cut ? [leftoverChange(cut)] : []),
         `Stop ${pkgName} ("${inst.name}") and delete its containers (data stays)`,
         `Create a sealed home at ${dir}/${inst.name}/ with Harbor's own key; this machine unlocks it when you log in`,
         ...plain.map((r) => `Copy volume ${r.name} into the sealed home as root and verify entry counts and bytes`),
@@ -3772,6 +3928,12 @@ export class ApplicationService {
       // a reviewed plan for a busy app waits for it (decision 173); only a queued action joins its queue (decision 183)
       if (inst.activeOperationId && inst.activeOperationId !== queuedOperation) throw new HarborError('BUSY', `instance ${inst.name} has an active operation`, { operationId: inst.activeOperationId });
       fixedClaims(inst.id);
+      // Try again (#47): the home the first try never made; the passphrase goes to it alone, never to the app's secrets
+      if (plan.kind === 'reinstall' && plan.proposal.location) {
+        const phrase = checked.store[PASSPHRASE_SECRET];
+        delete checked.store[PASSPHRASE_SECRET];
+        this.locationSecrets.set(planId, phrase === undefined ? { kind: 'default-key' } : { kind: 'passphrase', value: phrase });
+      }
     }
     return { checked, chosen };
   }

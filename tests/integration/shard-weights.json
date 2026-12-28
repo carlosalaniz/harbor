@@ -55,6 +55,7 @@
     "subnets.test.ts": 2,
     "tailnet-all.test.ts": 30,
     "tools.test.ts": 2,
+    "try-again.test.ts": 70,
     "upgrade-jump.test.ts": 9,
     "usage.test.ts": 7,
     "vpn.test.ts": 5,
