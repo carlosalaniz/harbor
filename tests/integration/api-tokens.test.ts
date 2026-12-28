@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiTokenDto, InstanceDetail, InstanceSummary, NewApiTokenDto, NotificationsDto, OperationQueueDto, PackageImportResultDto, PlanDto, TokenScope } from '../../src/contracts/api.js';
 import { ROUTE_ACCESS } from '../../src/contracts/api-routes.js';
 import { FakeBackupEngine } from '../../src/backups/engine.js';
@@ -185,8 +185,11 @@ describe('plans and operations', () => {
     const { tokenPlans } = h.daemon.ctx.service;
     const inst = await app('memos');
     const old = await api.expect<PlanDto>(201, 'POST', '/v1/plans', { kind: 'restart', instanceId: inst.id });
+    // the observer calls refresh() on its own timer: not between these two, or the old plan is replaced already (410)
+    const timer = vi.spyOn(tokenPlans, 'refresh').mockResolvedValue();
     await h.api.run({ kind: 'restart', instanceId: inst.id }); // as a nightly backup does: the app is as it was, a generation later
     const r = await submit(h.api, old.id);
+    timer.mockRestore();
     expect([r.status, r.body.error.code]).toEqual([409, 'STATE_CHANGED']);
     h.clock.advance(3_600_000);
     h.api.token = (await h.api.login()).token;
