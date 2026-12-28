@@ -35,7 +35,7 @@ function tmp(): string {
 
 function host(answer: Parameters<typeof fakeRootExec>[0], present: string[] = [FSCRYPT_BIN, '/etc/fscrypt.conf']) {
   const fake = fakeRootExec(answer, present);
-  const h: CryptoHost = { ...fake, keyDir: path.join(tmp(), 'run-harbor-crypto') };
+  const h: CryptoHost = { ...fake, keyDir: path.join(tmp(), 'run-harbor-crypto'), allowedHome: () => true };
   return { fake, h };
 }
 
