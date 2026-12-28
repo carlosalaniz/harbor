@@ -95,6 +95,7 @@ export async function tryPackage(pkg: PackageFolder, o: TryOptions, d: TryDeps):
 interface Engine {
   host: HostCapacity;
   translated: boolean; // not an x86-64 processor
+  logDriver: string | null; // null = Docker did not say
 }
 
 /** Docker runs, on this computer, with Compose. A plain sentence with the next step when not. */
@@ -120,6 +121,7 @@ async function checkDocker(docker: Docker): Promise<Engine> {
   return {
     host: { cpus: info.NCPU || Infinity, memoryMiB: info.MemTotal ? Math.floor(info.MemTotal / 1024 / 1024) : Infinity },
     translated: !/^(x86_64|amd64)$/.test(info.Architecture ?? ''),
+    logDriver: info.LoggingDriver || null,
   };
 }
 
@@ -128,6 +130,7 @@ interface DockerInfo {
   Architecture?: string;
   NCPU?: number;
   MemTotal?: number;
+  LoggingDriver?: string;
   ServerErrors?: string[] | null;
 }
 function parseInfo(text: string): DockerInfo | null {
@@ -166,7 +169,7 @@ class Try {
     if (this.engine.translated) d.say('This computer does not have an x86-64 processor, and Harbor machines do. Docker translates the app while it runs: it is slower here than on a Harbor machine.');
     const builtImages = await this.images();
     const endpoints = allocateEndpoints(manifest, d.ports ?? PORTS, await this.busyPorts());
-    const r = renderTry({ manifest, compose: this.pkg.compose, run: this.run, endpoints, secretValues: this.secretValues, provisioned: this.provisioned, builtImages, host: this.engine.host, labels: this.labels });
+    const r = renderTry({ manifest, compose: this.pkg.compose, run: this.run, endpoints, secretValues: this.secretValues, provisioned: this.provisioned, builtImages, host: this.engine.host, logDriver: this.engine.logDriver, labels: this.labels });
     const dir = runDir(this.run);
     mkdirSync(dir, { mode: 0o700 });
     const file = path.join(dir, 'compose.yaml');

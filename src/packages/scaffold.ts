@@ -38,7 +38,7 @@ metadata:
   description: One sentence about what it does
 release:
   revision: "1"              # raise it (2, 3, …) with every change: a higher one is an update
-  #minHarbor: "0.58.0"       # the oldest Harbor it works on; "access" below needs this one
+  #minHarbor: "0.58.0"       # the oldest Harbor it works on; "access" and "hardening" below need this one
 deployment:
   compose: compose.yaml
   multiInstance: true        # false if a machine may have only one copy
@@ -68,6 +68,12 @@ presentation:
 # first account. "none": the app itself. Until you say it, Harbor puts its own password in front of a new install.
 #access:
 #  ownLogin: none
+
+# With minHarbor 0.58.0 or newer, no program in your app can get more rights than it started with (no-new-privileges).
+# Does your image use sudo, su or another setuid program? Then switch that off for the service.
+#hardening:
+#  web:
+#    noNewPrivileges: false
 
 # Does your app keep files? Then use these lines and the volume lines in compose.yaml. What is not in a volume is
 # lost at the next update.

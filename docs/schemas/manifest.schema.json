@@ -438,6 +438,32 @@
         }
       }
     },
+    "hardening": {
+      "description": "What Harbor locks down in the container of a service. minHarbor 0.58.0.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "noNewPrivileges": {
+            "description": "false: the image needs sudo, su or another setuid program. true: it does not. If left out: on when minHarbor is 0.58.0 or newer.",
+            "type": "boolean"
+          },
+          "processLimit": {
+            "description": "How many processes and threads the service may have at once; 8192 if left out.",
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 65536
+          }
+        }
+      }
+    },
     "network": {
       "description": "How the app reaches the internet. minHarbor 0.36.0.",
       "type": "object",

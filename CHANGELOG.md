@@ -31,6 +31,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - Harbor warns for every disk it uses, not only the system disk.
 - An uninstall says when it could not delete the data because the drive was not connected.
 - Automatic updates no longer start an app that you stopped.
+- The log of an app can no longer fill the disk, and an app that goes wrong cannot use up every process of the machine.
+  Apps you already have get this with their next update or Restart.
 
 **Finding things and getting help**
 
@@ -72,6 +74,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - An error in a package names the file, the line and the column, and says what to write instead.
 - Editors can check `manifest.yaml` and `compose.yaml` while you type: the schemas are in `docs/schemas/`.
 - An app from a git repository now gets its updates also when the `revision` line has a comment behind it.
+- An app you tested on Harbor 0.58.0 (`minHarbor`) runs with *no new privileges*. `harbor packages validate` says so, and
+  `hardening` in the manifest switches it off for an image that needs `sudo`.
 
 **Scripts and AI agents**
 

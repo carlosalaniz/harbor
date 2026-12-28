@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
-import { ComposeError, DockerError, type ComposeInvocation, type ComposeResult, type ComposeRunner, type ContainerInfo, type ContainerResources, type ContainerStats, type DockerAdapter, type DockerDiskUsage, type EngineInfo, type ExecResult, type NetworkInfo, type VolumeInfo } from './adapter.js';
+import { ComposeError, DockerError, type ComposeInvocation, type ComposeResult, type ComposeRunner, type ContainerInfo, type ContainerResources, type ContainerStats, type DockerAdapter, type DockerDiskUsage, type DockerFacts, type EngineInfo, type ExecResult, type NetworkInfo, type VolumeInfo } from './adapter.js';
 import type { Clock } from '../util.js';
 import { rfc3339 } from '../util.js';
 import { subnetsOverlap } from '../planner/subnets.js';
@@ -50,6 +50,7 @@ export interface FakeBehaviour {
   volumeSizes?: Record<string, number>;
   // decision 179: runtimes `docker info` lists (default: runc only, no NVIDIA toolkit)
   runtimes?: string[];
+  logDriver?: string; // issue #50: the machine's default log driver (default json-file)
   // decision 183 (dev/e2e only, set from src/dev.ts): `pull` for a project with these images resolves when this does
   // (a test holds a pull and releases it; unset = instant)
   pullWait?: (images: string[]) => Promise<void>;
@@ -124,9 +125,9 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     if (this.behaviour.engineDown) return { available: false, version: null, apiVersion: null, error: 'fake engine down' };
     return { available: true, version: 'fake-29.0', apiVersion: '1.51', error: null };
   }
-  async info(): Promise<{ runtimes: string[] }> {
+  async info(): Promise<DockerFacts> {
     this.assertUp();
-    return { runtimes: [...(this.behaviour.runtimes ?? ['runc'])] };
+    return { runtimes: [...(this.behaviour.runtimes ?? ['runc'])], logDriver: this.behaviour.logDriver ?? 'json-file' };
   }
   async listContainers(opts: { all: boolean; labels?: Record<string, string> }): Promise<ContainerInfo[]> {
     this.assertUp();

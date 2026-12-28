@@ -178,6 +178,21 @@ export const MANIFEST_SCHEMA = {
       propertyNames: { pattern: ID_PATTERN },
       additionalProperties: { type: 'array', minItems: 1, maxItems: 8, uniqueItems: true, items: { enum: ['net-admin', 'tun', 'ip-forwarding', 'gpu', 'privileged', 'binder', 'browser-sandbox', 'kvm'] } },
     },
+    // Harbor 0.58.0 (issue #50), per service. noNewPrivileges: no program inside can get more rights than it started with
+    // (no setuid); absent = on when release.minHarbor is 0.58.0 or newer and the service is not privileged.
+    // processLimit: how many processes and threads it may have at once; absent = Harbor's own limit.
+    hardening: {
+      type: 'object',
+      minProperties: 1,
+      maxProperties: 16,
+      propertyNames: { pattern: ID_PATTERN },
+      additionalProperties: {
+        type: 'object',
+        additionalProperties: false,
+        minProperties: 1,
+        properties: { noNewPrivileges: { type: 'boolean' }, processLimit: { type: 'integer', minimum: 64, maximum: 65536 } },
+      },
+    },
     // Decision 185 (Harbor 0.36.0): how the app reaches the internet unless the operator chooses otherwise
     // (direct, through the VPN, or offline; decision 184). Leaving it out means direct.
     network: {

@@ -71,6 +71,7 @@ export interface TryRender {
   provisioned: { username: string; password: string } | null;
   builtImages: Record<string, string>;
   host: HostCapacity;
+  logDriver: string | null;
   labels: Record<string, string>;
 }
 
@@ -92,6 +93,7 @@ export function renderTry(t: TryRender): { project: string; volumes: string[]; n
     provisioned: t.provisioned,
     builtImages: t.builtImages,
     host: t.host,
+    logDriver: t.logDriver,
   });
   const ours = (x: Labelled) => {
     const others = Object.entries(x.labels ?? {}).filter(([k]) => !k.startsWith(PRODUCT.labelPrefix));

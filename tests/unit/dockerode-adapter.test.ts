@@ -101,8 +101,8 @@ describe('Dockerode adapter on a fake engine socket', () => {
   });
 
   it('answers that arrive in time are unaffected', async () => {
-    handler = json(200, { Runtimes: { runc: {}, nvidia: {} } });
-    expect(await fast().info()).toEqual({ runtimes: ['nvidia', 'runc'] });
+    handler = json(200, { Runtimes: { runc: {}, nvidia: {} }, LoggingDriver: 'journald' });
+    expect(await fast().info()).toEqual({ runtimes: ['nvidia', 'runc'], logDriver: 'journald' });
   });
 });
 

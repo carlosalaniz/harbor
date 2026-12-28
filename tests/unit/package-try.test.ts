@@ -224,6 +224,15 @@ hooks:
     expect(docker.said()).toContain('pull --platform linux/amd64 nginx:1.28-alpine');
   });
 
+  it('has the limits of Harbor, and leaves another log driver alone', async () => {
+    expect(await start({ once: true }).code).toBe(0);
+    expect(docker.model!.services['web']).toMatchObject({ pids_limit: 8192, logging: { driver: 'json-file', options: { 'max-size': '10m' } } });
+    docker.info!['LoggingDriver'] = 'journald';
+    expect(await start({ once: true }).code).toBe(0);
+    expect(docker.model!.services['web']).toMatchObject({ pids_limit: 8192 });
+    expect(docker.model!.services['web']).not.toHaveProperty('logging');
+  });
+
   it('an image of your own that is not pushed works when it is here for the right processor', async () => {
     write({ 'compose.yaml': 'services:\n  web:\n    image: me/notes:1\n' });
     docker.images.set('me/notes:1', 'linux/amd64');

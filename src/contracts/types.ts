@@ -12,6 +12,7 @@ export interface Manifest {
   endpoints: Record<string, ManifestEndpoint>;
   ports?: Record<string, ManifestPort>; // decision 163
   permissions?: Record<string, ManifestPermission[]>; // decision 163
+  hardening?: Record<string, { noNewPrivileges?: boolean; processLimit?: number }>; // Harbor 0.58.0 (src/planner/hardening.ts)
   network?: { internet?: InternetMode; requireVpn?: boolean }; // decisions 185, 208
   access?: { ownLogin?: OwnLogin; keepPrivate?: boolean }; // Harbor 0.58.0: who can get in (src/planner/access.ts)
   provides?: { ipLookup?: { endpoint: string; path: string }; backupPlace?: BackupPlaceSpec }; // decisions 209, 227

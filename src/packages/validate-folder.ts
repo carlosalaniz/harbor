@@ -5,6 +5,7 @@ import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import type { ComposeSource, Manifest } from '../contracts/types.js';
+import { hardeningNotes } from '../planner/hardening.js';
 import { validateComposeSource } from './compose-source.js';
 import { validateManifestReferences, validateManifestShape } from './manifest.js';
 import { parseRestrictedYaml } from './yaml.js';
@@ -85,6 +86,7 @@ export function readPackageFolder(input: string): PackageFolder {
       notes.push(`${svc} is built from source on the machine (context ${build.context})`);
     } else if (tagged[svc]) notes.push(`${svc}: ${tagged[svc]} is pinned by digest when Harbor imports the package`);
   }
+  notes.push(...hardeningNotes(manifest));
   for (const [svc, image] of Object.entries(tagged)) compose.services[svc]!.image = image;
   const files: Record<string, Buffer> = { 'manifest.yaml': manifestRaw, 'compose.yaml': composeRaw };
   const readme = readFile(dir, 'README.md', 256 * 1024, false);
