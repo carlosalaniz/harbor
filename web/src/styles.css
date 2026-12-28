@@ -2382,7 +2382,7 @@ button.vital:hover {
   /* a phone's dialogs fill the screen; the search box stays a box at the top */
   .dialog.palette {
     width: calc(100% - 16px);
-    height: auto;
+    height: fit-content;
     min-height: 0;
     margin: 8px auto auto;
     border: 1px solid var(--line-strong);
