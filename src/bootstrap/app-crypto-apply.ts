@@ -301,6 +301,29 @@ function treeSummary(root: string): { entries: number; bytes: number } {
   return { entries, bytes };
 }
 
+// A migration cut by a power cut leaves <volumes>.plain-<time> beside the folder. While copying, the plain copy is
+// whole and the new folder has at most as much: put the plain copy back and start again. While deleting (only after
+// the sealed copy was checked and on the disk), the plain copy is the smaller one: finish deleting it. Entries and
+// sizes are readable without the key, so this works on a locked folder too.
+function settleCutMigration(home: string, dir: string, log: Log): void {
+  const left = readdirSync(home).filter((n) => /^volumes\.plain-\d+$/.test(n));
+  if (!left.length) return;
+  const plain = path.join(home, left[0]!);
+  if (left.length > 1 || !lstatSync(plain).isDirectory()) {
+    throw new HarborError('INVALID_STATE', `${home} holds more than one plain copy of this app's data (${left.join(', ')}); Harbor changed nothing`, { nextAction: 'Look into these folders on the machine, keep the one with your data and move the others away, then Start again.' });
+  }
+  const old = treeSummary(plain);
+  const sealed = existsSync(dir) ? treeSummary(dir) : { entries: 0, bytes: 0 };
+  if (old.entries <= sealed.entries && old.bytes <= sealed.bytes && (old.entries < sealed.entries || old.bytes < sealed.bytes)) {
+    log(`an earlier sealing was cut while deleting ${plain}; deleting the rest`);
+    rmSync(plain, { recursive: true, force: true });
+    return;
+  }
+  log(`an earlier sealing was cut before it finished; putting ${plain} back and starting again`);
+  rmSync(dir, { recursive: true, force: true });
+  renameSync(plain, dir);
+}
+
 // Seal a home whose volumes dir already holds plaintext data (installed
 // before sealing worked, or on a host that could not seal at the time):
 // move the plaintext aside, seal a fresh empty dir under the same path,
@@ -310,6 +333,7 @@ function treeSummary(root: string): { entries: number; bytes: number } {
 // original dir back into place — the app keeps working unsealed and the
 // error says why.
 async function migrateDir(h: CryptoHost, home: string, dir: string, protectorName: string, masterKeyHex: string, log: Log): Promise<void> {
+  settleCutMigration(home, dir, log);
   const st = await dirStatus(dir, h);
   if (st.encrypted) {
     log(`${dir} is already sealed; unlocking`);
@@ -354,6 +378,8 @@ async function migrateDir(h: CryptoHost, home: string, dir: string, protectorNam
     if (after.entries !== before.entries || after.bytes !== before.bytes) {
       throw new HarborError('OPERATION_FAILED', `copied tree differs from the original (${after.entries}/${before.entries} entries, ${after.bytes}/${before.bytes} bytes)`);
     }
+    // on the disk before the only other copy goes: a delete can reach the disk ahead of the new files' contents
+    await h.execOk('/usr/bin/sync', ['-f', dir], { timeoutMs: 60 * 60_000 });
   } catch (e) {
     rollback(`copy-back failed (${e instanceof Error ? e.message : String(e)})`);
     throw e;

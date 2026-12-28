@@ -753,7 +753,7 @@ Apps installed by a Harbor older than 0.17.0-beta.2 have plaintext data under
 data in place: Harbor moves the folder aside, seals a fresh one under the same
 path, copies everything back as root, verifies entry counts and bytes, and only
 then deletes the plaintext copy (any failure puts the original back and the
-Start reports why). This needs free space for one extra copy, and it cannot
+Start reports why; after a power cut the next Start goes on from the original). This needs free space for one extra copy, and it cannot
 scrub the old blocks from the device — a drive that already held plaintext may
 keep recoverable remnants until they are overwritten. Apps installed from
 0.17.0-beta.2 on are sealed before any data exists.

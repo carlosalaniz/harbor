@@ -70,7 +70,7 @@ function setup(override: Answer = () => undefined) {
     const target = args[1]!;
     if (args[0] === 'status' && target === base) return { stdout: `ext4 filesystem "${base}" has 1 protector and 1 policy.\n` };
     const p = policies.get(idOf(target));
-    switch (args[0]) {
+    switch (args[0] ?? '') {
       case 'status':
         return p ? { stdout: status(target, p.open ? 'Yes' : 'No') } : { code: 1, stderr: `[ERROR] fscrypt status: file or directory "${target}" is not\n encrypted\n` };
       case 'encrypt':
@@ -264,6 +264,69 @@ describe('app-crypto migrate (seal data that is already there)', () => {
     await sealed.run('migrate', { protectorName: NAME });
     expect(sealed.argv().some((c) => c.includes(' encrypt <home>') || c.startsWith('/usr/bin/cp'))).toBe(false);
     expect(sealed.verdict()).toMatchObject({ state: 'ok', encrypted: true, unlocked: true });
+  });
+});
+
+// A power cut leaves what the last step made: the plain copy beside the folder, whole until the sealed one is checked.
+describe('app-crypto migrate after a power cut', () => {
+  const PLAIN = 'volumes.plain-1796000000000';
+  const plainOf = (t: ReturnType<typeof setup>) => path.join(t.home, PLAIN);
+  const done = (t: ReturnType<typeof setup>) => {
+    isFilled(t.dir);
+    expect(t.policies.get(t.idOf(t.dir))).toEqual({ key: KEY, open: true });
+    expect(readdirSync(t.home).sort()).toEqual(['manifest.json', 'vault', 'volumes']);
+    expect(t.verdict()).toMatchObject({ state: 'ok', encrypted: true, unlocked: true });
+  };
+
+  it('cut while copying: the half copy goes, the plain data is sealed again from the start', async () => {
+    const t = setup();
+    fill(plainOf(t));
+    t.seal(t.dir, { open: false }); // a reboot forgot the key
+    writeFileSync(path.join(t.dir, 'config'), 'four');
+    await t.run('migrate', { protectorName: NAME });
+    done(t);
+  });
+
+  it('cut before the new folder was sealed, or before it was there', async () => {
+    const empty = setup();
+    fill(plainOf(empty));
+    await empty.run('migrate', { protectorName: NAME });
+    done(empty);
+    const gone = setup();
+    fill(plainOf(gone));
+    rmSync(gone.dir, { recursive: true });
+    await gone.run('migrate', { protectorName: NAME });
+    done(gone);
+  });
+
+  it('cut while deleting the plain copy: the sealed data was already checked, so the rest of the plain copy goes', async () => {
+    const t = setup();
+    fill(t.dir);
+    t.seal(t.dir, { open: false });
+    mkdirSync(path.join(plainOf(t), 'db'), { recursive: true });
+    writeFileSync(path.join(plainOf(t), 'config'), 'four');
+    await t.run('migrate', { protectorName: NAME });
+    done(t);
+    expect(t.argv().some((c) => c.startsWith('/usr/bin/cp'))).toBe(false);
+  });
+
+  it('two plain copies are nothing Harbor makes: it changes neither and says so', async () => {
+    const t = setup();
+    fill(plainOf(t));
+    fill(path.join(t.home, 'volumes.plain-1796000000001'));
+    await expect(t.run('migrate', { protectorName: NAME })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    isFilled(plainOf(t));
+    expect(t.policies.size).toBe(0);
+  });
+
+  it('the sealed copy is on the disk before the plain one is deleted', async () => {
+    let plainThere = false;
+    const t = setup((f) => (f === '/usr/bin/sync' ? ((plainThere = readdirSync(t.home).some((n) => n.startsWith('volumes.plain-'))), { code: 0 }) : undefined));
+    fill(t.dir);
+    await t.run('migrate', { protectorName: NAME });
+    expect(t.argv()).toContain('/usr/bin/sync -f <home>/volumes');
+    expect(plainThere).toBe(true);
+    done(t);
   });
 });
 
