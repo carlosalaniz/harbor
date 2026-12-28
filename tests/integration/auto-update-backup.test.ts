@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AppBackupsDto, BackupTargetDto, InstanceSummary, PackageImportResultDto } from '../../src/contracts/api.js';
 import { FakeBackupEngine } from '../../src/backups/engine.js';
 import { writeZip } from '../../src/packages/zip.js';
@@ -115,5 +115,24 @@ describe('automatic updates back the app up first (decision 176)', () => {
     expect(items.some((n) => n.kind === 'auto-update-held')).toBe(false); // resolved by the good backup
     // remembered in settings, so a restart does not try the same revision again
     expect(h.daemon.ctx.repo.setting<Record<string, string>>('updates.autoTried')?.[inst.id]).toBe('3');
+  });
+
+  it('an app somebody changes while its update is planned is updated at the next look, after the same backup', async () => {
+    const real = h.daemon.service.createPlan.bind(h.daemon.service);
+    let changed = false;
+    const spy = vi.spyOn(h.daemon.service, 'createPlan').mockImplementation(async (req, actor) => {
+      const plan = await real(req, actor);
+      if (actor !== 'auto-update' || changed) return plan;
+      changed = true;
+      spy.mockImplementation(real);
+      await h.api.run({ kind: 'restart', instanceId: inst.id });
+      return plan;
+    });
+    const before = (await runs(inst.id)).length;
+    await upload('4', 'nginx:1.27-alpine');
+    await waitFor(async () => (await notes()).revision === '4' && (await notes()).installState === 'installed');
+    expect(changed).toBe(true);
+    expect((await runs(inst.id)).length).toBe(before + 1);
+    spy.mockRestore();
   });
 });
