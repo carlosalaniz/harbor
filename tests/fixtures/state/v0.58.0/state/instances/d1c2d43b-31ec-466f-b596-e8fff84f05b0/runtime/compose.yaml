@@ -1,0 +1,46 @@
+name: "hb_d1c2d43b31ec466fb596e8fff84f05b0"
+services:
+  web:
+    image: "neosmemo/memos@sha256:71a5b4738d1bed96e92112004054f0888e92791b64eb78afd79077c96e6f9327"
+    restart: "unless-stopped"
+    labels:
+      io.harbor.preview/installation: "be6c227c-ad20-4711-9d7b-210467ac7ed7"
+      io.harbor.preview/instance: "d1c2d43b-31ec-466f-b596-e8fff84f05b0"
+      io.harbor.preview/service: "web"
+      io.harbor.preview/kind: "application"
+    networks:
+      - "default"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    pids_limit: 8192
+    environment:
+      MEMOS_MODE: "prod"
+      MEMOS_PORT: "5230"
+    ports:
+      - target: 5230
+        published: "47311"
+        host_ip: "127.0.0.1"
+        protocol: "tcp"
+        mode: "host"
+    volumes:
+      - type: "volume"
+        source: "data"
+        target: "/var/opt/memos"
+networks:
+  default:
+    name: "hb_d1c2d43b31ec466fb596e8fff84f05b0_default"
+    driver: "bridge"
+    labels:
+      io.harbor.preview/installation: "be6c227c-ad20-4711-9d7b-210467ac7ed7"
+      io.harbor.preview/instance: "d1c2d43b-31ec-466f-b596-e8fff84f05b0"
+      io.harbor.preview/kind: "network"
+    ipam:
+      config:
+        - subnet: "10.200.1.0/24"
+volumes:
+  data:
+    name: "hb_d1c2d43b31ec466fb596e8fff84f05b0_data"
+    external: true
