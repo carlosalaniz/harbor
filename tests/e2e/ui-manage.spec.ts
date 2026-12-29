@@ -1140,7 +1140,9 @@ test('decision 205: CPU and memory — the app page shows the limits; background
   const row = drawer.locator('[data-row="limits"]');
   await expect(row).toContainText('No limits');
   await appPage(drawer, 'limits');
-  await expect(drawer.getByText(/^Using now: CPU /)).toBeVisible();
+  // the first measurement comes up to a minute after the start; until then the page must not call it stopped
+  await expect(drawer.getByText(/^(Using now: CPU |Harbor has not measured it yet)/)).toBeVisible();
+  await expect(drawer.getByText('It is not running now.')).toHaveCount(0);
   const pick = drawer;
   await expect(pick.getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
   await pick.getByRole('radio', { name: /^Background/ }).check();

@@ -45,7 +45,7 @@ export function ResourcesDialog({ inst, limits, title, onClose, onReview }: { in
         <p className="muted small">
           For each of {inst.name}'s services. This machine has {limits.host.cpus} CPU threads and {memLabel(limits.host.memoryMiB)} of memory. Setting or tightening a limit applies at once; removing one restarts the app.
         </p>
-        <p className="small">{inst.usage ? `Using now: CPU ${inst.usage.cpuPercent}%, memory ${fmtBytes(inst.usage.memoryBytes)}` : 'It is not running now.'}</p>
+        <p className="small">{inst.usage ? `Using now: CPU ${inst.usage.cpuPercent}%, memory ${fmtBytes(inst.usage.memoryBytes)}` : inst.runtime === 'stopped' ? 'It is not running now.' : 'Harbor has not measured it yet.'}</p>
         <fieldset className="storage-choices">
           <legend>CPU priority</legend>
           <label className="check">
