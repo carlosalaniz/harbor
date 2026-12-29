@@ -80,19 +80,37 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
   // …and it is never shown again: Settings says only when it was issued.
   await openRow(page, 'Recovery key');
-  const rec = page.getByRole('region', { name: 'Recovery key' });
-  await expect(rec).toContainText('Issued');
+  const rec = page.locator('.sub-page');
+  await expect(rec).toContainText('You wrote it down');
+  await expect(rec).toContainText('Made ');
   await expect(rec.locator('code')).toHaveCount(0);
-  await expect(rec.getByRole('button', { name: 'Replace the recovery key' })).toBeVisible();
+  await expect(rec.getByRole('button', { name: /^Make a new key/ })).toBeVisible();
   // decision 233: check the paper without changing anything — a typo is pointed at, the right words are the current key
-  await rec.getByRole('button', { name: 'Check a recovery key' }).click();
-  await rec.getByLabel('Recovery key words to check').fill(words.split(' ').slice(0, 11).join(' ') + ' notaword');
-  await rec.getByRole('button', { name: 'Check', exact: true }).click();
-  await expect(rec.getByRole('status', { name: 'Recovery key check result' })).toContainText('Word 12 is not on the word list');
-  await rec.getByLabel('Recovery key words to check').fill(words.toUpperCase());
-  await rec.getByRole('button', { name: 'Check', exact: true }).click();
-  await expect(rec.getByRole('status', { name: 'Recovery key check result' })).toContainText('Yes: this is your current Harbor recovery key.');
-  await expect(rec.getByLabel('Recovery key words to check')).toHaveValue('');
+  await rec.getByRole('button', { name: /^Check my paper/ }).click();
+  const check = page.getByRole('dialog', { name: 'Check my paper' });
+  const typed = check.getByLabel('The 12 words on your paper');
+  await typed.fill(words.split(' ').slice(0, 11).join(' ') + ' notaword');
+  await check.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(check.getByRole('status', { name: 'Recovery key check result' })).toContainText('Word 12 is not on the word list');
+  await typed.fill(words.toUpperCase());
+  await check.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(check.getByRole('status', { name: 'Recovery key check result' })).toContainText('Yes: this is your current Harbor recovery key.');
+  await expect(typed).toHaveValue('');
+  await check.getByRole('button', { name: 'Close', exact: true }).click();
+  // a new key: the password first, then the new words on the page once, and the old paper is no longer the key
+  await rec.getByRole('button', { name: /^Make a new key/ }).click();
+  const make = page.getByRole('dialog', { name: 'Make a new recovery key' });
+  await make.getByLabel('Your Harbor password').fill('first-run-FIXTURE-password');
+  await make.getByRole('button', { name: 'Make a new key' }).click();
+  await expect(make).toHaveCount(0);
+  const fresh = (await rec.locator('.recovery-words code').innerText()).trim();
+  expect(fresh.split(' ')).toHaveLength(12);
+  expect(fresh).not.toBe(words);
+  await expect(rec.getByRole('button', { name: 'Done, dismiss recovery key' })).toBeDisabled();
+  await rec.getByLabel('I wrote down the recovery key').check();
+  await rec.getByRole('button', { name: 'Done, dismiss recovery key' }).click();
+  await expect(rec).toContainText('You wrote it down');
+  expect(await page.content()).not.toContain(fresh);
   // decision 158: this daemon runs with catalog updates off (catalog.url null): the Store says so, no button
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.getByText(/^App catalog (from|bundled with this Harbor)/)).toBeVisible();
@@ -124,9 +142,9 @@ test('after a password reset: Home asks for the 12 words, Settings takes them on
   const reminder = page.getByRole('region', { name: 'If this machine dies' });
   await expect(reminder).toContainText('Type your 12 recovery words.');
   await reminder.getByRole('link', { name: 'Type them' }).click();
-  const rec = page.getByRole('region', { name: 'Recovery key' });
-  await expect(rec.getByRole('button', { name: 'Replace the recovery key' })).toHaveText('I lost them: make new words…');
-  await expect(rec.getByRole('button', { name: 'Check a recovery key' })).toHaveCount(0);
+  const rec = page.locator('.sub-page');
+  await expect(rec.getByRole('button', { name: /^I lost them: make a new key/ })).toBeVisible();
+  await expect(rec.getByRole('button', { name: /^Check my paper/ })).toHaveCount(0);
   await rec.getByLabel('Your 12 recovery words').fill('one two three');
   await rec.getByRole('button', { name: 'Open my apps and backups' }).click();
   const result = rec.getByRole('status', { name: 'Recovery words result' });
@@ -134,5 +152,5 @@ test('after a password reset: Home asks for the 12 words, Settings takes them on
   await expect(result).toContainText('Opens with its own passphrase, as before: Notes.');
   await expect(result).toContainText('NAS');
   await rec.getByRole('button', { name: 'OK' }).click();
-  await expect(rec.getByRole('button', { name: 'Check a recovery key' })).toBeVisible();
+  await expect(rec.getByRole('button', { name: /^Check my paper/ })).toBeVisible();
 });

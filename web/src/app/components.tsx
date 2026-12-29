@@ -215,25 +215,40 @@ export function EventList({ events, max = 8 }: { events: OperationDto['events'];
   );
 }
 
-// navigator.clipboard needs a secure context; on http://harbor.local fall back to the selection trick
-export function copyText(text: string): void {
-  if (navigator.clipboard && window.isSecureContext) return void navigator.clipboard.writeText(text);
+// Puts a text on the clipboard; false when the browser refused. navigator.clipboard needs a secure context: on
+// http://harbor.local the selection trick does it, inside the open dialog, because the page behind it takes no selection.
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard && window.isSecureContext)
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+  const from = document.activeElement as HTMLElement | null;
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.setAttribute('readonly', '');
   ta.style.position = 'fixed';
   ta.style.opacity = '0';
-  document.body.appendChild(ta);
+  (from?.closest('dialog[open]') ?? document.body).appendChild(ta);
+  ta.focus({ preventScroll: true });
   ta.select();
   try {
-    document.execCommand('copy');
+    return document.execCommand('copy');
   } finally {
     ta.remove();
+    from?.focus({ preventScroll: true });
   }
 }
-export function Copy({ text, word }: { text: string; word?: boolean }) {
+// `word`: a button that says Copy. `what` names a text that is secret or long, so that it does not stand in the button's name.
+export function Copy({ text, what, word }: { text: string; what?: string; word?: boolean }) {
   return (
-    <button className={word ? 'btn small' : 'btn ghost icon'} aria-label={`Copy ${text}`} title="Copy" onClick={() => copyText(text)}>
+    <button
+      type="button"
+      className={word ? 'btn small' : 'btn ghost icon'}
+      aria-label={`Copy ${what ?? text}`}
+      title="Copy"
+      onClick={() => void copyText(text)}
+    >
       {word ? 'Copy' : '⧉'}
     </button>
   );

@@ -29,10 +29,7 @@ export function WordButtons({ words }: { words: string }) {
       <button
         className="btn"
         type="button"
-        onClick={() => {
-          copyText(words);
-          setCopied(true);
-        }}
+        onClick={() => void copyText(words).then(setCopied)}
       >
         {copied ? 'Copied' : 'Copy the words'}
       </button>

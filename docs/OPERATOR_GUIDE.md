@@ -420,7 +420,7 @@ Harbor shows it once.
 - **Never for a token:** the terminal, passwords and keys, two-factor login, tokens, restarting the machine, updating Harbor and
   most settings. Each call in `GET /v1/openapi.json` says which right it needs.
 - **Use it:** set `HARBOR_TOKEN`, or `HARBOR_TOKEN_FILE` with the path of a file that holds it, and run `harbor` as usual.
-- **End it:** *Revoke* in the same place, or `harbor tokens revoke <name>`. It stops at once, and what it left waiting is dropped.
+- **End it:** *Take back* in the same place, or `harbor tokens revoke <name>`. It stops at once, and what it left waiting is dropped.
   A new Harbor password ends every token. So does restoring Harbor's database or a recovery file.
 - **From the terminal:** `harbor tokens list`, `harbor tokens waiting`, `harbor tokens approve <plan>`, `harbor tokens decline <plan>`.
 
@@ -890,8 +890,8 @@ a spare house key.
 When an install issues words (the Harbor key the first time, or an app's own words), the panel at the bottom right and the CLI show
 them (`--credentials-file` saves them to a file instead). Harbor keeps an app's own words in memory for a day and
 never writes them to its database, so a restart before you have copied them loses them: then use
-*Change passphrase…* on that app. Settings → Recovery key tells you when the Harbor key was issued and
-lets you *Replace…* if the paper is lost or
+*Change passphrase…* on that app. Settings → Recovery key tells you when the Harbor key was made and
+lets you *Make a new key* if the paper is lost or
 someone saw it (`harbor recovery replace-key`; it asks for your password). Replacing re-stamps every app Harbor can reach at that moment
 and names any it could not, for example an app on an unplugged drive: those
 keep opening with the old words until you plug the drive in and replace again,
@@ -992,7 +992,7 @@ only the key that opens it is wrapped anew, so it takes a second.
 Harbor recovery key right also stops the reminder on Home.)
 - App details → *Check passphrase…*, or `harbor passphrase <app> --check`: does this passphrase, the app's own
   12 words or your Harbor recovery key open the app? It works while the app is locked, too.
-- Settings → Recovery key → *Check…*, or `harbor recovery check`: are these 12 words your current
+- Settings → Recovery key → *Check my paper*, or `harbor recovery check`: are these 12 words your current
   Harbor recovery key, and which encrypted apps do they open? Case and spacing do not matter; a word that is
   not on the list is named by its position, so a misspelling is easy to find.
 - After ten wrong answers in ten minutes Harbor waits before checking again.
@@ -1018,21 +1018,21 @@ right say how it is now, for example the time of the last backup or the free spa
 
 | Row | What you can do |
 |---|---|
-| You: **Account** | change the administrator password (every other logged-in browser or CLI is signed out, and every token ends); *Remember this browser* (30-day session), the session list, *Log out of other sessions*, *Log out*; *What should Home call you?* sets the greeting name Home shows ("Good evening, Carlos") — the login name stays the credential, clearing it falls back to the login name |
+| You: **Account** | change the administrator password (every other logged-in browser or CLI is signed out, and every token ends); *Remember this browser* (30-day session), *Where you are logged in*, *Log out*, *Log out everywhere else*; *Name on Home* sets the greeting name Home shows ("Good evening, Carlos") — the login name stays the credential, clearing it falls back to the login name |
 | Account: two-factor login | turn on a 6-digit authenticator code at login (QR code or typed key; asks for your password first); turn off with the password; lost the app? on the machine: `sudo /opt/harbor/bin/harbor account totp reset --local --config /etc/harbor/harbor.json` |
 | Account: password again | Harbor asks for your password again (and the two-factor code, if it is on) before anything that can change the whole machine: opening the terminal, *Restart* / *Shut down*, adding your own package or repository, *Uninstall completely*, turning on two-factor login. One answer lasts ten minutes in that browser. The `harbor` command on the machine itself is not asked, except to turn on two-factor login |
-| You: **Recovery key** | the 12 words that open your encrypted apps and backups when this machine dies: check the ones on your paper, or replace them |
+| You: **Recovery key** | the 12 words that open your encrypted apps and backups when this machine dies: *Check my paper* says if yours are right, *Make a new key* replaces them; *Show my words* is there until you confirm that you wrote them down |
 | You: **Look** | Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Wikimedia Commons or Bing (no account) or from your favourite subreddits (needs a free Reddit "script" app key; the page walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
 | Your data: **Backups** | which apps are copied, when and to where; add a place for the copies; restore (section 4g) |
 | Your data: **Disks** | disks with free space, removable drives (mount/eject, auto-mount/auto-start toggles), the Harbor data folder (`/srv/harbor`, where Harbor may create folders for you), folders currently used by apps, and a folder browser with *Create folder here* |
 | Help: **Help and guide** | this guide, for the version you run (it opens on GitHub), the same guide as plain text from your own machine for when there is no internet, and where to ask a question or report a problem |
-| Help: **About Harbor** | the version, the licence, the installation ID, and what Harbor protects and what it does not |
+| Help: **About Harbor** | the version, the licence, the source code, the installation ID, and what Harbor protects and what it does not (also at the end of *Help and guide*) |
 | This machine: **Machine and updates** | how busy the machine is, *Update to x.y.z* when a release is out, the automatic app-update default, the machine's name (shown in the browser tab too) and what it runs on, the tools behind Harbor (section 6), *Restart* and *Shut down* (each asks first) |
-| This machine: **Messages to your phone** | where Harbor sends its notifications: ntfy, a webhook or email (see *Notifications* below) |
+| This machine: **Messages to your phone** | where Harbor sends its notifications: email, ntfy or a webhook, up to five places. A click on a place changes or removes it; *Send a test* tries them all (see *Notifications* below) |
 | This machine: **VPN and private links** | send apps through a VPN or keep them offline, and see which apps talk to each other |
-| For experts: **Scripts and AI agents** | tokens for programs that use Harbor (section 4) |
-| For experts: **Terminal and commands** | a **terminal** on the machine (shell of the Harbor service account: `docker`, `harbor …`), the SSH forwarding lines with copy buttons, and the CLI equivalents. An open terminal closes when its session ends: logging out, *Log out other sessions*, a password change (every other session) or the session expiring |
-| For experts: **Logs** | Harbor's own log (systemd journal) and each app's container logs, copyable |
+| For experts: **Scripts and AI agents** | tokens for programs that use Harbor: *Make a token*, see what each may do and when it was last used, *Take back* (section 4) |
+| For experts: **Terminal and commands** | a **terminal** on the machine (shell of the Harbor service account: `docker`, `harbor …`), the SSH forwarding lines with copy buttons, and the CLI equivalents. An open terminal closes when its session ends: logging out, *Log out everywhere else* in another browser, a password change (every other session) or the session expiring |
+| For experts: **Logs** | Harbor's own log (systemd journal) and each app's container logs: choose *From* and *How many lines*, then *Refresh* or *Copy* |
 | For experts: **Developer mode** | a switch: lets your own packages ask for full control of this machine. Harbor asks for your password first |
 
 How people reach your apps is not in Settings any more: it is all under **Who can open my apps**. Click the name of a card
@@ -1060,7 +1060,7 @@ goes away by itself when Harbor is back. After a restart or an update you starte
 
 ### Notifications
 
-Email delivery (Settings → Messages to your phone → channels): when you give the mail server a user and password,
+Email (Settings → Messages to your phone → *Add email…*): when you give the mail server a user and password,
 Harbor sends them only inside TLS, either *secure* (implicit TLS, usually port 465) or STARTTLS that the
 server offers on 587. A server that offers neither gets no password and the test says so. The from and to
 addresses are one line each.
@@ -1533,14 +1533,14 @@ Every app has an **Internet access** choice (decision 184):
 
 - **Settings → VPN and private links → Add VPN…**: paste (or choose) the WireGuard configuration file your VPN provider gives you
   (Mullvad, Proton VPN, IVPN, AirVPN and most others; pick one server and "all traffic"). Harbor shows whether it
-  is connected (last handshake), its server, tunnel address and DNS. *Replace…* swaps the file, *Remove…* drops it.
+  is connected; a click on the VPN shows its last handshake, server, tunnel address and DNS. There *Replace…* swaps the file and *Remove…* drops it.
   The private key stays on this machine, readable by root only (`/etc/harbor/egress/tunnel.conf`); Harbor never
   shows it again. A file with `PostUp`/`PreUp`/`PostDown`/`PreDown`, `Table`, `FwMark` or `SaveConfig` lines is
   refused (Harbor never runs commands from it): delete those lines.
 - **One app**: its page → **Internet** → **Change…** → pick → **Review** → **Apply**. A running app restarts for
   a few seconds (its DNS setting is part of its containers); a stopped one changes when it next starts. *The app's default* follows what the package asks for again. At install, the install page's
   **Internet** row has the same choice (*Change*).
-- **Send every app through the VPN** (Settings → VPN and private links → Apps): every app set to Direct goes through the VPN too;
+- **Send every app through the VPN** (Settings → VPN and private links): every app set to Direct goes through the VPN too;
   offline apps stay offline. There are no exceptions while it is on.
 - **All apps of a space**: a [space](#spaces-group-apps-optionally-on-one-shared-network-since-0460) can decide for its apps
   (since 0.59.0).
