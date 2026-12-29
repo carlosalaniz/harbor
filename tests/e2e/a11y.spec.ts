@@ -21,21 +21,25 @@ async function login(page: Page) {
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
 }
 
-// The tests need one installed app; made through the API so nothing here depends on another spec.
+// The tests need two installed apps (Home offers Arrange from two on); made through the API so nothing here depends on
+// another spec.
+const SECOND_APP = 'memos';
 let instanceId = '';
 let instanceName = '';
 test.beforeAll(async ({ request }) => {
   const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
   const headers = { authorization: `Bearer ${token}` };
   type Inst = { id: string; name: string; packageId: string; installState: string; runtime: string };
-  const find = async () => ((await (await request.get('/v1/instances', { headers })).json()) as { items: Inst[] }).items.find((i) => i.packageId === APP_ID && i.installState === 'installed' && i.runtime === 'running');
-  if (!(await find())) {
-    const plan = (await (await request.post('/v1/plans', { headers, data: { kind: 'install', packageId: APP_ID } })).json()) as { id: string };
-    const op = await request.post('/v1/operations', { headers: { ...headers, 'idempotency-key': `a11y-${plan.id}` }, data: { planId: plan.id } });
-    expect(op.ok()).toBe(true);
+  const find = async (packageId: string) => ((await (await request.get('/v1/instances', { headers })).json()) as { items: Inst[] }).items.find((i) => i.packageId === packageId && i.installState === 'installed' && i.runtime === 'running');
+  for (const packageId of [APP_ID, SECOND_APP]) {
+    if (!(await find(packageId))) {
+      const plan = (await (await request.post('/v1/plans', { headers, data: { kind: 'install', packageId } })).json()) as { id: string };
+      const op = await request.post('/v1/operations', { headers: { ...headers, 'idempotency-key': `a11y-${plan.id}` }, data: { planId: plan.id } });
+      expect(op.ok()).toBe(true);
+    }
+    await expect.poll(async () => Boolean(await find(packageId)), { timeout: 30_000 }).toBe(true);
   }
-  await expect.poll(async () => Boolean(await find()), { timeout: 30_000 }).toBe(true);
-  const inst = (await find())!;
+  const inst = (await find(APP_ID))!;
   instanceId = inst.id;
   instanceName = inst.name;
 });

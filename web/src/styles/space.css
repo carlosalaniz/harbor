@@ -25,7 +25,12 @@
   align-items: center;
   min-width: 0;
 }
-.space-grid img.appicon {
+.space-grid .appicon {
+  width: 56px;
+  height: 56px;
+}
+.space-grid img.appicon,
+.space-tile img.appicon {
   background: #ffffff; /* the plate the icon has on Home */
 }
 .space-grid-name {
@@ -111,7 +116,18 @@
 .window-page .warn-box {
   margin-top: 14px;
 }
+.warn-box > p {
+  margin: 0;
+}
 @media (max-width: 760px) {
+  .space-tile {
+    padding: 8px 24px 8px 8px;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .folder-panel .icons {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .space-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
