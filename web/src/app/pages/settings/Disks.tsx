@@ -30,7 +30,7 @@ function FoundApps({ c, disks }: { c: Console; disks: DiskRow[] }) {
   const fresh = (apps ?? []).filter((a) => !a.adopted);
   return (
     <>
-      <RowGroup title="Found on a drive">
+      <RowGroup level={2} title="Found on a drive">
         {error ? (
           <InfoRow label="Harbor could not look" sub={error} warn />
         ) : fresh.length === 0 ? (
@@ -386,13 +386,13 @@ export function Storage({ c }: { c: Console }) {
         </Technical>
       )}
       {s?.storagePolicy && (
-        <RowGroup title="When you plug in a drive">
+        <RowGroup level={2} title="When you plug in a drive">
           <SwitchRow label="Make it ready to use" name="Make it ready to use: mount drives when they are plugged in" checked={s.storagePolicy.autoMount} onChange={(on) => policy({ autoMount: on })} />
           <SwitchRow label="Start its apps again" name="Start its apps again when their drive comes back" checked={s.storagePolicy.autoStart} onChange={(on) => policy({ autoStart: on })} />
         </RowGroup>
       )}
       <FoundApps c={c} disks={rows} />
-      <RowGroup title="Space used by apps">
+      <RowGroup level={2} title="Space used by apps">
         {!usage && <InfoRow label="Not known right now" sub="Docker may be busy, or down." />}
         {usage && used.length === 0 && <InfoRow label="Nothing yet" sub="No app keeps data here yet." />}
         {shown.map((a) => {
@@ -402,7 +402,7 @@ export function Storage({ c }: { c: Console }) {
         {!allApps && used.length > 0 && <GoRow label={shown.length < used.length ? `Show all ${used.length}` : 'Show the parts of each app'} onGo={() => setAllApps(true)} />}
         {usage && usage.unownedBytes > 0 && <InfoRow label="Other Docker volumes" sub="Not made by Harbor" value={fmtBytes(usage.unownedBytes)} />}
       </RowGroup>
-      <RowGroup title="Folders of your own">
+      <RowGroup level={2} title="Folders of your own">
         {s?.inUse.map((f) => (
           <GoRow key={`${f.instanceId}-${f.path}`} label={f.path} sub={`${f.instanceName} ${f.readOnly ? 'only reads here' : 'reads and writes here'} · ${f.purpose}`} onGo={() => setBrowsing(f.path)} />
         ))}

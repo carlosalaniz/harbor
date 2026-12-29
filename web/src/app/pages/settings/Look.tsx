@@ -131,7 +131,7 @@ export function Appearance({ c }: { c: Console }) {
         )}
       </section>
       {kind === 'uploaded' && (
-        <RowGroup title="Your own picture">
+        <RowGroup level={2} title="Your own picture">
           <InfoRow label="Kept on this machine" sub={`PNG, JPEG or WebP, up to ${MAX_MB} MB`}>
             <button className="btn small" disabled={busy} onClick={() => file.current?.click()}>
               Another picture…
@@ -143,7 +143,7 @@ export function Appearance({ c }: { c: Console }) {
         </RowGroup>
       )}
       {r && (
-        <RowGroup title="A new one every day">
+        <RowGroup level={2} title="A new one every day">
           <SwitchRow label="Get new pictures" name="Get new pictures" sub={asked.enabled ? 'Getting a picture…' : 'Harbor gets them for every browser. Off: it asks nobody.'} checked={r.enabled} disabled={busy} onChange={(on) => void rotate({ enabled: on })} />
           <GoRow label="From" id="from" sub="The source sees the internet address of your home" value={SOURCES.find((x) => x.id === r.source)!.label} onGo={() => setPage('from')} />
           <GoRow label="How often" id="often" value={EVERY.find((x) => x.hours === r.everyHours)?.label ?? `Every ${r.everyHours} hours`} onGo={() => setPage('often')} />

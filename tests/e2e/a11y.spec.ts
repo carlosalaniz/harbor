@@ -44,6 +44,36 @@ test.beforeAll(async ({ request }) => {
   instanceName = inst.name;
 });
 
+// The pages behind the rows of Backups, Look and Machine and updates: each opens in a window on the page. `look` runs
+// with the window open.
+async function settingsWindows(page: Page, look: (where: string) => Promise<void>) {
+  const close = page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true });
+  for (const [route, rows] of [
+    ['backups', ['add', 'often', 'far', 'runs']],
+    ['appearance', ['from', 'often']],
+    ['overview', ['name', 'experts']],
+  ] as const) {
+    await page.goto(`/#/settings/${route}`);
+    for (const row of rows) {
+      await page.locator(`main [data-row="${row}"]`).click();
+      await expect(page.getByRole('dialog').getByRole('heading', { level: 2 }).first()).toBeVisible();
+      await look(`${route}, ${row}`);
+      if (row === 'add') {
+        await page.getByRole('dialog').getByRole('button', { name: /^Another computer \(SFTP\)/ }).click();
+        await expect(page.getByRole('dialog').getByRole('textbox').first()).toBeVisible();
+        await look(`${route}, the form of a place`);
+      }
+      const show = page.getByRole('dialog').getByRole('button', { name: 'Show them' });
+      if (row === 'experts' && (await show.isVisible())) {
+        await show.click();
+        await look(`${route}, ${row}, shown`);
+      }
+      await close.click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  }
+}
+
 // Reduced motion still runs every colour change as a 0.01 ms transition: a scan in that frame reads the old colour.
 const SETTLED = `new Promise(requestAnimationFrame).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null)))).then(() => true)`;
 
@@ -213,11 +243,16 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
+    test(`no serious finding in the windows of Backups, Look and Machine and updates (${scheme})`, async ({ page }) => {
+      await login(page);
+      await settingsWindows(page, (where) => scan(page, where));
+    });
+
     test(`no serious finding on a phone (${scheme})`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await login(page);
       await scan(page, 'home');
-      for (const route of ['store', 'publishing', 'publishing/home', 'notifications', 'settings', 'settings/overview', 'settings/storage', `app/${instanceId}`]) {
+      for (const route of ['store', 'publishing', 'publishing/home', 'notifications', 'settings', 'settings/overview', 'settings/storage', 'settings/backups', 'settings/appearance', `app/${instanceId}`]) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1 }).first()).toBeAttached();
         await scan(page, route);
@@ -327,7 +362,7 @@ test('spoken names start with what the button shows; lists are lists', async ({ 
   await page.goto('/#/store');
   await expect(page.locator('.store-wrap').first()).toBeVisible();
   expect(await page.locator('li li.tile').count()).toBe(0);
-  for (const route of ['home', 'store', 'publishing', 'settings', 'settings/overview', 'settings/storage', 'settings/account', `app/${instanceId}`]) {
+  for (const route of ['home', 'store', 'publishing', 'settings', 'settings/overview', 'settings/storage', 'settings/backups', 'settings/appearance', 'settings/account', `app/${instanceId}`]) {
     await page.goto(`/#/${route}`);
     await expect(page.locator('main')).toBeVisible();
     // a monogram or emoji icon is a drawing (aria-hidden), but this experimental rule reads its letter as part of the label
@@ -559,4 +594,26 @@ test('an empty Harbor describes installing as it is', async ({ page }) => {
   await login(page);
   await expect(page.getByText('Harbor shows you where an app is kept and who can reach it before it installs anything.')).toBeVisible();
   await expect(page.getByText(/One click installs/)).toHaveCount(0);
+});
+
+test('Backups, Disks, Look and Machine and updates on a phone: nothing is wider than the page, with a wide font too', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await login(page);
+  // the page, and every row, button and open window on it
+  const sideways = () =>
+    page.evaluate(`[document.documentElement, ...document.querySelectorAll('main .rows > li, main button, dialog, dialog .rows > li, dialog button')]
+      .filter((el) => el.checkVisibility() && !el.closest('.visually-hidden') && (el.getBoundingClientRect().right > innerWidth + 0.5 || el.scrollWidth > innerWidth))
+      .map((el) => el.outerHTML.slice(0, 120))`);
+  for (const wide of [false, true]) {
+    const look = async (where: string) => {
+      if (wide) await wideFont(page);
+      expect.soft(await sideways(), `${where}, wide font: ${wide}`).toEqual([]);
+    };
+    for (const route of ['backups', 'storage', 'appearance', 'overview']) {
+      await page.goto(`/#/settings/${route}`);
+      await expect(page.locator('main .rows').first()).toBeVisible();
+      await look(route);
+    }
+    await settingsWindows(page, look);
+  }
 });

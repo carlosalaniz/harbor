@@ -203,19 +203,19 @@ export function BackupsPage({ c, onApp, ...head }: { c: Console; onApp: (i: Inst
         </div>
       )}
       <div className="set-groups">
-        <RowGroup title="Where they go">
+        <RowGroup level={2} title="Where they go">
           {o.targets.map((t) => {
             const s = placeState(t);
             return <GoRow key={t.id} id={`place-${t.id}`} label={t.name} dot={s.dot} sub={t.note ?? (t.packageName !== t.name ? t.packageName : undefined)} value={s.text} warn={s.warn} onGo={() => go({ page: 'place', id: t.id })} />;
           })}
           <GoRow label="Add a place…" id="add" disabled={!o.available} onGo={() => go({ page: 'add' })} />
         </RowGroup>
-        <RowGroup title="When">
+        <RowGroup level={2} title="When">
           <GoRow label="How often" id="often" value={cadenceText(policy)} onGo={() => go({ page: 'often' })} />
           <GoRow label="How far back you can go" id="far" value={keepText(policy.retention)} onGo={() => go({ page: 'far' })} />
           <GoRow label="What ran lately" id="runs" onGo={() => go({ page: 'runs' })} />
         </RowGroup>
-        <RowGroup title="Apps">
+        <RowGroup level={2} title="Apps">
           {o.apps.length === 0 ? (
             <InfoRow label="No apps yet" sub="An app you install shows here." />
           ) : (

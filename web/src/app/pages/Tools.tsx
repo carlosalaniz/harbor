@@ -47,7 +47,7 @@ export function Tools({ c }: { c: Console }) {
   const experts = trouble ?? (set.length ? { value: set.length === extra.length ? toolRow(set[0]!).value : `${set[0]!.name.split(' ')[0]}: ${toolRow(set[0]!).value.toLowerCase()}`, warn: false } : { value: 'Not set up', warn: false });
   return (
     <>
-      <RowGroup title="Tools behind Harbor">
+      <RowGroup level={2} title="Tools behind Harbor">
         <InfoRow label="Docker" warn={docker?.available === false} sub={docker?.available === false ? 'Your apps cannot start or stop until it answers' : 'Runs your apps'} value={!docker ? '…' : docker.available ? 'Works' : <span className="warn">Not answering</span>} />
         {tailscale && <GoRow label="Tailscale" id="tailscale" href="#/publishing/tailscale" {...toolRow(tailscale)} />}
         {proxy && <GoRow label="Internet addresses" id="proxy" href="#/publishing/internet" {...toolRow(proxy)} />}

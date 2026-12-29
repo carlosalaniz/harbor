@@ -293,11 +293,11 @@ export function Machine({ c }: { c: Console }) {
           </dl>
         </Technical>
       )}
-      <RowGroup title="Updates">
+      <RowGroup level={2} title="Updates">
         <HarborUpdate c={c} />
         <AutoUpdateDefault />
       </RowGroup>
-      <RowGroup title="This machine">
+      <RowGroup level={2} title="This machine">
         <GoRow
           label="Name"
           id="name"
