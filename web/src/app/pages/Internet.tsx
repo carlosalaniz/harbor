@@ -252,19 +252,17 @@ function DomainWindow({ c, row, line, publicIp, onClose, onCheck, onForget, onGi
         </ul>
         {line.text !== 'Works' && <DnsCheck hostname={hostname} dns={dns.checkedAt ? dns : null} publicIp={publicIp} checking={busy} onCheck={() => void run(onCheck)} />}
         {!address && (
-          <section aria-label="The app that opens here">
-            <label className="address-field">
-              The app that opens here
-              <select value={pick} onChange={(e) => setPick(e.target.value)}>
-                <option value="">{apps.length ? 'Choose an app' : 'No app runs now'}</option>
-                {apps.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {appLabel(i, instances)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </section>
+          <label className="address-field">
+            The app that opens here
+            <select value={pick} onChange={(e) => setPick(e.target.value)}>
+              <option value="">{apps.length ? 'Choose an app' : 'No app runs now'}</option>
+              {apps.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {appLabel(i, instances)}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {error && (
           <p className="error small" role="alert">
