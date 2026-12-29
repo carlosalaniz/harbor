@@ -125,6 +125,8 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
 - **Name and icon** in the app window: display name and icon (app's own, emoji/letters on a colour, or a
   picture). Saved per installation (`PUT /v1/instances/{id}/appearance`), shown everywhere (tiles, app window,
   search, tray).
+- **A picture is sharp on Home only** (decision 364): every other page shows it blurred, under a veil of the page's colour
+  (`--veil`), because lists stand on the bare page. A text colour changed? `tests/unit/web-contrast.test.ts` checks it over any picture.
 - **Wallpapers**: presets, your own picture, or rotating pictures fetched by the daemon from Bing,
   Wikimedia Commons or Reddit (with the operator's Reddit app key). Attribution is shown bottom-left on Home.
 - **Settings → Machine and updates**: how busy it is, updates of Harbor and of the apps, name and facts, the tools behind

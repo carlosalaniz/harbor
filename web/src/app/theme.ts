@@ -63,7 +63,8 @@ export function syncWallpaperPicture(picture: { present: boolean; version: strin
   if (picture.present) document.documentElement.style.setProperty('--wallpaper-url', `url(/v1/appearance/wallpaper?v=${encodeURIComponent(version!)})`);
   else document.documentElement.style.removeProperty('--wallpaper-url');
   const pref = readWallpaper();
-  if (picture.present && !hasExplicitWallpaper()) applyWallpaperRuntime('photo');
+  // a chosen picture that went away and came back is shown again, not only after a reload
+  if (picture.present && (pref === 'photo' || !hasExplicitWallpaper())) applyWallpaperRuntime('photo');
   else if (!picture.present && pref === 'photo') applyWallpaperRuntime('harbor');
 }
 // compatibility for the login screen (no session yet): HEAD tells us whether a picture exists

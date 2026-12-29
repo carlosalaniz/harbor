@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Harbor API",
-    "version": "0.59.0",
+    "version": "0.59.1",
     "description": "The API of one Harbor. The console and the `harbor` command use these same routes.\n\n**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.\n\n**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Scripts and AI agents, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.\n\n**A person decides** what a token may not: every plan of a token without `operate`, and plans that lower a protection, delete or replace data, open an app to the internet or give it more of the machine. Such a plan has `approval`. Poll `GET /v1/plans/{id}` until `approval.state` is `approved` (then `approval.operationId` is the operation), `declined` or `expired`.\n\n**Change an app:** `POST /v1/plans` says what would happen and changes nothing. `POST /v1/operations` with the plan id does it. Then poll `GET /v1/operations/{id}` until `state` is `succeeded`, `failed`, `needs_action` or `cancelled`.\n\n**Errors:** every error has the same shape. Decide by `error.code` (and `error.reason` when present); the texts are for people and may change.\n\nFields and values may be added to any answer, so ignore the ones you do not know."
   },
   "components": {

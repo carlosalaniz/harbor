@@ -34,6 +34,7 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --scrim-top: rgba(6, 10, 16, 0.42);
   --scrim-bottom: rgba(6, 10, 16, 0.72);
+  --veil: 0.83; /* the page's colour over a blurred picture: tests/unit/web-contrast.test.ts holds the lowest that is readable */
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -64,6 +65,7 @@
     --shadow-sm: 0 1px 2px rgba(20, 30, 45, 0.08), 0 6px 16px rgba(20, 30, 45, 0.08);
     --scrim-top: rgba(240, 244, 248, 0.45);
     --scrim-bottom: rgba(240, 244, 248, 0.75);
+    --veil: 0.93;
     color-scheme: light;
   }
 }
@@ -94,6 +96,7 @@
   --shadow-sm: 0 1px 2px rgba(20, 30, 45, 0.08), 0 6px 16px rgba(20, 30, 45, 0.08);
   --scrim-top: rgba(240, 244, 248, 0.45);
   --scrim-bottom: rgba(240, 244, 248, 0.75);
+  --veil: 0.93;
   color-scheme: light;
 }
 
@@ -2092,6 +2095,24 @@ progress {
   background-image: linear-gradient(var(--scrim-top), var(--scrim-bottom)), var(--wallpaper-url, none);
   background-size: cover;
   background-position: center;
+  isolation: isolate; /* what lies at z-index -1 stays above this background */
+}
+/* decision 364: the picture is sharp on Home. Behind the words of every other page it is only its colours: blurred
+   (::before), under a veil of the page's own colour (::after) */
+:root[data-wallpaper='photo'] .shell:not(.on-home)::before,
+:root[data-wallpaper='photo'] .shell:not(.on-home)::after {
+  content: '';
+  position: fixed;
+  inset: -80px; /* the blur is thin at its edges: they stay outside the window */
+  z-index: -1;
+  pointer-events: none;
+}
+:root[data-wallpaper='photo'] .shell:not(.on-home)::before {
+  background: var(--bg) var(--wallpaper-url, none) center / cover;
+  filter: blur(36px) saturate(180%);
+}
+:root[data-wallpaper='photo'] .shell:not(.on-home)::after {
+  background: color-mix(in srgb, var(--bg) calc(var(--veil) * 100%), transparent);
 }
 .wallpapers {
   list-style: none;
