@@ -32,7 +32,7 @@ import type {
   AccessGuardDto,
   GuardLookupDto,
   DeveloperModeDto,
-  SpaceDto,
+  SpaceDto, SpaceEffectDto,
   SpacesDto,
   UpdateAfterBackupDto,
 } from '../../../src/contracts/api';
@@ -429,6 +429,18 @@ export const mockApi = {
   exposures: async (): Promise<{ items: ExposureDto[]; ui: UiExposureDto | null }> => mockExposures(),
   links: async (): Promise<LinkDto[]> => [],
   spaces: async (): Promise<SpacesDto> => ({ items: mockSpaces.map(spaceDto) }),
+  previewSpace: async (body: { id?: string; apps?: string[]; shared?: boolean; internet?: SpaceDto['internet']; tailnet?: SpaceDto['tailnet']; remove?: boolean }): Promise<SpaceEffectDto> => {
+    await beat(80);
+    const cur = mockSpaces.find((x) => x.id === body.id);
+    const shared = !body.remove && (body.shared ?? cur?.shared ?? false);
+    const members = body.apps ?? cur?.apps ?? [];
+    const apps = members.flatMap((id) => {
+      const i = instances.find((x) => x.id === id);
+      const to = body.internet;
+      return i && to && i.internet.mode !== to ? [{ instanceId: id, name: i.displayName ?? i.name, internet: { from: i.internet.mode, to }, restarts: i.runtime === 'running' }] : [];
+    });
+    return { apps, cannotFollow: [], confirm: shared && !cur?.shared ? ['confirmShared'] : [], warnings: [] };
+  },
   createSpace: async (body: { name: string; apps?: string[]; shared?: boolean }): Promise<SpaceDto> => {
     await beat();
     if (mockSpaces.some((x) => x.name.toLowerCase() === body.name.trim().toLowerCase())) throw new Error(`there is already a space called ${body.name.trim()}`);
@@ -436,12 +448,12 @@ export const mockApi = {
     mockSpaces = [...mockSpaces.map((x) => ({ ...x, apps: x.apps.filter((a) => !s.apps.includes(a)) })), s];
     return spaceDto(s);
   },
-  updateSpace: async (id: string, body: { name?: string; apps?: string[]; shared?: boolean; confirmShared?: boolean }): Promise<SpaceDto> => {
+  updateSpace: async (id: string, body: { name?: string; apps?: string[]; shared?: boolean; internet?: SpaceDto['internet']; tailnet?: SpaceDto['tailnet']; confirmShared?: boolean }): Promise<SpaceDto> => {
     await beat();
     const cur = mockSpaces.find((x) => x.id === id);
     if (!cur) throw new Error('unknown space');
     if (body.shared && !cur.shared && !body.confirmShared) throw new Error('sharing a network needs your confirmation');
-    const next = { ...cur, ...(body.name !== undefined ? { name: body.name.trim() } : {}), ...(body.apps ? { apps: body.apps } : {}), ...(body.shared !== undefined ? { shared: body.shared } : {}) };
+    const next = { ...cur, ...(body.name !== undefined ? { name: body.name.trim() } : {}), ...(body.apps ? { apps: body.apps } : {}), ...(body.shared !== undefined ? { shared: body.shared } : {}), ...(body.internet !== undefined ? { internet: body.internet } : {}), ...(body.tailnet !== undefined ? { tailnet: body.tailnet } : {}) };
     mockSpaces = mockSpaces.map((x) => (x.id === id ? next : { ...x, apps: x.apps.filter((a) => !next.apps.includes(a)) }));
     return spaceDto(next);
   },

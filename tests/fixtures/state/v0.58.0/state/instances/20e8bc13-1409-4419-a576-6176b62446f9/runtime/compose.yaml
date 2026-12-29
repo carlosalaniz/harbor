@@ -1,0 +1,35 @@
+name: "hb_20e8bc1314094419a5766176b62446f9"
+services:
+  web:
+    image: "ghcr.io/alam00000/bentopdf-simple@sha256:3d62b8f8eece5fe947026ac3925ff08fda245b3d6ba2c3916b94da91e0010c74"
+    restart: "unless-stopped"
+    labels:
+      io.harbor.preview/installation: "be6c227c-ad20-4711-9d7b-210467ac7ed7"
+      io.harbor.preview/instance: "20e8bc13-1409-4419-a576-6176b62446f9"
+      io.harbor.preview/service: "web"
+      io.harbor.preview/kind: "application"
+    networks:
+      - "default"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    pids_limit: 8192
+    ports:
+      - target: 8080
+        published: "47313"
+        host_ip: "127.0.0.1"
+        protocol: "tcp"
+        mode: "host"
+networks:
+  default:
+    name: "hb_20e8bc1314094419a5766176b62446f9_default"
+    driver: "bridge"
+    labels:
+      io.harbor.preview/installation: "be6c227c-ad20-4711-9d7b-210467ac7ed7"
+      io.harbor.preview/instance: "20e8bc13-1409-4419-a576-6176b62446f9"
+      io.harbor.preview/kind: "network"
+    ipam:
+      config:
+        - subnet: "10.200.3.0/24"

@@ -229,7 +229,7 @@ export class SpacesService {
     }
     if (apps.some((a) => a.internet && opensInternet(a.internet.from, a.internet.to))) confirm.push('confirmInternet');
     const noVpn = apps.filter((a) => a.internet?.to === 'vpn');
-    const warnings = noVpn.length && !egress?.setting().tunnel ? [`No VPN is set up: ${noVpn.map((a) => a.name).join(', ')} ${noVpn.length === 1 ? 'has' : 'have'} no internet until you add one in Settings → VPN and private links.`] : [];
+    const warnings = noVpn.length && !egress?.setting().tunnel ? [`No VPN is set up: ${noVpn.length === 1 ? 'an app that goes through it has' : 'apps that go through it have'} no internet until you add one in Settings → VPN and private links.`] : [];
     return { apps, cannotFollow, confirm, warnings };
   }
 
