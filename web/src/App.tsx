@@ -386,8 +386,12 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
     if (wp) syncWallpaperPicture({ present: wp.kind !== 'none', version: wp.version });
   }, [wp?.kind, wp?.version]);
 
-  // Deep links: #/store/<id> opens the app page; #/app/<id> opens the app's window.
+  // Deep links: #/store/<id> opens the app page, and leaving that address closes it; #/app/<id> opens the app's window.
+  const linkedItem = useRef<string | null>(null);
   useEffect(() => {
+    const linked = route.page === 'store' ? (route.packageId ?? null) : null;
+    if (linkedItem.current && !linked) setStoreItem(null);
+    linkedItem.current = linked;
     if (route.page === 'store' && route.packageId) {
       const item = c.data.catalog.find((i) => i.id === route.packageId);
       if (item) setStoreItem(item);
@@ -750,7 +754,7 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
         </div>
       )}
       {op.state === 'succeeded' && typeof op.result?.['outcome'] === 'string' && <p className="small">{op.result['outcome']}</p>}
-      {op.state === 'succeeded' && Boolean(op.result?.['url']) && (
+      {op.state === 'succeeded' && Boolean(op.result?.['url'] && op.result['exposureState']) && (
         <p>
           Published at{' '}
           <a href={String(op.result?.['url'])} target="_blank" rel="noopener noreferrer">

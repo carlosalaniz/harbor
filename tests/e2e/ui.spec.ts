@@ -455,8 +455,14 @@ test('phone width: bottom tabs navigate, tiles render in two columns, dialogs op
   await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
   await page.getByRole('button', { name: 'About BentoPDF' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  // BentoPDF is installed by now: its page offers Open and Close (decision 170)
-  await page.getByRole('dialog').getByRole('button', { name: /^(Close|Cancel)$/ }).click();
+  // the page of the app leads back to where it was opened
+  await page.getByRole('dialog').getByRole('button', { name: 'Back to App Store', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // so does the Back button of the browser, for a page opened by its address
+  await page.goto('/#/store/bentopdf');
+  await expect(page.getByRole('dialog', { name: 'BentoPDF', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
 });
 

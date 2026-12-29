@@ -2,13 +2,17 @@ import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOvervie
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
 import type { AddressOptionsDto, ApiErrorBody, ApiTokenDto, NewApiTokenDto, TokenScope, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
   RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto,
-  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, PackageReadmeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
+  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, PackageReadmeDto, SpaceConfirm, SpaceDto, SpaceEffectDto, SpacesDto } from '../../src/contracts/api';
 
 export interface SpaceChange {
   name?: string;
   apps?: string[];
   shared?: boolean;
+  internet?: SpaceDto['internet'];
+  tailnet?: SpaceDto['tailnet'];
   confirmShared?: boolean;
+  confirmInternet?: boolean;
+  confirmTailnet?: boolean;
 }
 import { isMockUi, mockApi } from './mock/api';
 
@@ -212,7 +216,12 @@ const realApi = {
   spaces: () => call<SpacesDto>('GET', '/v1/spaces'),
   createSpace: (body: SpaceChange & { name: string }) => call<SpaceDto>('POST', '/v1/spaces', body),
   updateSpace: (id: string, body: SpaceChange) => call<SpaceDto>('PATCH', `/v1/spaces/${encodeURIComponent(id)}`, body),
-  deleteSpace: (id: string) => call<SpacesDto>('DELETE', `/v1/spaces/${encodeURIComponent(id)}`),
+  deleteSpace: (id: string, confirms: Partial<Record<SpaceConfirm, true>> = {}) => {
+    const q = new URLSearchParams(Object.keys(confirms).map((k) => [k, 'true'])).toString();
+    return call<SpacesDto>('DELETE', `/v1/spaces/${encodeURIComponent(id)}${q ? `?${q}` : ''}`);
+  },
+  // decision 355: what a change (of a space, a new one without id, or `remove`) does to the apps; it changes nothing
+  previewSpace: (body: SpaceChange & { id?: string; remove?: boolean }) => call<SpaceEffectDto>('POST', '/v1/spaces/preview', body),
   checkVpn: () => call<VpnDto>('POST', '/v1/vpn/check', {}),
   // Access Guard (decision 207)
   accessGuard: () => call<AccessGuardDto>('GET', '/v1/access-guard'),

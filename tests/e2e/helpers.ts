@@ -176,3 +176,12 @@ export async function appPage(app: Locator, row: RowId): Promise<void> {
   await app.locator(`[data-row="${row}"]`).click();
   await expect(app.locator('.window-page > h2')).toBeVisible();
 }
+
+// From an open folder: its settings, Delete, and the button that says it again. The apps stay installed.
+export async function deleteSpace(page: Page, folder: Locator, name: string) {
+  await folder.getByRole('button', { name: 'Space settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+  await settings.locator('[data-row="delete"]').click();
+  await settings.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
+  await expect(settings).toHaveCount(0);
+}

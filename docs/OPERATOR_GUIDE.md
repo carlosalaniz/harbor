@@ -1142,22 +1142,25 @@ above the rows, with the button that settles it. Amber words ask for your attent
 
 - **Home → ⋯ → New space** asks two things: the name of the space ("Media"), then its apps. With many apps, a search box
   finds them. You can also make the space without apps and add them later. Home then shows each space as a
-  folder before your other apps. Click the folder to see its apps; Esc or a click outside closes it. **Edit** in the
-  open folder renames the space, changes its apps or deletes it (its apps stay installed). An app is in at most one space: picking it for another space moves it.
+  folder before your other apps. Click the folder to see its apps; Esc or a click outside closes it. *Add app* in the
+  folder puts more apps in. An app is in at most one space: picking it for another space moves it.
+- **Space settings** (since 0.59.0), a button in the open folder: the name, the apps (**−** takes one out, *Add apps* puts
+  more in), the connection for all apps of the space (below), and *Delete this space* (its apps stay installed). When a
+  change restarts an app, or opens one up, the page says which one before you press the button.
 - **Drag and drop** (since 0.49.0): drag an app's icon onto a folder to move it there. To take it out, open the
-  folder and drag the app out of its window (or use **Edit**). The app's menu does the same: *Move to a space*. The folder under the pointer lights up; near the top or
-  bottom of the window the page scrolls by itself. Esc puts a lifted icon back. On a phone, press and hold an icon, then move your finger: the menu goes away and the icon follows. Dropping into a space
-  with a shared network asks first (the app and the space's apps can then reach each other). Inside a folder, icons
+  folder and drag the app out of its window (or use **Space settings**). The app's menu does the same: *Move to a space*. The folder under the pointer lights up; near the top or
+  bottom of the window the page scrolls by itself. Esc puts a lifted icon back. On a phone, press and hold an icon, then move your finger: the menu goes away and the icon follows. When the space
+  has a shared network, or decides the connection of its apps, Harbor first says what the move does and asks. Inside a folder, icons
   can be arranged like on Home.
-- A space is **grouping only** unless you tick **Share a network** (under *Advanced*). Then every service of every app in the space
+- A space is **grouping only** unless you turn on **Talk to each other** in its settings (for a new space: *Share a network*, under *Advanced*). Then every service of every app in the space
   joins one private network (no internet route, nothing published) and the apps reach each other by name:
   `<app>` for the app's main page and `<app>-<service>` for each of its services, e.g. `http://erpnext:8080`,
   `erpnext-db`. The app's settings (*Space*) show its main name with its port (other names fold under *Other names*), ready to paste into the other
   app (Open WebUI → its MCP server URL). Ports are the app's own ports inside its container, not the ones on
   this machine.
 - **Sharing is not isolated, on purpose.** Every service, databases included, can reach every other one, and
-  Harbor's app login does not apply between them (each app's own login still does). Harbor asks you to tick
-  *I understand* before it turns it on. Use it only for apps you trust with each other's data. An offline app in a
+  Harbor's app login does not apply between them (each app's own login still does). Harbor shows this
+  warning before it turns it on. Use it only for apps you trust with each other's data. An offline app in a
   shared space still reaches its peers there (like a link), so a peer with internet access could act for it.
 - Harbor refuses a shared space where two apps would answer to one name, or where an app's name equals a service
   name inside another app (e.g. an app called `db`): put that app in another space or keep the space unshared.
@@ -1167,11 +1170,11 @@ above the rows, with the button that settles it. Amber words ask for your attent
 
   | Setting | Each app chooses (the default) | The space decides |
   |---|---|---|
-  | **Way out to the internet** | what you set on each app | *Direct*, *Through the VPN* or *No internet* |
+  | **Way out to the internet** | what you set on each app | *Direct*, *Through the VPN* or *Offline* |
   | **Open with Tailscale** | what you set on each app | *On*: every app gets a Tailscale address. *Off*: none has one |
 
   - Harbor first says which apps change, which ones restart for a few seconds, and which ones cannot follow and why. It
-    asks for a yes when an app would reach more of the internet than now (from *No internet* to the VPN, or to
+    asks for a yes when an app would reach more of the internet than now (from *Offline* to the VPN, or to
     direct), or when your Tailscale devices could open an app they cannot open now.
   - While the space decides, the app's settings say so, and the setting cannot be changed there (`SPACE_DECIDES`). Your own
     choice for the app is kept. It comes back when you set the space to *Each app chooses*, take the app out, or delete the

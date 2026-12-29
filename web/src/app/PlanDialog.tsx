@@ -216,7 +216,7 @@ export function PlanDialog({ c }: { c: Console }) {
               {n}
             </p>
           ))}
-          {plan.warnings.map((w, i) => (
+          {plan.warnings.filter((w) => !update?.releaseNotes || w !== `Release notes: ${update.releaseNotes}`).map((w, i) => (
             <p key={i} className="warn">
               {localTimes(w)}
             </p>
