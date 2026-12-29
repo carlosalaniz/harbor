@@ -268,7 +268,7 @@ export function Machine({ c }: { c: Console }) {
   return (
     <div className="set-groups">
       <ul className="meters" aria-label="How the machine is doing">
-        <Meter name="Processor" value={cpu === null ? '—' : `${cpu}%`} used={cpu} />
+        <Meter name="Processor" value={cpu === null ? '—' : `${cpu}%`} used={cpu} words={['Busy', 'Very busy']} />
         <Meter name="Memory" value={m ? usedOf(m.memory.usedBytes, m.memory.totalBytes) : '—'} used={memory} />
         <Meter name="Storage" value={m?.disk ? `${fmtBytes(m.disk.totalBytes - m.disk.usedBytes)} free` : '—'} used={disk} href="#/settings/storage" />
         <Meter name="Temperature" value={temp === null ? 'Not known' : `${Math.round(temp)} °C`} used={temp === null ? null : Math.min(100, Math.max(0, Math.round(temp)))} warm={70} hot={85} words={['Warm', 'Hot']} />

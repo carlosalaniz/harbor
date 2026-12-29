@@ -35,13 +35,13 @@ export function Appearance({ c }: { c: Console }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [page, setPage] = useState<'from' | 'often' | null>(null);
-  const [optimistic, setOptimistic] = useState<boolean | null>(null); // the switch flips at once; the daemon confirms
+  const [asked, setAsked] = useState<RotationPatch>({}); // a choice shows at once; the daemon answers when it has the picture
   const file = useRef<HTMLInputElement>(null);
   const a = c.data.appearance;
-  const r = a?.rotation;
+  const r = a && { ...a.rotation, enabled: asked.enabled ?? a.rotation.enabled, source: asked.source ?? a.rotation.source, everyHours: asked.everyHours ?? a.rotation.everyHours };
   const kind = a?.wallpaper.kind ?? 'none';
   const inPicture = kind !== 'none' && (!hasExplicitWallpaper() || wallpaper === 'photo');
-  const chosen: Choice = !inPicture ? 'plain' : kind === 'rotating' ? 'daily' : 'own';
+  const chosen: Choice = asked.enabled ? 'daily' : !inPicture ? 'plain' : kind === 'rotating' ? 'daily' : 'own';
 
   const take = (next: AppearanceDto) => {
     c.patchData((d) => ({ ...d, appearance: next }));
@@ -60,10 +60,13 @@ export function Appearance({ c }: { c: Console }) {
       return false;
     } finally {
       setBusy(false);
-      setOptimistic(null);
+      setAsked({});
     }
   };
-  const rotate = (patch: RotationPatch) => apply(() => api.setRotation(patch));
+  const rotate = (patch: RotationPatch) => {
+    setAsked(patch);
+    return apply(() => api.setRotation(patch));
+  };
   const show = (w: Wallpaper) => {
     applyWallpaper(w);
     setWallpaper(w);
@@ -141,7 +144,7 @@ export function Appearance({ c }: { c: Console }) {
       )}
       {r && (
         <RowGroup title="A new one every day">
-          <SwitchRow label="Get new pictures" name="Get new pictures" sub={busy && optimistic ? 'Getting a picture…' : 'Harbor gets them for every browser. Off: it asks nobody.'} checked={optimistic ?? r.enabled} disabled={busy} onChange={(on) => (setOptimistic(on), void rotate({ enabled: on }))} />
+          <SwitchRow label="Get new pictures" name="Get new pictures" sub={asked.enabled ? 'Getting a picture…' : 'Harbor gets them for every browser. Off: it asks nobody.'} checked={r.enabled} disabled={busy} onChange={(on) => void rotate({ enabled: on })} />
           <GoRow label="From" id="from" sub="The source sees the internet address of your home" value={SOURCES.find((x) => x.id === r.source)!.label} onGo={() => setPage('from')} />
           <GoRow label="How often" id="often" value={EVERY.find((x) => x.hours === r.everyHours)?.label ?? `Every ${r.everyHours} hours`} onGo={() => setPage('often')} />
           {now && (

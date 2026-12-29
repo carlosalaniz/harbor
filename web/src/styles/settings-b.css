@@ -63,11 +63,34 @@
   .set-groups .set-row:has(.row-do > .btn + .btn) .row-do {
     width: 100%;
     justify-content: flex-start;
-    padding: 2px 0 4px 27px;
+    padding: 2px 0 4px;
   }
-  .window-page .set-row:has(.row-do select) {
+  .set-groups .set-row:has(> .row-dot):has(.row-do > .btn + .btn) .row-do,
+  .disks .set-row:has(> .row-dot) .row-do,
+  .expert-tool .set-row .row-do {
+    padding-left: 27px;
+  }
+  /* a time, or the button of a tool with a long line: beside the words while there is room for both */
+  .window-page .set-row:has(.row-do select),
+  .expert-tool .set-row {
     flex-wrap: wrap;
   }
+  .window-page .set-row:has(.row-do select) .set-name,
+  .expert-tool .set-name {
+    flex-basis: 150px;
+  }
+}
+/* words that stand on the picture itself, as on Home */
+:root[data-wallpaper='photo'] .set-groups > section > .rows-title,
+:root[data-wallpaper='photo'] .set-groups > .technical > summary,
+:root[data-wallpaper='photo'] .set-groups > .set-foot,
+:root[data-wallpaper='photo'] .sub-page:has(.set-groups) .sub-lead,
+:root[data-wallpaper='photo'] .look-name {
+  color: var(--fg);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.set-groups > .machine-power .btn:not(.danger) {
+  background: var(--card);
 }
 
 /* Backups */
@@ -95,6 +118,7 @@
 /* Look */
 .look-seg {
   justify-self: start;
+  background: color-mix(in srgb, var(--fg) 7%, var(--card));
 }
 .look-seg .seg-btn {
   min-height: 40px;

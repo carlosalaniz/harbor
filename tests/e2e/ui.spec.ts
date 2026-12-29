@@ -1365,7 +1365,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await page.getByRole('radio', { name: 'AM', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Every night' })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled(); // nothing changed
-  await page.getByRole('button', { name: '‹ Backups' }).click();
+  await page.getByRole('button', { name: 'Back to Backups' }).click();
   await when.getByRole('button', { name: /^How far back you can go/ }).click();
   await expect(page.getByRole('radio', { name: /^6 months/ })).toBeChecked();
   await page.getByRole('radio', { name: /^1 month/ }).check();
@@ -1424,7 +1424,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   // what ran, and the place with everything about it
   await page.getByRole('button', { name: 'What ran lately' }).click();
   await expect(page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'memos' }).first()).toContainText('Backed up');
-  await page.getByRole('button', { name: '‹ Backups' }).click();
+  await page.getByRole('button', { name: 'Back to Backups' }).click();
   await places.getByRole('button', { name: /^Another disk/ }).click();
   const place = page.getByRole('dialog');
   await expect(place).toContainText('Apps that go there');
