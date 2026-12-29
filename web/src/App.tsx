@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { SpaceCard, spaceLabel } from './app/Spaces';
 import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto } from '../../src/contracts/api';
 import { ApiError, api, forgetToken, hasToken, restoreRemembered } from './api';
 import { Copy, EventList, RecoveryCard, openUrl as appOpenUrl } from './app/components';
 import { EyeIcon, EyeOffIcon, Mark } from './app/icons';
-import { AppDrawer } from './app/AppDrawer';
+import { AppWindow } from './app/app-window/AppWindow';
+import type { AppPage } from './app/app-rows';
 import { RecoveryButtons } from './app/Recovery';
-import { CustomizeDialog, InstallWizard, PlanDialog, PublishWizard, UploadPackageDialog, type PublishMode } from './app/dialogs';
+import { InstallWizard, PlanDialog, PublishWizard, UploadPackageDialog, type PublishMode } from './app/dialogs';
 import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
 import { WhoCanOpen } from './app/pages/WhoCanOpen';
@@ -368,16 +368,15 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
     setStoreItemRaw(item);
   }, []);
   const [drawer, setDrawerRaw] = useState<InstanceSummary | null>(null);
-  // the tab an app page opens on: Who can open my apps leads to Access, everything else to Overview
-  const [drawerTab, setDrawerTab] = useState<'overview' | 'access'>('overview');
-  const setDrawer = useCallback((i: InstanceSummary | null, tab: 'overview' | 'access' = 'overview') => {
-    setDrawerTab(tab);
+  // decision 358: the page an app window opens on. "Who can open my apps" leads to "Who can open it", the rest to its list
+  const [drawerPage, setDrawerPage] = useState<AppPage | null>(null);
+  const setDrawer = useCallback((i: InstanceSummary | null, page: AppPage | null = null) => {
+    setDrawerPage(page);
     setDrawerRaw(i);
   }, []);
   const [publishing, setPublishing] = useState<InstanceSummary | null>(null);
   const [publishMode, setPublishMode] = useState<PublishMode>('domain');
   const [palette, setPalette] = useState(false);
-  const [customizing, setCustomizing] = useState<InstanceSummary | null>(null);
   const [uploading, setUploading] = useState(false);
   const openPalette = useCallback(() => setPalette(true), []);
   usePaletteShortcut(openPalette);
@@ -393,7 +392,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
     if (wp) syncWallpaperPicture({ present: wp.kind !== 'none', version: wp.version });
   }, [wp?.kind, wp?.version]);
 
-  // Deep links: #/store/<id> opens the app page; #/app/<id> opens the drawer.
+  // Deep links: #/store/<id> opens the app page; #/app/<id> opens the app's window.
   useEffect(() => {
     if (route.page === 'store' && route.packageId) {
       const item = c.data.catalog.find((i) => i.id === route.packageId);
@@ -526,7 +525,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           />
         )}
         {page === 'own-apps' && <OwnApps c={c} onOpen={(item) => setStoreItem(item)} onManage={(i) => setDrawer(i)} onAdd={() => setUploading(true)} />}
-        {page === 'publishing' && (wayIn ? <WaysIn c={c} section={wayIn.id} title={wayIn.label} /> : <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'access')} />)}
+        {page === 'publishing' && (wayIn ? <WaysIn c={c} section={wayIn.id} title={wayIn.label} /> : <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'open')} />)}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}
         {route.page === 'settings' && <Settings c={c} section={route.section} onSection={(section) => go({ page: 'settings', section })} />}
       </main>
@@ -575,13 +574,12 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
         />
       )}
       {liveDrawer && !c.pending && !publishing && (
-        <AppDrawer
+        <AppWindow
+          key={liveDrawer.id}
+          c={c}
           inst={liveDrawer}
-          startTab={drawerTab}
-          space={<SpaceCard c={c} inst={liveDrawer} />}
-          spaceLabel={spaceLabel(c.data.spaces, liveDrawer.id)}
+          startPage={drawerPage}
           exposures={c.data.exposures.filter((e) => e.instanceId === liveDrawer.id)}
-          ops={c.queue.active.filter((o) => o.instanceId === liveDrawer.id)}
           onClose={() => {
             setDrawer(null);
             if (route.page === 'app') go({ page: 'home' });
@@ -591,22 +589,9 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             void c.start(a);
           }}
           onPublish={(mode) => {
+            setDrawerPage('open'); // the window comes back on the page it left
             setPublishMode(mode);
             setPublishing(liveDrawer);
-          }}
-          onCustomize={() => setCustomizing(liveDrawer)}
-          onChanged={(updated) => c.patchData((d) => ({ ...d, instances: d.instances.map((i) => (i.id === updated.id ? updated : i)) }))}
-          instances={c.data.instances}
-          catalog={c.data.catalog}
-        />
-      )}
-      {customizing && (
-        <CustomizeDialog
-          inst={c.data.instances.find((i) => i.id === customizing.id) ?? customizing}
-          onClose={() => setCustomizing(null)}
-          onSaved={(updated) => {
-            c.patchData((d) => ({ ...d, instances: d.instances.map((i) => (i.id === updated.id ? updated : i)) }));
-            void c.refresh();
           }}
         />
       )}

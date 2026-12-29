@@ -2,13 +2,13 @@ import { useRef, useState } from 'react';
 import type { InstanceSummary } from '../../../src/contracts/api';
 import { api } from '../api';
 import { Copy, Dialog, InstanceIcon, appLabel } from './components';
-import { INTERNET_CHOICES, internetLabel, type InternetMode } from './internet-text';
+import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from './internet-text';
 
 export { linkCandidates } from './app-links';
 export { DefaultLogin } from './DefaultLogin';
 export { InstallWizard } from './install/InstallWizard';
 export { UploadPackageDialog } from './UploadPackageDialog';
-export { ResourcesDialog, limitsSummary } from './ResourcesDialog';
+export { ResourcesDialog } from './ResourcesDialog';
 export { CheckPassphrasePanel, MovePanel, PassphrasePanel, UnlockForm } from './encryption-panels';
 export { PublishWizard, type PublishMode } from './PublishWizard';
 export { PlanDialog } from './PlanDialog';
@@ -92,6 +92,16 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
   const [pick, setPick] = useState<InternetMode | 'default'>(current);
   const again = inst.internet.unreadable === 'choice'; // the stored choice is lost: the same one can be stored again
   const def = inst.internet.packageDefault;
+  if (inst.internet.space)
+    return (
+      <Dialog title={title} onClose={onClose}>
+        <p>
+          {internetLabel(inst.internet.mode)}. The space {inst.internet.space.name} decides this for all its apps.
+        </p>
+        <p className="muted small">{inst.internet.reason ?? internetHint(inst.internet.mode)}</p>
+        <p className="muted small">To choose for this app alone, take it out of the space first.</p>
+      </Dialog>
+    );
   return (
     <Dialog title={title} onClose={onClose}>
       <form
@@ -110,8 +120,10 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
           </label>
           {INTERNET_CHOICES.filter((m) => !(inst.internet.requireVpn && m.mode === 'direct')).map((m) => (
             <label key={m.mode} className="check">
-              <input type="radio" name="internet-pick" checked={pick === m.mode} onChange={() => setPick(m.mode)} /> {m.label}
-              <span className="muted small"> · {m.hint}</span>
+              <input type="radio" name="internet-pick" checked={pick === m.mode} onChange={() => setPick(m.mode)} />
+              <span>
+                {m.label} <span className="muted small block">{m.hint}</span>
+              </span>
             </label>
           ))}
         </fieldset>
@@ -133,7 +145,7 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
 // Customize how an app looks on the launcher: its name and icon. Saved on the daemon, so every device sees it.
 const GLYPHS = ['📷', '🎬', '🎵', '📁', '☁️', '📝', '💬', '🔐', '🏠', '📚', '🧠', '⚡', '🛠', '🌐', '📈', '🎨', '🎮', '🧭'];
 const COLORS = ['#0a84ff', '#5e5ce6', '#bf5af2', '#ff375f', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#8e8e93', '#1c1c1e'];
-export function CustomizeDialog({ inst, onClose, onSaved }: { inst: InstanceSummary; onClose: () => void; onSaved: (i: InstanceSummary) => void }) {
+export function CustomizeDialog({ inst, title, onClose, onSaved }: { inst: InstanceSummary; title: string; onClose: () => void; onSaved: (i: InstanceSummary) => void }) {
   const [name, setName] = useState(inst.displayName ?? '');
   const [mode, setMode] = useState<'default' | 'glyph' | 'image'>(inst.customIcon?.kind ?? 'default');
   const [glyph, setGlyph] = useState(inst.customIcon?.kind === 'glyph' ? inst.customIcon.glyph : '📷');
@@ -166,7 +178,7 @@ export function CustomizeDialog({ inst, onClose, onSaved }: { inst: InstanceSumm
     }
   };
   return (
-    <Dialog title={`Customize ${inst.packageName}`} onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <div className="customize">
         <div className="customize-preview" aria-label="Preview">
           <InstanceIcon inst={preview} size={84} />

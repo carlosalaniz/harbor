@@ -222,7 +222,7 @@ describe('app settings (decision 180)', () => {
       ['flash-attention', 'dropped', false, null],
     ]);
     expect(plan.changes).toContain('Context length (tokens): your value 65536 is not allowed by this release (it takes a whole number from 2048 to 32768); it goes back to the default 8192');
-    expect(plan.changes).toContain('New setting Parallel requests: 1 (the default; change it under Options or later on the app page)');
+    expect(plan.changes).toContain("New setting Parallel requests: 1 (the default; change it under Options, now or later in the app's settings)");
     expect(plan.changes).toContain('Setting Flash attention is no longer part of this release');
     // only the setting the update adds can be chosen here
     const kept = await submit(plan.id, { settings: { 'kv-cache': 'q4_0' } });

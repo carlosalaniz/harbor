@@ -277,7 +277,7 @@ function PublicAddresses({ c }: { c: Console }) {
           <span className="step">3</span> Publish the app
         </h2>
         <p className="muted small">
-          Once a domain says <em>Points here</em>, open the app's page from <a href="#/publishing">Who can open my apps</a> → <em>Change</em>, then <em>Add an address…</em> → <em>A domain of yours…</em>. Harbor offers a password in front of an app without a login of its own. The address says <em>Being set up</em> for a minute while it gets its certificate.
+          Once a domain says <em>Points here</em>, open the app's settings from <a href="#/publishing">Who can open my apps</a> → <em>Change</em>, then <em>Add an address…</em> → <em>A domain of yours…</em>. Harbor offers a password in front of an app without a login of its own. The address says <em>Being set up</em> for a minute while it gets its certificate.
         </p>
       </section>
     </>

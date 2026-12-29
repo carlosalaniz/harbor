@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
-// Drag to arrange, the way a phone's home screen does: press and move (mouse), or hold then move (touch),
-// or use Arrange mode with the keyboard. Tiles glide into place (FLIP) and the final order is committed once.
+// Drag to arrange, the way a phone's home screen does: press and move (mouse), or hold then move (touch; holding still
+// opens the icon's menu, decision 358), or use Arrange mode with the keyboard. Tiles glide into place (FLIP) and the final order is committed once.
 // Tiles live in groups (Home: the main grid and one per space, decision 210). Inside its own group a tile moves
 // live; over another group that group lights up as the drop target, and the drop hands the move to `onMove`.
 // A space is a folder: closed, its tile in the main grid is the drop area; open, its apps stand in a window over the
@@ -33,12 +33,12 @@ export interface Reorder {
   setArranging: (on: boolean) => void;
   groupRef: (group: string) => (el: HTMLElement | null) => void;
   panelRef: RefObject<HTMLDivElement | null>; // the open folder's window; the dialog around it is what scrolls
-  tileProps: (id: string) => { ref: (el: HTMLElement | null) => void; onPointerDown: (e: ReactPointerEvent) => void; onKeyDown: (e: React.KeyboardEvent) => void; style: React.CSSProperties | undefined; 'data-dragging': boolean | undefined };
-  suppressClick: (id: string) => boolean; // true right after a drag, so the tile's click does not open the app
+  tileProps: (id: string, onHold?: () => void) => { ref: (el: HTMLElement | null) => void; onPointerDown: (e: ReactPointerEvent) => void; onKeyDown: (e: React.KeyboardEvent) => void; style: React.CSSProperties | undefined; 'data-dragging': boolean | undefined };
+  suppressClick: (id: string) => boolean; // true right after a drag or a hold, so the tile's click does not open the app
 }
 
-const HOLD_MS = 320;
-const MOVE_PX = 6;
+export const HOLD_MS = 320;
+export const MOVE_PX = 6;
 const EDGE_PX = 64; // a drag this close to the top or bottom of the window scrolls the page
 const EDGE_SPEED = 14; // px per frame at the very edge
 
@@ -69,7 +69,7 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
   const slots = useRef<DOMRect[]>([]);
   const otherSlots = useRef(new Map<string, DOMRect[]>());
   const groupRects = useRef(new Map<string, DOMRect>());
-  const press = useRef<{ id: string; group: string; x: number; y: number; pointerId: number; touch: boolean; timer: number | null; active: boolean; moved: boolean } | null>(null);
+  const press = useRef<{ id: string; group: string; x: number; y: number; pointerId: number; touch: boolean; timer: number | null; active: boolean; moved: boolean; held: boolean } | null>(null);
   const drop = useRef<{ group: string; index: number } | null>(null);
   const pointer = useRef({ x: 0, y: 0 }); // the last pointer position, in the window
   const justDragged = useRef<string | null>(null);
@@ -141,18 +141,26 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     otherSlots.current = new Map(Object.entries(orderRef.current).filter(([k]) => k !== group).map(([k, ids]) => [k, rectsOf(ids)]));
     groupRects.current = new Map([...groupEls.current].map(([k, el]) => [k, pageRect(el)]));
   };
-  const stopTouchScroll = (e: TouchEvent) => e.preventDefault();
+  // A browser decides at the first touch whether a page may stop its scrolling later, so every tile listens from the
+  // start, and says no only once the hold is complete. One function for good: adding it again changes nothing.
+  const stopTouchScroll = useRef((e: TouchEvent) => {
+    if ((press.current?.held || press.current?.active) && e.cancelable) e.preventDefault();
+  }).current;
 
   const finish = useCallback(
     (commit: boolean) => {
       const p = press.current;
       if (!p) return;
       if (p.timer) window.clearTimeout(p.timer);
-      document.removeEventListener('touchmove', stopTouchScroll);
       const target = drop.current;
-      if (p.active) {
+      if (p.active || p.held) {
         justDragged.current = p.id;
         window.setTimeout(() => (justDragged.current = null), 250);
+      }
+      // hold, then move: Arrange stays on for the next icons. Only now: it swaps the link under the finger for a button,
+      // and a touch whose element is gone reaches nobody, so the browser would scroll and cancel the drag.
+      if (p.active && p.held) setArranging(true);
+      if (p.active) {
         if (commit && target && onMove) {
           const next = { ...orderRef.current, [p.group]: propsRef.current[p.group]!.filter((x) => x !== p.id) };
           const into = (propsRef.current[target.group] ?? []).filter((x) => x !== p.id);
@@ -176,7 +184,6 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     setOrderNow(toGroups(keysRef.current.map((k) => ({ key: k, ids: propsRef.current[k] ?? [] }))));
     measure(p.group);
     setDragging(p.id);
-    document.addEventListener('touchmove', stopTouchScroll, { passive: false });
     if (navigator.vibrate) navigator.vibrate(10);
   };
 
@@ -255,7 +262,7 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
         const s = scrolled(inPanel(p.group));
         if (Math.hypot(e.clientX + s.x - p.x, e.clientY + s.y - p.y) > MOVE_PX) {
           p.moved = true;
-          if (p.touch && !arranging) {
+          if (p.touch && !arranging && !p.held) {
             // a finger that moves before the hold completes is scrolling, not arranging
             if (p.timer) window.clearTimeout(p.timer);
             press.current = null;
@@ -333,26 +340,28 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     requestAnimationFrame(() => els.current.get(id)?.querySelector<HTMLElement>('a,button')?.focus());
   };
 
-  const tileProps: Reorder['tileProps'] = (id) => ({
+  const tileProps: Reorder['tileProps'] = (id, onHold) => ({
     ref: (el) => {
-      if (el) els.current.set(id, el);
-      else els.current.delete(id);
+      if (el) {
+        els.current.set(id, el);
+        el.addEventListener('touchmove', stopTouchScroll, { passive: false });
+      } else els.current.delete(id);
     },
     onPointerDown: (e) => {
-      if (e.button !== 0 || press.current) return;
+      if (e.button !== 0 || e.ctrlKey || press.current) return; // ctrl + click is a Mac's right click
       const group = groupOf(propsRef.current, id);
       if (group === null) return;
       const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
       const s = scrolled(inPanel(group));
-      press.current = { id, group, x: e.clientX + s.x, y: e.clientY + s.y, pointerId: e.pointerId, touch, timer: null, active: false, moved: false };
+      press.current = { id, group, x: e.clientX + s.x, y: e.clientY + s.y, pointerId: e.pointerId, touch, timer: null, active: false, moved: false, held: false };
       pointer.current = { x: e.clientX, y: e.clientY };
       if (touch && !arranging) {
-        // hold to lift (and enter Arrange mode so the next drags are immediate)
+        // hold for the menu; from then on a move lifts the icon (and enters Arrange mode so the next drags are immediate)
         press.current.timer = window.setTimeout(() => {
-          if (press.current && !press.current.moved) {
-            setArranging(true);
-            activate();
-          }
+          if (!press.current || press.current.moved) return;
+          press.current.held = true;
+          if (navigator.vibrate) navigator.vibrate(10);
+          onHold?.();
         }, HOLD_MS);
       } else if (arranging) activate();
     },

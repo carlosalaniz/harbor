@@ -286,7 +286,7 @@ export async function ensureKernelUnlocked(run: OpRun, op: OperationRow, inst: I
       nextAction: defaultKey
         ? wrapped
           ? 'Log in again to unlock apps on this machine, then Start again.'
-          : "This app has no key on this machine; unlock it with its 12-word recovery key from the app's page, then Start again."
+          : "This app has no key on this machine; unlock it with its 12-word recovery key in the app's settings, then Start again."
         : wrapped
           ? 'Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then Start again.'
           : 'Unlock it with its encryption passphrase (or recovery key), then Start again.',

@@ -93,7 +93,7 @@ export function PeopleIcon(): ReactNode {
   );
 }
 
-// decision 184: internet access (install page, app drawer)
+// decision 184: internet access (install page, app window)
 export function GlobeIcon(): ReactNode {
   return (
     <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

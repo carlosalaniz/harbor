@@ -6,6 +6,7 @@ import type { Reorder } from '../reorder';
 import { SHARED_WARNING } from '../Spaces';
 import type { Console } from '../store';
 import { AppIconTile } from './AppIconTile';
+import type { IconMenuActions } from './IconMenu';
 
 // A space on Home is a folder: its tile shows the first icons, and a red dot when an app inside needs the operator.
 export function FolderTile({ space, apps, onOpen, reorder }: { space: SpaceDto; apps: InstanceSummary[]; onOpen: () => void; reorder: Reorder }) {
@@ -26,8 +27,8 @@ export function FolderTile({ space, apps, onOpen, reorder }: { space: SpaceDto; 
 }
 
 // An open folder: its apps, over the page. Esc and a click outside close it. An app dragged out of this window leaves
-// the space; on the keyboard, Edit takes it out.
-export function FolderWindow({ c, space, apps, error, onClose, onEdit, onOpenApp, reorder }: { c: Console; space: SpaceDto; apps: InstanceSummary[]; error: string | null; onClose: () => void; onEdit: () => void; onOpenApp: (i: InstanceSummary) => void; reorder: Reorder }) {
+// the space; on the keyboard, the icon's menu or Edit takes it out.
+export function FolderWindow({ c, space, apps, error, onClose, onEdit, actions, reorder }: { c: Console; space: SpaceDto; apps: InstanceSummary[]; error: string | null; onClose: () => void; onEdit: () => void; actions: IconMenuActions; reorder: Reorder }) {
   const { panelRef, arranging, dragging, dropTarget } = reorder;
   const leaving = dragging !== null && dropTarget !== null;
   // opening a dialog puts the focus on its first button: the apps are what it was opened for
@@ -60,7 +61,7 @@ export function FolderWindow({ c, space, apps, error, onClose, onEdit, onOpenApp
         {apps.length ? (
           <ul className="icons" aria-label={`Apps in ${space.name}`}>
             {apps.map((i) => (
-              <AppIconTile key={i.id} inst={i} op={c.activeFor(i.id)} all={c.data.instances} onDetails={() => onOpenApp(i)} reorder={reorder} />
+              <AppIconTile key={i.id} c={c} inst={i} actions={actions} reorder={reorder} />
             ))}
           </ul>
         ) : (

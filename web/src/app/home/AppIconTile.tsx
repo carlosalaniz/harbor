@@ -1,16 +1,21 @@
-import { useEffect, useState } from 'react';
-import type { InstanceSummary, OperationDto, WidgetDto } from '../../../../src/contracts/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { InstanceSummary, WidgetDto } from '../../../../src/contracts/api';
 import { api } from '../../api';
 import { InstanceIcon, appLabel, copyName, openUrl } from '../components';
 import { fmtBytes, plainStatus, updateLine } from '../format';
 import { tileWord } from '../home-text';
 import { ArrowUpIcon, EllipsisIcon } from '../icons';
 import { tileStatus } from '../queue';
-import type { Reorder } from '../reorder';
+import { HOLD_MS, MOVE_PX, type Reorder } from '../reorder';
+import type { Console } from '../store';
+import { IconMenu, type IconMenuActions, type MenuPoint } from './IconMenu';
 
 // One app on Home, in a folder or in the folded lists. An app that runs well shows its name only; any other state is
-// written under it.
-export function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: InstanceSummary; op?: OperationDto | null; all?: InstanceSummary[]; onDetails: () => void; reorder?: Reorder }) {
+// written under it. Right click, or press and hold, opens its menu (decision 358).
+export function AppIconTile({ c, inst, actions, reorder }: { c: Console; inst: InstanceSummary; actions: IconMenuActions; reorder?: Reorder }) {
+  const op = c.activeFor(inst.id);
+  const all = c.data.instances;
+  const onDetails = () => actions.onSettings(inst);
   const url = openUrl(inst);
   const arranging = reorder?.arranging ?? false;
   const canOpen = inst.installState === 'installed' && inst.runtime === 'running' && url && !arranging;
@@ -24,9 +29,30 @@ export function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: {
   // what a screen reader says starts with what the tile shows (#61)
   const spoken = (does: string) => `${[label, copy, word].filter(Boolean).join(', ')}: ${does} ${inst.name}`;
   const usageText = inst.usage ? ` · CPU ${inst.usage.cpuPercent}% · ${fmtBytes(inst.usage.memoryBytes)}` : '';
-  const tp = reorder?.tileProps(inst.id);
+  const tile = useRef<HTMLLIElement | null>(null);
+  const [menu, setMenu] = useState<{ at: MenuPoint | null } | null>(null);
+  const lifted = arranging || (reorder?.dragging ?? null) !== null;
+  useEffect(() => {
+    if (lifted) setMenu(null);
+  }, [lifted]);
+  const openMenu = (at: MenuPoint | null) => {
+    if (lifted) return;
+    setMenu({ at });
+    menuUsed();
+  };
+  const closeMenu = useCallback((refocus: boolean) => {
+    setMenu(null);
+    if (refocus) tile.current?.querySelector<HTMLElement>('.icon-btn')?.focus({ preventScroll: true });
+  }, []);
+  const hold = useHold(() => openMenu(null));
+  const tp = reorder?.tileProps(inst.id, () => openMenu(null)) ?? hold.props;
+  const setRef = (el: HTMLLIElement | null) => {
+    tile.current = el;
+    reorder?.tileProps(inst.id).ref(el);
+  };
+  const held = () => reorder?.suppressClick(inst.id) || hold.justHeld();
   const guard = (e: React.MouseEvent) => {
-    if (reorder?.suppressClick(inst.id) || arranging) {
+    if (held() || arranging) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -47,12 +73,20 @@ export function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: {
   );
   return (
     <li
-      ref={tp?.ref}
+      ref={setRef}
       className={`icon-tile instance ${inst.installState} tone-${status.tone} ${op ? 'busy' : ''} ${reorder?.dragging === inst.id ? 'dragging' : ''}`}
       aria-busy={inst.installState === 'installing' || Boolean(op)}
-      onPointerDown={tp?.onPointerDown}
-      onKeyDown={tp?.onKeyDown}
-      style={tp?.style}
+      onPointerDown={tp.onPointerDown}
+      onKeyDown={tp.onKeyDown}
+      style={tp.style}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (menu) return; // a phone sends this after the hold that opened it
+        // the menu key has no point of its own: then it opens under the icon
+        const r = e.currentTarget.getBoundingClientRect();
+        const inside = e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom;
+        openMenu(inside && e.button === 2 ? { x: e.clientX, y: e.clientY } : null);
+      }}
       data-instance={inst.name}
     >
       {canOpen ? (
@@ -60,15 +94,16 @@ export function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: {
           {face}
         </a>
       ) : (
-        <button className="icon-btn" onClick={(e) => (arranging || reorder?.suppressClick(inst.id) ? guard(e) : onDetails())} aria-label={spoken(arranging ? 'move' : 'manage')} title={`${fullLabel} — ${status.label}${usageText}`}>
+        <button className="icon-btn" onClick={(e) => (arranging || held() ? guard(e) : onDetails())} aria-label={spoken(arranging ? 'move' : 'manage')} title={`${fullLabel} — ${status.label}${usageText}`}>
           {face}
         </button>
       )}
       {!arranging && (
-        <button className="btn ghost icon more" onClick={onDetails} aria-label={`Details of ${inst.name}`} title="Details and actions">
+        <button className="btn ghost icon more" onClick={() => (menu ? setMenu(null) : openMenu(null))} aria-haspopup="menu" aria-expanded={menu !== null} aria-label={`Menu of ${inst.name}`} title="More">
           <EllipsisIcon />
         </button>
       )}
+      {menu && tile.current && <IconMenu c={c} inst={inst} anchor={tile.current} at={menu.at} actions={actions} onClose={closeMenu} />}
       <WidgetLine inst={inst} />
       {inst.updateAvailable && !arranging && (
         <span className="update-dot" title={`Update available: ${updateLine(inst, inst.updateAvailable)}`} aria-label={`Update available for ${inst.name}`}>
@@ -77,6 +112,66 @@ export function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: {
       )}
     </li>
   );
+}
+
+// Press and hold for the lists without arranging (hidden and removed apps): Safari on a phone tells nobody about it.
+function useHold(onHold: () => void) {
+  const press = useRef<{ x: number; y: number; timer: number } | null>(null);
+  const held = useRef(false);
+  useEffect(() => {
+    const stop = () => {
+      if (press.current) window.clearTimeout(press.current.timer);
+      press.current = null;
+    };
+    const move = (e: PointerEvent) => {
+      if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > MOVE_PX) stop();
+    };
+    const up = () => {
+      stop();
+      if (held.current) window.setTimeout(() => (held.current = false), 250); // the click of this press comes right after
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      stop();
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, []);
+  return {
+    props: {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.pointerType === 'mouse' || press.current) return;
+        const timer = window.setTimeout(() => {
+          held.current = true;
+          onHold();
+        }, HOLD_MS);
+        press.current = { x: e.clientX, y: e.clientY, timer };
+      },
+      onKeyDown: undefined,
+      style: undefined,
+    },
+    justHeld: () => held.current,
+  };
+}
+
+// The line that tells about the menu on a screen without a mouse, until it was opened once in this browser.
+const MENU_USED_KEY = 'harbor.iconMenu';
+export function menuHint(): boolean {
+  try {
+    return window.matchMedia('(hover: none)').matches && localStorage.getItem(MENU_USED_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+function menuUsed(): void {
+  try {
+    localStorage.setItem(MENU_USED_KEY, '1');
+  } catch {
+    /* private window: the line stays */
+  }
 }
 
 // Home widget (decision 81): one line of live data under the icon, only when the app declares

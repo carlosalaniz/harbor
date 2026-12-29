@@ -111,7 +111,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
       <div className="row between wrap">
         <div>
           <h2 id="ra-all-h">Every app on Tailscale</h2>
-          <p className="muted small">Give every app its own address on your tailnet, new installs included. Any device on your tailnet can reach them. Keep one off with the Tailscale switch on the app's page (Access).</p>
+          <p className="muted small">Give every app its own address on your tailnet, new installs included. Any device on your tailnet can reach them. Keep one off with the Tailscale switch in the app's settings.</p>
         </div>
         <label className="row">
           <input
@@ -259,7 +259,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
           )}
           {keptOff.length > 0 && (
             <p className="muted small">
-              Kept off (you withdrew their address, or switched them off on the app's page): {keptOff.map((a) => a.name).join(', ')}. Switch one back on, on the app's page, to include it.
+              Kept off (you withdrew their address, or switched them off in the app's settings): {keptOff.map((a) => a.name).join(', ')}. Switch one back on there to include it.
             </p>
           )}
           <p className="muted small">New installs get theirs once they run, before you have created their account: create it right away. Their main address does not change. Turning this off later never withdraws an address.</p>

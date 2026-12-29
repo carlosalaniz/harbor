@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import type { RowId } from '../../web/src/app/app-rows.js';
 
 // Shared by ui.spec.ts and ui-manage.spec.ts.
 export const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
@@ -145,5 +146,18 @@ export async function installFromStore(page: Page, pkgName: string, opts: { open
   await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
 }
 
-// decision 198: the app page has four tabs
-export const tab = (scope: Locator, name: string) => scope.getByRole('tab', { name, exact: true }).click();
+// Decision 358: an app's settings, through the menu of its icon on Home; then one of its pages, by its row.
+export async function appSettings(page: Page, instance: string): Promise<Locator> {
+  await page.locator(`.icon-tile[data-instance="${instance}"]`).getByRole('button', { name: `Menu of ${instance}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'App settings', exact: true }).click();
+  const app = appWindow(page);
+  await expect(app).toBeVisible();
+  return app;
+}
+export const appWindow = (page: Page) => page.locator('dialog.app-window');
+export async function appPage(app: Locator, row: RowId): Promise<void> {
+  const back = app.locator('.window-page > .sub-back');
+  if (await back.count()) await back.click(); // from another page: over the list
+  await app.locator(`[data-row="${row}"]`).click();
+  await expect(app.locator('.window-page > h2')).toBeVisible();
+}

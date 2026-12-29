@@ -193,7 +193,7 @@ settings:
   - restore plans say "Put back its secrets, settings and release"; remove/purge lines mention settings.
 - **Console:** install review → collapsed **Options** (`<details>`, the same fields, defaults filled in, "2 changed",
   Install waits while a value is out of range: the summary then says "1 to fix", a `role=alert` line next to the
-  buttons names the setting, and the section will not collapse until it is fixed); app page → **Settings** (label, value, *(default)*) → **Change…** (a
+  buttons names the setting, and the section will not collapse until it is fixed); the app's settings → **Settings** (label, value, *(default)*) → **Change…** (a
   `<dialog>` form: number inputs with min/max, checkbox, select, text; help below; *Reset to default* per field;
   Review disabled until something changed) → the usual review (*Setting* facts "Full → Half") → Apply. Pure form
   logic in `web/src/app/setting-draft.ts`, fields in `settings-fields.tsx`.

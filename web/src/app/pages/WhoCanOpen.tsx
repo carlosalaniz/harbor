@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AccessGuardDto, EndpointDto, InstanceSummary } from '../../../../src/contracts/api';
+import type { AccessGuardDto, InstanceSummary } from '../../../../src/contracts/api';
 import { api } from '../../api';
-import { appUrlFrom } from '../app-url';
+import { homeUrlOf } from '../app-rows';
 import { Copy, InstanceIcon, appLabel } from '../components';
 import { fmtAgo } from '../format';
 import { GuideLink } from '../help';
@@ -11,15 +11,7 @@ import { toolStatus } from '../tool-text';
 
 // The one page about who can open what (until 0.58 it was two pages): the three ways in,
 // then every app in one table, problems first. It changes nothing itself: a row's button opens that app's page on its
-// Access tab. The words and the search are in ../reach-text.ts.
-
-// where this browser finds the app on the home network
-function homeUrl(ep: EndpointDto | undefined): string | null {
-  const urls = ep?.urls;
-  if (!urls || !(urls.lan || urls.lanSecure)) return null;
-  const here = appUrlFrom(urls, 'loopback', location);
-  return here === urls.tailnet || here === urls.public || here === urls.proxy || here === urls.loopback ? (urls.lanSecure ?? urls.lan ?? null) : here;
-}
+// page "Who can open it". The words and the search are in ../reach-text.ts.
 
 export function WhoCanOpen({ c, onChange }: { c: Console; onChange: (i: InstanceSummary) => void }) {
   const { system, uiExposure, exposures, tools, instances } = c.data;
@@ -39,7 +31,7 @@ export function WhoCanOpen({ c, onChange }: { c: Console; onChange: (i: Instance
       sortRows(
         instances
           .filter((i) => i.installState !== 'retained')
-          .map((i) => whoRow(i, appLabel(i, instances), homeUrl(i.endpoints.find((e) => e.id === i.primaryEndpoint) ?? i.endpoints[0]), exposures, lan)),
+          .map((i) => whoRow(i, appLabel(i, instances), homeUrlOf(i.endpoints.find((e) => e.id === i.primaryEndpoint) ?? i.endpoints[0], location), exposures, lan)),
       ),
     [instances, exposures, lan],
   );

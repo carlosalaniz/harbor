@@ -121,7 +121,7 @@ export async function updatePlan(ctx: Ctx, service: PlanHost, req: Extract<PlanR
       ...(next.origin === 'local' ? ['This is your own uploaded package; it has not had the install test that catalog apps get.'] : []),
       ...(internetPlan?.warnings ?? []),
       'The new version may change its data when it starts, and the old version may then not be able to read it. Only a backup made before the update brings the old data back.',
-      ...(onInternet.length ? [`This release says to keep ${pkgName} off the internet, and it is published at ${onInternet.join(', ')}. The update leaves that address as it is; withdraw it on the app page.`] : []),
+      ...(onInternet.length ? [`This release says to keep ${pkgName} off the internet, and it is published at ${onInternet.join(', ')}. The update leaves that address as it is; withdraw it in the app's settings.`] : []),
       ...(next.manifest.presentation?.releaseNotes ? [`Release notes: ${next.manifest.presentation.releaseNotes}`] : []),
     ],
     releaseHashes: next.hashes,

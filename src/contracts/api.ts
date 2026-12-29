@@ -368,7 +368,7 @@ export interface InstanceSummary {
   updateAvailable: { revision: string; version: string | null; releaseNotes: string | null } | null;
   // #53: an update that waits for the backup made before it, or that stopped because that backup did not succeed
   updateAfterBackup?: UpdateAfterBackupDto;
-  // launcher customisation (Customize… in the app drawer); null = package defaults
+  // launcher customisation (Name and icon in the app window); null = package defaults
   displayName: string | null;
   customIcon: { kind: 'glyph'; glyph: string; color: string } | { kind: 'image'; url: string } | null;
   // live resource usage summed over the app's containers; null when stopped or not yet sampled

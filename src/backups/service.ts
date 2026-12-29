@@ -692,7 +692,7 @@ export class BackupService {
   ineligible(inst: InstanceRow): { message: string; next: string } | null {
     if (inst.installState !== 'installed') return { message: `${inst.name} is ${inst.installState}`, next: 'Backups resume once it is installed again.' };
     if (this.providerSpec(inst)) return { message: `${inst.name} holds Harbor's backups itself`, next: 'Back up the apps it protects instead; a new machine gets them back by installing it again and signing in.' };
-    if (!this.homeRow(inst.id)) return { message: `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up`, next: `Encrypt it first (the app's page → Data → Encrypt, or: harbor seal ${inst.name}); its data then lives in a home Harbor can back up.` };
+    if (!this.homeRow(inst.id)) return { message: `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up`, next: `Encrypt it first (open the app's settings → Encrypted, or: harbor seal ${inst.name}); its data then lives in a home Harbor can back up.` };
     return null;
   }
   // Folders of the operator's own that the app uses (bring your own folder). A backup holds the app's home only.

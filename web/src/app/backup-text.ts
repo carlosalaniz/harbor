@@ -57,7 +57,7 @@ export function upToDateText(apps: readonly OwnFolders[]): string {
   return except.length ? `Up to date, except ${except.join(' and ')}` : 'Up to date';
 }
 export function notIncludedText(a: OwnFolders): string | null {
-  const parts = a.notEncrypted?.length ? `Not encrypted, so not in the backup: ${a.notEncrypted.join(', ')}. Open the app, then Data, and choose Encrypt the rest.` : null;
+  const parts = a.notEncrypted?.length ? `Not encrypted, so not in the backup: ${a.notEncrypted.join(', ')}. Open the app's settings, then Encrypted, and choose Encrypt the rest.` : null;
   if (!a.notIncluded?.length) return parts;
   return `${parts ? `${parts} ` : ''}Not in the backup: ${a.notIncluded.join(', ')}. ${a.notIncluded.length === 1 ? 'This is your own folder: back it up yourself.' : 'These are your own folders: back them up yourself.'}`;
 }

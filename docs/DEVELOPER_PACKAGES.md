@@ -577,7 +577,7 @@ that does it: that is what `minHarbor: "0.58.0"` means here. `harbor packages va
 `cpu_shares: 1024` renders nothing: Docker only leaves an app at the kernel's default weight when the key is unset
 (runc before 1.3 turns an explicit 1024 into a lower weight). Other resource keys (`cpuset`, `cpu_quota`,
 `memswap_limit`, `mem_reservation`, `pids_limit`, `deploy`) stay refused (for `pids_limit`, see `hardening` above). The operator can override all three per
-app from the app page or `harbor limits <app>`; their choice applies to every service, on top of the package's values.
+app in the app's settings or `harbor limits <app>`; their choice applies to every service, on top of the package's values.
 
 **Health checks** take one form, a list that starts with `CMD`. When the check needs a shell, name the shell:
 `test: [CMD, sh, -c, "pg_isready -U app || exit 1"]`. `CMD-SHELL` and a plain text `test:` mean the same in Docker
@@ -738,7 +738,7 @@ it); Harbor asks for it in the install review dialog (a password field) or takes
 line itself is refused). It is stored and bound exactly like a generated secret: a 0600 file in the
 instance's `secrets/`, kept across remove/reinstall/update, deleted by a full uninstall, never shown in
 the console, the API, plans, operation events or logs. An update asks only for operator secrets the new
-release adds. The operator can replace a value later (app page → *Values you provided → Change…*, or
+release adds. The operator can replace a value later (the app's settings → *Saved passwords → Change…*, or
 `harbor configure my-app --secret upstream-token=@new.txt`). `bytes`/`encoding` are for generated
 secrets only; `prompt`/`optional`/`minLength`/`maxLength` for operator ones only.
 
@@ -790,7 +790,7 @@ keep-alive, parallel requests. Declare them as `settings` (decision 180) instead
   update. A stored value your new revision no longer allows (a narrower `max`, a removed choice, another type)
   goes back to the default during the update, and the update review says so; a setting you remove is dropped.
   A setting you add starts at its default (the operator may pick another in the update review).
-- **Where the operator sees them.** Install review → *Options* (collapsed, defaults filled in); app page →
+- **Where the operator sees them.** Install review → *Options* (collapsed, defaults filled in); the app's settings →
   *Settings → Change…* (a form, then a plan "Context length (tokens): 8192 → 16384"); CLI `--set id=value` on
   `install`/`apply`/`update`/`configure` and `harbor settings <app>`.
 - Write labels the way the operator thinks ("Context length (tokens)", not `OLLAMA_CONTEXT_LENGTH`) and put
@@ -811,14 +811,14 @@ the LAN, so Harbor does it on the host with avahi. Declare `release.minHarbor: "
 - **Name:** `name`, else the app's name. Two copies of an app announcing the same name get ` #2`, ` #3`.
 - **Login:** a device that finds the endpoint cannot do a browser login. Use `kind: api` + `login: never` when the
   device talks to the endpoint directly. If the operator turns Harbor's app login on, the device needs its password
-  (basic auth); the app page says so.
+  (basic auth); the app's settings say so.
 - **Trust:** anything on a LAN can announce a lookalike service. Discovery is not authentication: a client that
   matters must check what it connects to (a pairing code, a key, the TLS certificate).
 
 ### Internet access (`network.internet`, Harbor 0.36.0)
 
 Harbor can run any app **Direct**, **Through the VPN** or **Offline** (decision 184; the operator chooses per app
-on the app's page, and Settings → VPN and private links can send every app through the VPN). A package may say which one it should start
+in the app's settings, and Settings → VPN and private links can send every app through the VPN). A package may say which one it should start
 with (decision 185), and declares `release.minHarbor: "0.36.0"`:
 
 - `offline` for an app that never needs the internet (a notes app, a local-only tool). It stays reachable the usual

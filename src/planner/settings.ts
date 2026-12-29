@@ -152,7 +152,7 @@ export function plannedUpdateSettings(current: Settings, next: Settings, overrid
     const old = before.get(s.id);
     if (!old) {
       settings.push({ ...baseDto(s, s.default, false), change: 'new', ask: true, previous: null });
-      changes.push(`New setting ${s.label}: ${lineValue(s, s.default)} (the default; change it under Options or later on the app page)`);
+      changes.push(`New setting ${s.label}: ${lineValue(s, s.default)} (the default; change it under Options, now or later in the app's settings)`);
       continue;
     }
     const o = overrides[s.id];
@@ -214,7 +214,7 @@ export function checkSubmittedSettings(planned: PlanSettingDto[], values: Record
   const out: Record<string, SettingValue> = {};
   for (const [id, v] of Object.entries(values ?? {})) {
     const s = asked.find((x) => x.id === id);
-    if (!s) throw new HarborError('SETTING_INVALID', `this plan does not ask for setting ${id}`, { nextAction: asked.length ? `It asks for: ${asked.map((x) => x.id).join(', ')}.` : 'Submit without settings (change them on the app page later).' });
+    if (!s) throw new HarborError('SETTING_INVALID', `this plan does not ask for setting ${id}`, { nextAction: asked.length ? `It asks for: ${asked.map((x) => x.id).join(', ')}.` : "Submit without settings (change them later in the app's settings)." });
     const def = defOfDto(s);
     const problem = settingValueProblem(def, v);
     if (problem) throw new HarborError('SETTING_INVALID', problem, { nextAction: `Choose a value that is ${allowedText(def)}.` });

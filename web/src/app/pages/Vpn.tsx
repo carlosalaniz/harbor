@@ -153,7 +153,7 @@ export function Vpn({ c }: { c: Console }) {
             </p>
           )}
           {!v.apps.length && <p className="muted small">Every app goes direct.</p>}
-          <p className="muted small">Change one app on the app's page: Network → Internet → Change…</p>
+          <p className="muted small">To change one app: its settings → Way out to the internet.</p>
         </section>
       )}
       {adding && (

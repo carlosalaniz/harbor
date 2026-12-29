@@ -362,7 +362,7 @@ export class ApplicationService {
     const now = Date.now();
     const held = (why: string): 'wait' => {
       this.autoBackups.set(i.id, { revision, since: this.ctx.repo.now(), over: [], heldUntil: now + AUTO_UPDATE_BACKUP_RETRY_MS });
-      this.ctx.notifier.notify({ kind: 'auto-update-held', severity: 'warning', title: `${label} was not updated automatically`, body: `Harbor backs ${label} up before an automatic update, and that backup did not succeed: ${why} It tries again in a few hours. You can also update from the app page and choose there whether to back up first.`, instanceId: i.id, dedupeKey: `auto-update-held:${i.id}` });
+      this.ctx.notifier.notify({ kind: 'auto-update-held', severity: 'warning', title: `${label} was not updated automatically`, body: `Harbor backs ${label} up before an automatic update, and that backup did not succeed: ${why} It tries again in a few hours. You can also update it yourself from Home and choose there whether to back up first.`, instanceId: i.id, dedupeKey: `auto-update-held:${i.id}` });
       return 'wait';
     };
     const pending = this.autoBackups.get(i.id);
@@ -1292,7 +1292,7 @@ export class ApplicationService {
           ...(gpu ? gpuChanges(pkg.manifest, gpu) : []),
           ...storage.map((s) => `Use the drive's data at ${home}/volumes/${s.composeVolume} (${s.purpose})`),
           // decision 180: settings stay with the instance on its old machine, not on the drive
-          ...(pkg.manifest.settings?.length ? ['Start its settings at the defaults (the values chosen on the other machine stay there); change them on the app page'] : []),
+          ...(pkg.manifest.settings?.length ? ['Start its settings at the defaults (the values chosen on the other machine stay there); change them in the app\'s settings'] : []),
         ],
         warnings: ['Ports are allocated fresh on this machine; addresses differ from the previous one.'],
         releaseHashes: pkg.hashes,
@@ -1854,7 +1854,7 @@ export class ApplicationService {
       const origin = this.ctx.packages.originOf(plan.proposal.packageId);
       if (origin) this.refuseUntrusted(this.ctx.packages.load(plan.proposal.packageId).manifest, origin, plan.proposal.name, {});
     }
-    if (opts.unattended && plan.proposal.loginReview) throw new HarborError('REVIEW_NEEDED', `this update of ${plan.proposal.name} changes whether it asks for a password`, { nextAction: 'Update it from the app page and read the review first.' });
+    if (opts.unattended && plan.proposal.loginReview) throw new HarborError('REVIEW_NEEDED', `this update of ${plan.proposal.name} changes whether it asks for a password`, { nextAction: 'Update it from Home and read the review first.' });
     const asked = plan.proposal.permissions ?? [];
     const opened = plan.proposal.opensPorts ?? [];
     if ((asked.length || opened.length) && opts.acceptPermissions !== true) {

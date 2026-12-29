@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appUrlFrom, type EndpointUrls } from './app-url';
 import { copiesOf, copyName } from './copies';
 import type { FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
@@ -52,8 +52,50 @@ export function StatusPill({ inst }: { inst: InstanceSummary }) {
   );
 }
 
+// Decision 358: inside the app window a dialog is a page of that window: a way back instead of a cross, its name, its
+// content. The same component is a window everywhere else. Its own children are windows again (a password question, the
+// folder picker), so only the first one becomes a page.
+export const InPage = createContext<string | null>(null); // what the way back leads to
+interface DialogProps {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  wide?: boolean;
+  bare?: string | null;
+  onOutside?: () => void; // bare only: a click outside; closes when left out
+}
+export function Dialog(props: DialogProps) {
+  const back = useContext(InPage);
+  if (back === null || (props.bare ?? null) !== null) return <DialogWindow {...props} />;
+  return (
+    <InPage.Provider value={null}>
+      <WindowPage title={props.title} back={back} onBack={props.onClose}>
+        {props.children}
+      </WindowPage>
+    </InPage.Provider>
+  );
+}
+// The keyboard follows: opening a page puts the focus on its name.
+function WindowPage({ title, back, onBack, children }: { title: string; back: string; onBack: () => void; children: ReactNode }) {
+  const h = useRef<HTMLHeadingElement>(null);
+  useEffect(() => h.current?.focus({ preventScroll: true }), []);
+  return (
+    <div className="window-page">
+      <button type="button" className="sub-back" onClick={onBack}>
+        <span aria-hidden="true">‹ </span>
+        <span className="visually-hidden">Back to </span>
+        {back}
+      </button>
+      <h2 ref={h} tabIndex={-1}>
+        {title}
+      </h2>
+      {children}
+    </div>
+  );
+}
+
 // `bare` drops the heading row and closes on a click outside (the search box); the title is then only spoken.
-export function Dialog({ title, children, onClose, wide = false, bare = null }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; bare?: string | null }) {
+function DialogWindow({ title, children, onClose, wide = false, bare = null, onOutside = onClose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const headingId = useId(); // dialogs can nest (install page → folder picker); each needs its own label
@@ -99,7 +141,7 @@ export function Dialog({ title, children, onClose, wide = false, bare = null }: 
           const onScrollbar = e.clientX < box.right && e.clientX >= box.left + e.currentTarget.clientLeft + e.currentTarget.clientWidth;
           if (e.target !== e.currentTarget || onScrollbar) return;
           e.preventDefault(); // the browser would take the focus away from where it goes back to
-          onClose();
+          onOutside();
         }}
       >
         {children}

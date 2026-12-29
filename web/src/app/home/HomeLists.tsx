@@ -1,5 +1,6 @@
 import type { InstanceSummary } from '../../../../src/contracts/api';
 import { api } from '../../api';
+import type { AppPage } from '../app-rows';
 import { Dialog, InstanceIcon, appLabel } from '../components';
 import { updateLine } from '../format';
 import { tileWord, type Need } from '../home-text';
@@ -8,7 +9,7 @@ import { UPDATE_NOTE, UpdateWait, updateWaits } from '../update-backup';
 
 // What the two buttons under the greeting open. Both stay open under the window they lead to, so the next app in the
 // list is one click away; Home closes them when something starts.
-export function NeedsDialog({ c, needs, onOpenApp, onClose }: { c: Console; needs: Need[]; onOpenApp: (i: InstanceSummary, tab?: 'overview' | 'access') => void; onClose: () => void }) {
+export function NeedsDialog({ c, needs, onOpenApp, onClose }: { c: Console; needs: Need[]; onOpenApp: (i: InstanceSummary, page?: AppPage) => void; onClose: () => void }) {
   return (
     <Dialog title={needs.length === 1 ? 'This app needs you' : 'These apps need you'} onClose={onClose}>
       <ul className="plain need-list">
@@ -38,7 +39,7 @@ export function NeedsDialog({ c, needs, onOpenApp, onClose }: { c: Console; need
                     </button>
                   )}
                   {n.addresses.length > 0 && (
-                    <button className="btn small" onClick={() => onOpenApp(inst, 'access')} aria-label={`Addresses of ${inst.name}`}>
+                    <button className="btn small" onClick={() => onOpenApp(inst, 'open')} aria-label={`Addresses of ${inst.name}`}>
                       Addresses
                     </button>
                   )}

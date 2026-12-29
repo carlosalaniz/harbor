@@ -65,7 +65,7 @@ function SecretFields({ plan, values, onChange }: { plan: PlanDto; values: Recor
       ))}
       <p className="muted small">
         {asked.some((s) => s.id === 'harbor.passphrase') && 'Harbor does not keep the encryption passphrase: write it down. '}
-        {asked.every((s) => s.id === 'harbor.passphrase') ? null : asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's page shows it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
+        {asked.every((s) => s.id === 'harbor.passphrase') ? null : asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's settings show it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
       </p>
     </fieldset>
   );
@@ -367,7 +367,7 @@ export function PlanDialog({ c }: { c: Console }) {
                 Options <span className={settingProblem ? 'error-text' : 'muted'}>· {optionsSummary(Object.keys(chosenSettings.values).length, chosenSettings.invalid.length, plan.kind === 'update' ? { newCount: askedSettings.length } : null)}</span>
               </summary>
               <SettingFields settings={askedSettings} draft={settingDraft} onChange={setSettingDraft} />
-              <p className="muted small">You can change these later on the app page (Settings).</p>
+              <p className="muted small">You can change these later: the app's settings → Options.</p>
             </details>
           )}
           {plan.notes.map((n, i) => (

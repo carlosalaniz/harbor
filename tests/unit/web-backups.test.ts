@@ -69,7 +69,7 @@ describe('an app that uses a folder of your own', () => {
     // a part an older Harbor's update left outside the encrypted folder
     expect(upToDateText([{ notEncrypted: ['cache'] }])).toBe('Up to date, except data that is not encrypted');
     expect(upToDateText([{ notIncluded: ['/mnt/a'] }, { notEncrypted: ['cache'] }])).toBe('Up to date, except your own folder and data that is not encrypted');
-    expect(notIncludedText({ notEncrypted: ['cache'] })).toBe('Not encrypted, so not in the backup: cache. Open the app, then Data, and choose Encrypt the rest.');
+    expect(notIncludedText({ notEncrypted: ['cache'] })).toBe("Not encrypted, so not in the backup: cache. Open the app's settings, then Encrypted, and choose Encrypt the rest.");
   });
 });
 

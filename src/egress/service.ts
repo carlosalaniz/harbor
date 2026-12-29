@@ -226,7 +226,7 @@ export class EgressService {
       kind: OUT_OF_SYNC_KEY,
       severity: 'error',
       title: 'The internet rules of your apps could not be reloaded',
-      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than the app's page says until they load. Harbor retries on its own; Settings → VPN and private links shows the rules' state.`,
+      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than the app's settings say until they load. Harbor retries on its own; Settings → VPN and private links shows the rules' state.`,
       instanceId,
       dedupeKey: OUT_OF_SYNC_KEY,
     });

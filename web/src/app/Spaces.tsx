@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { InstanceSummary, SpaceDto } from '../../../src/contracts/api';
 import { api } from '../api';
-import { appLabel, Copy, Dialog, InstanceIcon } from './components';
+import { appLabel, Dialog, InstanceIcon } from './components';
 import { SearchIcon } from './icons';
 import { nameTaken, pickApps } from './space-pick';
 import type { Console } from './store';
@@ -16,11 +16,11 @@ const SEARCH_FROM = 7;
 // Make or change a space, in two steps so the name box and the search box are never on screen together: its name, then
 // its apps (they leave any other space). The shared network (off by default) folds under Advanced; turning it on needs
 // an explicit tick under the warning. A space that exists opens on its apps.
-export function SpaceDialog({ c, space, onClose }: { c: Console; space: SpaceDto | null; onClose: () => void }) {
+export function SpaceDialog({ c, space, startWith = [], onClose }: { c: Console; space: SpaceDto | null; startWith?: string[]; onClose: () => void }) {
   const all = c.data.instances.filter((i) => i.installState !== 'retained');
   const [step, setStep] = useState<'name' | 'apps'>(space ? 'apps' : 'name');
   const [name, setName] = useState(space?.name ?? '');
-  const [apps, setApps] = useState<string[]>(space?.apps.map((a) => a.instanceId) ?? []);
+  const [apps, setApps] = useState<string[]>(space?.apps.map((a) => a.instanceId) ?? startWith);
   const [q, setQ] = useState('');
   const [shared, setShared] = useState(space?.shared ?? false);
   const [understood, setUnderstood] = useState(false);
@@ -216,7 +216,7 @@ export function SpaceDialog({ c, space, onClose }: { c: Console; space: SpaceDto
             <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
             <span>
               Share a network
-              <span className="muted small block">The apps reach each other by name; each app's page shows its addresses. Off: each app stays on its own network.</span>
+              <span className="muted small block">The apps reach each other by name; each app's settings show its addresses. Off: each app stays on its own network.</span>
             </span>
           </label>
           {newlyShared && (
@@ -258,69 +258,5 @@ export function SpaceDialog({ c, space, onClose }: { c: Console; space: SpaceDto
         </div>
       </form>
     </Dialog>
-  );
-}
-
-// The overview line: the space's name, and whether it shares a network.
-export function spaceLabel(spaces: SpaceDto[], instanceId: string): string | null {
-  const s = spaces.find((x) => x.apps.some((a) => a.instanceId === instanceId));
-  return s ? `${s.name}${s.shared ? ', shared network' : ''}` : null;
-}
-
-// App page: which space the app is in and, when shared, the names the other apps of the space use for it.
-export function SpaceCard({ c, inst }: { c: Console; inst: InstanceSummary }) {
-  const space = c.data.spaces.find((s) => s.apps.some((a) => a.instanceId === inst.id));
-  const [editing, setEditing] = useState(false);
-  if (!space) return null;
-  const me = space.apps.find((a) => a.instanceId === inst.id)!;
-  const others = space.apps.filter((a) => a.instanceId !== inst.id).map((a) => c.data.instances.find((i) => i.id === a.instanceId)).filter((i): i is InstanceSummary => Boolean(i));
-  // one address up front (the app's own name, else its first one); the rest (often the same container) folded away
-  const main = me.addresses.find((a) => a.main) ?? me.addresses[0] ?? null;
-  const more = me.addresses.filter((a) => a !== main);
-  return (
-    <section className="page-section space-card" aria-label="Space">
-      <div className="page-section-head">
-        <div>
-          <h3>Space: {space.name}</h3>
-          <div className={`small ${space.shared ? 'warn' : 'muted'}`}>{space.shared ? 'Shared network: not isolated from the apps below' : 'Grouped on Home only. Each app stays on its own network.'}</div>
-        </div>
-        <button className="btn small" onClick={() => setEditing(true)} aria-label={`Edit space ${space.name}`}>
-          Edit space…
-        </button>
-      </div>
-      {others.length > 0 && (
-        <ul className="space-members" aria-label={`Other apps in ${space.name}`}>
-          {others.map((o) => (
-            <li key={o.id}>
-              <InstanceIcon inst={o} size={20} />
-              {appLabel(o, c.data.instances)}
-            </li>
-          ))}
-        </ul>
-      )}
-      {space.shared && main && (
-        <>
-          <p className="muted small">They reach {appLabel(inst, c.data.instances)} at</p>
-          <div className="space-address">
-            <code>{main.address}</code>
-            <Copy text={main.address} />
-          </div>
-          {more.length > 0 && (
-            <details className="space-more">
-              <summary className="muted small">Other names ({more.length})</summary>
-              {more.map((a) => (
-                <div className="space-address quiet" key={a.alias}>
-                  <code>{a.address}</code>
-                  <span className="muted small">service {a.service}</span>
-                  <Copy text={a.address} />
-                </div>
-              ))}
-            </details>
-          )}
-          {space.conflicts.length > 0 && <p className="muted small">Left out: {space.conflicts.join('; ')}</p>}
-        </>
-      )}
-      {editing && <SpaceDialog c={c} space={space} onClose={() => setEditing(false)} />}
-    </section>
   );
 }

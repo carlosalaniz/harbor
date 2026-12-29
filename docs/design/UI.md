@@ -120,10 +120,10 @@ macOS is the visual reference for this pass (Apple HIG: clarity, deference, dept
 wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt spacing, icon corners at
 22.5%, spring-like easing kept under 250 ms, a lock-screen clock over the login card.
 
-- **Launcher**: hold (touch) or drag (mouse) an icon to move it; *⋯ → Arrange* toggles a jiggle mode with keyboard
+- **Launcher**: hold and move (touch) or drag (mouse) an icon to move it; *⋯ → Arrange* turns on a jiggle mode with keyboard
   moves (arrow keys) and *Done*. Order is saved on the daemon (`PUT /v1/appearance/home`).
-- **Customize…** in the app drawer: display name and icon (app's own, emoji/letters on a colour, or a
-  picture). Saved per installation (`PUT /v1/instances/{id}/appearance`), shown everywhere (tiles, drawer,
+- **Name and icon** in the app window: display name and icon (app's own, emoji/letters on a colour, or a
+  picture). Saved per installation (`PUT /v1/instances/{id}/appearance`), shown everywhere (tiles, app window,
   search, tray).
 - **Wallpapers**: presets, your own picture, or rotating pictures fetched by the daemon from Bing,
   Wikimedia Commons or Reddit (with the operator's Reddit app key). Attribution is shown bottom-left on Home.
@@ -223,8 +223,9 @@ remember session, Umbrel-style login hero, one geometric Harbor mark replacing e
 
 ## App page and install page (decision 198)
 
-- **App page** (`web/src/app/AppDrawer.tsx`): header (status, Open, Start/Restart/Stop), one slot above the tabs for what blocks the app (failed start, missing drive, locked, update), then five tabs: **Overview** (setup steps, default login, summary), **Access** (how people open it: the one password, one list of every address with its place, Tailscale and the LAN announcement as rows of that list, *Add an address…* (a domain or your own proxy), ports), **Network** (0.46.1: what the app reaches and what reaches it: internet, its space with one main address and *Other names* folded, linked apps), **Settings** (the manifest's options, values you provided, graphics card, name and icon, auto-update, Show on Home, technical details, Remove), **Data** (backups, encryption, what it stores). Sections appear only when they have content; a removed app has no tabs. Red is for deletion only.
+- **App window** (decision 358, `web/src/app/app-window/`): one window of one size, a full page on a phone. Its list has the groups *Who can open it*, *Its data*, *The app*, *On Home* and *More*; each row shows the value of now in grey (amber when a person should look) and opens a page inside the same window. What each row says is in `app-rows.ts` (pure, unit-tested); a row without meaning for this app is left out. Above the list: name, state, Open, Start, Restart, Stop, and what blocks the app. Esc or *‹* goes one step back, with the focus on the row; a click outside closes only the list, never a page with something typed. A `Dialog` drawn inside the window becomes a page of it (`InPage` in `components.tsx`); a question on top (a password, a review) stays a window of its own. Red is for deletion only.
+- **Icon menu** (decision 358, `web/src/app/home/IconMenu.tsx`): right click, press and hold (`HOLD_MS`), the menu key, or the *⋯* that shows on hover. Hold and then move lifts the icon to arrange it. It stands in the browser's top layer, so an open folder does not cut it. It repeats the common actions; everything else is in *App settings*.
 - **Install page**: where it lives, who can reach it, password, internet; the rest under More options. Typed secrets, app options and permissions stay in the review.
-- **Add a domain**: one dialog: the name, the DNS record to create, a live check, the password box, Make main. It opens from the app's page → Access → *Add an address…*.
-- **Who can open my apps** (`web/src/app/pages/WhoCanOpen.tsx`; words, order and search in `reach-text.ts`, pure): the one list of every app's reach. It changes nothing itself: **Change** (**Fix** when something is wrong) opens the app's page on Access. *Asks for* repeats what Harbor or the package says and never guesses a login. Rows become cards when the page, not the screen, is narrower than 700 px (container query); the table keeps its roles there. The old address of that section leads here. Harbor on the tailnet, *Every app on Tailscale* and *Apps on Tailscale* live in Who can open my apps → Tailscale. Design mode: `?apps=many`.
-- **Words**: in visible text it is "the app's page", never "the drawer".
+- **Add a domain**: one dialog: the name, the DNS record to create, a live check, the password box, Make main. It opens from the app window → *Who can open it* → *Add an address…*.
+- **Who can open my apps** (`web/src/app/pages/WhoCanOpen.tsx`; words, order and search in `reach-text.ts`, pure): the one list of every app's reach. It changes nothing itself: **Change** (**Fix** when something is wrong) opens the app window on its page *Who can open it*. *Asks for* repeats what Harbor or the package says and never guesses a login. Rows become cards when the page, not the screen, is narrower than 700 px (container query); the table keeps its roles there. The old address of that section leads here. Harbor on the tailnet, *Every app on Tailscale* and *Apps on Tailscale* live in Who can open my apps → Tailscale. Design mode: `?apps=many`.
+- **Words**: in visible text it is "the app's settings", never "the drawer"; "the app's page" is its page in the App Store.

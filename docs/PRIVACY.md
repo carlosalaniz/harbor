@@ -6,7 +6,7 @@ To turn off all calls it makes on its own, set `updates.repo` and `catalog.url` 
 Every service in this list sees the IP address of your connection, as with any download. Most requests also carry a
 program name such as `harbor-wallpapers/0.5`: it is the same on every Harbor and is not your version. "Sent" below is
 what Harbor adds to that. The list covers Harbor itself: the installer, the daemon, the console and getharbor.app. **The apps you
-install make their own calls**; to stop an app, set it to *Offline* or send it through your VPN (app page → Internet → Change).
+install make their own calls**; to stop an app, set it to *Offline* or send it through your VPN (the app's settings → *Way out to the internet*).
 
 ## On its own, without a question
 

@@ -207,8 +207,8 @@ function defaultNextAction(code: ErrorCode): string {
     case 'UNTRUSTED_SOURCE': return 'Install it from the official app catalog, or turn on developer mode (Settings → Developer mode) if you trust where this package comes from.';
     case 'SOURCE_REFUSED': return 'Give Harbor an access token that can read this repository (harbor sources token <app> --token-stdin; API: token), then check again.';
     case 'KERNEL_MODULE_MISSING': return 'Install the kernel module package for the running kernel (sudo apt install linux-modules-extra-$(uname -r)), then try again.';
-    case 'SETTING_INVALID': return 'Choose a value the setting allows (the app page and `harbor settings <app>` list each one).';
-    case 'READINESS_TIMEOUT': return 'The first start can be slow: wait a few minutes. If it keeps failing, its log says why (app page → Logs).';
+    case 'SETTING_INVALID': return "Choose a value the setting allows (the app's Options and `harbor settings <app>` list each one).";
+    case 'READINESS_TIMEOUT': return 'The first start can be slow: wait a few minutes. If it keeps failing, its log says why (Settings → Logs).';
     case 'DOCKER_UNAVAILABLE': return 'Start Docker Engine and retry.';
     case 'STATE_UNAVAILABLE': return 'See why: sudo journalctl -u harbor -n 50. Harbor never replaces its database on its own.';
     case 'MALFORMED_JSON': return 'Send a valid JSON body.';

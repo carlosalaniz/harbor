@@ -163,7 +163,7 @@ Tailscale or a domain publishes the app in the same step. Apps that do not work 
 
 **Found on your network** (Harbor 0.44.0, decision 200). Some apps ask to be announced on the LAN with
 Bonjour/mDNS, so devices find them without anyone typing an address (a display panel finds its renderer). Harbor
-announces them while the app runs in LAN mode and withdraws them when it stops. The app's page (Access tab) shows
+announces them while the app runs in LAN mode and withdraws them when it stops. The app's settings (**At home**) show
 *Announced as <name>* or why it is not. From a Mac: `dns-sd -B <type>`; from Linux: `avahi-browse -rt <type>`.
 Anything on a LAN can announce itself under any name, so a device should not trust a service just because it found it.
 
@@ -277,7 +277,7 @@ Before you type the words you can already install apps, encrypted ones too. Back
 **Lost the 12 words too?** Make new ones in the same place (*I lost them*). New encrypted apps and new
 backups work with the new words. Apps encrypted with the old words stay locked, except those with
 their own passphrase, and the old backups stay where they are but open only with the old words. Keep the
-locked apps: if you find the paper later, type the old words on the app's page to open it.
+locked apps: if you find the paper later, type the old words in the app's settings to open it.
 
 ## 3. Access: browser and SSH forwarding
 
@@ -306,7 +306,7 @@ qualifies, a LAN IP over plain HTTP does not. Do not disable app security settin
 ## 4. Application lifecycle
 
 The main menu (on the left, at the bottom on a phone) has five pages: **Home** (your apps and spaces as icons, like
-a phone; see *Reading Home* below; the app's page has Start/Stop/Remove/Reinstall and technical details), **App Store** (search, the types
+a phone; see *Reading Home* below; right click or press and hold an icon for its menu), **App Store** (search, the types
 of apps and three filters, see *Finding an app* below; an app page with Install and the storage choices), **Who can open my
 apps** (called *Publishing* until 0.59: every app in one table, section 6a), **Notifications** (what happened, with a
 number when something is new) and **Settings** (section 4b). *Platform* was a page of its own until 0.59: its tools are in
@@ -520,7 +520,7 @@ their internet mode, password and limits before you start them.
 
 Then bring back each app. Their containers were on the old machine, so *Start* cannot find them:
 
-- **Encrypted apps with a backup** (4g): open the app → Backups → *Restore*. The data, settings and version
+- **Encrypted apps with a backup** (4g): open the app's settings → Backups → *Restore*. The data, settings and version
   of that day come back. This works even when the old disks are gone.
 - **Encrypted apps whose drive you still have:** connect the drive at the same path as before, then
   *Remove* the app and *Reinstall* it. Remove keeps the data.
@@ -570,7 +570,7 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
 
 ### Failure states
 
-- An **install that failed or was cut short**: choose **Try again** (in the tray, on the app page, or `harbor repair
+- An **install that failed or was cut short**: choose **Try again** (in the tray, in the app's settings, or `harbor repair
   <app>`). It is reviewed like an install and goes on with the same app: the choices you made, its name, ports, data,
   and the passwords already typed or made are kept. Harbor asks only for what is missing, and takes a free port if
   something else took the first one. A half-made encrypted home is deleted first; the review says so. If the version
@@ -581,7 +581,7 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
 - `needs_action`: an operation was interrupted (daemon restart), an ownership/data check failed, or an
   update failed and its rollback failed too. Nothing is replayed automatically. The way out (decision 135):
   if the error names a port or an address, withdraw that address first (`harbor unexpose <app> --via
-  <via>` works in this state), then **Repair** (button on the app's page, or `harbor repair <app>`): it renders the
+  <via>` works in this state), then **Repair** (button in the app's settings, or `harbor repair <app>`): it renders the
   stored release again, recreates the containers and checks the app answers. `stop`/`remove`/`reinstall`
   stay available. A failed start removes the containers it half-created (never started, or left with no
   network), and a container with no network is never shown as running.
@@ -755,7 +755,7 @@ Rules and behaviour:
   and claim, plus a random drive id the app generated. A backup restored onto a new drive keeps
   working (copy the folder with its marker); a different or empty drive at the same path makes
   start and reinstall refuse with `DATA_MISSING` — mount the right drive back, restore the
-  folder, or accept the new folder from the app's page (*Use this folder instead*).
+  folder, or accept the new folder in the app's settings (*Use this folder instead*).
 
 ## 4a1. Removable drives (USB sticks, external disks)
 
@@ -774,7 +774,7 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
 - If a drive holding an app folder or a whole app is removed, Harbor stops the app to protect its data and the
   notification says which app lost its drive. Home shows *Needs its drive*; starting is refused
   (`DATA_MISSING`) until the drive (or a restored folder with its marker) is back at the same
-  path. A replacement drive can be accepted from the app's page (*Use this folder instead* —
+  path. A replacement drive can be accepted in the app's settings (*Use this folder instead* —
   available once the app is stopped; not for a whole app, which needs its own drive or a restore
   from a backup); nothing is ever started against the wrong folder.
   When the right folder is back, Harbor starts the app again by itself
@@ -901,15 +901,15 @@ without a passphrase has none, because there is no passphrase to forget: your
 Harbor recovery key is its way back.
 
 A locked app (this machine holds no key for it — after a reboot, before the
-first login) shows a quiet *Locked* tile; the app's page says so and, for a
+first login) shows a quiet *Locked* tile; the app's settings say so and, for a
 custom-passphrase app, offers the unlock form. Data-folder apps unlock at the
 next login. Drive apps whose passphrase **is your Harbor password** unlock at
 login too (this machine keeps a wrapping of their key behind your login, like
 data-folder apps — the passphrase still travels with the drive, so another
 Harbor machine adopts it the same way). Drive apps with **any other
-passphrase** ask for it every time they are locked: type it on the app's page
+passphrase** ask for it every time they are locked: type it in the app's settings
 (or the 12-word recovery key). Typing the passphrase once on a same-password
-app that predates this behaviour records the wrapping for next time. **Lock** (on the app's page while the app is stopped, or
+app that predates this behaviour records the wrapping for next time. **Lock** (in the app's settings while the app is stopped, or
 `harbor lock <app>`) evicts the key again: Harbor refuses to lock a running
 app because its files are open. To see for yourself, on the machine:
 `sudo fscrypt status <home>/volumes` (shows `Unlocked: No` while locked) and
@@ -917,7 +917,7 @@ app because its files are open. To see for yourself, on the machine:
 not available*).
 
 Apps installed by a Harbor older than 0.17.0-beta.2 have plaintext data under
-`volumes/` (the app's page says *Not sealed yet*). Their next **Start** seals the
+`volumes/` (the app's settings say *Not sealed yet*). Their next **Start** seals the
 data in place: Harbor moves the folder aside, seals a fresh one under the same
 path, copies everything back as root, verifies entry counts and bytes, and only
 then deletes the plaintext copy (any failure puts the original back and the
@@ -962,7 +962,7 @@ before that leaves it running unencrypted as before. Old blocks of the plain vol
 and may stay recoverable on the disk until overwritten. Folders of your own are never moved.
 
 **An encrypted app with a part that is not.** Before 0.58, an update that added a new data volume to an encrypted
-app put it in a plain Docker volume: readable on disk, and in no backup. Harbor names such a part on the app's page
+app put it in a plain Docker volume: readable on disk, and in no backup. Harbor names such a part in the app's settings
 (*Data*), in its backups and in `harbor inspect <app>`. *Encrypt the rest…* there, or `harbor seal <app>`, copies it
 into the encrypted folder the app already has, with the same steps as above. *Move to…* takes it along too.
 
@@ -1095,9 +1095,13 @@ answering → **Open app**, a channel that failed → **Check channels**.
   inside needs you.
 - **⋯** at the top right has *New space* and *Arrange*.
 
-- **Arrange**: drag an icon with the mouse, or press and hold it on a phone, and drop it where you want it. *⋯ → Arrange* (top right of Home) turns on a jiggle mode where the arrow keys also move the focused app; *Done* or Esc leaves it. The order is saved on the machine, so every device sees the same home screen.
-- **Customize…** (in an app's details): give the app the name you use for it ("Photos" instead of "Immich") and pick an icon: the app's own, an emoji or two letters on a colour, or a picture of yours (≤ 1 MB). Also shown in search and in progress messages.
-- **Hide from Home** (in an app's details): helpers without a page of their own (an MCP gateway, a
+- **The menu of an app** (since 0.59.0): right click its icon, or press and hold it on a phone or tablet. It has *Open*, *Start*,
+  *Stop*, *Restart*, *Move to a space*, *Hide from Home* and *App settings*. With the mouse, a small **⋯** on the icon opens it too.
+  On the keyboard, use the menu key or that **⋯**.
+- **App settings**: see [the settings of an app](#the-settings-of-an-app-since-0590) below.
+- **Arrange**: drag an icon with the mouse, or press and hold it on a phone and then move your finger, and drop it where you want it. *⋯ → Arrange* (top right of Home) turns on a jiggle mode where the arrow keys also move the focused app; *Done* or Esc leaves it. The order is saved on the machine, so every device sees the same home screen.
+- **Name and icon** (in the app's settings): give the app the name you use for it ("Photos" instead of "Immich") and pick an icon: the app's own, an emoji or two letters on a colour, or a picture of yours (≤ 1 MB). Also shown in search and in progress messages.
+- **Hide from Home** (in the app's menu, or *Show on Home* in its settings): helpers without a page of their own (an MCP gateway, a
   document server) leave the launcher; Home shows a quiet *N hidden apps* to reach them, and they stay in
   the App Store, *Who can open my apps*, `harbor list` and notifications. A package can suggest it
   (`presentation.hideFromHome`); your choice wins. API-only apps have no *Open* button, only addresses.
@@ -1109,6 +1113,22 @@ answering → **Open app**, a channel that failed → **Check channels**.
 - CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
 - **Restart / Shut down** work because bootstrap installs a small polkit rule that lets the Harbor service account ask the system for exactly those two actions. On an installation bootstrapped before v0.5.0, run `sudo /opt/harbor/bin/harbor bootstrap --yes` once to add it; Settings tells you when it is missing. While an app is being changed (an install, an update, a backup), both are refused with the app's name: wait until it is done, or choose **Restart anyway** / **Shut down anyway** (`--anyway`) when it looks stuck.
 
+### The settings of an app (since 0.59.0)
+
+*App settings* in the app's menu opens one window. It keeps its size, and each row opens a page in it; *‹* or Esc goes back. A
+row says how things are now, so often you need no click. A row that means nothing for this app is not there.
+
+| Group | Rows |
+|---|---|
+| **Who can open it** | *At home*, *Tailscale*, *Internet*, *Harbor password* and open ports. They open one page: every address, *Add an address…*, *Manage…*, and the switch for Tailscale |
+| **Its data** | *Backups* (on or off, the time, the places, *Back up now*, going back to an earlier day), *Encrypted* (encrypt, lock, the passphrase, moving to another disk), *Space used* |
+| **The app** | *Options* (what the app itself lets you set), *Saved passwords*, *Updates*, *CPU and memory*, *Graphics card*, *Way out to the internet*, *Works with* (linked apps) |
+| **On Home** | *Name and icon*, *Space*, *Show on Home* |
+| **More** | *Technical details*, *Remove this app…* |
+
+*Open*, *Start*, *Restart* and *Stop* are at the top. What blocks the app (a missing drive, a lock, a failed change) stands
+above the rows, with the button that settles it. Amber words ask for your attention. Every change to the app still shows its review first.
+
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
 
 - **Home → ⋯ → New space** asks two things: the name of the space ("Media"), then its apps. With many apps, a search box
@@ -1116,14 +1136,14 @@ answering → **Open app**, a channel that failed → **Check channels**.
   folder before your other apps. Click the folder to see its apps; Esc or a click outside closes it. **Edit** in the
   open folder renames the space, changes its apps or deletes it (its apps stay installed). An app is in at most one space: picking it for another space moves it.
 - **Drag and drop** (since 0.49.0): drag an app's icon onto a folder to move it there. To take it out, open the
-  folder and drag the app out of its window (or use **Edit**). The folder under the pointer lights up; near the top or
-  bottom of the window the page scrolls by itself. Esc puts a lifted icon back. On a phone, hold an icon until it lifts, then drag. Dropping into a space
+  folder and drag the app out of its window (or use **Edit**). The app's menu does the same: *Move to a space*. The folder under the pointer lights up; near the top or
+  bottom of the window the page scrolls by itself. Esc puts a lifted icon back. On a phone, press and hold an icon, then move your finger: the menu goes away and the icon follows. Dropping into a space
   with a shared network asks first (the app and the space's apps can then reach each other). Inside a folder, icons
   can be arranged like on Home.
 - A space is **grouping only** unless you tick **Share a network** (under *Advanced*). Then every service of every app in the space
   joins one private network (no internet route, nothing published) and the apps reach each other by name:
   `<app>` for the app's main page and `<app>-<service>` for each of its services, e.g. `http://erpnext:8080`,
-  `erpnext-db`. The app's page (*Network* tab → *Space*) shows its main name with its port (other names fold under *Other names*), ready to paste into the other
+  `erpnext-db`. The app's settings (*Space*) show its main name with its port (other names fold under *Other names*), ready to paste into the other
   app (Open WebUI → its MCP server URL). Ports are the app's own ports inside its container, not the ones on
   this machine.
 - **Sharing is not isolated, on purpose.** Every service, databases included, can reach every other one, and
@@ -1144,12 +1164,12 @@ answering → **Open app**, a channel that failed → **Check channels**.
   - Harbor first says which apps change, which ones restart for a few seconds, and which ones cannot follow and why. It
     asks for a yes when an app would reach more of the internet than now (from *No internet* to the VPN, or to
     direct), or when your Tailscale devices could open an app they cannot open now.
-  - While the space decides, the app's page says so, and the setting cannot be changed there (`SPACE_DECIDES`). Your own
+  - While the space decides, the app's settings say so, and the setting cannot be changed there (`SPACE_DECIDES`). Your own
     choice for the app is kept. It comes back when you set the space to *Each app chooses*, take the app out, or delete the
     space.
   - The stricter setting wins. *Send every app through the VPN* also covers a space that says *Direct*. An app that only
     works through the VPN is never direct. An app that comes without internet access stays without it. To change that, take
-    it out of the space, choose on its page, and put it back.
+    it out of the space, choose in its settings, and put it back.
   - *Open with Tailscale: Off* also takes down a Tailscale address that is the app's main address. It comes back as the main
     address later, but its port number can be a new one.
   - Domains stay a choice per app. Whether apps open at home is one switch for the whole Harbor.
@@ -1183,11 +1203,11 @@ behind *Filter*. Click an app to read about it and install it. `harbor catalog` 
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *Pasted token* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your own apps* → **⋯** → *Change the sign-in…* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or choose *No sign-in* there (`--clear`). *Stop following…* deletes the token too. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → **⋯** → *Change the branch…* (`harbor sources branch <app> <branch>`, 0.52.0): the sign-in and the *New commits* choice stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
 - **Versions** (0.33.0): App Store cards and the app's page show the app's own version (*v0.12.0*), next to Harbor's package revision (*rev 3*, which only counts Harbor's releases of the package). `harbor list` has a VERSION column, `harbor catalog` too.
 - **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows a small button (*2 updates*) and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Ports and addresses stay. If the new version fails to start, Harbor starts the old one again and tells you. It cannot undo what the new version already changed in the app's data; only a backup made before the update can.
-  - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (its *Data* tab). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
+  - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (*Backups* in its settings). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
   - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed), `harbor updates cancel <name>` (*Do not update*).
-- **Automatic updates** (the app's page: *Update this app automatically…*; off by default; Settings → Machine and updates sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (its Backups tab), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
+- **Automatic updates** (the app's settings → *Updates* → *Update by itself*; off by default; Settings → Machine and updates sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (*Backups* in its settings), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 
 ### Where the built-in apps come from (the official catalog)
@@ -1265,7 +1285,7 @@ The **Install** button stays off until you tick **Allow … to do this**. On the
 An update that asks for a new permission, or opens a port the app did not have before, waits for you:
 *Update all* and automatic updates skip it, and the review lists the new port next to the permissions.
 
-**Reaching the VPN from outside.** Forward the UDP port on your router to this machine (the app's page shows
+**Reaching the VPN from outside.** Forward the UDP port on your router to this machine (the app's settings show
 which), and tell the app your public IP or a domain when it asks for its host. Inside your home network it works
 without that. Only one VPN server can use a port: Harbor refuses a second app, or anything else on the machine,
 that wants the same one.
@@ -1281,7 +1301,7 @@ Untick **Ask for a password first** to leave the app open. Apps you already have
 
 To turn it on for an app you already have:
 
-1. Open the app → **Access** → **Password** → **Turn on…**.
+1. Open the app's settings → **Harbor password** → **Turn on…**.
 2. Type a password, or press **Generate**, then **Apply** in the review.
 
 You can also tick **Ask for a password first** when you add a domain. Harbor then makes the password and shows it once.
@@ -1294,14 +1314,14 @@ a basic-auth password (`curl -u any:<password> …`).
 - **Change…** sets a new one; every browser has to sign in again.
 - **Turn off** opens the app again; Harbor keeps the password for next time.
 - Some apps always have it (the package requires it, like Android); their password is made at install and shown
-  once, and the app page shows it again later. Some apps cannot have it, or keep one page open, because their own
-  phone or desktop apps would stop syncing; the app page says so.
+  once, and the app's settings show it again later. Some apps cannot have it, or keep one page open, because their own
+  phone or desktop apps would stop syncing; the app's settings say so.
 - **An app that had a different password per page before 0.42.0** keeps its main page's password. The others stop
   working at its next restart.
 - Command line: `harbor app-login <app>` (status), `on` / `off`, `--generate` or `--password-stdin` for a new password,
   `--show` to print it. `harbor install <app> --app-password` turns it on at install, `--no-app-password` leaves the app open.
 
-**Saved passwords** (Harbor 0.43.0, decision 199). Some apps keep a password Harbor generated viewable: the app page's **Settings** tab lists it under *Saved passwords*, and **Show…** shows it after you type your Harbor password. Packages choose which values; any other generated value is still shown only once.
+**Saved passwords** (Harbor 0.43.0, decision 199). Some apps keep a password Harbor generated viewable: the app's settings list it under *Saved passwords*, and **Show…** shows it after you type your Harbor password. Packages choose which values; any other generated value is still shown only once.
 
 ### Apps with full control of this machine, and developer mode (since 0.40.0)
 
@@ -1329,7 +1349,7 @@ Local AI apps (Ollama, Open WebUI with its bundled Ollama, and ComfyUI for image
 asks for the **gpu** permission (decision 179, Harbor 0.34.0 and later). Harbor checks the machine and the review
 says what the app gets:
 
-| This machine has | The app gets | The review / app page says |
+| This machine has | The app gets | The review / the app's settings say |
 |---|---|---|
 | An NVIDIA card **and** the NVIDIA container toolkit | the card (all NVIDIA cards, for computing: CUDA and `nvidia-smi`) | "Use the NVIDIA GeForce RTX 3090 (GPU)…", *Graphics card: … (driver 595.99.02, in use)* |
 | An NVIDIA card with **no driver** running | nothing yet: it runs on the CPU | "…the NVIDIA driver is not running…" (since 0.34.1) |
@@ -1372,7 +1392,7 @@ the card may also drive this machine's screen. It only reads what is there and s
 Check the driver with `nvidia-smi`: it names the card and the driver version. *Settings → Machine and updates → Graphics card*
 and `harbor gpu` show the version Harbor found (`harbor gpu --json` also has the installed one, `libraryVersion`).
 After the machine restarts, Docker restarts every app with the containers it had; restart an app that should use
-the card (app page → Restart) once its page says *found · restart the app to use it*.
+the card (Restart in the app's menu) once its page says *found · restart the app to use it*.
 
 **NVIDIA: install the container toolkit once** (Ubuntu 24.04; the driver must already work, see above). Harbor does
 not do this for you: it adds NVIDIA's package repository and restarts Docker, which restarts every app.
@@ -1388,10 +1408,10 @@ sudo systemctl restart docker
 
 Do not skip `systemctl restart docker`: Docker only notices the toolkit when it starts. Until then Harbor reports
 *Docker has not restarted since the NVIDIA container toolkit was installed* and keeps the app on the CPU (an app
-asking Docker for the card before that would fail to start). Then **restart the app** (app page → Restart, or
+asking Docker for the card before that would fail to start). Then **restart the app** (the app's settings → Restart, or
 `harbor restart <app>`): Harbor checks the machine again each time it prepares an app's containers (install,
-Restart, update, changing its values), so the next Restart hands the card over. The app page says *found · restart
-the app to use it* whenever the card found now differs from the one the app's containers have. Stop and Start reuse the same containers and do not. The app page then says
+Restart, update, changing its values), so the next Restart hands the card over. The app's settings say *found · restart
+the app to use it* whenever the card found now differs from the one the app's containers have. Stop and Start reuse the same containers and do not. The app's settings then say
 *Graphics card: NVIDIA … (in use)*. In Ollama, `ollama ps` shows `100% GPU` while a model answers.
 
 Not yet: AMD ROCm (Ollama's `:rocm` image), choosing one card when there are several (an app gets all NVIDIA cards),
@@ -1403,7 +1423,7 @@ and limits on how much of a card an app uses.
   service's access token, an SMTP password. The install review shows a password field for each; the
   value is kept like the secrets Harbor generates (a private file of that app, kept when you remove and
   reinstall it, deleted by *Uninstall completely*) and is never shown again — not in the console, the
-  API, plans, logs or the tray. Change it later on the app's page (*Values you provided → Change…*).
+  API, plans, logs or the tray. Change it later in the app's settings (*Saved passwords → Change…*).
   CLI: `harbor install <app> --secret <id>=@file` (or `<id>=-` to read stdin; on a terminal Harbor
   asks without echo), `harbor configure <app> --secret <id>=@file`. A value typed on the command line
   itself is refused (shell history).
@@ -1436,8 +1456,7 @@ Some apps have settings you can change without editing any file (decision 180), 
 - **At install**: the review has a collapsed **Options** section with every setting at its default. Open it,
   change what you want (a number shows its allowed range; a value outside it keeps *Install* greyed out) and
   install. Nothing to change? Leave it closed.
-- **Later**: the app's page has a **Settings** section with each value; *(default)* marks the ones you never
-  changed. **Change…** opens a form with every setting (*Reset to default* next to each one you changed);
+- **Later**: the app's settings → **Options** has every setting (*Reset to default* next to each one you changed);
   **Review** shows the plan ("Context length (tokens): 8192 → 16384") and **Apply** recreates the app with the new
   values. Data, ports and addresses stay.
 - **What Harbor keeps**: only the values you changed. A setting you left at its default follows the package, so an
@@ -1459,8 +1478,8 @@ Some apps have settings you can change without editing any file (decision 180), 
 ### CPU and memory (since 0.47.0)
 
 One busy app (a document reader indexing a pile of PDFs, a photo library scanning faces) can take every CPU core and
-slow everything else down. On the app's page, **Settings → CPU and memory** shows what the app may take and what it
-uses right now; **Change…** sets, for each of its services:
+slow everything else down. In the app's settings, **CPU and memory** says what the app may take; the page behind
+it shows what it uses right now and sets, for each of its services:
 
 - **CPU priority**: *Normal*, *Low* (gives way when other apps need the CPU) or *Background* (only the CPU others leave
   free). A low-priority app still runs at full speed while the machine is idle, so this is usually the right choice for
@@ -1520,7 +1539,7 @@ Every app has an **Internet access** choice (decision 184):
   reachable from a VPN app; tailnet addresses do not (they would go into the tunnel).
 - **A damaged file never opens an app up**: when Harbor cannot read your choice for an app, or its own copy of the app's
   package, the app keeps the access Harbor last knew (offline when it knew none), and a notification says so. For a lost
-  choice: open the app → **Internet** → **Change…** and choose again (the same one is fine).
+  choice: open the app's settings → **Way out to the internet** and choose again (the same one is fine).
 - **A failed change put back**: when a change of internet access fails, Harbor puts the old choice back and reloads
   the rules. If that reload fails too, a notification says *The internet rules of your apps could not be reloaded* and
   Harbor retries on its own (after 30 seconds, then less often, at most every 15 minutes) until they load; the
@@ -1638,7 +1657,7 @@ Without LAN mode, apps answer only on the machine itself (127.0.0.1); with it, a
 | Path | Address | Provider | Set up with |
 |---|---|---|---|
 | tailnet (private) | `https://<node>.<tailnet>.ts.net:<its own port>/` (taken from the top of the app range, never the app's own port: in LAN mode that port already answers plain HTTP on every interface, decision 133) | Tailscale (`tailscale serve`) | `sudo ... bootstrap --with-tailscale`, then `sudo tailscale up` and approve the login URL; enable **MagicDNS + HTTPS certificates** in the Tailscale admin console (DNS settings) |
-| your own proxy | `https://<your hostname>/` | your reverse proxy (Nginx Proxy Manager, Traefik…) keeps the certificate | ports 80/443 already go to another machine: point the hostname's DNS at your home IP, forward it in your proxy to `http://<this machine's LAN IP>:<app port>` with WebSockets on, then the app's page → **Access** → **Add an address…** → **Through my own proxy…** with the hostname and the proxy machine's LAN IP (`harbor expose <app> --via proxy --host <fqdn> --proxy-from <ip>`). Harbor only tells the app about the name and trusts forwarded headers from that IP |
+| your own proxy | `https://<your hostname>/` | your reverse proxy (Nginx Proxy Manager, Traefik…) keeps the certificate | ports 80/443 already go to another machine: point the hostname's DNS at your home IP, forward it in your proxy to `http://<this machine's LAN IP>:<app port>` with WebSockets on, then the app's settings → **Internet** → **Add an address…** → **Through my own proxy…** with the hostname and the proxy machine's LAN IP (`harbor expose <app> --via proxy --host <fqdn> --proxy-from <ip>`). Harbor only tells the app about the name and trusts forwarded headers from that IP |
 | public | `https://<your hostname>/` | Caddy (Let's Encrypt) | `sudo ... bootstrap --with-public-proxy`; create an A/AAAA record for each hostname pointing at this host; ports 80 and 443 must be reachable from the internet |
 
 ```sh
@@ -1666,9 +1685,9 @@ harbor expose --ui --via tailnet                    # Harbor itself on your tail
 - **Asks for** says only what Harbor knows: *Harbor password*, *Its own login*, *Nothing*, or *No Harbor password* when the
   app's package does not say whether it has a login. It is amber when such an app is on the internet.
 - **Find an app or an address** filters the table: part of a name, a domain, a port, or a pasted address.
-- **Change** opens the app's page on **Access**. There you turn its password and Tailscale on or off, add a domain or your
+- **Change** opens the app's settings on *Who can open it*. There you turn its password and Tailscale on or off, add a domain or your
   own proxy (**Add an address…**), and choose the main address or withdraw one (**Manage…**).
-- **Fix** stands there instead when something is wrong. The app's page then says what, and what to do.
+- **Fix** stands there instead when something is wrong. That page then says what, and what to do.
 
 Harbor's own address on Tailscale, and which apps are on Tailscale, are in **Who can open my apps → Tailscale**.
 
@@ -1729,8 +1748,8 @@ Every app on Tailscale** (decisions 177, 197):
 - **New installs**: the install review says the app also gets a Tailscale address once it runs. For an
   app whose first visitor creates the owner account (or that ships a default login), the review warns
   that this page is reachable from your tailnet as soon as it runs: create the account right after
-  install, or switch it off on the app's page while it installs.
-- **Keep one app off**: open the app → **Access** → switch **On Tailscale** off. If it has an address, the review
+  install, or switch it off in the app's settings while it installs.
+- **Keep one app off**: open the app's settings → **Tailscale** → switch **On Tailscale** off. If it has an address, the review
   withdraws it, and Harbor keeps the app off from then on. Switch it back on to let Harbor publish it again.
 - **A space can decide** (since 0.59.0) that its apps open with Tailscale, or never do, whatever this switch says. See
   [Spaces](#spaces-group-apps-optionally-on-one-shared-network-since-0460). When Harbor cannot take an address down, a
@@ -1758,7 +1777,7 @@ Every app on Tailscale** (decisions 177, 197):
   (or `--no-tailnet`).
 - **An address in a review is not live yet.** The review of a *Publish* shows the address it will create as
   plain text, "(once you approve)". Nothing answers there until you approve and the operation has run;
-  the address then appears on the app's page, on *Who can open my apps* and in the tray.
+  the address then appears in the app's settings, on *Who can open my apps* and in the tray.
 
 ```sh
 harbor tailscale every-app                          # on/off, waiting reason, where each app stands
@@ -1774,7 +1793,7 @@ harbor tailscale every-app off                      # stop; nothing is withdrawn
    record for your domain pointing at it. Behind a home router, forward ports 80 and 443 to this machine.
 2. Add the domain in the same page. Harbor resolves it and says *Points here*, *Points elsewhere* (with
    the address it found) or *No DNS record yet*; *Re-check* after DNS has spread.
-3. Open the app → **Access** → **Add an address…** → **A domain of yours…** (*Who can open my apps* → **Change** leads there too). Type the name; the dialog shows the DNS record to create and checks it. Caddy requests the Let's Encrypt
+3. Open the app's settings → **Internet** → **Add an address…** → **A domain of yours…** (*Who can open my apps* → **Change** leads there too). Type the name; the dialog shows the DNS record to create and checks it. Caddy requests the Let's Encrypt
    certificate as soon as the address is added and renews it; the address is *pending* for a minute and
    then *active*. Apps without their own login get a generated password unless you opt out.
 

@@ -6,6 +6,16 @@ export interface MenuAction {
   danger?: boolean;
 }
 
+/** Down, Up, Home and End inside a menu. */
+export function moveInMenu(e: KeyboardEvent<HTMLElement>): void {
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const to = e.key === 'ArrowDown' ? (at + 1) % items.length : e.key === 'ArrowUp' ? (at - 1 + items.length) % items.length : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -1;
+  if (to < 0) return;
+  e.preventDefault();
+  items[to]!.focus();
+}
+
 // One "⋯" button with everything a row can do. Down and Up move, Home and End jump, Escape and Tab close it, and the
 // focus goes back to the button, so a dialog opened from here also returns there.
 export function ActionMenu({ label, actions, disabled = false }: { label: string; actions: MenuAction[]; disabled?: boolean }) {
@@ -50,12 +60,7 @@ export function ActionMenu({ label, actions, disabled = false }: { label: string
       close();
       return;
     }
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const to = e.key === 'ArrowDown' ? (at + 1) % items.length : e.key === 'ArrowUp' ? (at - 1 + items.length) % items.length : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    items[to]!.focus();
+    moveInMenu(e);
   };
   return (
     <div className="menu-wrap" ref={wrap}>

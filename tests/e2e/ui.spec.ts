@@ -1,5 +1,5 @@
 import { expect, openRow, test } from './fixtures.js';
-import { ADMIN, aboutInStore, addOwnApp, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, storeTile, tab, trayDone } from './helpers.js';
+import { ADMIN, aboutInStore, addOwnApp, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone } from './helpers.js';
 import { PORT } from './halves.js';
 
 // Half 1 of the console's tests (halves.ts): logging in, Home, the App Store, installing and removing, drives, settings,
@@ -265,7 +265,7 @@ test('decision 190: after a restart a remembered session lands on the lock scree
 
 test('app drawer: stop, start, remove (data kept wording) and reinstall', async ({ page }) => {
   await login(page);
-  const openDrawer = () => page.getByRole('button', { name: 'Details of excalidraw' }).click();
+  const openDrawer = () => appSettings(page, 'excalidraw');
   await openDrawer();
   await page.getByRole('dialog').getByRole('button', { name: 'Stop excalidraw' }).click();
   await approve(page, 'Stop');
@@ -288,9 +288,8 @@ test('app drawer: stop, start, remove (data kept wording) and reinstall', async 
   await expect(page.getByRole('link', { name: 'Open excalidraw' })).toBeVisible();
 
   await openDrawer();
-  await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByRole('button', { name: 'Remove excalidraw' }).click();
-  await page.getByRole('dialog', { name: 'Remove excalidraw' }).getByRole('button', { name: 'Review removing excalidraw' }).click();
+  await appPage(appWindow(page), 'remove');
+  await appWindow(page).getByRole('button', { name: 'Review removing excalidraw' }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText(/retained/i);
   await dlg.getByRole('button', { name: 'Remove (keep data)' }).click();
@@ -316,15 +315,13 @@ test('second package installs on a distinct port; drawer shows owned resources',
   await expect(page.locator('.instance')).toHaveCount(2);
   const hrefs = () => page.getByRole('link', { name: /: open / }).evaluateAll((els) => new Set(els.map((e) => (e as { href: string }).href)).size);
   await expect.poll(hrefs).toBe(2); // the new app's link appears once it runs
-  await page.getByRole('button', { name: 'Details of bentopdf' }).click();
+  await appSettings(page, 'bentopdf');
   const drawerOf = page.getByRole('dialog', { name: /bentopdf|BentoPDF/ }).first();
-  await tab(drawerOf, 'Settings');
-  await drawerOf.getByRole('button', { name: 'Technical details of bentopdf' }).click();
-  const d = page.getByRole('dialog', { name: /^Technical details/ });
+  await appPage(drawerOf, 'technical');
+  const d = drawerOf;
   await expect(d).toContainText('Owned resources');
   await expect(d).toContainText('container');
   await expect(d).toContainText(/hb_[0-9a-f]{32}-web-1/);
-  await d.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await drawerOf.getByRole('button', { name: 'Close dialog', exact: true }).click();
 });
 
@@ -345,9 +342,9 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await dismissRecovery(page);
   // decision 198: Tailscale is the app's own switch
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of excalidraw-2' }).click();
+  await appSettings(page, 'excalidraw-2');
   let drawer = page.getByRole('dialog');
-  await tab(drawer, 'Access');
+  await appPage(drawer, 'tailscale');
   await drawer.getByRole('checkbox', { name: 'excalidraw-2 on Tailscale', exact: true }).click();
   // the review shows the address as text, not a link: nothing answers there until it is approved (decision 186)
   await expect(page.getByRole('dialog')).toContainText('(once you approve)');
@@ -359,11 +356,11 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   const row = page.getByRole('row').filter({ hasText: 'excalidraw-2' });
   await expect(row.getByRole('link', { name: /on Tailscale/ })).toHaveAttribute('href', /^https:\/\/harbor-test\.tail1234\.ts\.net:/);
   await expect(row.getByRole('cell').nth(2)).toHaveText(/No$/); // Internet
-  // its button opens the app's page on Access, where every address is managed
+  // its button opens the app's window on its page Who can open it, where every address is managed
   const manageAddresses = async () => {
     await row.getByRole('button', { name: /^(Change|Fix) / }).click();
-    await expect(page.getByRole('dialog').getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('dialog').getByRole('button', { name: 'Manage the addresses of excalidraw-2' }).click();
+    await expect(appWindow(page).getByRole('heading', { name: /^Who can open Excalidraw/, level: 2 })).toBeVisible();
+    await appWindow(page).getByRole('region', { name: 'Main address' }).getByRole('button').click();
   };
   // decision 195: Add a domain puts the app's one password up first, no basic auth
   await manageAddresses();
@@ -393,12 +390,12 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   for (const host of ['draw.example.com', 'draw.example.org']) await expect(row.getByRole('link', { name: host, exact: true })).toHaveCount(1);
   // the app page lists every address
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of excalidraw-2' }).click();
+  await appSettings(page, 'excalidraw-2');
   drawer = page.getByRole('dialog');
-  await tab(drawer, 'Access');
-  await expect(drawer.locator('.address-card')).toContainText('https://draw.example.com/');
-  await expect(drawer.locator('.address-card')).toContainText('https://draw.example.org/');
-  await drawer.getByRole('button', { name: 'Manage the addresses of excalidraw-2' }).click();
+  await expect(drawer.locator('[data-row="internet"]')).toContainText(/draw\.example\.(com|org) \+1/); // the list: the first one, and how many more
+  await appPage(drawer, 'internet');
+  for (const host of ['draw.example.com', 'draw.example.org']) await expect(drawer.getByRole('region', { name: 'Internet' }).getByRole('link', { name: host, exact: true })).toHaveAttribute('href', `https://${host}/`);
+  await drawer.getByRole('button', { name: 'Change draw.example.com', exact: true }).click();
   // each public name has its own Withdraw; removing one keeps the other
   await page.getByRole('dialog', { name: 'Addresses of excalidraw-2' }).getByRole('button', { name: 'Withdraw draw.example.com', exact: true }).click();
   await approve(page, 'Withdraw');
@@ -554,10 +551,9 @@ test('install page: bring your own folder validates the path in the plan and mou
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of jellyfin' }).click();
-  await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByRole('button', { name: 'Technical details of jellyfin' }).click();
-  const d = page.getByRole('dialog', { name: /^Technical details/ });
+  await appSettings(page, 'jellyfin');
+  const d = appWindow(page);
+  await appPage(d, 'technical');
   await expect(d).toContainText('bind');
   await expect(d).toContainText(folder);
 });
@@ -696,23 +692,23 @@ test('full uninstall: typed confirmation, data deleted, name free again', async 
   await login(page);
   // an encrypted app to back up: the suite's memos when it is there, a fresh one when run alone
   await page.waitForTimeout(1500); // let Home load its tiles
-  if (!(await page.getByRole('button', { name: 'Details of memos', exact: true }).count())) {
+  if (!(await page.getByRole('button', { name: 'Menu of memos', exact: true }).count())) {
     await installFromStore(page, 'Memos');
     await approve(page, 'Install');
     await trayDone(page, 'Install');
     await dismissRecovery(page);
   }
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of memos' }).click();
+  await appSettings(page, 'memos');
   const d = page.getByRole('dialog');
   // The setup hint opens the app at the same address as the Open button (decision 115).
   await expect(d.getByRole('heading', { name: 'Finish setup inside the app', exact: true })).toBeVisible();
   const opens = await d.getByRole('link', { name: /^Open (memos|main page)$/ }).evaluateAll((els) => els.map((e) => (e as { href: string }).href));
   expect(opens).toHaveLength(2);
   expect(new Set(opens).size).toBe(1);
-  await tab(d, 'Settings');
-  await d.getByRole('button', { name: 'Remove memos', exact: true }).click();
-  const rm = page.getByRole('dialog', { name: 'Remove memos' });
+  await appPage(d, 'remove');
+  const rm = d;
+  await expect(rm).toContainText('Backups of it stay where they are.');
   await rm.getByRole('radio', { name: 'Delete everything', exact: true }).check();
   const del = rm.getByRole('button', { name: 'Uninstall memos completely' });
   await expect(del).toBeDisabled();
@@ -747,8 +743,7 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
   await page.getByRole('button', { name: /^(Change|Fix) Memos:/ }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByRole('button', { name: 'Add an address…', exact: true }).click();
-  await dlg.getByRole('button', { name: 'A domain of yours for memos' }).click();
+  await dlg.getByRole('button', { name: /^(Give it|Add) an address…/ }).click();
   // the dialog suggests a name under the registered domain once the domain list loads; typing before that raced
   // with it (CI 2026-12-22: "memos.example.comphotos.example.com")
   const domain = dlg.getByLabel('Domain', { exact: true });
@@ -757,8 +752,8 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
   await expect(domain).toHaveValue('photos.example.com');
   await expect(dlg.getByRole('status', { name: 'DNS check' })).toContainText('Not pointing here yet');
   await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
-  // back on the app's page, on the tab it was left on; then back on the list
-  await expect(dlg.getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // back in the app's window, on the page it was left on; then back on the table
+  await expect(dlg.getByRole('heading', { name: 'Who can open Memos', level: 2 })).toBeVisible();
   await dlg.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Who can open my apps', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Forget photos.example.com' }).isVisible().catch(() => false);
@@ -778,16 +773,15 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
 
 test('customize an app: name and emoji icon show on the launcher and in search; picture icon is served', async ({ page }) => {
   await login(page);
-  await page.getByRole('button', { name: 'Details of memos' }).click();
-  await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByRole('button', { name: 'Customize memos' }).click();
-  const dlg = page.getByRole('dialog', { name: 'Customize Memos' });
+  await appSettings(page, 'memos');
+  const dlg = appWindow(page);
+  await appPage(dlg, 'name');
   await dlg.getByLabel('Name on the launcher').fill('Notes');
   await dlg.getByRole('radio', { name: 'Emoji or letters' }).click();
   await dlg.getByRole('option', { name: '📝' }).click();
   await dlg.getByRole('option', { name: 'Colour #ff9f0a' }).click();
   await dlg.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('dialog', { name: 'Notes' })).toBeVisible(); // the drawer follows the new name
+  await expect(page.getByRole('dialog', { name: 'Notes' }).getByRole('heading', { name: 'Notes', level: 2 })).toBeVisible(); // back on the list, with the new name
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   const tile = page.locator('.icon-tile[data-instance="memos"]');
   await expect(tile).toContainText('Notes');
@@ -798,14 +792,13 @@ test('customize an app: name and emoji icon show on the launcher and in search; 
   await expect(page.getByRole('option', { name: /^Notes/ })).toBeVisible();
   await page.keyboard.press('Escape');
   // picture icon
-  await page.getByRole('button', { name: 'Details of memos' }).click();
-  await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByRole('button', { name: 'Customize memos' }).click();
-  const dlg2 = page.getByRole('dialog', { name: 'Customize Memos' });
+  await appSettings(page, 'memos');
+  const dlg2 = appWindow(page);
+  await appPage(dlg2, 'name');
   await dlg2.getByRole('radio', { name: 'My picture' }).click();
   await dlg2.getByLabel('Icon picture file').setInputFiles({ name: 'icon.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
   await dlg2.getByRole('button', { name: 'Save' }).click();
-  await expect(dlg2).toHaveCount(0);
+  await expect(dlg2.locator('.set-columns')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   const img = tile.locator('img.appicon');
   await expect(img).toHaveAttribute('src', /\/v1\/instances\/[0-9a-f-]+\/icon\?v=/);
@@ -813,33 +806,30 @@ test('customize an app: name and emoji icon show on the launcher and in search; 
   expect(res.status()).toBe(200);
   expect(res.headers()['content-type']).toBe('image/png');
   // back to the app's own icon and name
-  await page.getByRole('button', { name: 'Details of memos' }).click();
-  await tab(page.getByRole('dialog'), 'Settings');
-  await page.getByRole('dialog').getByRole('button', { name: 'Customize memos' }).click();
-  const dlg3 = page.getByRole('dialog', { name: 'Customize Memos' });
+  await appSettings(page, 'memos');
+  const dlg3 = appWindow(page);
+  await appPage(dlg3, 'name');
   await dlg3.getByLabel('Name on the launcher').fill('');
   await dlg3.getByRole('radio', { name: "App's icon" }).click();
   await dlg3.getByRole('button', { name: 'Save' }).click();
-  await expect(dlg3).toHaveCount(0);
+  await expect(dlg3.locator('.set-columns')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   await expect(tile).toContainText('Memos');
   // decision 131: Hide from Home — out of the launcher, behind a quiet "1 hidden app", and back
-  await page.getByRole('button', { name: 'Details of memos' }).click();
-  await tab(page.getByRole('dialog'), 'Settings');
+  await appSettings(page, 'memos');
   await page.getByRole('dialog').getByLabel('Show on Home: memos', { exact: true }).uncheck();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   const launcher = page.locator('.icons[aria-label="Installed apps"]');
   await expect(launcher.locator('.icon-tile[data-instance="memos"]')).toHaveCount(0);
   await page.getByText('1 hidden app', { exact: true }).click();
-  await page.locator('.retained-list .icon-tile[data-instance="memos"]').getByRole('button', { name: 'Details of memos' }).click();
-  await tab(page.getByRole('dialog'), 'Settings');
+  await appSettings(page, 'memos');
   await page.getByRole('dialog').getByLabel('Show on Home: memos', { exact: true }).check();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true }).click();
   await expect(launcher.locator('.icon-tile[data-instance="memos"]')).toHaveCount(1);
   // decision 143: an encrypted app's passphrase — to my own, then back to Harbor's own key
-  await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
+  await appSettings(page, 'memos');
   const drawer = page.getByRole('dialog');
-  await tab(drawer, 'Data');
+  await appPage(drawer, 'encrypted');
   await drawer.getByText('Change passphrase…', { exact: true }).click();
   await drawer.getByRole('radio', { name: 'My own passphrase' }).check();
   await drawer.getByLabel('New passphrase for memos', { exact: true }).fill('memos own passphrase');
@@ -1032,7 +1022,7 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(list).toHaveCount(0);
   await expect(page.getByRole('button', { name: '1 update', exact: true })).toBeFocused();
   await expect(tile.getByLabel('Update available for hello-e2e')).toBeVisible();
-  await page.getByRole('button', { name: 'Details of hello-e2e' }).click();
+  await appSettings(page, 'hello-e2e');
   const drawer = page.getByRole('dialog');
   await expect(drawer).toContainText('Update available');
   await expect(drawer).toContainText('Shinier hello');
@@ -1132,17 +1122,17 @@ links:
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of gateway-e2e' }).click();
+  await appSettings(page, 'gateway-e2e');
   const drawer = page.getByRole('dialog');
-  await tab(drawer, 'Network');
-  await expect(drawer.getByRole('heading', { name: 'Linked apps', exact: true })).toBeVisible();
+  await appPage(drawer, 'links');
+  await expect(drawer.getByRole('heading', { name: 'Works with', exact: true })).toBeVisible();
   await expect(drawer).toContainText('Linked to');
   await expect(drawer).toContainText('http://docs-link:3010');
-  await tab(drawer, 'Settings');
+  await appPage(drawer, 'passwords');
   await expect(drawer).toContainText('Set, never shown');
   await expect(drawer).not.toContainText('tok-FIXTURE-e2e-123');
   await expect(drawer.getByRole('button', { name: 'Change api-token' })).toBeVisible();
-  await drawer.getByRole('button', { name: 'Close' }).last().click();
+  await drawer.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await page.goto('/#/settings/vpn');
   await expect(page.getByRole('heading', { name: 'Internal networks' })).toBeVisible();
   const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Internal networks' }) });
@@ -1316,7 +1306,7 @@ defaultCredentials:
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of hello-creds' }).click();
+  await appSettings(page, 'hello-creds');
   await expect(page.getByRole('dialog').getByRole('note')).toContainText('changeme', { timeout: 10_000 });
 });
 
@@ -1324,7 +1314,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await login(page);
   // an encrypted app to back up: the suite's memos when it is there, a fresh one when run alone
   await page.waitForTimeout(1500); // let Home load its tiles
-  if (!(await page.getByRole('button', { name: 'Details of memos', exact: true }).count())) {
+  if (!(await page.getByRole('button', { name: 'Menu of memos', exact: true }).count())) {
     await installFromStore(page, 'Memos');
     await approve(page, 'Install');
     await trayDone(page, 'Install');
@@ -1362,9 +1352,9 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).not.toBeChecked();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
+  await appSettings(page, 'memos');
   const drawer = page.getByRole('dialog');
-  await tab(drawer, 'Data');
+  await appPage(drawer, 'backups');
   await drawer.getByLabel('Back up memos to Another disk').check();
   await drawer.getByLabel('Back up memos every night').check();
   await drawer.getByRole('button', { name: 'Back up now: memos' }).click();
@@ -1372,8 +1362,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   // the run stops the app only for its last pass; a restore point appears
   const restore = drawer.getByRole('button', { name: /^Restore memos to / });
   await expect(async () => {
-    await drawer.getByRole('button', { name: 'Refresh' }).click();
-    await expect(restore.first()).toBeVisible({ timeout: 2000 });
+    await expect(restore.first()).toBeVisible({ timeout: 2000 }); // the page looks again by itself
   }).toPass({ timeout: 30_000 });
   await restore.first().click();
   const review = page.getByRole('dialog');
@@ -1383,37 +1372,36 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(review).toContainText(/\d{1,2}:\d{2} [AP]M/);
   await review.getByRole('button', { name: 'Restore now' }).click();
   await trayDone(page, 'Restore');
-  await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
+  await appSettings(page, 'memos');
   const after = page.getByRole('dialog');
-  await tab(after, 'Data');
-  await expect(after).toContainText('before the last restore', { timeout: 15_000 });
+  await appPage(after, 'backups');
+  await expect(after).toContainText(/before the last restore/i, { timeout: 15_000 });
   await after.getByRole('button', { name: 'Delete it' }).click();
-  await expect(after).not.toContainText('before the last restore', { timeout: 15_000 });
+  await expect(after).not.toContainText(/before the last restore/i, { timeout: 15_000 });
   await page.keyboard.press('Escape');
   // Settings → Backups shows the app switched on, with its own Back up now
   await openRow(page, 'Backups');
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Back up now: memos' })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu of memos', exact: true })).toBeVisible();
   await page.waitForTimeout(1000); // the card asks the server first
   await expect(page.getByRole('region', { name: 'Nothing is backed up' })).toHaveCount(0);
 });
 
 test('#51: an app that uses your own folder is never just "Up to date": the Backups page and its window name the folder', async ({ page }) => {
   await login(page);
-  await page.getByRole('button', { name: 'Details of jellyfin', exact: true }).click();
+  await appSettings(page, 'jellyfin');
   const drawer = page.getByRole('dialog');
-  await tab(drawer, 'Data');
+  await appPage(drawer, 'backups');
   await drawer.getByLabel('Back up jellyfin to Another disk').check();
   await drawer.getByLabel('Back up jellyfin every night').check();
   await expect(drawer.getByText(/^Not in the backup: .*Media e2e/)).toBeVisible();
   await drawer.getByRole('button', { name: 'Back up now: jellyfin' }).click();
   await expect(async () => {
-    await drawer.getByRole('button', { name: 'Refresh' }).click();
     await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 30_000 });
-  await page.keyboard.press('Escape');
+  await appWindow(page).getByRole('button', { name: 'Close dialog', exact: true }).click();
   await openRow(page, 'Backups');
   const row = page.locator('.bk-app', { hasText: 'jellyfin' });
   await expect(row).toContainText('Up to date, except your own folder');
@@ -1668,7 +1656,7 @@ test('decision 170: the App Store with 0, 1 and 2 copies; the second copy says s
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.icon-tile[data-instance="freshrss"] .icon-copy')).toHaveText('freshrss');
   await expect(page.locator('.icon-tile[data-instance="freshrss-2"] .icon-copy')).toHaveText('freshrss-2');
-  await page.getByRole('button', { name: 'Details of freshrss-2', exact: true }).click();
+  await appSettings(page, 'freshrss-2');
   await expect(page.getByRole('dialog').getByRole('heading', { name: 'FreshRSS · freshrss-2', exact: true })).toBeVisible();
 });
 

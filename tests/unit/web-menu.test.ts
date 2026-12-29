@@ -64,6 +64,8 @@ describe('directions in the texts', () => {
     /Account\W{1,8}(Recovery key|Scripts and AI)/,
     /(words|key|tokens?`?)\b[^.]{0,60}Settings → Account/,
     /\bPlatform (page|screen|tab)\b|\bPlatform →/,
+    // decision 358: an app has a window with rows, not five tabs
+    /app('s)? page →|\*\*(Access|Network|Data|Settings)\*\* tab|\((Access|Network|Data|Settings) tab\)|\*(Access|Network|Data|Settings)\* tab|[Oo]pen the app → \*\*Access|Customize…/,
   ];
   it('point at places that exist', () => {
     expect(files.length).toBeGreaterThan(200);

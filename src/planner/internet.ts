@@ -90,7 +90,7 @@ export function plannedUpdateInternet(current: Pick<Manifest, 'network'>, next: 
   if (from === to) return null;
   return {
     internet: { from, to, choice, packageDefault: after, vpnReady: ctx.vpnReady },
-    changes: [`Internet access: ${internetLabel(from)} → ${internetLabel(to)}, the new release's default (you have not chosen one for this app; change it on the app's page)`],
+    changes: [`Internet access: ${internetLabel(from)} → ${internetLabel(to)}, the new release's default (you have not chosen one for this app; change it in the app's settings)`],
     warnings: warningsFor(name, to, ctx.vpnReady),
   };
 }

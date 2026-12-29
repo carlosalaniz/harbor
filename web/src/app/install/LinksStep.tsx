@@ -27,7 +27,7 @@ export function LinksStep({ item, instances, linkSel, linkPick, setLinkPick }: {
               </select>
             ) : (
               <span className={l.optional ? 'muted small' : 'warn small'} role={l.optional ? undefined : 'alert'}>
-                {l.optional ? 'Nothing to link to yet; you can link it later from the app page.' : `Install ${l.packages ? l.packages.join(' or ') : 'the app it talks to'} first.`}
+                {l.optional ? "Nothing to link to yet; you can link it later in the app's settings." : `Install ${l.packages ? l.packages.join(' or ') : 'the app it talks to'} first.`}
               </span>
             )}
           </label>

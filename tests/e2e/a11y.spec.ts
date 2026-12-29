@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { ACCESS, SECTIONS } from '../../web/src/app/places.js';
 import { expect, test } from './fixtures.js';
 import { SETUP_PORT } from './halves.js';
+import { appPage, appWindow } from './helpers.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
 // everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
@@ -88,11 +89,18 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.unroute(/\/(v1\/|healthz)/);
       await expect(page.locator('.down-banner')).toBeEmpty({ timeout: 20_000 });
       await page.goto(`/#/app/${instanceId}`);
-      const app = page.getByRole('dialog');
-      for (const tab of ['Overview', 'Access', 'Network', 'Settings', 'Data']) {
-        await app.getByRole('tab', { name: tab, exact: true }).click();
-        await scan(page, `app page, ${tab}`);
+      const app = appWindow(page);
+      await expect(app.locator('[data-row="backups"] .set-value')).toBeVisible();
+      await scan(page, 'app window, the list');
+      const seen = new Set<string>(); // the rows of "Who can open it" share one page
+      for (const row of await app.locator('[data-row]').evaluateAll((els) => els.map((e) => e.getAttribute('data-row')!))) {
+        await appPage(app, row as Parameters<typeof appPage>[1]);
+        const title = await app.locator('.window-page > h2').innerText();
+        if (seen.has(title)) continue;
+        seen.add(title);
+        await scan(page, `app window, ${title}`);
       }
+      expect(seen.size).toBeGreaterThanOrEqual(9);
       await app.getByRole('button', { name: 'Close dialog' }).click();
       const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
       const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
@@ -138,10 +146,16 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByRole('dialog', { name: /needs? you$/ })).toBeVisible();
       await scan(page, 'the apps that need you');
       await page.keyboard.press('Escape');
+      // out of the folder again: Arrange needs an icon that stands on Home by itself
+      expect((await request.delete(`/v1/spaces/${space.id}`, { headers })).ok()).toBe(true);
+      await expect(tile).toHaveCount(0, { timeout: 15_000 });
+      await page.locator(`.icon-tile[data-instance="${instanceName}"]`).click({ button: 'right' });
+      await expect(page.getByRole('menu', { name: `Menu of ${instanceName}` })).toBeVisible();
+      await scan(page, 'the menu of an icon');
+      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Home menu' }).click();
       await page.getByRole('menuitem', { name: 'Arrange' }).click();
       await scan(page, 'arranging');
-      expect((await request.delete(`/v1/spaces/${space.id}`, { headers })).ok()).toBe(true);
     });
 
     test(`no serious finding around tokens and the changes they ask for (${scheme})`, async ({ page, request }) => {
@@ -271,23 +285,25 @@ test('keyboard: the skip link, search that keeps and returns the focus, arrow ke
   await expect(types.getByRole('radio').nth(1)).toBeFocused();
   await expect(types.getByRole('radio').nth(1)).toBeChecked();
 
-  // the app page: opened from its tile, arrows move, closing gives the focus back
+  // the app's window: from the menu of its icon; a page puts the focus on its name, Esc goes one step back each time
   await page.goto('/#/home');
-  const details = page.getByRole('button', { name: `Details of ${instanceName}`, exact: true });
-  await details.focus();
+  const more = page.getByRole('button', { name: `Menu of ${instanceName}`, exact: true });
+  await more.focus();
   await page.keyboard.press('Enter');
-  const app = page.getByRole('dialog');
-  await app.getByRole('tab', { name: 'Overview' }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(app.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
+  const menu = page.getByRole('menu', { name: `Menu of ${instanceName}` });
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('End');
-  await expect(app.getByRole('tab', { name: 'Data' })).toBeFocused();
-  await expect(app.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('ArrowRight');
-  await expect(app.getByRole('tab', { name: 'Overview' })).toBeFocused();
-  await app.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(menu.getByRole('menuitem', { name: 'App settings' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  const app = appWindow(page);
+  await app.locator('[data-row="updates"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(app.getByRole('heading', { name: 'Updates', level: 2 })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(app.locator('[data-row="updates"]')).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(app).toHaveCount(0);
-  await expect(details).toBeFocused();
+  await expect(page.locator(`.icon-tile[data-instance="${instanceName}"] .icon-btn`)).toBeFocused();
 });
 
 test('spoken names start with what the button shows; lists are lists', async ({ page }) => {
@@ -371,15 +387,20 @@ test('App Store: no name or text of an app runs under its state, and nothing is 
   }
 });
 
-test('on a phone all five app tabs are on screen', async ({ page }) => {
+test('the app window on a phone: nothing is cut off or sideways, on any page, with a wide font too', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
-  const tabs = page.getByRole('tablist', { name: 'App sections' });
+  const app = appWindow(page);
+  const sideways = () => page.evaluate("(() => { const el = document.querySelector('.app-window-panel'); return el.scrollWidth - el.clientWidth; })()");
   for (const wide of [false, true]) {
     if (wide) await wideFont(page);
-    for (const name of ['Overview', 'Access', 'Network', 'Settings', 'Data']) await expect(tabs.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate("(() => { const el = document.querySelector('.tabs'); return el.scrollWidth <= el.clientWidth; })()")).toBe(true);
+    expect.soft(await sideways(), `the list, wide font: ${wide}`).toBe(0);
+    for (const row of ['home', 'backups', 'encrypted', 'stored', 'updates', 'limits', 'wayout', 'name', 'space', 'technical', 'remove'] as const) {
+      await appPage(app, row);
+      expect.soft(await sideways(), `${row}, wide font: ${wide}`).toBe(0);
+    }
+    await page.keyboard.press('Escape');
   }
 });
 
@@ -450,9 +471,8 @@ test('install: files first for a media app, honest encryption text, and the revi
 test('deleting everything: the review never says data is kept, and the button is red', async ({ page }) => {
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
-  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: `Remove ${instanceName}`, exact: true }).click();
-  const ask = page.getByRole('dialog', { name: `Remove ${instanceName}` });
+  const ask = appWindow(page);
+  await appPage(ask, 'remove');
   await ask.getByRole('radio', { name: 'Delete everything' }).check();
   await ask.getByLabel(`Type ${instanceName} to confirm`).fill(instanceName);
   await ask.getByRole('button', { name: `Uninstall ${instanceName} completely` }).click();

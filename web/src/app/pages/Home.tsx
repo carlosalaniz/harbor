@@ -4,13 +4,16 @@ import { api } from '../../api';
 import { ActionMenu } from '../action-menu';
 import { BackupCard } from '../BackupCard';
 import { AppIcon, appLabel } from '../components';
-import { AppIconTile } from '../home/AppIconTile';
+import type { AppPage } from '../app-rows';
+import { AppIconTile, menuHint } from '../home/AppIconTile';
 import { DrivesNotice } from '../home/DrivesNotice';
-import { FolderTile, FolderWindow, SharedMoveDialog } from '../home/Folder';
+import { FolderTile, FolderWindow } from '../home/Folder';
 import { NeedsDialog, UpdatesDialog } from '../home/HomeLists';
+import type { IconMenuActions } from '../home/IconMenu';
 import { launcherOrder, machineFacts, needLabel, needsYou, updateLabel } from '../home-text';
 import { RecoveryReminder } from '../RecoveryReminder';
 import { useReorder, type GroupMove } from '../reorder';
+import { useSpaceMove } from '../space-move';
 import { SpaceDialog } from '../Spaces';
 import type { Console } from '../store';
 import { TokenAsks } from '../Tokens';
@@ -44,10 +47,10 @@ function useGreeting(): string {
   return name ? `${base}, ${name}` : base;
 }
 
-// Home is a launcher, the way a phone's home screen is: one icon per app, a folder per space, tap to open, hold (or
-// Arrange) to move things around. What needs the operator is one small button under the greeting; everything else lives
-// one tap away in the app's drawer.
-export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenApp: (i: InstanceSummary, tab?: 'overview' | 'access') => void; onGoStore: () => void; onPick: (item: CatalogItemDto) => void }) {
+// Home is a launcher, the way a phone's home screen is: one icon per app, a folder per space, tap to open, hold or
+// right click for its menu, drag to move things around. What needs the operator is one small button under the greeting; everything else lives
+// one tap away in the app's window.
+export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenApp: (i: InstanceSummary, page?: AppPage) => void; onGoStore: () => void; onPick: (item: CatalogItemDto) => void }) {
   const { data, loaded } = c;
   const picks = PICKS.map((id) => data.catalog.find((i) => i.id === id)).filter((i): i is CatalogItemDto => Boolean(i && i.availability === 'available'));
   const active = data.instances.filter((i) => i.installState !== 'retained');
@@ -64,9 +67,6 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
   const folder = spaces.find((s) => s.id === folderId) ?? null;
   const [list, setList] = useState<'needs' | 'updates' | null>(null);
   const [spaceEdit, setSpaceEdit] = useState<SpaceDto | 'new' | null>(null);
-  // decision 210: a drop into a shared space waits for a confirmation; a failed move says why
-  const [pendingMove, setPendingMove] = useState<GroupMove | null>(null);
-  const [moveError, setMoveError] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
 
   // something started: its progress shows in the queue panel, which an open window would cover
@@ -97,38 +97,18 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
     },
     [c, saved.join('|')],
   );
-  const byIdAll = new Map(data.instances.map((i) => [i.id, i]));
-  // Drag an app into a space, or out of one back to the main grid: one space change (the server takes the app out
-  // of any other space), shown at once and confirmed by the next refresh.
-  const applyMove = useCallback(
-    (m: GroupMove) => {
-      const target = spaces.find((s) => s.id === m.to);
-      const source = spaces.find((s) => s.id === m.from);
-      const name = byIdAll.get(m.id)?.name ?? m.id;
-      setMoveError(null);
-      c.patchData((d) => ({
-        ...d,
-        spaces: d.spaces.map((s) => {
-          const apps = s.apps.filter((a) => a.instanceId !== m.id);
-          return s.id === m.to ? { ...s, apps: [...apps, { instanceId: m.id, name, addresses: [] }] } : { ...s, apps };
-        }),
-      }));
-      commit(m.order);
-      const change = target ? api.updateSpace(target.id, { apps: [...target.apps.map((a) => a.instanceId).filter((a) => a !== m.id), m.id] }) : source ? api.updateSpace(source.id, { apps: source.apps.map((a) => a.instanceId).filter((a) => a !== m.id) }) : null;
-      void change
-        ?.catch((e: Error) => setMoveError(`${name} did not move: ${e.message}`))
-        .finally(() => void c.refresh());
-    },
-    [c, commit, spaces, data.instances],
-  );
-  const onMove = useCallback(
-    (m: GroupMove) => {
-      const target = spaces.find((s) => s.id === m.to);
-      if (target?.shared) setPendingMove(m);
-      else applyMove(m);
-    },
-    [spaces, applyMove],
-  );
+  // Drag an app into a space, or out of one back to the main grid: the new order, and the change of the space.
+  const { move, error: spaceError, question } = useSpaceMove(c);
+  const onMove = (m: GroupMove) => move(m.id, m.to === LOOSE ? null : m.to, () => commit(m.order));
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const moveError = menuError ?? spaceError;
+  const [newFor, setNewFor] = useState<string | null>(null); // the app a new space starts with
+  const actions: IconMenuActions = {
+    onSettings: (i) => onOpenApp(i),
+    onMove: (id, to) => (setMenuError(null), move(id, to)),
+    onNewSpace: (id) => (setNewFor(id), setSpaceEdit('new')),
+    onError: setMenuError,
+  };
   const re = useReorder([{ key: LOOSE, ids: sortedIds }, ...spaces.map((s) => ({ key: s.id, ids: spaceIds(s) }))], commit, onMove, folder && { group: folder.id, outside: LOOSE });
   const byId = new Map(active.map((i) => [i.id, i]));
   const tilesOf = (group: string) => re.orderOf(group).flatMap((id) => byId.get(id) ?? []);
@@ -238,7 +218,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
                 <FolderTile key={s.id} space={s} apps={tilesOf(s.id)} onOpen={() => setFolderId(s.id)} reorder={re} />
               ))}
               {tilesOf(LOOSE).map((i) => (
-                <AppIconTile key={i.id} inst={i} op={c.activeFor(i.id)} all={data.instances} onDetails={() => onOpenApp(i)} reorder={re} />
+                <AppIconTile key={i.id} c={c} inst={i} actions={actions} reorder={re} />
               ))}
               <li className="icon-tile add">
                 <button className="icon-btn" onClick={onGoStore}>
@@ -249,6 +229,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
                 </button>
               </li>
             </ul>
+            {shown.length > 0 && !re.arranging && menuHint() && <p className="hold-hint small muted">Press and hold an app for more.</p>}
             {hidden.length > 0 && (
               <details className="retained-list">
                 <summary className="muted small">
@@ -256,7 +237,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
                 </summary>
                 <ul className="icons">
                   {hidden.map((i) => (
-                    <AppIconTile key={i.id} inst={i} op={c.activeFor(i.id)} all={data.instances} onDetails={() => onOpenApp(i)} />
+                    <AppIconTile key={i.id} c={c} inst={i} actions={actions} />
                   ))}
                 </ul>
               </details>
@@ -268,7 +249,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
                 </summary>
                 <ul className="icons">
                   {retained.map((i) => (
-                    <AppIconTile key={i.id} inst={i} op={c.activeFor(i.id)} all={data.instances} onDetails={() => onOpenApp(i)} />
+                    <AppIconTile key={i.id} c={c} inst={i} actions={actions} />
                   ))}
                 </ul>
               </details>
@@ -280,19 +261,9 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
       <BackupCard apps={active.length} />
       {list === 'needs' && needs.length > 0 && <NeedsDialog c={c} needs={needs} onOpenApp={onOpenApp} onClose={() => setList(null)} />}
       {list === 'updates' && updates.length > 0 && <UpdatesDialog c={c} updates={updates} onClose={() => setList(null)} />}
-      {folder && <FolderWindow c={c} space={folder} apps={tilesOf(folder.id)} error={moveError} onClose={() => setFolderId(null)} onEdit={() => setSpaceEdit(folder)} onOpenApp={onOpenApp} reorder={re} />}
-      {spaceEdit && <SpaceDialog c={c} space={spaceEdit === 'new' ? null : spaceEdit} onClose={() => setSpaceEdit(null)} />}
-      {pendingMove && (
-        <SharedMoveDialog
-          app={byIdAll.get(pendingMove.id)?.name ?? pendingMove.id}
-          space={spaces.find((s) => s.id === pendingMove.to)!}
-          onCancel={() => setPendingMove(null)}
-          onConfirm={() => {
-            applyMove(pendingMove);
-            setPendingMove(null);
-          }}
-        />
-      )}
+      {folder && <FolderWindow c={c} space={folder} apps={tilesOf(folder.id)} error={moveError} onClose={() => setFolderId(null)} onEdit={() => setSpaceEdit(folder)} actions={actions} reorder={re} />}
+      {spaceEdit && <SpaceDialog c={c} space={spaceEdit === 'new' ? null : spaceEdit} {...(newFor ? { startWith: [newFor] } : {})} onClose={() => (setSpaceEdit(null), setNewFor(null))} />}
+      {question}
       {picture && (
         <p className="wallpaper-credit small">
           <span aria-hidden="true">◐ </span>

@@ -392,7 +392,7 @@ describe('VPN and offline apps (decision 184)', () => {
     await upload('quiet', '2', 'vpn');
     const plan = await h.api.plan({ kind: 'update', instanceId: quiet.id });
     expect(plan.internet).toMatchObject({ from: 'offline', to: 'vpn', choice: null, packageDefault: 'vpn' });
-    expect(plan.changes).toContain('Internet access: Offline → Through the VPN, the new release\'s default (you have not chosen one for this app; change it on the app\'s page)');
+    expect(plan.changes).toContain('Internet access: Offline → Through the VPN, the new release\'s default (you have not chosen one for this app; change it in the app\'s settings)');
     const op = await h.api.waitOperation((await h.api.submit(plan.id)).operationId);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
     expect(modes()[quiet.id]).toBe('vpn');

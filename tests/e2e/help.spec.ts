@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PORT } from './halves.js';
+import { appSettings } from './helpers.js';
 
 // Issue #62: a person finds a setting, gets help, sees when Harbor does not answer, and sees who can reach an app.
 // Self-contained: the installed app it needs is made through the API, like in a11y.spec.ts.
@@ -237,7 +238,7 @@ test('the finished-work panel covers no app: a column on a wide screen, one line
   const tray = page.locator('aside.tray');
   const restart = async () => {
     await page.goto('/#/home');
-    await page.getByRole('button', { name: `Details of ${instanceName}`, exact: true }).click();
+    await appSettings(page, instanceName);
     await page.getByRole('dialog').getByRole('button', { name: `Restart ${instanceName}` }).click();
     await page.getByRole('dialog', { name: /^Review/ }).getByRole('button', { name: /^(Restart|Approve)/ }).click();
     await expect(tray).toBeVisible();
@@ -303,7 +304,7 @@ test('who can open my apps: the three ways in, every app in one table, and a sea
   // by address: a pasted one finds its app
   await kuma.getByRole('button', { name: /^(Change|Fix) / }).click();
   const app = page.getByRole('dialog');
-  const address = (await app.locator('.address-card a').first().getAttribute('href'))!;
+  const address = (await app.getByRole('region', { name: 'At home' }).getByRole('link').first().getAttribute('href'))!;
   await app.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await find.fill(address);
   await expect(rows).toHaveCount(1);
@@ -314,7 +315,7 @@ test('who can open my apps: the three ways in, every app in one table, and a sea
   await page.getByRole('button', { name: 'Show all apps' }).click();
   await expect(rows).toHaveCount(all);
   await rows.filter({ hasText: 'Uptime Kuma' }).first().getByRole('button', { name: /^(Change|Fix) Uptime Kuma/ }).click();
-  await expect(page.getByRole('dialog').getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('dialog').getByRole('heading', { name: /^Who can open Uptime Kuma/, level: 2 })).toBeVisible();
 });
 
 test('plain status first: the technical facts wait behind a click', async ({ page }) => {

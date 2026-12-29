@@ -28,6 +28,16 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - One line shows the processor, the memory and the free space. Click it for more.
 - *New space* and *Arrange* are under **⋯** at the top right.
 
+**The settings of an app**
+
+- One window instead of five tabs. It is a list, like Settings: who can open the app, its data, the app itself, how it looks
+  on Home. The grey words say how it is now; click a row to change it. The window keeps its size on every page.
+- Right click an app on Home, or press and hold it on a phone: *Open*, *Stop*, *Restart*, *Move to a space*, *Hide from
+  Home*, *App settings*. On a phone the round buttons on the icons are gone.
+- To arrange icons on a phone, press and hold, then move your finger.
+- *Remove* is a page that says what goes, how much data that is, and that backups stay.
+- A backup of an app shows its last backups and the days you can go back to, newest first.
+
 **Who can open my apps**
 
 - One page answers it now, in one table: every app, whether it opens at home, on Tailscale and on the internet, and what
