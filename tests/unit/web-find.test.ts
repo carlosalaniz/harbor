@@ -18,7 +18,7 @@ const find = (q: string) =>
     .map((p) => p.key);
 
 describe('the table of places', () => {
-  const shown = (file: string) => [...file.matchAll(/section === '([a-z]+)' && </g)].map((m) => m[1]!).sort();
+  const shown = (file: string) => [...file.matchAll(/section === '([a-z]+)'(?: &&|\) return) </g)].map((m) => m[1]!).sort();
   it('has exactly the pages Settings opens; Developer mode is a switch in the list', () => {
     expect(shown(settings).length).toBeGreaterThan(10);
     expect(SECTIONS.map((s) => s.id).filter((id) => id !== 'developer').sort()).toEqual(shown(settings));

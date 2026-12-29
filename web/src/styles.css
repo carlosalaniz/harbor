@@ -606,20 +606,6 @@ pre.code {
 .card .row > h2 {
   margin-bottom: 10px;
 }
-.tfa-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.tfa-head h2 {
-  margin: 0;
-}
-.card > .tfa-head + p {
-  margin: 6px 0 0;
-}
-.tfa-cta {
-  margin-top: 12px;
-}
 .grid {
   list-style: none;
   padding: 0;
@@ -3205,28 +3191,7 @@ button.vital:hover {
   flex: none;
 }
 
-/* ---- notifications page + channels ---- */
-.channel {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
-  margin: 10px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.channel label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.channel label.row {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
+/* ---- notifications page ---- */
 .bell-list {
   margin-top: 8px;
   display: flex;
@@ -3619,17 +3584,6 @@ pre.code.wrap {
   align-items: flex-start;
   margin-bottom: 6px;
 }
-.ports > li {
-  gap: 10px;
-  padding: 6px 0;
-}
-.cli-list {
-  margin: 4px 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 4px;
-}
-.cli-list code,
 .tfa-setup code {
   overflow-wrap: anywhere;
 }
@@ -4286,15 +4240,6 @@ fieldset.gh-step legend {
   border-radius: 999px;
   background: var(--card);
   border: 1px solid var(--line);
-}
-.help-topics {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 4px 16px;
-}
-.help-topics li {
-  border: 0;
-  padding: 4px 0;
 }
 .store-empty {
   display: grid;

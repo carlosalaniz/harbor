@@ -191,15 +191,27 @@ for (const scheme of ['light', 'dark'] as const) {
       await asks.getByRole('button', { name: /^No thanks/ }).click();
       await expect(asks).toHaveCount(0);
       await page.goto('/#/settings/scripts');
-      const card = page.getByRole('region', { name: 'Scripts and AI agents' });
+      const card = page.locator('.sub-page');
       await card.getByRole('button', { name: 'Make a token' }).click();
       await scan(page, 'make a token');
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-      await card.getByRole('button', { name: `Revoke A11y ${scheme}` }).click();
-      await scan(page, 'revoke a token');
-      await page.getByRole('dialog').getByRole('button', { name: 'Revoke token' }).click();
+      await card.getByRole('button', { name: `Take back A11y ${scheme}` }).click();
+      await scan(page, 'take back a token');
+      await page.getByRole('dialog').getByRole('button', { name: 'Take it back' }).click();
       await expect(card.getByText(`A11y ${scheme}`)).toHaveCount(0);
       await scan(page, 'settings, scripts');
+    });
+
+    test(`no serious finding in the windows of the Settings pages (${scheme})`, async ({ page }) => {
+      await login(page);
+      for (const [section, row] of [['account', /^Name on Home/], ['account', /^Password/], ['account', /^Two-factor login/], ['recovery', /^Check my paper/], ['recovery', /^Make a new key/], ['notifications', /^Add email/], ['notifications', /^Add ntfy/], ['notifications', /^Add a webhook/], ['vpn', /^(Add VPN|E2E VPN)/]] as const) {
+        await page.goto(`/#/settings/${section}`);
+        await page.locator('.sub-page').getByRole('button', { name: row }).first().click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await scan(page, `settings, ${section}, ${row}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+      }
     });
 
     test(`no serious finding on any page under Settings and Who can open my apps (${scheme})`, async ({ page }) => {
@@ -327,7 +339,7 @@ test('spoken names start with what the button shows; lists are lists', async ({ 
   await page.goto('/#/store');
   await expect(page.locator('.store-wrap').first()).toBeVisible();
   expect(await page.locator('li li.tile').count()).toBe(0);
-  for (const route of ['home', 'store', 'publishing', 'settings', 'settings/overview', 'settings/storage', 'settings/account', `app/${instanceId}`]) {
+  for (const route of ['home', 'store', 'publishing', 'settings', 'settings/overview', 'settings/storage', 'settings/account', 'settings/access', 'settings/troubleshoot', 'settings/help', 'settings/vpn', `app/${instanceId}`]) {
     await page.goto(`/#/${route}`);
     await expect(page.locator('main')).toBeVisible();
     // a monogram or emoji icon is a drawing (aria-hidden), but this experimental rule reads its letter as part of the label
@@ -407,6 +419,7 @@ test('the app window on a phone: nothing is cut off or sideways, on any page, wi
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
   const app = appWindow(page);
+  await expect(app).toBeVisible();
   const sideways = () => page.evaluate("(() => { const el = document.querySelector('.app-window-panel'); return el.scrollWidth - el.clientWidth; })()");
   for (const wide of [false, true]) {
     if (wide) await wideFont(page);
