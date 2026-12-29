@@ -1090,7 +1090,8 @@ bottom bar as the *Alerts* tab, with the unread count on it.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
 
-- **Home → New space** names a group ("Productivity") and picks its apps. Home then shows each space as its own
+- **Home → New space** asks two things: the name of the space ("Media"), then its apps. With many apps, a search box
+  finds them. You can also make the space without apps and add them later. Home then shows each space as its own
   section under the apps that are in none; **Edit** on a section renames it, changes its apps or deletes it (its apps
   stay installed). An app is in at most one space: picking it for another space moves it.
 - **Drag and drop** (since 0.49.0): drag an app's icon onto a space to move it there, or back onto the main grid to
@@ -1098,7 +1099,7 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   the window the page scrolls by itself. On a phone, hold an icon until it lifts, then drag. Dropping into a space
   with a shared network asks first (the app and the space's apps can then reach each other). Inside a space, icons
   can be arranged like the main grid.
-- A space is **grouping only** unless you tick **Share a network**. Then every service of every app in the space
+- A space is **grouping only** unless you tick **Share a network** (under *Advanced*). Then every service of every app in the space
   joins one private network (no internet route, nothing published) and the apps reach each other by name:
   `<app>` for the app's main page and `<app>-<service>` for each of its services, e.g. `http://erpnext:8080`,
   `erpnext-db`. The app's page (*Network* tab → *Space*) shows its main name with its port (other names fold under *Other names*), ready to paste into the other

@@ -23,7 +23,12 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - *Stop following…* (it was *Forget*) now asks first. The app and its data stay.
 - *+ Your own app* opens on GitHub. The page of your repositories is there before you add the first one.
 
-## Unreleased (0.58.0)
+**Also**
+
+- **New space** asks for the name first, then the apps. A search box finds apps when you have many, the apps you chose
+  stay on top, and the shared network is under *Advanced*.
+
+## 0.58.0 (2026-12-29)
 
 **Look at these before you update**
 
