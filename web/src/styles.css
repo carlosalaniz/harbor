@@ -1715,6 +1715,7 @@ progress {
 }
 .home-notices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .home-notices:empty {
@@ -1809,6 +1810,10 @@ progress {
   min-width: 0;
   border-radius: 24%;
   font-size: 9px;
+}
+/* above the icons that glide past it after a move: a click on a folder is the folder's (a lifted icon stays on top, z-index 5) */
+.icon-tile.space-folder {
+  z-index: 1;
 }
 .space-folder .icon-btn {
   position: relative;
@@ -2825,7 +2830,14 @@ button.set-row:disabled {
     flex-wrap: wrap;
   }
   .home-notice-do {
+    flex: 0 1 auto; /* two long buttons go under each other, or the whole page gets wider than the phone */
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
     margin-left: auto;
+  }
+  .home-notice-do .btn {
+    white-space: normal;
   }
   .home-apps {
     padding-top: 22px;

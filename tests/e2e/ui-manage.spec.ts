@@ -1111,6 +1111,20 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
   await expect(tileOf.getByRole('button')).toHaveAccessibleName('Dragged, no apps');
   await drag(tile, tileOf);
   await ask.getByRole('button', { name: 'Move into Dragged', exact: true }).click();
+  // the other icons glide to their new places and can cross the folder: a click on the folder is still the folder's
+  const hit = await page.evaluate(`(() => {
+    const folder = document.querySelector('.icon-tile.space-folder[data-space="Dragged"]');
+    const other = document.querySelector('.icons[aria-label="Installed apps"] .icon-tile.instance');
+    const before = other.style.cssText;
+    other.style.transition = 'none';
+    other.style.transform = '';
+    const f = folder.getBoundingClientRect(), o = other.getBoundingClientRect();
+    other.style.transform = 'translate(' + (f.left - o.left) + 'px, ' + (f.top - o.top) + 'px)';
+    const top = document.elementFromPoint(f.left + f.width / 2, f.top + f.height / 2)?.closest('li');
+    other.style.cssText = before;
+    return top === folder;
+  })()`);
+  expect(hit).toBe(true);
   await openFolder(page, 'Dragged');
   await expect(inSpace).toHaveCount(1);
   // clean up: the app goes back to the main grid

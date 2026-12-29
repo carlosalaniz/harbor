@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DomainsDto, ExposureDto, InstanceSummary, PlatformToolDto } from '../../../src/contracts/api';
 import { ApiError, api } from '../api';
 import { openAppText, ownLoginText } from './access-text';
@@ -134,6 +134,8 @@ function usePasswordChoice(inst: InstanceSummary, name: string) {
 
 function AddAddress({ inst, name, startHost, named, proxy, onBack, onProxy, onStart }: { inst: InstanceSummary; name: string; startHost: string; named: boolean; proxy: PlatformToolDto | undefined; onBack: () => void; onProxy: () => void; onStart: (a: Action) => void }) {
   const [hostname, setHostname] = useState(startHost);
+  const [proposal, setProposal] = useState('');
+  const field = useRef<HTMLInputElement>(null);
   const [domains, setDomains] = useState<DomainsDto | null>(null);
   const [checking, setChecking] = useState(false);
   const [dnsError, setDnsError] = useState<string | null>(null);
@@ -143,11 +145,18 @@ function AddAddress({ inst, name, startHost, named, proxy, onBack, onProxy, onSt
     api.domains().then(
       (d) => {
         setDomains(d);
-        setHostname((h) => h || suggestedDomain(d.items.map((x) => x.hostname), inst.name));
+        const next = suggestedDomain(d.items.map((x) => x.hostname), inst.name);
+        setProposal(next);
+        setHostname((h) => h || next);
       },
       () => setDomains(null),
     );
   }, [inst.id, inst.name]);
+  // it can arrive when the person is already in the field: selected, so what they type replaces it and is not added to it
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (el && proposal && el === document.activeElement && el.value === proposal) el.select();
+  }, [proposal]);
   const known = domains?.items.find((d) => d.hostname === hostname) ?? null;
   const valid = isHostname(hostname);
   const ready = proxy?.installationState === 'installed';
@@ -174,7 +183,7 @@ function AddAddress({ inst, name, startHost, named, proxy, onBack, onProxy, onSt
       {!ready && <p className="warn small">{proxy?.note ?? 'The part that answers on the internet is not set up yet.'} Who can open my apps → Internet says how.</p>}
       <label className="address-field">
         Domain
-        <input value={hostname} onChange={(e) => setHostname(e.target.value.trim().toLowerCase())} onBlur={() => void (valid && !known ? check() : undefined)} placeholder="photos.example.org" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+        <input ref={field} value={hostname} onChange={(e) => setHostname(e.target.value.trim().toLowerCase())} onBlur={() => void (valid && !known ? check() : undefined)} placeholder="photos.example.org" autoComplete="off" autoCapitalize="none" spellCheck={false} />
       </label>
       {taken && (
         <p className="warn small" role="alert">

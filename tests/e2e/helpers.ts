@@ -185,3 +185,7 @@ export async function deleteSpace(page: Page, folder: Locator, name: string) {
   await settings.getByRole('button', { name: `Delete ${name}`, exact: true }).click();
   await expect(settings).toHaveCount(0);
 }
+
+// Each system brings its own font, and the usual one of Linux is much wider than that of a Mac. Verdana is as wide (and
+// where it is missing, DejaVu Sans is there): what fits with it fits for everybody.
+export const wideFont = (page: Page) => page.evaluate(`document.querySelectorAll('body, body *').forEach((el) => { el.style.fontFamily = 'Verdana, "DejaVu Sans", sans-serif'; })`);

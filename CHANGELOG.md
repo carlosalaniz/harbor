@@ -36,6 +36,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - An app that runs well shows only its name. A state is written only when you should know it.
 - One line shows the processor, the memory and the free space. Click it for more.
 - *New space* and *Arrange* are under **⋯** at the top right.
+- Fixed: a click on a space right after moving an app could do nothing, because another icon was sliding over it.
 
 **Login, first setup, search and notifications**
 

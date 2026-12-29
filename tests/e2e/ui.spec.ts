@@ -1,5 +1,5 @@
 import { expect, openRow, test } from './fixtures.js';
-import { ADMIN, aboutInStore, addOwnApp, approve, backToInstall, dismissRecovery, homeMenu, installFromStore, installNow, installResult, installRow, login, openInstall, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone } from './helpers.js';
+import { ADMIN, aboutInStore, addOwnApp, approve, backToInstall, dismissRecovery, homeMenu, installFromStore, installNow, installResult, installRow, login, openInstall, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone, wideFont } from './helpers.js';
 import { PORT } from './halves.js';
 
 // Half 1 of the console's tests (halves.ts): logging in, Home, the App Store, installing and removing, drives, settings,
@@ -408,10 +408,24 @@ test('publishing: the Tailscale switch of an app; Add an address asks for its on
   await dismissRecovery(page).catch(() => undefined);
   await expect(row).toContainText('draw.example.com');
   await expect(row).toContainText('Harbor password');
-  // decision 127: a second domain for the same app
+  // the proposal for the next domain can arrive when the person is already in the field: typing replaces it
   await manageAddresses();
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route('**/v1/domains', async (route) => (await held, route.continue()));
   await win.getByRole('button', { name: /^Add an address…/ }).click();
-  await win.getByLabel('Domain', { exact: true }).fill('draw.example.org');
+  await win.getByLabel('Domain', { exact: true }).focus();
+  answer();
+  await expect(win.getByLabel('Domain', { exact: true })).toHaveValue('excalidraw-2.example.com');
+  await page.keyboard.type('draw');
+  await expect(win.getByLabel('Domain', { exact: true })).toHaveValue('draw');
+  await page.unroute('**/v1/domains');
+  await win.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // decision 127: a second domain for the same app
+  await win.getByRole('button', { name: /^Add an address…/ }).click();
+  const domain = win.getByLabel('Domain', { exact: true });
+  await expect(domain).toHaveValue('excalidraw-2.example.com'); // a proposal, from the domain used before
+  await domain.fill('draw.example.org');
   await win.getByRole('button', { name: 'Add the address…', exact: true }).click();
   await approve(page, 'Add the address');
   await trayDone(page, 'Expose');
@@ -706,6 +720,16 @@ test('drives: a desktop-mounted drive shows a line on Home (dismissable) and Set
   await expect(card).toContainText('mounted by your desktop at /media/e2e/PHOTOS');
   await expect(card.getByRole('button', { name: 'Let Harbor manage PHOTOS', exact: true })).toBeVisible();
   await expect(card.getByRole('link', { name: 'Manage drives' })).toHaveAttribute('href', '#/settings/storage');
+  // its two buttons go under each other on a phone: the page is never wider than the screen, with a wide font too
+  const size = page.viewportSize()!;
+  for (const wide of [false, true]) {
+    if (wide) await wideFont(page);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect.soft(await page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth'), `${width} px, wide font: ${wide}`).toBe(0);
+    }
+  }
+  await page.setViewportSize(size);
   await card.getByRole('button', { name: 'Dismiss the notice about PHOTOS', exact: true }).click();
   await expect(card).toHaveCount(0);
   // The dismissal hides the card only; Settings → Disks still offers the fix.

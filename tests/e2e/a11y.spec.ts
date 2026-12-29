@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { ACCESS, SECTIONS } from '../../web/src/app/places.js';
 import { expect, test } from './fixtures.js';
 import { SETUP_PORT } from './halves.js';
-import { appPage, appWindow, backToInstall, installNow, installResult, installRow, openInstall } from './helpers.js';
+import { appPage, appWindow, backToInstall, installNow, installResult, installRow, openInstall, wideFont } from './helpers.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
 // everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
@@ -433,10 +433,6 @@ test('Settings by keyboard: Enter opens a row, the focus lands on the name of th
   await page.keyboard.press('Enter');
   await expect(row).toBeFocused();
 });
-
-// Each system brings its own font, and the usual one of Linux is much wider than that of a Mac. Verdana is as wide (and
-// where it is missing, DejaVu Sans is there): what fits with it fits for everybody.
-const wideFont = (page: Page) => page.evaluate(`document.querySelectorAll('body, body *').forEach((el) => { el.style.fontFamily = 'Verdana, "DejaVu Sans", sans-serif'; })`);
 
 test('App Store: no name or text of an app runs under its state, and nothing is wider than the page', async ({ page }) => {
   await login(page);
