@@ -231,10 +231,10 @@ export function copyText(text: string): void {
     ta.remove();
   }
 }
-export function Copy({ text }: { text: string }) {
+export function Copy({ text, word }: { text: string; word?: boolean }) {
   return (
-    <button className="btn ghost icon" aria-label={`Copy ${text}`} title="Copy" onClick={() => copyText(text)}>
-      ⧉
+    <button className={word ? 'btn small' : 'btn ghost icon'} aria-label={`Copy ${text}`} title="Copy" onClick={() => copyText(text)}>
+      {word ? 'Copy' : '⧉'}
     </button>
   );
 }

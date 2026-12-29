@@ -84,7 +84,7 @@ export function OpenPage({ inst, name, exposures, tailnet, busy, onBack, onClose
                 </button>
               </InfoRow>
             ))}
-            <GoRow label={outside.length ? 'Add an address…' : 'Give it an address…'} sub={canOpen ? 'A domain of yours' : 'Start the app first'} disabled={!canOpen} onGo={() => onPublish('domain')} />
+            <GoRow label="Add an address…" sub={canOpen ? 'A domain of yours' : 'Start the app first'} disabled={!canOpen} onGo={() => onPublish('domain')} />
             <GoRow label="Use your own proxy…" sub={canOpen ? 'nginx, Traefik or Caddy that you run yourself' : 'Start the app first'} disabled={!canOpen} onGo={() => onPublish('proxy')} />
           </RowGroup>
 

@@ -665,6 +665,12 @@ export function mockDomains(): DomainsDto {
         dns: { state: 'points_here', addresses: ['203.0.113.7'], checkedAt: t, note: null },
         usedBy: null,
       },
+      // ?apps=many: the domains of its apps, the one that fails without a record
+      ...(manyApps() ? manyExposures().filter((e) => e.via === 'public' && e.hostname !== 'cloud.example.com') : []).map((e) => ({
+        hostname: e.hostname,
+        dns: e.state === 'degraded' ? { state: 'no_record' as const, addresses: [], checkedAt: t, note: null } : { state: 'points_here' as const, addresses: ['203.0.113.7'], checkedAt: t, note: null },
+        usedBy: { instanceId: e.instanceId, instanceName: e.instanceName, exposureState: e.state, url: e.url },
+      })),
     ],
   };
 }

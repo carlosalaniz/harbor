@@ -520,20 +520,19 @@ test('an install that failed says why in plain words; Try again works from the t
 });
 
 // Last on purpose: with the policy on, the daemon publishes apps on the tailnet in the background.
-test('decision 177: every app on Tailscale — the switch asks first, lists the apps; the drawer keeps one off; off withdraws nothing', async ({ page }) => {
+test('decision 177: every app on Tailscale — the switch asks first, lists the apps; the drawer keeps one off; off removes nothing', async ({ page }) => {
   await login(page);
   await installFromStore(page, 'Excalidraw'); // at least one app, whatever ran before
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   await page.goto('/#/publishing/tailscale');
-  await expect(page.getByRole('heading', { name: 'Every app on Tailscale' })).toBeVisible();
-  const toggle = page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true });
+  const toggle = page.getByRole('checkbox', { name: 'Every app, new ones too', exact: true });
   await expect(toggle).not.toBeChecked();
   await toggle.click(); // opens the review first; the box stays unticked until it is confirmed
   const dlg = page.getByRole('dialog');
-  await expect(dlg).toContainText('Every app gets an address on your tailnet: any device on your tailnet can reach it.');
-  await expect(dlg).toContainText('never withdraws an address');
+  await expect(dlg).toContainText('Every app gets an address on Tailscale: any device in your Tailscale network can open it.');
+  await expect(dlg).toContainText('never removes an address');
   await expect(dlg.getByRole('list', { name: 'Apps that get a Tailscale address' })).toContainText('excalidraw');
   await dlg.getByRole('button', { name: 'Give every app an address', exact: true }).click();
   await expect(toggle).toBeChecked();
@@ -545,10 +544,10 @@ test('decision 177: every app on Tailscale — the switch asks first, lists the 
   const sw = page.getByRole('dialog').getByRole('checkbox', { name: /on Tailscale$/ });
   await expect(sw).toBeChecked();
   await appWindow(page).getByRole('button', { name: 'Close dialog', exact: true }).click();
-  // turning it off asks nothing and withdraws nothing
+  // turning it off asks nothing and removes nothing
   await page.goto('/#/publishing/tailscale');
-  await page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true }).click();
-  await expect(page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: 'Every app, new ones too', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Every app, new ones too', exact: true })).not.toBeChecked();
 });
 
 test('decision 184: VPN and offline apps — add a VPN, an app that asks to be offline, change it in its drawer, every app through the VPN, remove', async ({ page }) => {
@@ -657,15 +656,17 @@ network:
 });
 
 // After decision 177's test (which turns the policy off again): the bulk list works on whatever apps exist.
-test('decision 186: Apps on Tailscale — select all, review, apply; select none withdraws; Also on Tailscale at install', async ({ page }) => {
+test('decision 186: Apps on Tailscale — select all, review, apply; select none removes; Also on Tailscale at install', async ({ page }) => {
   test.setTimeout(240_000); // one operation per app, twice, then an install
   await login(page);
   await page.goto('/#/publishing/tailscale');
-  await expect(page.getByRole('heading', { name: 'Apps on Tailscale', exact: true })).toBeVisible();
   const list = page.getByRole('list', { name: 'Apps on Tailscale', exact: true });
   const boxes = list.getByRole('checkbox');
   const links = () => list.getByRole('link').count();
+  await expect(list).toBeVisible();
   const before = await links();
+  // no change, no review to press
+  await expect(page.getByRole('button', { name: /^Review \d+ changes?$/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Select all', exact: true }).click();
   const n = await boxes.count();
   for (let i = 0; i < n; i++) await expect(boxes.nth(i)).toBeChecked();
@@ -678,9 +679,13 @@ test('decision 186: Apps on Tailscale — select all, review, apply; select none
   const k = await getting.getByRole('listitem').count();
   await dlg.getByRole('button', { name: /^Apply \d+ changes?$/ }).click();
   await expect.poll(links, { timeout: 90_000 }).toBe(before + k);
-  await expect(page.getByRole('button', { name: 'No changes', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Your changes' })).toHaveCount(0);
   await clearTray(page); // the finished items sit over the page's lower right corner
-  // select none: every address is withdrawn
+  // Undo forgets what was not reviewed
+  await page.getByRole('button', { name: 'Select none', exact: true }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  for (let i = 0; i < n; i++) await expect(boxes.nth(i)).toBeChecked();
+  // select none: every address goes
   await page.getByRole('button', { name: 'Select none', exact: true }).click();
   await page.getByRole('button', { name: /^Review \d+ changes?$/ }).click();
   await expect(dlg.getByRole('list', { name: 'Apps that lose their Tailscale address' }).getByRole('listitem')).toHaveCount(before + k);
@@ -1267,50 +1272,59 @@ test('decision 205: CPU and memory — the app page shows the limits; background
   await drawer.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
 });
 
-test('decision 207: Allowed addresses — add one, a bad one is refused with a reason, turn the list on after the question, edit, remove, back to everyone', async ({ page }) => {
+test('decision 207: Who may come in — add one, a bad one is refused with a reason, turn the list on after the question, edit, remove, back to everybody', async ({ page }) => {
   await login(page);
   // from the page that says who can open the apps: its Internet card leads here
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
-  await page.getByRole('link', { name: 'Allowed addresses' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Allowed addresses', exact: true })).toBeVisible();
-  const top = page.locator('section.card').filter({ has: page.getByRole('radio', { name: 'Everyone', exact: true }) });
-  const list = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Allowed', exact: true }) });
-  await expect(top.getByRole('radio', { name: 'Everyone', exact: true })).toHaveAttribute('aria-checked', 'true');
-  await expect(list).toContainText('Nobody yet. Add the addresses you connect from');
+  await page.getByRole('link', { name: 'Who may come in' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Who may come in', exact: true })).toBeVisible();
+  const everybody = page.getByRole('radio', { name: 'Everybody', exact: true });
+  const onlyList = page.getByRole('radio', { name: 'Only the addresses on my list', exact: true });
+  const list = page.getByRole('region', { name: 'My list', exact: true });
+  await expect(everybody).toBeChecked();
+  await expect(list).toContainText('Nobody yet');
+  await expect(list).toContainText('Add the addresses you connect from');
   // a private address is refused with the reason
-  await list.getByRole('button', { name: 'Add address…', exact: true }).click();
-  const add = page.getByRole('dialog', { name: 'Allow an address' });
+  await list.getByRole('button', { name: 'Add an address…', exact: true }).click();
+  const add = page.getByRole('dialog', { name: 'Add an address' });
   await add.getByLabel('Address or range', { exact: true }).fill('192.168.1.20');
-  await add.getByRole('button', { name: 'Allow', exact: true }).click();
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(add.getByRole('alert')).toContainText('is on your own network or the tailnet, which is never dropped');
   await add.getByLabel('Address or range', { exact: true }).fill('2001:DB8:4A10::1/64');
-  await add.getByLabel('Label', { exact: true }).fill('Home IPv6');
+  await add.getByLabel('Name', { exact: true }).fill('Home IPv6');
   await add.getByLabel('Tags', { exact: true }).fill('home, family');
-  await add.getByRole('button', { name: 'Allow', exact: true }).click();
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(add).toBeHidden();
   await expect(list).toContainText('2001:db8:4a10::/64');
   await expect(list).toContainText('Home IPv6');
-  // on: the question names what happens, and the switch only moves once the list is loaded
-  await top.getByRole('radio', { name: 'Allowed list only', exact: true }).click();
-  const ask = page.getByRole('dialog', { name: 'Allow only the addresses on the list?' });
-  await expect(ask).toContainText('Only 1 allowed entry, your own network and the tailnet will reach your public apps');
-  await ask.getByRole('button', { name: 'Allow only the list', exact: true }).click();
-  await expect(top.getByRole('radio', { name: 'Allowed list only', exact: true })).toHaveAttribute('aria-checked', 'true');
-  await expect(top).toContainText('on');
-  // edit the label and give it an expiry
-  await list.getByRole('button', { name: 'Edit 2001:db8:4a10::/64', exact: true }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit 2001:db8:4a10::/64' });
-  await edit.getByLabel('Label', { exact: true }).fill('Home');
+  // on: the question names what happens, and the choice only moves once the list is loaded
+  await onlyList.click();
+  const ask = page.getByRole('dialog', { name: 'Only the addresses on my list?' });
+  await expect(ask).toContainText('Only the one address on your list, your home and your Tailscale devices will open');
+  await expect(ask).toContainText('That includes you on mobile data');
+  await expect(onlyList).not.toBeChecked();
+  await ask.getByRole('button', { name: 'Only my list', exact: true }).click();
+  await expect(onlyList).toBeChecked();
+  // the page before it says so too
+  await page.goto('/#/publishing/internet');
+  await expect(page.getByRole('region', { name: 'Visitors' }).getByRole('link', { name: /Who may come in/ })).toContainText('My list');
+  await page.getByRole('region', { name: 'Visitors' }).getByRole('link', { name: /Who may come in/ }).click();
+  // edit the name and give it an expiry
+  await list.getByRole('button', { name: /Home IPv6/ }).click();
+  const edit = page.getByRole('dialog', { name: 'Home IPv6' });
+  await expect(edit).toContainText('2001:db8:4a10::/64');
+  await edit.getByLabel('Name', { exact: true }).fill('Home');
   await edit.getByLabel('Expires', { exact: true }).selectOption({ label: 'In 7 days' });
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(edit).toBeHidden();
   await expect(list).toContainText('Home');
   await expect(list).toContainText(/7 days left|168 h left|6 days left/);
-  // remove it, then back to everyone
-  await list.getByRole('button', { name: 'Remove 2001:db8:4a10::/64', exact: true }).click();
-  await expect(list).toContainText('Nobody yet: every connection from the internet is dropped.');
-  await top.getByRole('radio', { name: 'Everyone', exact: true }).click();
-  await expect(top.getByRole('radio', { name: 'Everyone', exact: true })).toHaveAttribute('aria-checked', 'true');
+  // remove it, then back to everybody
+  await list.getByRole('button', { name: /^Home/ }).click();
+  await page.getByRole('dialog', { name: 'Home' }).getByRole('button', { name: 'Remove from my list', exact: true }).click();
+  await expect(list).toContainText('Every visitor from the internet is turned away.');
+  await everybody.click();
+  await expect(everybody).toBeChecked();
 });
 
 test('decision 211: a private repository — the sign-in refusal, a wrong token refused, the right one added; the token is replaced and removed', async ({ page }) => {

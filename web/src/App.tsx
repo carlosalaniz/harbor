@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { CatalogItemDto, InstanceSummary } from '../../src/contracts/api';
 import { api, forgetToken, hasToken, restoreRemembered } from './api';
 import { AuthScreen, Login, UnlockForm } from './app/auth';
+import { appLabel } from './app/components';
 import { Mark } from './app/icons';
 import { NAV_ICON, SearchIcon } from './app/nav-icons';
 import { AppWindow } from './app/app-window/AppWindow';
@@ -350,7 +351,13 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           exposures={c.data.exposures.filter((e) => e.instanceId === livePublishing.id)}
           tools={c.data.tools}
           mode={publishMode}
-          onClose={() => setPublishing(null)}
+          name={appLabel(livePublishing, c.data.instances)}
+          onBack={() => setPublishing(null)}
+          onClose={() => {
+            setPublishing(null);
+            setDrawer(null);
+            if (route.page === 'app') go({ page: 'home' });
+          }}
           onStart={(a) => {
             setPublishing(null);
             setDrawer(null);

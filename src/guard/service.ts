@@ -500,7 +500,7 @@ export class GuardService {
         kind: 'guard-busy',
         severity: 'info',
         title: busy.length === 1 ? `${top.address} keeps trying to reach your public apps` : `${busy.length} addresses keep trying to reach your public apps`,
-        body: `${top.address} sent ${top.delta} packets since the last check${busy.length > 1 ? `, the most of ${busy.length}` : ''}. Access Guard dropped them all. Tag the address in Who can open my apps → Allowed addresses to stop hearing about it.`,
+        body: `${top.address} sent ${top.delta} packets since the last check${busy.length > 1 ? `, the most of ${busy.length}` : ''}. Access Guard dropped them all. Tag the address in Who can open my apps → Internet → Who may come in to stop hearing about it.`,
         dedupeKey: 'guard-busy',
       });
     } else this.ctx.notifier.resolve('guard-busy');
@@ -512,7 +512,7 @@ export class GuardService {
           kind: 'guard-expiring',
           severity: 'info',
           title: `${e.label ?? displayCidr(parseCidr(e.cidr)!)} stops being allowed soon`,
-          body: `Its entry in Who can open my apps → Allowed addresses expires ${new Date(e.expiresAt).toUTCString()}. Change its expiry there to keep it.`,
+          body: `Its entry in Who can open my apps → Internet → Who may come in expires ${new Date(e.expiresAt).toUTCString()}. Change its expiry there to keep it.`,
           dedupeKey: `guard-expiring:${e.id}`,
         });
       }

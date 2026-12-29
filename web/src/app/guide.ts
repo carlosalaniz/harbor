@@ -20,7 +20,7 @@ export const GUIDE = {
   publishing: '6a. Publishing apps beyond localhost (exposure)',
   tailscale: 'Every app on Tailscale (since 0.33.0; on by default for a new Harbor since 0.42.0)',
   domains: 'Publishing on the internet, step by step',
-  guard: 'Allowed addresses: who can reach your public apps (since 0.48.0)',
+  guard: 'Who may come in: who can reach your public apps (since 0.48.0)',
   troubleshooting: '7. Troubleshooting',
   limits: '8. Trust boundary and limits (read this)',
 } as const;

@@ -61,6 +61,11 @@ test('every row of Settings opens its own page and comes back; so does every way
     await page.locator(`main a[href="#/publishing/${way.id}"]`).first().click();
     await expect(h1(way.label)).toBeVisible();
     await page.locator('.sub-back').click();
+    if (way.id === 'allowed') {
+      // it belongs to Internet, so the way back leads there first
+      await expect(h1('Internet')).toBeVisible();
+      await page.locator('.sub-back').click();
+    }
     await expect(h1('Who can open my apps')).toBeVisible();
   }
 });
@@ -98,7 +103,7 @@ test('search finds every Settings section by its name, and by the words people t
     ['restore', 'Settings · Backups'],
     ['phone', 'Who can open my apps · Tailscale'],
     ['restart', 'Settings · Machine and updates'],
-    ['firewall', 'Who can open my apps · Allowed addresses'],
+    ['firewall', 'Who can open my apps · Who may come in'],
     ['email', 'Settings · Messages to your phone'],
   ] as const;
   for (const [word, name] of words) {
@@ -133,7 +138,7 @@ test('a phone has the search too', async ({ page }) => {
   await page.getByRole('button', { name: 'Search apps and settings' }).click();
   await palette(page).getByLabel('Search everything').fill('wifi');
   await palette(page).getByRole('option', { name: found('Who can open my apps · At home') }).click();
-  await expect(page.getByRole('heading', { name: 'Secure addresses' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'At home', level: 1 })).toBeVisible();
 });
 
 test('help: the guide of this version, the same guide from this machine, and where to ask', async ({ page, request }) => {

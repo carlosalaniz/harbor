@@ -898,7 +898,7 @@ label.small {
   transition: transform 0.2s var(--ease);
 }
 .switch input:checked + .switch-track {
-  background: var(--ok);
+  background: var(--accent-fill);
 }
 .switch input:checked + .switch-track::after {
   transform: translateX(16px);
@@ -2461,9 +2461,6 @@ button.set-row:disabled {
   display: grid;
   gap: 10px;
 }
-.status-row {
-  margin: 6px 0 12px;
-}
 .disks .disk {
   display: grid;
   gap: 6px;
@@ -2982,23 +2979,6 @@ button.vital:hover {
   display: inline;
   padding: 1px 6px;
 }
-.step {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--accent-fill);
-  color: var(--accent-fg);
-  font-size: 13px;
-  margin-right: 8px;
-  vertical-align: middle;
-}
-.domains .domain {
-  display: grid;
-  gap: 4px;
-  padding: 10px 0;
-}
 .btn.ghost.danger {
   color: var(--bad);
 }
@@ -3488,8 +3468,6 @@ input.narrow {
 .quiet-panel { border-top: 1px solid var(--line); padding: 12px 0; }
 .quiet-panel > summary { font-size: 14px; cursor: pointer; }
 .remove-choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-strong); border-radius: 10px; }
-.dns-card { padding: 12px 16px; border-radius: var(--radius); background: var(--card-2); display: flex; flex-direction: column; gap: 8px; }
-.dns-card p { margin: 0; }
 .dns-record { border-collapse: collapse; font-size: 13px; }
 .dns-record th, .dns-record td { text-align: left; padding: 2px 16px 2px 0; overflow-wrap: anywhere; }
 .dns-record th { color: var(--muted); font-weight: 600; font-size: 12px; }

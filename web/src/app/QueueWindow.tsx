@@ -295,7 +295,7 @@ function Outcome({ c, op, once }: { c: Console; op: OperationDto; once: boolean 
       {op.state === 'succeeded' && typeof op.result?.['outcome'] === 'string' && <p className="small">{op.result['outcome']}</p>}
       {op.state === 'succeeded' && Boolean(op.result?.['url'] && op.result['exposureState']) && (
         <p>
-          Published at{' '}
+          Its new address:{' '}
           <a href={String(op.result?.['url'])} target="_blank" rel="noopener noreferrer">
             {String(op.result?.['url'])}
           </a>{' '}
