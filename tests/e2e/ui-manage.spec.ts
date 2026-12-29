@@ -552,8 +552,8 @@ network:
   await login(page);
   // Settings → VPN: a file that runs commands is refused, a provider's file connects; the key never comes back
   await openRow(page, 'VPN and private links');
-  const card = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'VPN', exact: true }) });
-  await card.getByRole('button', { name: 'Add VPN…', exact: true }).click();
+  const card = page.getByRole('region', { name: 'VPN: how apps go out' });
+  await card.getByRole('button', { name: /^Add VPN…/ }).click();
   const add = page.getByRole('dialog', { name: 'Add a VPN' });
   await add.getByLabel('WireGuard configuration', { exact: true }).fill(PROVIDER_CONF.replace('DNS = 10.64.0.1', 'DNS = 10.64.0.1\nPostUp = iptables -F'));
   await add.getByRole('button', { name: 'Add VPN', exact: true }).click();
@@ -562,11 +562,13 @@ network:
   await add.getByLabel('VPN name', { exact: true }).fill('E2E VPN');
   await add.getByRole('button', { name: 'Add VPN', exact: true }).click();
   await expect(add).toBeHidden();
-  await expect(card).toContainText('E2E VPN');
-  await expect(card).toContainText('connected');
-  await expect(card).toContainText('185.65.134.82:51820');
-  await expect(card).toContainText('10.64.0.1');
-  await expect(page.locator('body')).not.toContainText('FIXTURE'); // no key on the page
+  await expect(card.getByRole('button', { name: /^E2E VPN.*Connected$/ })).toBeVisible();
+  await card.getByRole('button', { name: /^E2E VPN/ }).click();
+  const tunnel = page.getByRole('dialog', { name: 'E2E VPN' });
+  await expect(tunnel).toContainText('185.65.134.82:51820');
+  await expect(tunnel).toContainText('10.64.0.1');
+  expect(await page.content()).not.toContain('FIXTURE'); // no key on the page
+  await tunnel.getByRole('button', { name: 'Close dialog', exact: true }).click();
   // an app whose package asks to be offline: the install page and the review say so
   await addOwnApp(page);
   const up = page.getByRole('dialog', { name: 'Your own app' });
@@ -601,11 +603,11 @@ network:
   await appSettings(page, 'quiet-e2e');
   await expect(drawer).toContainText('Through the VPN', { timeout: 15_000 });
   await drawer.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
-  // every app through the VPN asks first; the Apps card lists who goes through it
+  // every app through the VPN asks first; the page lists who goes through it
   await openRow(page, 'VPN and private links');
-  const apps = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) });
-  await expect(apps).toContainText('Through the VPN: quiet-e2e');
-  const all = apps.getByLabel('Send every app through the VPN', { exact: true });
+  await expect(card).toContainText('Off: 1 app uses it.');
+  await expect(card.getByRole('listitem').filter({ hasText: /^Through the VPN/ })).toContainText('quiet-e2e');
+  const all = card.getByLabel('Send every app through the VPN', { exact: true });
   await all.click(); // asks first: the box only ticks once the rules are loaded
   const ask = page.getByRole('dialog', { name: 'Send every app through the VPN?' });
   await ask.getByRole('button', { name: 'Send every app through it', exact: true }).click();
@@ -613,11 +615,13 @@ network:
   await all.click();
   await expect(all).not.toBeChecked();
   // remove: the dialog names the app that loses its internet
-  await card.getByRole('button', { name: 'Remove…', exact: true }).click();
+  await card.getByRole('button', { name: /^E2E VPN/ }).click();
+  await tunnel.getByRole('button', { name: 'Remove…', exact: true }).click();
   const rm = page.getByRole('dialog', { name: 'Remove the VPN?' });
   await expect(rm).toContainText('quiet-e2e goes through the VPN and will have no internet');
   await rm.getByRole('button', { name: 'Remove VPN', exact: true }).click();
-  await expect(card.getByRole('button', { name: 'Add VPN…', exact: true })).toBeVisible();
+  await expect(tunnel).toHaveCount(0);
+  await expect(card.getByRole('button', { name: /^Add VPN…/ })).toBeVisible();
 });
 
 // After decision 177's test (which turns the policy off again): the bulk list works on whatever apps exist.
@@ -1433,10 +1437,10 @@ test('your repositories: a pasted token is switched to the GitHub sign-in, a ref
   await expect(row).toHaveCount(0);
 });
 
-test('a token for an AI agent: made in Settings, its change waits on Home, a person approves it, and revoking ends it', async ({ page, request }) => {
+test('a token for an AI agent: made in Settings, its change waits on Home, a person approves it, and taking the token back ends it', async ({ page, request }) => {
   await login(page);
   await page.goto('/#/settings/scripts');
-  const card = page.getByRole('region', { name: 'Scripts and AI agents' });
+  const card = page.locator('.sub-page');
   await card.getByRole('button', { name: 'Make a token' }).click();
   let dlg = page.getByRole('dialog', { name: 'Make a token' });
   await dlg.getByLabel('Name', { exact: true }).fill('E2E agent');
@@ -1451,7 +1455,7 @@ test('a token for an AI agent: made in Settings, its change waits on Home, a per
   const token = (await dlg.locator('code').textContent())!.trim();
   expect(token).toMatch(/^harbor_pat_/);
   await dlg.getByRole('button', { name: 'Done' }).click();
-  await expect(card.getByRole('listitem')).toContainText(['E2E agent · can see, suggest changes']);
+  await expect(card.getByRole('listitem')).toContainText([/E2E agent.*Can look and suggest changes · never used/]);
   expect(await page.content()).not.toContain(token);
 
   // the agent, elsewhere: it asks for an app
@@ -1473,8 +1477,96 @@ test('a token for an AI agent: made in Settings, its change waits on Home, a per
   await expect.poll(async () => ((await (await request.get(`/v1/operations/${(await answer()).operationId}`, { headers: agent })).json()) as { state: string }).state, { timeout: 30_000 }).toBe('succeeded');
 
   await page.goto('/#/settings/scripts');
-  await card.getByRole('button', { name: 'Revoke E2E agent' }).click();
-  await page.getByRole('dialog', { name: 'Revoke E2E agent?' }).getByRole('button', { name: 'Revoke token' }).click();
-  await expect(card.getByRole('button', { name: 'Revoke E2E agent' })).toHaveCount(0);
+  await card.getByRole('button', { name: 'Take back E2E agent' }).click();
+  await page.getByRole('dialog', { name: 'Take back the token of E2E agent?' }).getByRole('button', { name: 'Take it back' }).click();
+  await expect(card.getByRole('button', { name: 'Take back E2E agent' })).toHaveCount(0);
   expect((await request.get('/v1/instances', { headers: agent })).status()).toBe(401);
+});
+
+test('messages to your phone: add ntfy and a webhook, see where they go, a test that fails says so, and remove them', async ({ page }) => {
+  // the outside places are not called: only the answer of the test is replaced
+  await page.route('**/v1/notifications/channels/test', (route) => route.fulfill({ json: { results: [{ kind: 'ntfy', ok: true, error: null }, { kind: 'webhook', ok: false, error: 'HTTP 500' }] } }));
+  await login(page);
+  await openRow(page, 'Messages to your phone');
+  const list = page.getByRole('region', { name: 'Harbor also sends to' });
+  await expect(page.getByRole('button', { name: 'Send a test' })).toHaveCount(0); // nowhere to send it yet
+  await list.getByRole('button', { name: /^Add ntfy…/ }).click();
+  let dlg = page.getByRole('dialog', { name: 'Add ntfy' });
+  await dlg.getByLabel('Topic').fill('harbor-e2e');
+  await dlg.getByLabel('Access token (optional)').fill('tk-FIXTURE-secret');
+  await dlg.getByLabel('What to send').selectOption({ label: 'Warnings and failures' });
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(list.getByRole('button', { name: /^ntfy/ })).toContainText('harbor-e2e on ntfy.sh · warnings and failures');
+  await list.getByRole('button', { name: /^Add a webhook…/ }).click();
+  dlg = page.getByRole('dialog', { name: 'Add a webhook' });
+  await dlg.getByLabel('Address').fill('https://hooks.example.org/services/FIXTURE-path');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  const hook = list.getByRole('button', { name: /^Webhook/ });
+  await expect(hook).toContainText('hooks.example.org · everything');
+  // what only the receiver should know is not on the page
+  const html = await page.content();
+  expect(html).not.toContain('FIXTURE-path');
+  expect(html).not.toContain('tk-FIXTURE-secret');
+  await page.getByRole('button', { name: 'Send a test' }).click();
+  await expect(page.getByRole('alert')).toContainText('Webhook: HTTP 500');
+  await expect(hook).toContainText('Test failed');
+  await expect(list.getByRole('button', { name: /^ntfy/ })).toContainText('Test sent');
+  // a stored secret stays with its place: a new address without it is refused, in the window
+  await list.getByRole('button', { name: /^ntfy/ }).click();
+  dlg = page.getByRole('dialog', { name: 'ntfy', exact: true });
+  await dlg.getByLabel('Server').fill('https://ntfy.example.org');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dlg.getByRole('alert')).toContainText('type the ntfy token again');
+  await dlg.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(list.getByRole('button', { name: /^ntfy/ })).toHaveCount(0);
+  await hook.click();
+  await page.getByRole('dialog', { name: 'Webhook' }).getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(hook).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send a test' })).toHaveCount(0);
+});
+
+test('account: the name on Home, and logging out everywhere else ends the other logins and keeps this one', async ({ page, request }) => {
+  const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+  const other = { headers: { authorization: `Bearer ${token}` } };
+  await login(page);
+  await openRow(page, 'Account');
+  await page.getByRole('button', { name: /^Name on Home/ }).click();
+  await page.getByRole('dialog', { name: 'Name on Home' }).getByLabel('Name').fill('Alex');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Home will greet you as Alex.');
+  await expect(page.getByRole('button', { name: /^Name on Home.*Alex$/ })).toBeFocused();
+  await page.getByRole('button', { name: /^Name on Home/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Use my login name' }).click();
+  await expect(page.getByRole('button', { name: new RegExp(`^Name on Home.*${ADMIN.username}$`) })).toBeVisible();
+  const logins = page.getByRole('region', { name: 'Where you are logged in' });
+  await expect(logins.getByRole('listitem').filter({ hasText: 'This browser' })).toHaveCount(1);
+  expect(await logins.getByRole('listitem').count()).toBeGreaterThan(1);
+  await page.getByRole('button', { name: 'Log out everywhere else' }).click();
+  await expect(logins.getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('status')).toContainText('You are logged out everywhere else.');
+  expect((await request.get('/v1/instances', other)).status()).toBe(401);
+});
+
+test('copying works on a plain http address too, inside a window: the key of two-factor login, and a log', async ({ page }) => {
+  await login(page);
+  // http://harbor.local has no navigator.clipboard: read what the selection trick selected
+  await page.evaluate(`Object.defineProperty(window, 'isSecureContext', { value: false }); document.execCommand = () => ((window.copied = document.activeElement.value ?? ''), true)`);
+  const copied = () => page.evaluate<string>('window.copied');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
+  await page.locator('[data-row="account"]').click();
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
+  await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
+  await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible(); // the password question is answered on the way
+  const key = (await page.locator('code.secret').innerText()).trim();
+  const copy = page.getByRole('button', { name: 'Copy the key', exact: true });
+  await copy.click();
+  expect(await copied()).toBe(key);
+  await expect(copy).toBeFocused();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await openRow(page, 'Logs');
+  await expect(page.getByLabel('Log output')).toContainText(/"level"/);
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
+  expect(await copied()).toContain('"level"');
+  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toHaveCount(1);
 });

@@ -569,11 +569,14 @@ test('settings: change password and back, remote access login flow, storage over
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   // account
   await openRow(page, 'Account');
+  await page.getByRole('button', { name: /^Password/ }).click();
   await page.getByLabel('Current password').fill(ADMIN.password);
   await page.getByLabel('New password', { exact: true }).fill('brand-new-FIXTURE-password');
   await page.getByLabel('New password (again)').fill('brand-new-FIXTURE-password');
   await page.getByRole('button', { name: 'Change password' }).click();
   await expect(page.getByRole('status')).toContainText('Password changed');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Password/ }).click();
   await page.getByLabel('Current password').fill('brand-new-FIXTURE-password');
   await page.getByLabel('New password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel('New password (again)').fill(ADMIN.password);
@@ -1134,17 +1137,19 @@ links:
   await expect(drawer.getByRole('button', { name: 'Change api-token' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await page.goto('/#/settings/vpn');
-  await expect(page.getByRole('heading', { name: 'Internal networks' })).toBeVisible();
-  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Internal networks' }) });
-  await expect(list).toContainText('gateway-e2e');
-  await expect(list).toContainText('docs-e2e');
-  await expect(list).toContainText('_link_docs');
+  await page.getByRole('region', { name: 'Private links between two apps' }).getByRole('button', { name: 'Gateway E2E talks to Docs E2E' }).click();
+  const link = page.getByRole('dialog', { name: 'Gateway E2E talks to Docs E2E' });
+  await expect(link).toContainText('The documents it reads');
+  await expect(link).toContainText('http://docs-link:3010');
+  await expect(link).toContainText('_link_docs');
+  await link.getByRole('link', { name: 'Open its settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Gateway E2E' })).toBeVisible();
 });
 
 test('advanced access: the terminal runs a shell and echoes; troubleshoot shows Harbor and app logs; the machine can be renamed', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/access');
-  await expect(page.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
+  await expect(page.getByText('Terminal in the browser')).toBeVisible();
   await expect(page.locator('pre.code.wrap').first()).toContainText(`-L ${PORT}:127.0.0.1:${PORT}`);
   await page.getByRole('button', { name: 'Open terminal' }).click();
   await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
@@ -1160,8 +1165,10 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await openRow(page, 'Logs');
   await expect(page.getByRole('heading', { name: 'Logs' })).toBeVisible();
   await expect(page.getByLabel('Log output')).toContainText(/"level"/, { timeout: 10_000 });
-  await expect(page.getByText(/Source: daemon memory/)).toBeVisible();
-  await page.getByLabel('Log source').selectOption({ label: 'Hello E2E' });
+  await page.getByText('Technical details').click();
+  await expect(page.getByText(/^daemon memory/)).toBeVisible();
+  await page.getByLabel('How many lines').selectOption({ label: 'Last 100' });
+  await page.getByLabel('From', { exact: true }).selectOption({ label: 'Hello E2E' });
   await expect(page.getByLabel('Log output')).toContainText('== web', { timeout: 10_000 });
   await expect(page.getByLabel('Log output')).toContainText('created from nginx@sha256');
   // rename the machine
@@ -1196,6 +1203,7 @@ test('the password again: asked before the terminal opens, wrong and cancelled a
   await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
   // the next protected action does not ask again
   await page.goto('/#/settings/account');
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
   await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
   await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible();
   await expect(dlg).toHaveCount(0);
@@ -1205,12 +1213,13 @@ test('two-factor login: set up with a live code, log in again with password + co
   const { totpCode } = await import('../../src/auth/totp.js');
   await login(page);
   await page.goto('/#/settings/account');
-  await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Two-factor login.*Off$/ })).toBeVisible();
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
   await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
   await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible();
   const secret = (await page.locator('code.secret').textContent())!.trim();
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
-  await page.getByLabel('Authenticator code').fill(totpCode(secret, Date.now()));
+  await page.getByLabel(/Enter the code it shows now/).fill(totpCode(secret, Date.now()));
   await page.getByRole('button', { name: 'Confirm and turn on' }).click();
   await expect(page.getByRole('status')).toContainText('Two-factor login is on');
   // log out, log in: the code field appears only after a correct password
@@ -1226,7 +1235,7 @@ test('two-factor login: set up with a live code, log in again with password + co
   await expect(page.getByRole('alert')).toContainText('invalid two-factor code');
   await page.getByLabel('Two-factor code').fill(totpCode(secret, Date.now() + 30_000)); // next step: never used before
   await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible(); // back where we were (settings/account)
+  await expect(page.getByRole('button', { name: /^Two-factor login.*On$/ })).toBeVisible(); // back where we were (settings/account)
   // with two-factor on, typing the password again takes a code too
   await page.removeLocatorHandler(passwordAgain(page));
   await page.goto('/#/settings/access');
@@ -1235,7 +1244,8 @@ test('two-factor login: set up with a live code, log in again with password + co
   await passwordAgain(page).getByRole('button', { name: 'Cancel' }).click();
   await page.goto('/#/settings/account');
   // off again so later tests log in with the password alone
-  await page.getByLabel('Password to turn off two-factor').fill(ADMIN.password);
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
+  await page.getByLabel('Your password, to turn it off').fill(ADMIN.password);
   await page.getByRole('button', { name: 'Turn off' }).click();
   await expect(page.getByRole('status')).toContainText('Two-factor login is off');
 });

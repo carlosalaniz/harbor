@@ -120,7 +120,7 @@ test('search finds every Settings section by its name, and by the words people t
   await expect(palette(page).getByRole('option', { name: /Settings · Backups/ })).toBeVisible();
   await box.fill('zzzzzz');
   await palette(page).getByRole('link', { name: 'Help' }).click();
-  await expect(page.getByRole('heading', { name: 'Ask for help' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Ask a question' })).toBeVisible();
 });
 
 test('a phone has the search too', async ({ page }) => {
@@ -143,9 +143,9 @@ test('help: the guide of this version, the same guide from this machine, and whe
   await expect(about).toContainText(/\d+\.\d+/);
   const version = (await about.innerText()).trim();
   await page.locator('[data-row="help"]').click();
-  await expect(page.getByRole('link', { name: 'Open the guide' })).toHaveAttribute('href', `https://github.com/carlosalaniz/harbor/blob/v${version}/docs/OPERATOR_GUIDE.md`);
+  await expect(page.getByRole('link', { name: 'The whole guide' })).toHaveAttribute('href', `https://github.com/carlosalaniz/harbor/blob/v${version}/docs/OPERATOR_GUIDE.md`);
   await expect(page.getByRole('link', { name: 'Report a problem with Harbor' })).toHaveAttribute('href', /issues\/new\?template=bug\.yml$/);
-  const offline = await page.getByRole('link', { name: 'Read the same guide from this machine' }).getAttribute('href');
+  const offline = await page.getByRole('link', { name: 'The guide on this machine' }).getAttribute('href');
   const text = await request.get(offline!);
   expect(text.headers()['content-type']).toMatch(/^text\/plain/);
   expect(await text.text()).toContain('## 7. Troubleshooting');
@@ -361,7 +361,7 @@ test('Settings and the terminal load only when opened, under the same strict con
   await login(page);
   expect(files.filter((f) => /Settings|WaysIn|Terminal/.test(f))).toEqual([]);
   await page.goto('/#/settings/access');
-  await expect(page.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
+  await expect(page.getByText('Terminal in the browser')).toBeVisible();
   expect(files.some((f) => /Settings/.test(f))).toBe(true);
   expect(files.some((f) => /Terminal/.test(f))).toBe(false);
   await page.getByRole('button', { name: 'Open terminal' }).click();
