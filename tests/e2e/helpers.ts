@@ -41,7 +41,7 @@ export const passwordAgain = (page: Page) => page.getByRole('dialog', { name: 'T
 // Every mutation goes through the same wizard: action → server plan review → approve → tray.
 export async function approve(page: Page, label: string | RegExp) {
   const dlg = page.getByRole('dialog');
-  await expect(dlg).toContainText(/^Review /);
+  await expect(dlg.getByRole('heading', { name: /^(Review|Update) / })).toBeVisible();
   await dlg.getByRole('button', { name: label }).click();
 }
 // Tray titles are human sentences; map the operation kind to the wording that proves success.
@@ -89,8 +89,15 @@ export async function trayDone(page: Page, kind: string) {
   t.waited = t.ids.length;
   const tray = page.locator('aside.tray');
   await expect(tray.locator(`section.tray-item.done[data-op="${id}"]`).getByRole('heading', { name: DONE_RE[kind]! })).toBeVisible({ timeout: 30_000 });
+  if (kind === 'Install') await closeResult(page);
   const clear = tray.getByRole('button', { name: 'Clear finished', exact: true });
   if (await clear.count()) await clear.click();
+}
+// The window that follows an install, on top of everything else. × leaves its result in the queue panel.
+export const installResult = (page: Page) => page.locator('dialog.install-done');
+export async function closeResult(page: Page) {
+  await installResult(page).getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await expect(installResult(page)).toHaveCount(0);
 }
 
 // A finished install may show recovery cards: the Harbor recovery key the
@@ -110,9 +117,8 @@ export async function dismissRecovery(page: Page) {
 }
 
 // on the install page: untick Harbor's password, which a new install has by default (0.58.0)
-export async function withoutPassword(wiz: Locator, pkgName: string) {
-  await wiz.getByRole('button', { name: `Change who can reach ${pkgName}` }).click();
-  const ask = wiz.getByRole('checkbox', { name: 'Ask for a password first', exact: true });
+export async function withoutPassword(wiz: Locator) {
+  const ask = wiz.getByRole('checkbox', { name: 'Ask for a Harbor password first', exact: true });
   await expect(ask).toBeChecked();
   await ask.uncheck();
   await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
@@ -131,19 +137,28 @@ export async function addOwnApp(page: Page) {
   await page.getByRole('button', { name: 'Add an app', exact: true }).click();
 }
 
+// The second page of the app's window: from its page, Install (or Add another copy, once one is here).
+export async function openInstall(page: Page, pkgName: string): Promise<Locator> {
+  const wiz = page.getByRole('dialog', { name: pkgName, exact: true });
+  await wiz.locator('[data-row="install"]').click();
+  await expect(wiz.getByRole('heading', { name: `Install ${pkgName}`, exact: true })).toBeVisible();
+  return wiz;
+}
+export const installNow = (wiz: Locator, pkgName: string) => wiz.getByRole('button', { name: `Install ${pkgName} now`, exact: true }).click();
+// One of the pages behind the rows of the install page, and the way back to it.
+export async function installRow(wiz: Locator, row: 'place' | 'reach' | 'internet' | 'files' | 'more') {
+  const back = wiz.getByRole('button', { name: /^Back to Install / });
+  if (await back.count()) await back.click();
+  await wiz.locator(`[data-row="${row}"]`).click();
+}
+export const backToInstall = (wiz: Locator) => wiz.getByRole('button', { name: /^Back to Install / }).click();
+
 // open: without Harbor's password in front
 export async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
   await aboutInStore(page, pkgName);
-  // decision 170: once a copy is installed the app's page offers "Add another copy…" instead of the install page
-  const another = page.getByRole('dialog').getByRole('button', { name: `Add another copy of ${pkgName}`, exact: true });
-  await expect(another.or(page.getByRole('dialog').getByRole('region', { name: 'Where it lives' }))).toBeVisible();
-  if (await another.isVisible()) await another.click();
-  // Every install goes through the install page (decision 148: one Storage
-  // summary, defaults accepted) and continues to plan review.
-  const wiz = page.getByRole('dialog');
-  await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
-  if (opts.open) await withoutPassword(wiz, pkgName);
-  await wiz.getByRole('button', { name: `Install ${pkgName} now` }).click();
+  const wiz = await openInstall(page, pkgName);
+  if (opts.open) await withoutPassword(wiz);
+  await installNow(wiz, pkgName);
 }
 
 // Decision 358: an app's settings, through the menu of its icon on Home; then one of its pages, by its row.

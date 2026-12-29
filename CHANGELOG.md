@@ -3,7 +3,7 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
-## Unreleased (0.59.0)
+## 0.59.0 (2026-12-29)
 
 **Menu and Settings**
 
@@ -72,7 +72,13 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 
 - Choose a type of app: *Photos*, *Money*, *Notes* and 14 more, each with its number of apps.
 - Three more filters: installed or not, with or without a login, and the size of the download.
-- Click an app to read about it and install it. The small *Install* buttons in the list are gone.
+- Click an app to read about it. Its page says if it has a login, how it starts, what it asks to be allowed and how much room
+  it needs. The small *Install* buttons in the list are gone.
+- *Install* opens a short list that is right as it is. Change only what you want: where the app lives, who can open it, a
+  password in front, its way out to the internet.
+- The same window then shows how the install goes. When the app is ready you see its address, the password Harbor made and
+  the first steps. When it failed, you see why, what to do next, and *Try again*.
+- The review of an update says what is new. It can back up first, and turn on automatic updates for that app.
 - *Backup places* moved out: they are in Settings → Backups.
 - *Your own apps* is a page of its own, for apps from a repository or a zip file.
 

@@ -1,5 +1,5 @@
 import { expect, openRow, test } from './fixtures.js';
-import { ADMIN, aboutInStore, addOwnApp, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone } from './helpers.js';
+import { ADMIN, aboutInStore, addOwnApp, approve, backToInstall, dismissRecovery, homeMenu, installFromStore, installNow, installResult, installRow, login, openInstall, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone } from './helpers.js';
 import { PORT } from './halves.js';
 
 // Half 1 of the console's tests (halves.ts): logging in, Home, the App Store, installing and removing, drives, settings,
@@ -99,33 +99,43 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'About Excalidraw' }).click();
   const about = page.getByRole('dialog');
-  // Decision 148: plain summaries — stored encrypted on this machine (no media folder, no drive),
-  // reachable only here (loopback), and what happens after Install.
-  await expect(about.getByRole('region', { name: 'Where it lives' })).toContainText('This machine');
-  await expect(about).toContainText('Encrypted, unlocks when you sign in');
-  await expect(about.getByRole('region', { name: 'Who can reach it' })).toContainText('Only you, on this machine');
-  await expect(about).toContainText(/After install/);
-  await expect(about.getByRole('group', { name: 'Opens first at' })).toHaveCount(0);
-  await about.getByRole('button', { name: 'How the encryption works' }).click();
-  await expect(about).toContainText('a stolen drive cannot be read without the key');
-  // the technical details wait behind Advanced
-  await about.getByText(/^More options/).click();
-  await expect(about.locator('code.path').first()).toContainText('excalidraw/excalidraw');
+  // the page of the app: what a person must know, and one button
+  const know = about.getByRole('region', { name: 'Good to know' });
+  await expect(know).toContainText('It may have no login of its own');
+  await expect(know).toContainText('First start');
   // CAT-17: what the test proves; CAT-5: the package's own notes, as text
-  await expect(about).toContainText(/install tested on \d{4}-\d\d-\d\d .*its features are not checked/);
-  await expect(about).not.toContainText('real machine');
-  await about.getByText('Notes about Excalidraw: logins, limits and first start').click();
-  await expect(about).toContainText('No persistent storage claims: drawings live in the browser');
-  await expect(about.getByRole('link', { name: 'Website ↗' })).toHaveAttribute('href', 'https://excalidraw.com');
-  // Main address (decision 116) behind Change: only what is set up — this machine, plus the (fake) tailnet; full URLs, no ellipsis.
-  await about.getByRole('button', { name: 'Change who can reach Excalidraw' }).click();
-  await expect(about.getByRole('group', { name: 'Opens first at' })).toBeVisible();
+  await expect(know.getByRole('listitem').filter({ hasText: 'Install tested' })).toContainText(/On \d{4}-\d\d-\d\d.*its features are not checked/);
+  await expect(about.getByRole('link', { name: /^Website/ })).toHaveAttribute('href', 'https://excalidraw.com');
+  await know.getByRole('button', { name: /^Notes from its package/ }).click();
+  await expect(about.getByRole('region', { name: 'Notes about Excalidraw' })).toContainText('No persistent storage claims: drawings live in the browser');
+  await page.keyboard.press('Escape'); // one step back, not out of the window
+  await expect(know.getByRole('button', { name: /^Notes from its package/ })).toBeFocused();
+  // Install is a second page: every row says how it is, and all of them are right as they are
+  const wiz = await openInstall(page, 'Excalidraw');
+  await expect(wiz.locator('[data-row="place"]')).toContainText('This machine');
+  await expect(wiz.locator('[data-row="place"]')).toContainText('Encrypted. After a restart it opens when you log in.');
+  await expect(wiz.locator('[data-row="reach"]')).toContainText('Only you, on this machine');
+  await expect(wiz.locator('[data-row="internet"]')).toContainText('Direct');
+  await expect(wiz).toContainText(/After install/);
+  await expect(wiz.getByRole('button', { name: 'Install Excalidraw now', exact: true })).toBeEnabled();
   // CAT-3: the package does not say it has a login, so Harbor's password is on and the reason is there
-  await expect(about.getByRole('checkbox', { name: 'Ask for a password first', exact: true })).toBeChecked();
-  await expect(about).toContainText('does not say whether Excalidraw has a login of its own');
-  await expect(about.getByRole('radio', { name: 'This machine only' })).toBeChecked();
-  await expect(about.getByRole('radio', { name: /^Tailscale — https:\/\/[^…]+$/ })).toBeEnabled();
-  await about.getByRole('button', { name: 'Install Excalidraw now' }).click();
+  await expect(wiz.getByRole('checkbox', { name: 'Ask for a Harbor password first', exact: true })).toBeChecked();
+  await expect(wiz).toContainText('does not say whether Excalidraw has a login of its own');
+  await installRow(wiz, 'place');
+  await wiz.getByText('How the encryption works').click();
+  await expect(wiz).toContainText('a stolen drive cannot be read without the key');
+  await backToInstall(wiz);
+  await expect(wiz.locator('[data-row="place"]')).toBeFocused(); // back on the row that was open
+  await installRow(wiz, 'more');
+  await expect(wiz.locator('code.path').first()).toContainText('excalidraw/excalidraw');
+  await expect(wiz).not.toContainText('real machine');
+  // Main address (decision 116): only what is set up — this machine, plus the (fake) tailnet; full URLs, no ellipsis.
+  await installRow(wiz, 'reach');
+  await expect(wiz.getByRole('radiogroup', { name: 'Main address' })).toContainText(/https:\/\/[^…]+\.ts\.net/);
+  await expect(wiz.getByRole('radio', { name: 'This machine only' })).toBeChecked();
+  await expect(wiz.getByRole('radio', { name: 'Tailscale', exact: true })).toBeEnabled();
+  await backToInstall(wiz);
+  await installNow(wiz, 'Excalidraw');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Review install');
   // decision 157: the review says what the install page said — no localhost-only claim, no path up front
@@ -139,7 +149,15 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await expect(dialog).toContainText(/Pull image excalidraw\/excalidraw@sha256:/);
   // Rapid double click: the same idempotency key is reused; only one operation must exist.
   await dialog.getByRole('button', { name: 'Install' }).dblclick();
-  await expect(page.getByRole('heading', { name: /Installing Excalidraw|Excalidraw is ready/ })).toBeVisible();
+  // the window follows the install: how to open it, and the password Harbor made, behind dots until asked
+  const ready = installResult(page);
+  await expect(ready.getByRole('heading', { name: 'Excalidraw is ready', exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(ready.getByRole('link', { name: 'Open Excalidraw', exact: true })).toHaveAttribute('href', /^http:\/\/localhost:\d+\/$/);
+  const pass = ready.getByRole('region', { name: 'The Harbor password for this app' });
+  await expect(pass.locator('code')).toHaveText('••••••••••');
+  await pass.getByRole('button', { name: 'Show password', exact: true }).click();
+  await expect(pass.locator('code')).toHaveText(/^[\w-]{12,}$/);
+  await expect(pass.getByRole('button', { name: 'Copy password', exact: true })).toBeVisible();
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
@@ -163,6 +181,9 @@ test('an app that needs HTTPS has a way to set it up on its install page', async
   });
   await login(page);
   await aboutInStore(page, 'BentoPDF');
+  await expect(page.getByRole('region', { name: 'Good to know' })).toContainText('It needs a secure address');
+  const wiz = await openInstall(page, 'BentoPDF');
+  await expect(wiz.getByRole('button', { name: 'Install BentoPDF now', exact: true })).toBeDisabled();
   await expect(page.getByRole('alert').filter({ hasText: 'BentoPDF needs HTTPS' })).toBeVisible();
   await page.getByRole('link', { name: 'Set up secure addresses' }).click();
   await expect(page).toHaveURL(/#\/publishing\/home$/);
@@ -192,7 +213,8 @@ test('the App Store finds apps by the search words of their package, and shows w
   await expect(row).toHaveCount(0);
   // CAT-5: text from a package never becomes a tag, a picture or a script link
   await page.getByRole('button', { name: 'About Memos' }).click();
-  const notes = page.getByRole('dialog').locator('details', { hasText: 'Notes about Memos' });
+  await page.getByRole('dialog').getByRole('button', { name: /^Notes from its package/ }).click();
+  const notes = page.getByRole('dialog').getByRole('region', { name: 'Notes about Memos' });
   await expect(notes).toContainText('Hello <img src=x onerror="document.title=1"> a cat');
   await expect(notes.locator('img')).toHaveCount(0);
   await expect(notes.getByRole('link')).toHaveCount(1);
@@ -441,8 +463,14 @@ test('phone width: bottom tabs navigate, tiles render in two columns, dialogs op
   await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
   await page.getByRole('button', { name: 'About BentoPDF' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  // BentoPDF is installed by now: its page offers Open and Close (decision 170)
-  await page.getByRole('dialog').getByRole('button', { name: /^(Close|Cancel)$/ }).click();
+  // the page of the app leads back to where it was opened
+  await page.getByRole('dialog').getByRole('button', { name: 'Back to App Store', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // so does the Back button of the browser, for a page opened by its address
+  await page.goto('/#/store/bentopdf');
+  await expect(page.getByRole('dialog', { name: 'BentoPDF', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
 });
 
@@ -473,18 +501,19 @@ test('install page: a wrong-filesystem drive offers Format, not Mount or a passp
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'About BentoPDF' }).click();
   const where = page.getByRole('dialog');
-  // decision 170: BentoPDF is installed by now, so its page opens it; the install page is one step further
-  await where.getByRole('button', { name: 'Add another copy of BentoPDF', exact: true }).click();
-  // This machine is the default (no media folder); Change lists it and every drive as ONE radio group
-  await expect(where.locator('.choice-main strong').first()).toHaveText('This machine');
-  await where.getByRole('button', { name: 'Change where BentoPDF is stored' }).click();
-  await expect(where.getByRole('group', { name: 'Where to keep BentoPDF' })).toContainText('This machine');
+  // decision 170: BentoPDF is installed by now, so its page opens it and offers another copy
+  await expect(where.getByRole('button', { name: 'Add another copy of BentoPDF', exact: true })).toBeVisible();
+  await openInstall(page, 'BentoPDF');
+  // This machine is the default (no media folder); the page behind the row lists it and every drive as ONE radio group
+  await expect(where.locator('[data-row="place"]')).toContainText('This machine');
+  await installRow(where, 'place');
+  await expect(where.getByRole('radiogroup', { name: 'Where to keep BentoPDF' })).toContainText('This machine');
   // the unmounted vfat stick shows with Format, never Mount
   await expect(where.getByText(/uses vfat, which cannot hold apps\. Format it as ext4 to use it\./)).toBeVisible();
-  await expect(where.getByRole('button', { name: 'Format USB20FD as ext4', exact: true })).toBeVisible();
+  await expect(where.getByRole('button', { name: 'Format… USB20FD as ext4', exact: true })).toBeVisible();
   await expect(where.getByRole('button', { name: 'Mount USB20FD', exact: true })).toHaveCount(0);
   // formatting from the wizard remounts ext4 and selects the drive
-  await where.getByRole('button', { name: 'Format USB20FD as ext4', exact: true }).click();
+  await where.getByRole('button', { name: 'Format… USB20FD as ext4', exact: true }).click();
   const dlg = page.getByRole('dialog', { name: /Format USB20FD as ext4/ });
   await expect(dlg).toContainText(/erases everything/);
   const go = dlg.getByRole('button', { name: 'Format (erase everything)' });
@@ -495,21 +524,32 @@ test('install page: a wrong-filesystem drive offers Format, not Mount or a passp
   await expect(where.getByRole('button', { name: /Formatting/ })).toBeVisible();
   // The formatted drive lands selected and installable WITHOUT a passphrase
   // (decision 106): the Harbor recovery key is what opens it elsewhere.
-  await expect(where.locator('.choice-main strong').first()).toHaveText('USB20FD', { timeout: 30_000 });
+  await expect(where.getByRole('radio', { name: 'USB20FD', exact: true })).toBeChecked({ timeout: 30_000 });
   await expect(where).toContainText('Unplug the drive and BentoPDF pauses');
-  await where.getByText(/^More options/).click();
-  await expect(where.getByRole('button', { name: 'Use my own passphrase instead…' })).toBeVisible();
+  await installRow(where, 'more');
+  const own = where.getByRole('checkbox', { name: 'Use my own passphrase', exact: true });
+  await expect(own).not.toBeChecked();
   await expect(where.getByLabel('Encryption passphrase for this app')).toHaveCount(0);
-  await expect(where.getByRole('button', { name: 'Install BentoPDF' })).toBeEnabled();
-  // …and opting in still offers one, with the 8-character floor gating Install.
-  await where.getByRole('button', { name: 'Use my own passphrase instead…' }).click();
+  await backToInstall(where);
+  await expect(where.locator('[data-row="place"]')).toContainText('USB20FD');
+  const install = where.getByRole('button', { name: 'Install BentoPDF now', exact: true });
+  await expect(install).toBeEnabled();
+  // …and opting in still offers one, with the 8-character floor gating Install, which says why.
+  await installRow(where, 'more');
+  await own.check();
   await where.getByLabel('Encryption passphrase for this app').fill('short');
-  await expect(where.getByRole('button', { name: 'Install BentoPDF' })).toBeDisabled();
+  await backToInstall(where);
+  await expect(install).toBeDisabled();
+  await expect(where.getByRole('status', { name: 'Before you can install it' })).toContainText('Your passphrase needs 8 characters or more.');
+  await installRow(where, 'more');
   await where.getByLabel('Encryption passphrase for this app').fill('correct horse battery staple');
-  await expect(where.getByRole('button', { name: 'Install BentoPDF' })).toBeEnabled();
   // the enforced path nests package + instance under the drive
   await expect(where.locator('code.path')).toContainText('bentopdf/bentopdf');
-  await where.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await backToInstall(where);
+  await expect(install).toBeEnabled();
+  await expect(where.locator('[data-row="place"]')).toContainText('Encrypted with your own passphrase');
+  await where.getByRole('button', { name: 'Cancel', exact: true }).click(); // back to the app's page
+  await expect(where.getByRole('button', { name: 'Add another copy of BentoPDF', exact: true })).toBeVisible();
 });
 
 test('install page: bring your own folder validates the path in the plan and mounts it', async ({ page }) => {
@@ -518,25 +558,33 @@ test('install page: bring your own folder validates the path in the plan and mou
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'About Jellyfin' }).click();
   const about = page.getByRole('dialog');
-  // decision 148: an own folder is an Advanced exception, labeled as not encrypted
-  await about.getByText(/^More options/).click();
-  await about.getByLabel(/Keep your media library in a folder of my own \(not encrypted\)/).check();
+  await openInstall(page, 'Jellyfin');
+  // an own folder is an exception, labeled as not encrypted
+  await installRow(about, 'files');
+  await about.getByRole('checkbox', { name: 'Keep your media library in a folder of my own (not encrypted)', exact: true }).check();
+  await backToInstall(about);
+  // switched on without a folder: Install waits, and says for what
+  await expect(about.getByRole('button', { name: 'Install Jellyfin now' })).toBeDisabled();
+  await expect(about.getByRole('status', { name: 'Before you can install it' })).toContainText('Choose the folder for your media library, or keep it with the app.');
+  await installRow(about, 'files');
   // typed path (advanced) that does not exist
-  await about.getByRole('button', { name: 'Choose folder for Your media library' }).click();
+  await about.getByRole('button', { name: 'Choose folder… for Your media library' }).click();
   const picker = page.getByRole('dialog', { name: /^Folder for/ });
   await picker.getByText('Type a path instead').click();
   await picker.getByLabel('Folder path').fill('/definitely/missing/folder');
   await picker.getByRole('button', { name: 'Use this path' }).click();
-  await about.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await backToInstall(about);
+  await installNow(about, 'Jellyfin');
   // the daemon rejects the folder while planning; nothing was created
   await expect(page.getByRole('dialog')).toContainText('does not exist');
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('button', { name: 'About Jellyfin' }).click();
-  const again = page.getByRole('dialog');
-  await again.getByText(/^More options/).click();
-  await again.getByLabel(/in a folder of my own/).check();
+  // Cancel in the review comes back to the install page with every choice as it was
+  const again = page.getByRole('dialog', { name: 'Jellyfin', exact: true });
+  await expect(again.locator('[data-row="files"]')).toContainText('In your folder');
+  await installRow(again, 'files');
+  await expect(again.locator('code.path')).toHaveText('/definitely/missing/folder');
   // the picker: go to the Harbor data folder, create a folder, use it
-  await again.getByRole('button', { name: 'Choose folder for Your media library' }).click();
+  await again.getByRole('button', { name: 'Change folder… for Your media library' }).click();
   const picker2 = page.getByRole('dialog', { name: /^Folder for/ });
   await picker2.getByRole('button', { name: /Harbor data folder/ }).click();
   await picker2.getByLabel('New folder name').fill('Media e2e');
@@ -545,13 +593,14 @@ test('install page: bring your own folder validates the path in the plan and mou
   await expect(picker2.locator('code.path')).toContainText('Media e2e');
   const chosen = (await picker2.locator('code.path').textContent())!.trim();
   await picker2.getByRole('button', { name: 'Use this folder' }).click();
-  await expect(again.locator('.folder-choice code.path')).toHaveText(chosen);
-  await expect(again.getByRole('region', { name: 'Where it lives' })).toContainText('(not encrypted)');
-  await expect(again.getByRole('region', { name: 'Where it lives' })).toContainText('Encrypted, except your media library (your folder)');
+  await expect(again.locator('code.path')).toHaveText(chosen);
+  await expect(again).toContainText('Not encrypted');
+  await backToInstall(again);
+  await expect(again.locator('[data-row="place"]')).toContainText('Encrypted, except your media library in your folder');
   folder = chosen;
-  await again.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await installNow(again, 'Jellyfin');
   const plan = page.getByRole('dialog');
-  await expect(plan).toContainText(`your folder ${folder}`);
+  await expect(plan).toContainText(`Your folder ${folder}`);
   await expect(plan).toContainText(`Your folder ${folder} is not part of Harbor's backups.`); // #51
   await plan.getByText(/Exactly what Harbor will do/).click();
   await expect(plan).toContainText(`Use your folder ${folder}`);
@@ -1037,8 +1086,9 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(storeTile(page, 'Hello E2E')).toContainText('Your own');
   await storeTile(page, 'Hello E2E').click();
   const wiz = page.getByRole('dialog');
-  await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
-  await wiz.getByRole('button', { name: 'Install Hello E2E now' }).click();
+  await expect(wiz.getByRole('region', { name: 'About' })).toContainText('You added this app');
+  await openInstall(page, 'Hello E2E');
+  await installNow(wiz, 'Hello E2E');
   const plan = page.getByRole('dialog');
   await expect(plan).toContainText('your own uploaded app');
   await plan.getByRole('button', { name: 'Install' }).click();
@@ -1082,13 +1132,18 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(drawer).toContainText('Shinier hello');
   await drawer.getByRole('button', { name: 'Update hello-e2e' }).click();
   const review = page.getByRole('dialog');
-  await expect(review).toContainText('Review update');
-  await expect(review).toContainText('1 image change');
-  await expect(review).toContainText('from v1.1 to v1.2');
+  await expect(review.getByRole('heading', { name: 'Update Hello E2E', exact: true })).toBeVisible();
+  await expect(review).toContainText('v1.1 → v1.2');
+  await expect(review.getByRole('listitem').filter({ hasText: 'What is new' })).toContainText('Shinier hello');
+  await expect(review).toContainText('If the new version does not start, Harbor goes back to 1.1.');
+  await review.getByText(/Exactly what Harbor will do/).click();
+  await expect(review).toContainText('1 image changes');
   await expect(review).toContainText('Last backup: never'); // #53: no backup place, so there is nothing to tick
   await expect(review).toContainText('has no backup place');
   await expect(review.getByRole('checkbox', { name: 'Back up first' })).toHaveCount(0);
-  await review.getByRole('button', { name: 'Update now' }).click();
+  // "from now on" is saved with the click on Update, not before
+  await review.getByRole('checkbox', { name: 'Update this app by itself from now on', exact: true }).check();
+  await review.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Hello E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('button', { name: '1 update', exact: true })).toHaveCount(0);
   await expect(tile.getByRole('link', { name: 'Open hello-e2e' })).toHaveAttribute('href', href!); // same address after the update
@@ -1155,21 +1210,30 @@ links:
     await dlg.getByRole('button', { name: 'Done' }).click();
   }
   await aboutInStore(page, 'Docs E2E');
-  await page.getByRole('dialog').getByRole('button', { name: 'Install Docs E2E now' }).click();
+  await installNow(await openInstall(page, 'Docs E2E'), 'Docs E2E');
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   // the consumer: the wizard picks the only provider; the review asks for the token
   await aboutInStore(page, 'Gateway E2E');
-  const wiz = page.getByRole('dialog');
-  await expect(wiz).toContainText('Talks privately to');
+  const wiz = await openInstall(page, 'Gateway E2E');
+  // a value the app cannot do without is asked on the install page, and Install waits for it
+  const asked = wiz.getByLabel('Value for api-token', { exact: true });
+  await expect(asked).toHaveAttribute('type', 'password');
+  await expect(wiz.getByRole('button', { name: 'Install Gateway E2E now', exact: true })).toBeDisabled();
+  await asked.fill('tok-FIXTURE-e2e-123');
+  await installRow(wiz, 'more');
+  await expect(wiz.getByRole('region', { name: 'Talks privately to' })).toBeVisible();
   await expect(wiz.getByLabel('Provider for docs', { exact: true })).toHaveValue(/.+/);
-  await wiz.getByRole('button', { name: 'Install Gateway E2E now' }).click();
+  await backToInstall(wiz);
+  await installNow(wiz, 'Gateway E2E');
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Review install');
   await expect(review).toContainText('http://docs-link:3010');
   const field = review.getByLabel('Value for api-token', { exact: true });
   await expect(field).toHaveAttribute('type', 'password');
+  await expect(field).toHaveValue('tok-FIXTURE-e2e-123'); // typed once
+  await field.fill('');
   await expect(review.getByRole('button', { name: 'Install', exact: true })).toBeDisabled();
   await field.fill('tok-FIXTURE-e2e-123');
   await review.getByRole('button', { name: 'Install', exact: true }).click();
@@ -1356,12 +1420,12 @@ defaultCredentials:
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
   await aboutInStore(page, 'Hello Creds');
   const about = page.getByRole('dialog');
-  // decision 164: the manifest's source link leads the install page
+  // decision 164: the manifest's source link is on the app's page
   await expect(about.getByRole('link', { name: /Source code on GitHub/ })).toHaveAttribute('href', 'https://github.com/example/hello-creds');
   await expect(about.getByRole('note')).toContainText('Default login');
   await expect(about.getByRole('note')).toContainText('changeme');
   await expect(about.getByRole('note')).toContainText('change it after the first sign-in');
-  await about.getByRole('button', { name: 'Install Hello Creds now' }).click();
+  await installNow(await openInstall(page, 'Hello Creds'), 'Hello Creds');
   await expect(page.getByRole('dialog')).toContainText('ships with a default login (admin)');
   await page.getByRole('dialog').getByRole('button', { name: 'Install' }).click();
   await trayDone(page, 'Install');
@@ -1569,7 +1633,7 @@ presentation:
   const upload = (rev: string) => send('POST', '/v1/packages', { fileName: `diary-${rev}.zip`, dataUrl: `data:application/zip;base64,${zip(rev).toString('base64')}` });
   await upload('1');
   await aboutInStore(page, 'Diary E2E');
-  await page.getByRole('dialog').getByRole('button', { name: 'Install Diary E2E now' }).click();
+  await installNow(await openInstall(page, 'Diary E2E'), 'Diary E2E');
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
@@ -1581,14 +1645,15 @@ presentation:
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: /^\d+ updates?$/ }).click({ timeout: 20_000 });
   await page.getByRole('dialog', { name: /^\d+ updates?$/ }).getByRole('button', { name: 'Update diary-e2e', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Review update' });
+  const review = page.getByRole('dialog', { name: 'Update Diary E2E', exact: true });
   await expect(review).toContainText('Last backup: never');
   const first = review.getByRole('checkbox', { name: 'Back up first' });
   await expect(first).toBeChecked();
   await first.uncheck();
-  await expect(review.getByRole('button', { name: 'Update now' })).toBeEnabled();
+  await expect(review).toContainText('what this update changes in the app’s data cannot be undone');
+  await expect(review.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
   await first.check();
-  await review.getByRole('button', { name: 'Back up, then update' }).click();
+  await review.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0); // the list too: the progress is in the queue panel
   await expect(page.getByRole('heading', { name: /Diary E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
   const runs = (await send<{ runs: { kind: string; state: string }[] }>('GET', `/v1/instances/${inst.id}/backups`)).runs;
@@ -1712,30 +1777,37 @@ test('decision 170: the App Store with 0, 1 and 2 copies; the second copy says s
   await expect(first.getByRole('link', { name: 'Open FreshRSS', exact: true })).toHaveCount(0);
   await expect(first.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true })).toHaveCount(0);
   await expect(first.getByRole('note', { name: 'Another copy' })).toHaveCount(0);
-  // a bad name typed under Advanced says why Install is greyed out (no silent dead button)
-  await first.getByText(/^More options/).click();
-  const optional = first.getByLabel('Instance name for FreshRSS', { exact: true });
+  await openInstall(page, 'FreshRSS');
+  await expect(first.getByRole('note', { name: 'Another copy' })).toHaveCount(0);
+  // a bad name typed under More options says why Install is greyed out (no silent dead button)
+  await installRow(first, 'more');
+  const optional = first.getByLabel('Its name in Harbor: FreshRSS', { exact: true });
   await optional.fill('Bad_Name');
   await expect(first.getByRole('alert').filter({ hasText: 'Use lowercase letters' })).toBeVisible();
+  await backToInstall(first);
   await expect(first.getByRole('button', { name: 'Install FreshRSS now', exact: true })).toBeDisabled();
+  await expect(first.getByRole('status', { name: 'Before you can install it' })).toContainText('Its name: Use lowercase letters');
+  await installRow(first, 'more');
   await optional.fill('');
   await expect(first.getByRole('alert').filter({ hasText: 'Use lowercase letters' })).toHaveCount(0);
-  await first.getByRole('button', { name: 'Install FreshRSS now', exact: true }).click();
+  await backToInstall(first);
+  await installNow(first, 'FreshRSS');
   await expect(page.getByRole('dialog')).toContainText('Review install');
   await expect(page.getByRole('dialog')).not.toContainText('You already have FreshRSS');
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  // one copy: Open (the copy you have) plus a secondary "Add another copy…"
+  // one copy: Open (the copy you have) plus a secondary "Add another copy"
   tile = await store();
   await expect(tile).toContainText('Installed');
   await tile.click();
   const wiz = page.getByRole('dialog');
   await expect(wiz.getByRole('link', { name: 'Open FreshRSS', exact: true })).toHaveAttribute('href', /^http:\/\/localhost:\d+\/$/);
   await expect(wiz.getByRole('button', { name: 'Install FreshRSS now', exact: true })).toHaveCount(0);
-  await wiz.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true }).click();
+  await expect(wiz.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true })).toBeVisible();
+  await openInstall(page, 'FreshRSS');
   const notice = wiz.getByRole('note', { name: 'Another copy' });
-  await expect(notice).toContainText('You already have FreshRSS. This installs a separate copy with its own data, address and login; the first one is not touched.');
+  await expect(notice).toContainText('You already have FreshRSS. This installs a separate copy with its own data, address and login. The first one is not touched.');
   const nameField = wiz.getByLabel('Name for this copy', { exact: true });
   await expect(nameField).toHaveValue('freshrss-2');
   // the name is required and must be free
@@ -1786,6 +1858,7 @@ test('decision 164: a locked machine key asks for the password in place and carr
   await dlg.getByRole('button', { name: 'Unlock and continue' }).click();
   await expect(dlg.getByRole('heading', { name: /^Review install/ })).toBeVisible();
   await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Install Excalidraw', exact: true })).toBeVisible(); // back on the install page
   await page.unroute('**/v1/plans');
 });
 

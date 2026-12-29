@@ -448,20 +448,6 @@ pre.code {
 .permissions ul {
   margin: 0 0 8px;
 }
-.facts-list > li {
-  display: grid;
-  grid-template-columns: 90px 1fr;
-  gap: 10px;
-  align-items: baseline;
-  border-bottom: 0;
-  padding: 4px 0;
-}
-.fact-k {
-  color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
 .steps {
   padding-left: 18px;
   font-size: 13px;
@@ -485,7 +471,7 @@ pre.code {
   padding: 18px;
   box-shadow: var(--shadow-sm);
 }
-.card > h2:not(.section-kicker),
+.card > h2,
 .card .row > h2 {
   margin-bottom: 10px;
 }
@@ -1261,17 +1247,6 @@ label.small {
   border: 1px solid var(--line);
   background: var(--card-2-solid);
 }
-.app-head-text {
-  gap: 4px;
-  min-width: 0;
-}
-.app-head-text .lead {
-  margin: 0;
-}
-.app-links {
-  gap: 12px;
-  margin: 0;
-}
 @media (max-width: 760px) {
   .gallery-thumb img {
     height: 140px;
@@ -1368,65 +1343,9 @@ progress {
   justify-self: start;
 }
 
-/* install wizard: storage choices */
-.install-section {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0 8px;
-}
-.section-kicker {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.choice {
-  display: grid;
-  grid-template-columns: 24px 1fr auto;
-  gap: 4px 12px;
-  align-items: start;
-}
-.choice-icon {
-  color: var(--muted);
-  padding-top: 1px;
-}
-.choice-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.choice-text p {
-  margin: 0;
-}
-.choice-main .btn.small,
-.choice > .btn.small {
-  /* line up with the text line, not the block: no extra height from the 34px button floor */
-  padding: 0 6px;
-  min-height: 0;
-  line-height: inherit;
-}
-.choice-main .btn.small {
-  vertical-align: baseline;
-}
-.advanced-body .btn.ghost {
-  padding-inline: 0;
-}
+/* folders and limits: radio choices */
 .url {
   overflow-wrap: anywhere;
-}
-.advanced {
-  border-top: 1px solid var(--line);
-  margin-top: 16px;
-}
-.advanced-body {
-  display: grid;
-  gap: 12px;
-  padding: 4px 0 8px;
-}
-.advanced-body > p {
-  margin: 0;
 }
 .tech {
   display: grid;
@@ -1470,13 +1389,6 @@ progress {
 .storage-choices .inline-num {
   width: 5.5em;
   margin: 0 6px;
-}
-.claim {
-  display: grid;
-  gap: 4px;
-}
-.claim-title {
-  margin: 0;
 }
 
 /* ---- launcher (Home) ---- */
@@ -2536,12 +2448,6 @@ button.set-row:disabled {
   flex: 1;
   min-width: 160px;
 }
-.folder-choice {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  margin: 4px 0;
-}
 .sidebar .search-btn {
   justify-content: flex-start;
   gap: 9px;
@@ -2853,10 +2759,6 @@ button.set-row:disabled {
   }
   .content {
     padding: 14px 14px 160px;
-  }
-  .facts-list > li {
-    grid-template-columns: 1fr;
-    gap: 2px;
   }
   .grid {
     grid-template-columns: 1fr 1fr;
@@ -3235,8 +3137,6 @@ input.narrow {
 .ok-text { color: var(--ok); }
 .offer-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--radius); background: var(--card-2); }
 .offer-card p { margin: 0; }
-.choice-text > .check { display: block; }
-.choice-text > .check input { margin-right: 6px; }
 
 /* Access Guard (decision 207): allowed and dropped addresses */
 .guard-list {

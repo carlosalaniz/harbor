@@ -868,6 +868,8 @@ export interface CatalogItemDto {
   internet?: InternetMode;
   // decision 208: the app only reaches the internet through the VPN (install needs one set up)
   requireVpn?: boolean;
+  // what it asks to be allowed (decision 163), so its page says it before the install; absent when it asks for nothing
+  permissions?: PermissionDto[];
 }
 
 export interface SystemMetricsDto {

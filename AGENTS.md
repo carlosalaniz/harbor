@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **359**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **364**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -196,7 +196,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **359**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **364**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes

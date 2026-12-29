@@ -1,75 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { PlanDto } from '../../../src/contracts/api';
-import { ApiError } from '../api';
-import { Dialog, endpointUrlHere } from './components';
+import { ApiError, api } from '../api';
+import { AppIcon, Dialog } from './components';
 import { fmtTime, fmtVersion, fmtWhen, localTimes, updateLine } from './format';
 import { gpuReviewText } from './gpu-text';
-import { reachText } from './reach-text';
 import type { Console } from './store';
 import { isRetry, retrySummary } from './Recovery';
-import { BackupFirstField, useBackupFirst } from './update-backup';
+import { BackupFirstRow, useBackupFirst } from './update-backup';
 import { DOING, VERB, capitalize as cap, isRunning, notCancellableReason, whoOf } from './queue';
+import { InfoRow, SwitchRow, GoRow } from './rows';
+import { newsLink } from './install/app-facts';
+import { SecretFields } from './secret-fields';
+import { Facts } from './plan-facts';
 import { SettingFields } from './settings-fields';
-import { changedValues, draftOf, optionsSummary, settingText, type SettingDraft } from './setting-draft';
-
-// decision 194: 24 characters from the browser's CSPRNG (getRandomValues works on plain-http LAN pages too)
-function generatedPassword(): string {
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(24));
-  return Array.from(bytes, (b) => abc[b % abc.length]).join('');
-}
-
-// Operator-provided secrets (decision 125): one password-style field per value the plan asks for.
-function SecretFields({ plan, values, onChange }: { plan: PlanDto; values: Record<string, string>; onChange: (v: Record<string, string>) => void }) {
-  const [shown, setShown] = useState<Record<string, boolean>>({});
-  const asked = plan.secrets.filter((s) => s.ask);
-  if (!asked.length) return null;
-  return (
-    <fieldset className="storage-choices">
-      <legend>{asked.length === 1 ? 'A value this app needs from you' : 'Values this app needs from you'}</legend>
-      {asked.map((s) => (
-        <label key={s.id} className="small">
-          <span>
-            {s.prompt ?? s.id}
-            {s.ask === 'optional' ? <span className="muted"> · optional</span> : null}
-            {s.minLength ? <span className="muted"> · at least {s.minLength} characters</span> : null}
-          </span>
-          <span className="row">
-            <input
-              type={shown[s.id] ? 'text' : 'password'}
-              value={values[s.id] ?? ''}
-              onChange={(e) => onChange({ ...values, [s.id]: e.target.value })}
-              autoComplete="off"
-              spellCheck={false}
-              aria-label={`Value for ${s.id}`}
-              maxLength={s.maxLength ?? 4096}
-            />
-            <button className="btn ghost" type="button" onClick={() => setShown({ ...shown, [s.id]: !shown[s.id] })} aria-label={shown[s.id] ? `Hide ${s.id}` : `Show ${s.id}`}>
-              {shown[s.id] ? 'Hide' : 'Show'}
-            </button>
-            {s.id === 'harbor.login' && (
-              // decision 194: a strong one, shown so it can be copied before approving
-              <button
-                className="btn ghost"
-                type="button"
-                onClick={() => {
-                  onChange({ ...values, [s.id]: generatedPassword() });
-                  setShown({ ...shown, [s.id]: true });
-                }}
-              >
-                Generate
-              </button>
-            )}
-          </span>
-        </label>
-      ))}
-      <p className="muted small">
-        {asked.some((s) => s.id === 'harbor.passphrase') && 'Harbor does not keep the encryption passphrase: write it down. '}
-        {asked.every((s) => s.id === 'harbor.passphrase') ? null : asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's settings show it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
-      </p>
-    </fieldset>
-  );
-}
+import { changedValues, draftOf, optionsSummary, type SettingDraft } from './setting-draft';
 
 // Step 2 of every wizard: review the server-side plan, approve, then the tray takes over.
 export function PlanDialog({ c }: { c: Console }) {
@@ -81,8 +25,15 @@ export function PlanDialog({ c }: { c: Console }) {
   const askedSettings = plan?.settings?.filter((s) => s.ask) ?? [];
   const [settingDraft, setSettingDraft] = useState<SettingDraft>({});
   const [optionsOpen, setOptionsOpen] = useState(false);
+  // "Update this app by itself from now on": null = as it is now. Written with the approval, not before.
+  const [auto, setAuto] = useState<boolean | null>(null);
+  const [autoError, setAutoError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
-    setSecretValues({});
+    // what was typed on the install page is not asked twice
+    setSecretValues(pending?.kind === 'install' ? (pending.secrets ?? {}) : {});
+    setAutoError(null);
+    setAuto(null);
     setPermissionsAccepted(false);
     setOptionsOpen(false);
     setSettingDraft(draftOf(plan?.settings?.filter((s) => s.ask) ?? [], (s) => s.default));
@@ -164,12 +115,37 @@ export function PlanDialog({ c }: { c: Console }) {
   const needsPermission = plan ? (plan.permissions.length > 0 || opensPorts.length > 0) && !permissionsAccepted : false;
   const settingProblem = chosenSettings.problem;
   const typed = Object.fromEntries(Object.entries(secretValues).filter(([id, v]) => v !== '' || plan?.secrets.find((s) => s.id === id)?.ask === 'optional' && plan.kind === 'configure'));
-  const title = plan ? (isRetry(pending) ? 'Review: try again' : plan.kind === 'install' && pending.kind === 'restore-app' ? 'Review restore' : plan.kind === 'configure' && internetOnly(plan) ? 'Review internet access' : pending.kind === 'configure' && pending.login ? 'Review login' : `Review ${verb(plan.kind)}`) : pending.kind === 'review-plan' ? 'Opening the review…' : `Planning ${pending.kind === 'restore-app' ? 'restore' : verb(pending.kind)}…`;
-  const appName = plan ? (c.data.catalog.find((i) => i.id === plan.packageId)?.name ?? plan.name) : '';
+  const item = plan ? c.data.catalog.find((i) => i.id === plan.packageId) : undefined;
+  const inst = plan ? c.data.instances.find((i) => i.id === plan.instanceId) : undefined;
+  const appName = plan ? (item?.name ?? plan.name) : '';
   const displayName = plan ? (plan.name === plan.packageId ? appName : `${appName} (${plan.name})`) : '';
-  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? (backupFirst.on ? 'Back up, then update' : 'Update now') : plan.kind === 'expose' ? 'Add the address' : plan.kind === 'unexpose' ? 'Remove the address' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
+  const title = plan ? (isRetry(pending) ? 'Review: try again' : plan.kind === 'install' && pending.kind === 'restore-app' ? 'Review restore' : plan.kind === 'configure' && internetOnly(plan) ? 'Review internet access' : pending.kind === 'configure' && pending.login ? 'Review login' : plan.kind === 'update' ? `Update ${displayName}` : `Review ${verb(plan.kind)}`) : pending.kind === 'review-plan' ? 'Opening the review…' : `Planning ${pending.kind === 'restore-app' ? 'restore' : verb(pending.kind)}…`;
+  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? 'Update' : plan.kind === 'expose' ? 'Add the address' : plan.kind === 'unexpose' ? 'Remove the address' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
+  const update = plan?.kind === 'update' ? plan.update : null;
+  const news = update && item ? newsLink(item.name, item.presentation) : null;
+  const autoNow = inst?.autoUpdate ?? false;
+  const go = async () => {
+    // the switch is a setting of the app, so it is saved with the click that approves; when that fails, nothing starts
+    if (update && inst && auto !== null && auto !== autoNow) {
+      setSaving(true);
+      setAutoError(null);
+      try {
+        await api.setAutoUpdate(inst.id, auto);
+      } catch (e) {
+        setAutoError(e instanceof Error ? e.message : String(e));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    await c.approve(typed, permissionsAccepted, chosenSettings.values, backupFirst.on);
+  };
   return (
-    <Dialog title={c.locked ? 'Type your password to continue' : title} onClose={c.cancel}>
+    <Dialog
+      title={c.locked ? 'Type your password to continue' : title}
+      {...(plan && !c.locked ? { icon: <AppIcon packageId={plan.packageId} icon={inst?.icon ?? item?.presentation.icon ?? null} name={appName} size={44} custom={inst?.customIcon ?? null} />, lead: update ? updateLine({ revision: update.fromRevision, version: update.fromVersion }, { revision: update.toRevision, version: update.toVersion }) : displayName } : {})}
+      onClose={c.cancel}
+    >
       {c.locked && <UnlockPrompt onUnlock={c.unlockAndRetry} />}
       {planError && (
         <p className="error" role="alert">
@@ -183,153 +159,18 @@ export function PlanDialog({ c }: { c: Console }) {
       )}
       {plan && (
         <div className="plan">
-          <p className="lead">{isRetry(pending) ? retrySummary(displayName) : humanSummary(plan, displayName)}</p>
+          {!update && <p className="lead">{isRetry(pending) ? retrySummary(displayName) : humanSummary(plan, displayName)}</p>}
           {plan.approval && (
             <p className="notice">
               Asked by {plan.approval.tokenName}, a script or AI agent. {plan.approval.why}
             </p>
           )}
-          <ul className="plain facts-list">
-            {plan.endpoints.length > 0 && plan.kind === 'install' && (
-              // decision 157: the same words as the install page — who can reach it, at which address
-              <li>
-                <span className="fact-k">Access</span>
-                <span className="url">
-                  {reachText({ home: Boolean(plan.endpoints[0]!.urls.lan || plan.endpoints[0]!.urls.lanSecure), tailscale: Boolean(plan.onTailnet), internet: plan.exposure?.via === 'public' })} · {endpointUrlHere(plan.endpoints[0]!)}
-                </span>
-              </li>
-            )}
-            {plan.ports.map((x) => (
-              <li key={`port-${x.id}`}>
-                <span className="fact-k">Port</span>
-                <span>
-                  {x.protocol.toUpperCase()} {x.hostPort} on every network · {x.purpose} <span className="muted small">· to reach it from outside, forward this port on your router to this machine</span>
-                </span>
-              </li>
-            ))}
-            {plan.location && (
-              <li>
-                <span className="fact-k">Storage</span>
-                <span>{plan.location.onDrive ? 'Your drive' : 'This machine'}</span>
-              </li>
-            )}
-            {!plan.location && plan.kind === 'install' && (
-              <li>
-                <span className="fact-k">Encrypted</span>
-                <span>no — plain Docker volumes</span>
-              </li>
-            )}
-            {plan.storage.length > 0 && (
-              <li>
-                <span className="fact-k">Data</span>
-                <span>
-                  {plan.storage.map((s, i) => (
-                    <span key={s.id}>
-                      {i > 0 ? ', ' : ''}
-                      {s.mode === 'external' ? (
-                        <>
-                          your folder <code>{s.hostPath}</code>
-                          {s.readOnly ? ' (read-only)' : ''}
-                        </>
-                      ) : s.mode === 'home' ? (
-                        <>
-                          {s.purpose || s.id} <span className="muted small">(encrypted with the app)</span>
-                        </>
-                      ) : (
-                        `${s.purpose || s.id}${s.state === 'existing' && plan.kind !== 'purge' ? ' (kept from before)' : ''}`
-                      )}
-                    </span>
-                  ))}
-                </span>
-              </li>
-            )}
-            {plan.secrets.some((s) => s.source === 'generated') && (
-              <li>
-                <span className="fact-k">Secrets</span>
-                <span>
-                  {plan.secrets.filter((s) => s.source === 'generated').length} generated for the app{plan.secrets.some((s) => s.state === 'existing') ? ' (existing ones kept)' : ''} <span className="muted small">· never shown</span>
-                </span>
-              </li>
-            )}
-            {plan.links.filter((l) => l.change !== 'keep').map((l) => (
-              <li key={l.id}>
-                <span className="fact-k">Link</span>
-                <span>
-                  {l.change === 'clear' ? (
-                    <>unlink {l.id}</>
-                  ) : l.provider ? (
-                    <>
-                      reaches <strong>{l.provider.name}</strong> privately at <code>{l.provider.url}</code> <span className="muted small">· {l.purpose} · a network only these two join</span>
-                    </>
-                  ) : (
-                    <>
-                      {l.id}: no provider yet <span className="muted small">· optional · {l.purpose}</span>
-                    </>
-                  )}
-                </span>
-              </li>
-            ))}
-            {(plan.settings ?? [])
-              .filter((x) => !x.ask)
-              .map((x) => (
-                // decision 180: what a configure plan changes, and what an update resets or drops
-                <li key={`setting-${x.id}`}>
-                  <span className="fact-k">Setting</span>
-                  <span>
-                    {x.label}:{' '}
-                    {x.change === 'dropped' ? (
-                      <>no longer part of this release{x.previous !== null ? ` (your value ${settingText(x, x.previous)} is dropped)` : ''}</>
-                    ) : x.change === 'reset' ? (
-                      <>
-                        back to the default {settingText(x, x.default)} <span className="muted small">· this release no longer allows {x.previous !== null ? settingText(x, x.previous) : 'your value'}</span>
-                      </>
-                    ) : (
-                      <>
-                        {x.previous !== null ? `${settingText(x, x.previous)} → ` : ''}
-                        <strong>{settingText(x, x.value)}</strong>
-                        {x.value === x.default ? <span className="muted small"> (default)</span> : null}
-                      </>
-                    )}
-                  </span>
-                </li>
-              ))}
-            {plan.gpu && !plan.permissions.some((x) => x.permission === 'gpu') && (
-              // decision 179: already allowed (an update): say what the app gets on this machine now
-              <li>
-                <span className="fact-k">Graphics card</span>
-                <span>{gpuReviewText(plan.gpu, false)}</span>
-              </li>
-            )}
-            {plan.update && (
-              <li>
-                <span className="fact-k">Version</span>
-                <span>{updateLine({ revision: plan.update.fromRevision, version: plan.update.fromVersion }, { revision: plan.update.toRevision, version: plan.update.toVersion })}</span>
-              </li>
-            )}
-            {plan.update && (
-              <li>
-                <span className="fact-k">Changes</span>
-                <span>
-                  {plan.update.images.length ? `${plan.update.images.length} image${plan.update.images.length === 1 ? '' : 's'} change` : 'Same images, new package files'}
-                  {plan.update.newSecrets.length ? ` · ${plan.update.newSecrets.length} new secret${plan.update.newSecrets.length === 1 ? '' : 's'}` : ''}
-                  {plan.update.newStorage.length ? ` · new storage: ${plan.update.newStorage.join(', ')}` : ''}
-                  {plan.update.newEndpoints.length ? ` · new address${plan.update.newEndpoints.length === 1 ? '' : 'es'}: ${plan.update.newEndpoints.join(', ')}` : ''}
-                  {plan.update.releaseNotes ? <span className="muted small"> · {plan.update.releaseNotes}</span> : null}
-                </span>
-              </li>
-            )}
-            {plan.exposure && (
-              <li>
-                <span className="fact-k">Address</span>
-                <span>
-                  {/* not a link: nothing answers there until this plan is approved and has run */}
-                  <span className="url">{plan.exposure.url}</span> <span className="muted small">(once you approve)</span> via {plan.exposure.via === 'tailnet' ? 'your tailnet' : plan.exposure.via === 'proxy' ? 'your own proxy' : 'the public internet'}
-                  {plan.exposure.protection === 'basic' ? ', behind a generated password' : ''}
-                  {plan.exposure.makePrimary ? '; becomes the address the app uses for itself' : ''}
-                </span>
-              </li>
-            )}
-          </ul>
+          <Facts plan={plan}>
+            {update && (update.releaseNotes || news) && (news ? <GoRow label="What is new" sub={update.releaseNotes ? `${update.releaseNotes} More: ${news.sub}` : news.sub} href={news.href} out /> : <InfoRow label="What is new" sub={update.releaseNotes} />)}
+            {plan.kind === 'update' && <BackupFirstRow b={backupFirst} />}
+            {update && inst && <SwitchRow label="Update this app by itself from now on" sub="It is backed up first if its backups are on" name="Update this app by itself from now on" checked={auto ?? autoNow} onChange={setAuto} />}
+          </Facts>
+          {update && <p className="lead">{humanSummary(plan, displayName)}</p>}
           {(plan.permissions.length > 0 || opensPorts.length > 0) && (
             <fieldset className="permissions">
               <legend>{plan.kind === 'update' ? 'This update also asks to' : 'This app asks to'}</legend>
@@ -351,7 +192,7 @@ export function PlanDialog({ c }: { c: Console }) {
               </label>
             </fieldset>
           )}
-          <SecretFields plan={plan} values={secretValues} onChange={setSecretValues} />
+          <SecretFields asked={plan.secrets.filter((x) => x.ask)} values={secretValues} onChange={setSecretValues} />
           {askedSettings.length > 0 && (
             <details
               className="options"
@@ -375,15 +216,20 @@ export function PlanDialog({ c }: { c: Console }) {
               {n}
             </p>
           ))}
-          {plan.warnings.map((w, i) => (
+          {plan.warnings.filter((w) => !update?.releaseNotes || w !== `Release notes: ${update.releaseNotes}`).map((w, i) => (
             <p key={i} className="warn">
               {localTimes(w)}
             </p>
           ))}
           {plan.kind === 'remove' && <p className="warn">Containers and the private network are deleted. Data, secrets, the name and its ports are kept, so Reinstall brings it back as it was.</p>}
-          {plan.kind === 'update' && <BackupFirstField b={backupFirst} />}
           <details>
             <summary className="muted small">Exactly what Harbor will do ({plan.changes.length} steps)</summary>
+            {plan.secrets.some((x) => x.source === 'generated') && (
+              <p className="muted small">
+                {plan.secrets.filter((x) => x.source === 'generated').length} secrets made for the app{plan.secrets.some((x) => x.state === 'existing') ? ' (existing ones kept)' : ''}, never shown.
+              </p>
+            )}
+            {update && <p className="muted small">{update.images.length ? `${update.images.length} image${update.images.length === 1 ? ' changes' : 's change'}` : 'Same images, new package files'}</p>}
             {plan.location && (
               <p className="muted small">
                 Stored at <code>{plan.location.dir}</code>
@@ -400,6 +246,11 @@ export function PlanDialog({ c }: { c: Console }) {
           </details>
         </div>
       )}
+      {autoError && (
+        <p className="error" role="alert">
+          Not updated: Harbor could not save “Update this app by itself”. {autoError}
+        </p>
+      )}
       {plan && settingProblem && (
         <p className="error small" role="alert">
           Fix an option first: {settingProblem}
@@ -409,7 +260,7 @@ export function PlanDialog({ c }: { c: Console }) {
         <button className="btn" onClick={c.cancel}>
           Cancel
         </button>
-        {!c.locked && <button className={`btn ${plan?.kind === 'purge' ? 'danger' : 'primary'}`} onClick={() => void c.approve(typed, permissionsAccepted, chosenSettings.values, backupFirst.on)} disabled={!plan || backupFirst.loading || Boolean(planError) || missingSecret || needsPermission || Boolean(settingProblem)} title={missingSecret ? 'Fill in the value the app needs first' : needsPermission ? 'Allow the permissions first' : settingProblem ? `Fix an option first: ${settingProblem}` : undefined}>
+        {!c.locked && <button className={`btn ${plan?.kind === 'purge' ? 'danger' : 'primary'}`} onClick={() => void go()} disabled={!plan || saving || backupFirst.loading || Boolean(planError) || missingSecret || needsPermission || Boolean(settingProblem)} title={missingSecret ? 'Fill in the value the app needs first' : needsPermission ? 'Allow the permissions first' : settingProblem ? `Fix an option first: ${settingProblem}` : undefined}>
           {approveLabel}
         </button>}
       </div>
@@ -459,7 +310,8 @@ function UnlockPrompt({ onUnlock }: { onUnlock: (password: string) => Promise<vo
   );
 }
 
-function humanSummary(plan: PlanDto, n: string): string {  switch (plan.kind) {
+function humanSummary(plan: PlanDto, n: string): string {
+  switch (plan.kind) {
     case 'install':
       return plan.location
         ? `Harbor will install ${n} ${plan.location.onDrive ? 'on your drive' : 'on this machine'}, encrypted. It usually takes a minute or two (the first time includes downloading the app).`
@@ -495,7 +347,7 @@ function humanSummary(plan: PlanDto, n: string): string {  switch (plan.kind) {
     case 'seal':
       return `Harbor will encrypt ${n} in place: it stops, its data is copied into a sealed home at ${plan.location?.dir ?? 'the Harbor data folder'}, and it starts again on the sealed copy. The plain copy is deleted only after that works.`;
     case 'update':
-      return `Harbor will update ${n} ${updateSentence(plan)}. Its addresses and ports stay. If the new version does not start, Harbor starts the old one again.`;
+      return `Its data and addresses stay. ${n} stops while Harbor changes it. If the new version does not start, Harbor goes back to ${plan.update?.fromVersion ? fmtVersion(plan.update.fromVersion).replace(/^v(?=\d)/, '') : 'the old one'}.`;
     case 'relink':
       return `Harbor will attach the private links of ${n} again with only the names it gives them. Nothing is recreated; each link drops for a moment.`;
     case 'space':
@@ -513,12 +365,4 @@ function verb(kind: PlanDto['kind']): string {
 }
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-// "from v0.11.3 to v0.12.0" when both versions are known and differ (decision 174), else the revisions.
-function updateSentence(plan: PlanDto): string {
-  const u = plan.update;
-  if (!u) return `to revision ${plan.revision}`;
-  if (u.fromVersion && u.toVersion && u.fromVersion !== u.toVersion) return `from ${fmtVersion(u.fromVersion)} to ${fmtVersion(u.toVersion)}`;
-  return `from revision ${u.fromRevision} to ${u.toRevision}${u.toVersion ? ` (${fmtVersion(u.toVersion)})` : ''}`;
 }

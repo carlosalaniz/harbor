@@ -156,10 +156,10 @@ Other firewalls (firewalld, your router) are yours to open.
 
 **Every address at once.** An app opens on all the addresses you have set up: LAN (`http://<hostname>.local:<port>`
 or the IP), secure LAN, Tailscale and your domains. Its **main address**, picked at install, is only the one it
-puts in links it sends out (emails, share links, webhooks). The install page offers only what is set up:
+puts in links it sends out (emails, share links, webhooks). The install page (**Who can open it**) offers only what is set up:
 *this network* (secure when secure addresses are on), Tailscale, or a domain that points here; picking
 Tailscale or a domain adds that address in the same step. Apps that do not work at all over plain `http://`
-(n8n, Vaultwarden) need an HTTPS main address in LAN mode — the store says so before you install.
+(n8n, Vaultwarden) need an HTTPS main address in LAN mode: their page in the App Store says so before you install.
 
 **Found on your network** (Harbor 0.44.0, decision 200). Some apps ask to be announced on the LAN with
 Bonjour/mDNS, so devices find them without anyone typing an address (a display panel finds its renderer). Harbor
@@ -356,8 +356,8 @@ address of Harbor itself (`harbor tools bind … --url` still works and tells yo
 
 **A second copy of an app** (decision 170). Once an app is installed its Store card and its page say
 **Open** (the copy you have; when it is not running, Open shows its page in Harbor instead). An app that
-allows copies also offers **Add another copy…**: the install page then says *You already have Immich. This
-installs a separate copy with its own data, address and login; the first one is not touched.* and asks for
+allows copies also offers **Add another copy**: the install page then says *You already have Immich. This
+installs a separate copy with its own data, address and login. The first one is not touched.* and asks for
 the copy's name, prefilled with the next free one (`immich-2`). Home names each copy under its icon, so the
 copies stay apart. An app that runs one copy per machine (a VPN server with a fixed port, for example) has no
 second Install at all; when its only copy was removed with its data kept, its card and its page offer
@@ -735,9 +735,9 @@ harbor install jellyfin --storage media=/mnt/media          # Jellyfin sees it a
 harbor inspect immich                                       # `bind` resources show the folder and whether it is present
 ```
 
-In the console, tick *Keep … in a folder of my own (not encrypted)* on the install page, then choose the
-folder. Media and file apps ask it under **Where are your files?**; the others keep it under **More
-options**. Without that, the data lives inside the app's encrypted home like everything else.
+In the console, switch on *Keep … in a folder of my own* (not encrypted), then choose the folder. On the install
+page, media and file apps have it behind the row **Where are your files?**; the others keep it under **More
+options**. A folder the app cannot do without stands on the install page itself, under *It needs this from you*. Without that, the data lives inside the app's encrypted home like everything else.
 
 Rules and behaviour:
 
@@ -826,29 +826,38 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   Harbor still verifies here. Your own files are never re-owned.
 ## 4a2. Install a whole app on a drive (encrypted, portable)
 
+An app in the App Store opens on **its own page**: what it is, pictures, *Good to know* (does it have a login, how it
+starts, which permissions it asks for, how much room it needs, was its install tested), the notes from its package,
+and *About* (website, source code, version). **Install** opens the install page in the same window. Its rows are right
+as they are, so you can press **Install** at once:
+
+- **Where it lives**: this machine or a drive.
+- **Who can open it**: right after the install, for example *Only you, on this machine* or *Your home network and
+  Tailscale*. The page behind it picks the main address (Tailscale or a domain also publishes it there; a domain another
+  app already uses is not offered).
+- **Ask for a Harbor password first** ([one password in front of an app](#one-password-in-front-of-an-app-since-0410-one-per-app-since-0420)).
+- **Way out to the internet**: direct, through your VPN, or none.
+- **More options**: its name in Harbor, links to other apps, folders of your own, your own passphrase, the exact path.
+
+What the app cannot do without (a folder, a key or a password you have, another app, a permission) stands on top, under
+*It needs this from you*. While something is missing, **Install** is off and a line says what. The review that follows
+repeats where it lives and who can open it, and keeps the exact path and every step under *Exactly what Harbor will do*.
+**Cancel** in the review comes back to the install page with your choices as they were. Then a window shows how the
+install goes; you can close it, and the queue panel goes on. When the app is ready, that window has its address, the
+password Harbor made (behind dots: *Show* or *Copy*) and the first steps. When the install failed, it says why, what to
+do next, and offers **Try again**.
+
 Some apps keep everything in a database that cannot live in one of your own
 folders — and on a machine with tiny onboard storage even the database needs to
-move. The install page shows one **Storage** line: where the whole app will live
-(*This machine* or a drive, with its free space and, when the package says, how
-much room the app needs) and *Encrypted — unlocks automatically when you sign in*.
-*Change* lists this machine and every drive in one list (a drive that is not
-mounted, or not ext4, offers *Mount* or *Format…* right there). Apps
+move. The row **Where it lives** on the install page lists this machine and every drive, with the free space (a drive
+that is not mounted, or not ext4, offers *Mount* or *Format…* right there). Apps
 that keep a media library (Immich, Jellyfin, Nextcloud, …) start out on the
 plugged-in drive with the most free space, when it has more room than this
 machine; everything else starts on this machine. Either way the app is sealed, this machine unlocks it when you log in,
 and your Harbor recovery key opens it on any other machine. Neither choice asks
 you to invent a passphrase.
 
-The **Access** line says who can reach the app right after install (for example *Only
-you, on this machine* or *Your home network and Tailscale*); its *Change* picks
-the main address (Tailscale or a domain also publishes it there; a domain another
-app already uses is not offered). The review step that follows repeats the same
-two lines — where it lives and who can reach it — and keeps the exact path and
-every step under *Exactly what Harbor will do*. Everything else
-— instance name, your own passphrase, versions and the exact path — is under
-**More options**.
-
-*Use my own passphrase instead…* (under More options) opts into one, for either location. Give an app
+*Use my own passphrase* (under More options) opts into one, for either location. Give an app
 its own passphrase for one of two reasons: you want to open that one app on a
 machine that does not have your Harbor recovery key, or you want to hand that
 one app over along with its drive without giving away everything else. A
@@ -1219,7 +1228,8 @@ behind *Filter*. Click an app to read about it and install it. `harbor catalog` 
   - **From a token to your GitHub sign-in**: when apps from GitHub still use a pasted token, a line above the list offers to switch them all (sign in to GitHub first, if you have not). Harbor tries each repository with your account. One that GitHub refuses keeps its token and is named with the reason: usually the Harbor App Manager has no access to it yet. For one app: *Change the sign-in…* (`harbor sources account <app> <login>`). Tokens stay possible, for GitHub and for every other git host: *Keep the tokens* hides the line in this browser.
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *Pasted token* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your own apps* → **⋯** → *Change the sign-in…* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or choose *No sign-in* there (`--clear`). *Stop following…* deletes the token too. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → **⋯** → *Change the branch…* (`harbor sources branch <app> <branch>`, 0.52.0): the sign-in and the *New commits* choice stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
 - **Versions** (0.33.0): App Store cards and the app's page show the app's own version (*v0.12.0*), next to Harbor's package revision (*rev 3*, which only counts Harbor's releases of the package). `harbor list` has a VERSION column, `harbor catalog` too.
-- **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows a small button (*2 updates*) and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Ports and addresses stay. If the new version fails to start, Harbor starts the old one again and tells you. It cannot undo what the new version already changed in the app's data; only a backup made before the update can.
+- **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows a small button (*2 updates*) and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**: the review says from which version to which, what is new, and what the update adds or asks for. Press **Update** there to go on. Ports and addresses stay. If the new version fails to start, Harbor starts the old one again and tells you. It cannot undo what the new version already changed in the app's data; only a backup made before the update can.
+  - **Update this app by itself from now on**, in the review, turns on automatic updates for this app. It is saved when you press **Update**.
   - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (*Backups* in its settings). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
@@ -1314,7 +1324,7 @@ page in front of any of them (decisions 194–195).
 
 Since 0.58.0 a **new install** does this on its own when the app has no login, when its login is off at first, or when
 its package does not say. The install page tells you why, and Harbor shows the password once when the install finishes.
-Untick **Ask for a password first** to leave the app open. Apps you already have are not changed.
+Switch off **Ask for a Harbor password first** on the install page to leave the app open. Apps you already have are not changed.
 
 To turn it on for an app you already have:
 
@@ -1437,7 +1447,7 @@ and limits on how much of a card an app uses.
 ### Values an app asks you for, and apps that talk to each other
 
 - **A value only you have** (decision 125): some apps need something you already own — another
-  service's access token, an SMTP password. The install review shows a password field for each; the
+  service's access token, an SMTP password. The install page asks for each one the app needs (the ones it can do without are under *More options*); the
   value is kept like the secrets Harbor generates (a private file of that app, kept when you remove and
   reinstall it, deleted by *Uninstall completely*) and is never shown again — not in the console, the
   API, plans, logs or the queue. Change it later in the app's settings (*Saved passwords → Change…*).
@@ -1545,7 +1555,7 @@ Every app has an **Internet access** choice (decision 184):
   refused (Harbor never runs commands from it): delete those lines.
 - **One app**: its page → **Internet** → **Change…** → pick → **Review** → **Apply**. A running app restarts for
   a few seconds (its DNS setting is part of its containers); a stopped one changes when it next starts. *The app's default* follows what the package asks for again. At install, the install page's
-  **Internet** row has the same choice (*Change*).
+  row **Way out to the internet** has the same choice.
 - **Send every app through the VPN** (Settings → VPN and private links): every app set to Direct goes through the VPN too;
   offline apps stay offline. There are no exceptions while it is on.
 - **All apps of a space**: a [space](#spaces-group-apps-optionally-on-one-shared-network-since-0460) can decide for its apps
@@ -1569,7 +1579,7 @@ Every app has an **Internet access** choice (decision 184):
 - **Apps that only go through the VPN** (since 0.48.0, decision 208; e.g. IP Lookup): the package says so, Direct is
   not offered (Offline is), and installing one waits until a VPN is set up.
 - **Packages** may ask for a default (`network.internet`, e.g. *offline* for an app that never needs the internet);
-  the install page shows "what X asks for". Your choice wins and is kept across updates; an update that changes the
+  the install page says *This is what X asks for*. Your choice wins and is kept across updates; an update that changes the
   package's default moves only apps that follow it, and its review says so.
 - The choice lives next to the app's settings: kept by remove/reinstall, carried by backups and restores, deleted by
   *Uninstall completely*.
@@ -1789,9 +1799,9 @@ Every app, new ones too** (decisions 177, 197):
   theirs, plus any app that cannot change and why (for example *no free port left*). **Apply** sends them
   all to the queue; each is its own operation. Switching an app off also keeps it off while *Every
   app, new ones too* is on; switching one on that was kept off includes it again. **Undo** forgets the changes you did not review.
-- **Install page → Who can reach it → Change → Also on Tailscale**: the new app also gets a tailnet address once it
-  runs (not its main address, which is *Opens first at* in the same place). It is ticked by default only while *Every app, new ones
-  too* is on; untick it there to keep this one app off. CLI: `harbor install <app> --tailnet`
+- **Install page → Who can open it → Also on Tailscale**: the new app also gets a tailnet address once it
+  runs (not its *Main address*, in the same place). It is on by default only while *Every app,
+  new ones too* is on; switch it off there to keep this one app off. CLI: `harbor install <app> --tailnet`
   (or `--no-tailnet`).
 - **An address in a review is not live yet.** The review shows the address it will create as
   plain text, "(once you approve)". Nothing answers there until you approve and the operation has run;

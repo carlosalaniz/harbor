@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { ACCESS, SECTIONS } from '../../web/src/app/places.js';
 import { expect, test } from './fixtures.js';
 import { SETUP_PORT } from './halves.js';
-import { appPage, appWindow } from './helpers.js';
+import { appPage, appWindow, backToInstall, installNow, installResult, installRow, openInstall } from './helpers.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
 // everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
@@ -150,22 +150,24 @@ for (const scheme of ['light', 'dark'] as const) {
       }
       expect(seen.size).toBeGreaterThanOrEqual(9);
       await app.getByRole('button', { name: 'Close dialog' }).click();
-      const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
-      const openInstall = async () => {
-        await page.goto('/#/store/jellyfin');
-        const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
-        await expect(install.or(another).first()).toBeVisible();
-        if (await another.isVisible()) await another.click();
-        await expect(install).toBeVisible();
-      };
-      await openInstall();
-      await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+      await page.goto('/#/store/jellyfin');
+      await expect(page.getByRole('dialog', { name: 'Jellyfin', exact: true }).getByRole('region', { name: 'Good to know' })).toBeVisible();
+      await scan(page, "an app's page in the App Store");
+      const wiz = await openInstall(page, 'Jellyfin');
       await scan(page, 'install page');
-      await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+      for (const row of ['place', 'reach', 'internet', 'files', 'more'] as const) {
+        await installRow(wiz, row);
+        await expect(wiz.locator('.window-page')).not.toContainText('Looking at your disks');
+        await scan(page, `install page, ${row}`);
+      }
+      await backToInstall(wiz);
+      await installNow(wiz, 'Jellyfin');
       await expect(page.getByRole('dialog', { name: 'Review install' })).toBeVisible();
       await scan(page, 'install review');
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      // Cancel comes back to the install page
+      await expect(wiz.getByRole('heading', { name: 'Install Jellyfin', exact: true })).toBeVisible();
+      await wiz.getByRole('button', { name: 'Close dialog', exact: true }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.keyboard.press('/');
       await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
@@ -506,42 +508,39 @@ test('who can open my apps: a table on a laptop, cards on a phone, nothing cut o
 
 test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
   await login(page);
-  const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
-  const openInstall = async () => {
-    await page.goto('/#/store/jellyfin');
-    const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
-    await expect(install.or(another).first()).toBeVisible();
-    if (await another.isVisible()) await another.click();
-    await expect(install).toBeVisible();
-  };
-  await openInstall();
-  const files = wiz.getByRole('region', { name: 'Where are your files?' });
-  const own = files.getByLabel(/in a folder of my own \(not encrypted\)/);
-  await own.check(); // no need to open More options
-  await expect(files.getByRole('button', { name: 'Choose folder for Your media library' })).toBeVisible();
+  await page.goto('/#/store/jellyfin');
+  const wiz = await openInstall(page, 'Jellyfin');
+  // on the install page itself, not behind More options
+  await expect(wiz.locator('[data-row="files"]')).toContainText('With the app');
+  await installRow(wiz, 'files');
+  const own = wiz.getByRole('checkbox', { name: /in a folder of my own \(not encrypted\)/ });
+  await own.check();
+  await expect(wiz.getByRole('button', { name: 'Choose folder… for Your media library' })).toBeVisible();
   await own.uncheck();
+  await installRow(wiz, 'place');
   await expect(wiz).toContainText('After this machine restarts, Jellyfin stays locked until you log in to Harbor.');
-  await wiz.getByRole('button', { name: 'How the encryption works' }).click();
+  await wiz.getByText('How the encryption works').click();
   await expect(wiz).toContainText('Not encrypted: the passwords Harbor makes for the app, its settings file and its logs');
   await expect(wiz).not.toContainText('not even by root');
   // also on Tailscale: the install page and the review use the same words
-  await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
-  const tailscale = wiz.getByLabel('Also on Tailscale');
+  await installRow(wiz, 'reach');
+  const tailscale = wiz.getByRole('checkbox', { name: 'Also on Tailscale' });
   await tailscale.check();
-  await expect(wiz.getByRole('region', { name: 'Who can reach it' })).toContainText('This machine and Tailscale');
-  await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await backToInstall(wiz);
+  const reach = wiz.locator('[data-row="reach"]');
+  await expect(reach).toContainText('This machine and Tailscale');
+  await installNow(wiz, 'Jellyfin');
   const review = page.getByRole('dialog', { name: 'Review install' });
-  await expect(review.locator('li', { hasText: 'Access' }).first()).toContainText('This machine and Tailscale');
+  await expect(review.getByRole('listitem').filter({ hasText: 'Who can open it' })).toContainText('This machine and Tailscale');
   await expect(review).not.toContainText('Only you, on this machine');
   await expect(review).not.toContainText('Harbor never deletes data');
   await review.getByRole('button', { name: 'Cancel' }).click();
-  // and without it
-  await page.goto('/#/home');
-  await openInstall();
-  await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
+  // the choice is still there, and without it the review says so
+  await expect(reach).toContainText('This machine and Tailscale');
+  await installRow(wiz, 'reach');
   await tailscale.uncheck();
-  await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await backToInstall(wiz);
+  await installNow(wiz, 'Jellyfin');
   await expect(review).toContainText('Only you, on this machine');
 });
 
@@ -642,5 +641,41 @@ test('Backups, Disks, Look and Machine and updates on a phone: nothing is wider 
       await look(route);
     }
     await settingsWindows(page, look);
+  }
+});
+
+// Last: it installs an app.
+test('an app in the App Store on a phone: its pages, the review and "it is ready" fit, in light and dark', async ({ page }) => {
+  await login(page);
+  const fits = async (what: string) => {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const wide = await page.evaluate(`[document.documentElement, ...document.querySelectorAll('dialog[open], .app-window-panel')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className || el.tagName)`);
+      expect(wide, `${what} at ${width}px goes sideways`).toEqual([]);
+      const cut = await page.evaluate(`[...document.querySelectorAll('dialog[open] .btn, dialog[open] .set-row')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.left < -1 || r.right > innerWidth + 1); }).map((el) => el.textContent)`);
+      expect(cut, `${what} at ${width}px cuts a button`).toEqual([]);
+    }
+  };
+  await page.goto('/#/store/excalidraw');
+  const wiz = page.getByRole('dialog', { name: 'Excalidraw', exact: true });
+  await expect(wiz.getByRole('region', { name: 'About' })).toBeVisible();
+  await fits("the app's page");
+  await openInstall(page, 'Excalidraw');
+  await fits('the install page');
+  for (const row of ['place', 'reach', 'internet', 'more'] as const) {
+    await installRow(wiz, row);
+    await fits(`the page ${row}`);
+  }
+  await backToInstall(wiz);
+  await installNow(wiz, 'Excalidraw');
+  const review = page.getByRole('dialog', { name: 'Review install' });
+  await expect(review.getByRole('button', { name: 'Install', exact: true })).toBeEnabled();
+  await fits('the review');
+  await review.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect(installResult(page).getByRole('heading', { name: /^Excalidraw.* is ready$/ })).toBeVisible({ timeout: 30_000 });
+  await fits('it is ready');
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await scan(page, `it is ready (${scheme})`);
   }
 });

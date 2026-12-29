@@ -26,7 +26,7 @@ export function openAppText(name: string, access: PackageAccessDto | undefined):
 export function nextStepText(item: CatalogItemDto, hasPassword: boolean): string {
   if (hasPassword) return `After install, copy its password${item.setup ? ', then finish setup inside the app' : ''}.`;
   if (item.access?.ownLogin === 'first-visitor') return `After install, open it and create your ${item.name} account before anyone else does.`;
-  if (item.defaultCredentials) return 'After install, sign in with the default login above.';
+  if (item.defaultCredentials) return 'After install, log in with the login it comes with. Harbor shows it again then.';
   return item.setup ? `After install, finish the first-run steps inside ${item.name}.` : `After install, ${item.name} is ready to open.`;
 }
 

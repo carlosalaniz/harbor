@@ -1,5 +1,6 @@
 import { appLoginOf } from '../planner/gate.js';
 import { asksForOwnLogin, packageAccessOf, type PackageAccess } from '../planner/access.js';
+import { permissionDto, permissionsOf } from '../planner/permissions.js';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { CATALOG_INDEX_SCHEMA, RELEASE_FILES } from '../contracts/release.schema.js';
@@ -143,6 +144,7 @@ export interface CatalogItem {
   links: { id: string; purpose: string; optional: boolean; packages: string[] | null; endpoint: string | null }[];
   multiInstance?: boolean; // decision 170
   internet?: 'direct' | 'vpn' | 'offline'; // decision 185
+  permissions?: ReturnType<typeof permissionDto>[]; // decision 163
 }
 
 // Decisions 125/126: what an install asks for besides storage.
@@ -185,6 +187,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         multiInstance: pkg.manifest.deployment.multiInstance,
         ...(pkg.manifest.network?.internet ? { internet: pkg.manifest.network.internet } : pkg.manifest.network?.requireVpn ? { internet: 'vpn' as const } : {}),
         ...(pkg.manifest.network?.requireVpn ? { requireVpn: true } : {}),
+        ...(Object.keys(pkg.manifest.permissions ?? {}).length ? { permissions: permissionsOf(pkg.manifest).map(permissionDto) } : {}),
       });
     } catch (e) {
       // A package that needs a newer Harbor still shows its name and look when this Harbor can read them.

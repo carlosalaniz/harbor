@@ -6,7 +6,7 @@ import { INTERNET_CHOICES, internetHint, internetLabel, type InternetMode } from
 
 export { linkCandidates } from './app-links';
 export { DefaultLogin } from './DefaultLogin';
-export { InstallWizard } from './install/InstallWizard';
+export { StoreWindow } from './install/StoreWindow';
 export { UploadPackageDialog } from './UploadPackageDialog';
 export { ResourcesDialog } from './ResourcesDialog';
 export { CheckPassphrasePanel, MovePanel, PassphrasePanel, UnlockForm } from './encryption-panels';

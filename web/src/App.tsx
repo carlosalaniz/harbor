@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CatalogItemDto, InstanceSummary } from '../../src/contracts/api';
 import { api, forgetToken, hasToken, restoreRemembered } from './api';
 import { AuthScreen, Login, UnlockForm } from './app/auth';
@@ -7,7 +7,7 @@ import { Mark } from './app/icons';
 import { NAV_ICON, SearchIcon } from './app/nav-icons';
 import { AppWindow } from './app/app-window/AppWindow';
 import type { AppPage } from './app/app-rows';
-import { InstallWizard, PlanDialog, PublishWizard, UploadPackageDialog, type PublishMode } from './app/dialogs';
+import { PlanDialog, PublishWizard, StoreWindow, UploadPackageDialog, type PublishMode } from './app/dialogs';
 import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
 import { WhoCanOpen } from './app/pages/WhoCanOpen';
@@ -107,13 +107,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const c = useConsole(onAuthLost);
   const [noticeError, setNoticeError] = useState<string | null>(null);
   const [route, go] = useRoute();
-  const [storeItem, setStoreItemRaw] = useState<CatalogItemDto | null>(null);
-  // decision 170: the app page (Open once installed) or straight to the install page for another copy
-  const [storeMode, setStoreMode] = useState<'page' | 'copy'>('page');
-  const setStoreItem = useCallback((item: CatalogItemDto | null, mode: 'page' | 'copy' = 'page') => {
-    setStoreMode(mode);
-    setStoreItemRaw(item);
-  }, []);
+  const [storeItem, setStoreItem] = useState<CatalogItemDto | null>(null);
   const [drawer, setDrawerRaw] = useState<InstanceSummary | null>(null);
   // decision 358: the page an app window opens on. "Who can open my apps" leads to "Who can open it", the rest to its list
   const [drawerPage, setDrawerPage] = useState<AppPage | null>(null);
@@ -142,8 +136,12 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
     if (wp) syncWallpaperPicture({ present: wp.kind !== 'none', version: wp.version });
   }, [wp?.kind, wp?.version]);
 
-  // Deep links: #/store/<id> opens the app page; #/app/<id> opens the app's window.
+  // Deep links: #/store/<id> opens the app page, and leaving that address closes it; #/app/<id> opens the app's window.
+  const linkedItem = useRef<string | null>(null);
   useEffect(() => {
+    const linked = route.page === 'store' ? (route.packageId ?? null) : null;
+    if (linkedItem.current && !linked) setStoreItem(null);
+    linkedItem.current = linked;
     if (route.page === 'store' && route.packageId) {
       const item = c.data.catalog.find((i) => i.id === route.packageId);
       if (item) setStoreItem(item);
@@ -157,6 +155,12 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   // Keep the drawer's instance fresh while polling.
   const liveDrawer = drawer ? (c.data.instances.find((i) => i.id === drawer.id) ?? drawer) : null;
   const livePublishing = publishing ? (c.data.instances.find((i) => i.id === publishing.id) ?? publishing) : null;
+
+  // a deep link (#/store/<id>) would open the window again
+  const closeStoreItem = () => {
+    setStoreItem(null);
+    if (route.page === 'store' && route.packageId) go({ page: 'store' });
+  };
 
   const page = route.page === 'app' ? 'home' : route.page;
   // a page one step below Settings or Who can open my apps (decision 357)
@@ -293,36 +297,25 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           }}
         />
       )}
-      {storeItem && !c.pending && (
-        <InstallWizard
-          key={`${storeItem.id}:${storeMode}`}
-          item={c.data.catalog.find((i) => i.id === storeItem.id) ?? storeItem}
-          mode={storeMode}
-          onOpenInstance={(i) => {
-            setStoreItem(null);
-            setDrawer(i);
-          }}
-          instances={c.data.instances}
-          installed={c.data.instances.filter((i) => i.packageId === storeItem.id).length}
-          onRemovePackage={() => {
-            void api.removePackage(storeItem.id).then(
-              () => {
-                setStoreItem(null);
-                void c.refresh();
-              },
-              (e: Error) => setNoticeError(e.message),
-            );
-          }}
-          onClose={() => {
-            setStoreItem(null);
-            if (route.page === 'store' && route.packageId) go({ page: 'store' });
-          }}
-          onStart={(a) => {
-            setStoreItem(null);
-            void c.start(a);
-          }}
-        />
-      )}
+      <StoreWindow
+        c={c}
+        item={storeItem ? (c.data.catalog.find((i) => i.id === storeItem.id) ?? storeItem) : null}
+        from={page === 'store' ? 'App Store' : (here?.label ?? 'Harbor')}
+        onOpenInstance={(i) => {
+          closeStoreItem();
+          setDrawer(i);
+        }}
+        onRemovePackage={(item) => {
+          void api.removePackage(item.id).then(
+            () => {
+              closeStoreItem();
+              void c.refresh();
+            },
+            (e: Error) => setNoticeError(e.message),
+          );
+        }}
+        onClose={closeStoreItem}
+      />
       {liveDrawer && !c.pending && !publishing && (
         <AppWindow
           key={liveDrawer.id}
