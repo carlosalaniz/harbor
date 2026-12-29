@@ -657,6 +657,8 @@ network:
   await rm.getByRole('button', { name: 'Remove VPN', exact: true }).click();
   await expect(tunnel).toHaveCount(0);
   await expect(card.getByRole('button', { name: /^Add VPN…/ })).toBeVisible();
+  // the apps restart one by one to follow the VPN: a plan made meanwhile for one of them would be refused
+  await clearTray(page);
 });
 
 // After decision 177's test (which turns the policy off again): the bulk list works on whatever apps exist.

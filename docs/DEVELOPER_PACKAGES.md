@@ -518,8 +518,8 @@ question: what happens when a stranger opens the app's address?
 
 **Trusted-only permissions** (Harbor 0.40.0, decision 193; set `release.minHarbor: "0.40.0"`). Two permissions are
 granted only to apps from the official catalog (carlosalaniz/harbor-apps, signed); an uploaded zip or a git source
-that asks for one is refused (`UNTRUSTED_SOURCE`) unless the operator turned on developer mode (Settings → Advanced
-access, `harbor developer-mode on`), which shows a banner on every page while it is on. Test such a package that way,
+that asks for one is refused (`UNTRUSTED_SOURCE`) unless the operator turned on developer mode (Settings →
+Developer mode, `harbor developer-mode on`), which shows a banner on every page while it is on. Test such a package that way,
 then propose it to harbor-apps.
 
 | Permission | Harbor renders | Use it for |
