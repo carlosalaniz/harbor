@@ -5,7 +5,7 @@ export const PAGE_NAME: Record<Route['page'], string> = {
   home: 'Home',
   app: 'Home', // an app page opens over Home
   store: 'App Store',
-  publishing: 'Publishing',
+  publishing: 'Who can open my apps',
   platform: 'Platform',
   notifications: 'Notifications',
   settings: 'Settings',

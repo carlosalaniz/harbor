@@ -93,7 +93,9 @@ test('home shows the system strip and an empty launcher; store lists real packag
   await expect(page.getByText(/operating-system console/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
 
-  await page.getByRole('link', { name: 'Publishing' }).click();
+  await page.getByRole('link', { name: 'Who can open my apps' }).click();
+  await expect(page.getByText('No apps yet.')).toBeVisible();
+  await page.getByRole('link', { name: 'Put Harbor on Tailscale' }).click();
   await expect(page.getByRole('button', { name: 'Expose Harbor UI on tailnet' })).toBeVisible();
 });
 
@@ -362,14 +364,19 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await expect(page.getByRole('dialog').getByRole('link', { name: /tail1234\.ts\.net/ })).toHaveCount(0);
   await approve(page, 'Publish');
   await trayDone(page, 'Expose');
-  await page.getByRole('link', { name: 'Publishing' }).click();
-  // decision 189: tailnet addresses sit in their own compact card
-  const tailnet = page.getByRole('region', { name: 'On your tailnet' });
-  await expect(tailnet.getByRole('link', { name: /^:\d+$/ })).toHaveAttribute('href', /^https:\/\/harbor-test\.tail1234\.ts\.net:/);
-  await expect(page.getByRole('region', { name: 'No domain yet' }).getByRole('button', { name: 'Publish excalidraw-2' })).toHaveCount(0);
-  const published = page.getByRole('region', { name: 'On the internet' });
+  await page.getByRole('link', { name: 'Who can open my apps' }).click();
+  // one row per app: a tick opens its Tailscale address, a dash means no
+  const row = page.getByRole('row').filter({ hasText: 'excalidraw-2' });
+  await expect(row.getByRole('link', { name: /on Tailscale/ })).toHaveAttribute('href', /^https:\/\/harbor-test\.tail1234\.ts\.net:/);
+  await expect(row.getByRole('cell').nth(2)).toHaveText(/No$/); // Internet
+  // its button opens the app's page on Access, where every address is managed
+  const manageAddresses = async () => {
+    await row.getByRole('button', { name: /^(Change|Fix) / }).click();
+    await expect(page.getByRole('dialog').getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('dialog').getByRole('button', { name: 'Manage the addresses of excalidraw-2' }).click();
+  };
   // decision 195: Add a domain puts the app's one password up first, no basic auth
-  await tailnet.getByRole('button', { name: 'Manage excalidraw-2' }).click();
+  await manageAddresses();
   const manage = page.getByRole('dialog', { name: 'Addresses of excalidraw-2' });
   await manage.getByRole('button', { name: 'Add a domain…', exact: true }).click();
   const dom = page.getByRole('dialog', { name: 'Add a domain to excalidraw-2' });
@@ -383,17 +390,17 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await trayDone(page, 'Expose');
   await expect(page.getByText(/excalidraw password|Excalidraw password/).first()).toBeVisible();
   await dismissRecovery(page).catch(() => undefined);
-  await expect(published.locator('li').filter({ hasText: 'draw.example.com' })).toContainText('password');
+  await expect(row).toContainText('draw.example.com');
+  await expect(row).toContainText('Harbor password');
   // decision 127: a second domain for the same app
-  await published.getByRole('button', { name: 'Manage excalidraw-2' }).click();
+  await manageAddresses();
   await page.getByRole('dialog', { name: 'Addresses of excalidraw-2' }).getByRole('button', { name: 'Add a domain…', exact: true }).click();
   const dom2 = page.getByRole('dialog', { name: 'Add a domain to excalidraw-2' });
   await dom2.getByLabel('Domain', { exact: true }).fill('draw.example.org');
   await dom2.getByRole('button', { name: 'Review…', exact: true }).click();
   await approve(page, 'Publish');
   await trayDone(page, 'Expose');
-  await expect(published.locator('li').filter({ hasText: 'draw.example.com' })).toHaveCount(1);
-  await expect(published.locator('li').filter({ hasText: 'draw.example.org' })).toHaveCount(1);
+  for (const host of ['draw.example.com', 'draw.example.org']) await expect(row.getByRole('link', { name: host, exact: true })).toHaveCount(1);
   // the app page lists every address
   await page.getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of excalidraw-2' }).click();
@@ -406,14 +413,14 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await page.getByRole('dialog', { name: 'Addresses of excalidraw-2' }).getByRole('button', { name: 'Withdraw draw.example.com', exact: true }).click();
   await approve(page, 'Withdraw');
   await trayDone(page, 'Unexpose');
-  await page.getByRole('link', { name: 'Publishing' }).click();
-  await expect(page.getByRole('region', { name: 'On the internet' }).locator('li').filter({ hasText: 'draw.example.com' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'On the internet' }).locator('li').filter({ hasText: 'draw.example.org' })).toHaveCount(1);
-  await page.getByRole('region', { name: 'On the internet' }).locator('li').filter({ hasText: 'draw.example.org' }).getByRole('button', { name: 'Manage' }).click();
+  await page.getByRole('link', { name: 'Who can open my apps' }).click();
+  await expect(row).not.toContainText('draw.example.com');
+  await expect(row).toContainText('draw.example.org');
+  await manageAddresses();
   await page.getByRole('dialog', { name: 'Addresses of excalidraw-2' }).getByRole('button', { name: 'Withdraw draw.example.org', exact: true }).click();
   await approve(page, 'Withdraw');
   await trayDone(page, 'Unexpose');
-  await expect(page.getByRole('region', { name: 'On the internet' }).locator('li').filter({ hasText: 'draw.example.org' })).toHaveCount(0);
+  await expect(row).not.toContainText('draw.example.org');
 });
 
 test('network: secure addresses card is off by default and explains LAN mode', async ({ page }) => {
@@ -755,9 +762,11 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
   await page.getByRole('button', { name: 'Re-check photos.example.com' }).click();
   await expect(row).toContainText('No DNS record yet');
   // the publish wizard offers the registered domain
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Publishing' }).click();
-  await page.getByRole('button', { name: 'Publish memos' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
+  await page.getByRole('button', { name: /^(Change|Fix) Memos:/ }).click();
   const dlg = page.getByRole('dialog');
+  await dlg.getByRole('button', { name: 'Add an address…', exact: true }).click();
+  await dlg.getByRole('button', { name: 'A domain of yours for memos' }).click();
   // the dialog suggests a name under the registered domain once the domain list loads; typing before that raced
   // with it (CI 2026-12-22: "memos.example.comphotos.example.com")
   const domain = dlg.getByLabel('Domain', { exact: true });
@@ -766,6 +775,10 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
   await expect(domain).toHaveValue('photos.example.com');
   await expect(dlg.getByRole('status', { name: 'DNS check' })).toContainText('Not pointing here yet');
   await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // back on the app's page, on the tab it was left on; then back on the list
+  await expect(dlg.getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await dlg.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Who can open my apps', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Forget photos.example.com' }).isVisible().catch(() => false);
   // palette
   await page.keyboard.press('Meta+k');

@@ -23,7 +23,7 @@ a cloud relay for remote access (Harbor's remote path is the tailnet), hidden "e
 Sidebar (desktop) / bottom tabs (phone)
 ├── Home        system strip · installed apps grid (tiles) · attention list (needs action / degraded)
 ├── App Store   search · category chips · cards (icon, name, tagline) · install page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · sections *Apps / Backup places / Your repositories* · catalog line + refresh icon under the title (decision 164)
-├── Publishing  On the internet (per app, problems first) · On your tailnet (compact, console toggle) · Not published (decision 189)
+├── Who can open my apps  three cards (home network, Tailscale, internet) · search by app or address · one table: app, Home, Tailscale, Internet, Asks for, Change/Fix, problems first (`#/publishing`; replaces the groups of decision 189 and Settings → Who can reach my apps)
 ├── Platform    Docker, Cockpit, Portainer, Tailscale, Proxy cards with real state, links and the exact next step
 └── Settings    session, version, installation id, access instructions (SSH forward line), theme
 Overlay: the queue tray (bottom-right; above the tabs on phones): running item, waiting items with Cancel, finished results (credentials shown once here) — decision 183
@@ -32,7 +32,7 @@ Overlay: the queue tray (bottom-right; above the tabs on phones): running item, 
 Every tile shows: icon, name, one status pill in plain words ("Running", "Stopped", "Needs attention",
 "Removed, data kept", "Installing…"), the primary address on hover/focus, and actions
 (Open · Publish · Stop/Start · Details · Remove). Technical state (`installState/runtime/readiness`,
-error codes, next action) lives in the drawer.
+error codes, next action) lives on the app's page.
 
 **The tray is the queue (decision 183).** One quiet panel, one line on top (*Queue · 1 running, 2 waiting*) that
 collapses it. Inside, in run order: the running operation (its sentence, the phase in plain words, a progress
@@ -184,4 +184,6 @@ remember session, Umbrel-style login hero, one geometric Harbor mark replacing e
 
 - **App page** (`web/src/app/AppDrawer.tsx`): header (status, Open, Start/Restart/Stop), one slot above the tabs for what blocks the app (failed start, missing drive, locked, update), then five tabs: **Overview** (setup steps, default login, summary), **Access** (how people open it: the one password, one list of every address with its place, Tailscale and the LAN announcement as rows of that list, *Add an address…* (a domain or your own proxy), ports), **Network** (0.46.1: what the app reaches and what reaches it: internet, its space with one main address and *Other names* folded, linked apps), **Settings** (the manifest's options, values you provided, graphics card, name and icon, auto-update, Show on Home, technical details, Remove), **Data** (backups, encryption, what it stores). Sections appear only when they have content; a removed app has no tabs. Red is for deletion only.
 - **Install page**: where it lives, who can reach it, password, internet; the rest under More options. Typed secrets, app options and permissions stay in the review.
-- **Add a domain**: one dialog: the name, the DNS record to create, a live check, the password box, Make main. Publishing is the one list of every app's reach.
+- **Add a domain**: one dialog: the name, the DNS record to create, a live check, the password box, Make main. It opens from the app's page → Access → *Add an address…*.
+- **Who can open my apps** (`web/src/app/pages/WhoCanOpen.tsx`; words, order and search in `reach-text.ts`, pure): the one list of every app's reach. It changes nothing itself: **Change** (**Fix** when something is wrong) opens the app's page on Access. *Asks for* repeats what Harbor or the package says and never guesses a login. Rows become cards when the page, not the screen, is narrower than 700 px (container query); the table keeps its roles there. `#/settings/reach` leads here. Harbor on the tailnet, *Every app on Tailscale* and *Apps on Tailscale* live in Settings → Remote access. Design mode: `?apps=many`.
+- **Words**: in visible text it is "the app's page", never "the drawer".

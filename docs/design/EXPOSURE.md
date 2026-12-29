@@ -137,7 +137,7 @@ ordinary `expose` plan `{ via: 'tailnet', makePrimary: false }` with actor `tail
   `pending` row, no orphan serve entry). A daemon restart in the middle of an expose, unexpose or
   reconfigure leaves the app's `installState` as it was (the operation alone is `needs_action`), as a
   failure of those kinds already did.
-- Exceptions: the drawer switch sets/clears one (shown while the policy is on, or while Tailscale is ready);
+- Exceptions: the switch on the app's page sets/clears one (shown while the policy is on, or while Tailscale is ready);
   it never withdraws an address. An `unexpose` of the primary endpoint's tailnet address submitted by
   anyone but `tailnet-policy`, with the policy on or off, adds the app (its plan says so). Purged instances
   are dropped from `except` (when the observer's check or a write next runs; reads filter them); a retained

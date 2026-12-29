@@ -243,7 +243,7 @@ export class PackageSources {
     this.clearSourceRefused(s);
     this.ctx.log.info('git source branch changed', { url: s.url, from: s.ref, to: ref, commit: head.commit, packageId: s.packageId, actor });
     if (head.commit !== s.pinnedCommit) {
-      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
+      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : "Update the app from the app's page or Home."}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
     }
     return this.sourceDto(this.ctx.repo.packageSource(id)!);
   }
@@ -273,7 +273,7 @@ export class PackageSources {
         await this.ctx.packages.importGitTree(tree, { url: s.url, ref: s.ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.service.refuseUntrusted(m, 'local', m.metadata.name, {}) });
         this.ctx.repo.updatePackageSource(id, { pinnedCommit: head.commit, note: null });
         this.ctx.log.info('git source updated', { url: s.url, from: s.pinnedCommit, to: head.commit, actor });
-        this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} ${s.ref} moved to ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
+        this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} ${s.ref} moved to ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : "Update the app from the app's page or Home."}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
       } catch (e) {
         // A broken commit must not wedge the source: record the failure and keep the old revision installed.
         const msg = e instanceof Error ? e.message : String(e);

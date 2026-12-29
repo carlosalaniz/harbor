@@ -6,7 +6,7 @@ import { openAppText, ownLoginText } from './access-text';
 import type { Action } from './store';
 
 // Decision 198: Add a domain (one dialog: the name, the DNS record to create, a live check), your own proxy, and the
-// list of an app's addresses. Tailscale lives on the app's own switch and on the Publishing page.
+// list of an app's addresses. Tailscale lives on the app's own switch and in Settings → Remote access.
 export type PublishMode = 'domain' | 'proxy' | 'manage';
 const HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 function suggestedDomain(items: DomainsDto['items'], name: string): string {

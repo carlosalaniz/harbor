@@ -2006,7 +2006,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'backup-target':
       return [route('Open Backups', '#/settings/backups')];
     case 'exposure-degraded':
-      return [...app('Open app', 'open-app'), route('Open Publishing', '#/publishing')];
+      return [...app('Open app', 'open-app'), route('Who can open my apps', '#/publishing')];
     case 'tailnet-all-failed':
       return [route('Open Remote access', '#/settings/remote'), ...app('Open app', 'open-app')];
     case 'tailnet-key-expiring':

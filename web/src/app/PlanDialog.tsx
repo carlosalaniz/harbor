@@ -65,7 +65,7 @@ function SecretFields({ plan, values, onChange }: { plan: PlanDto; values: Recor
       ))}
       <p className="muted small">
         {asked.some((s) => s.id === 'harbor.passphrase') && 'Harbor does not keep the encryption passphrase: write it down. '}
-        {asked.every((s) => s.id === 'harbor.passphrase') ? null : asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's drawer shows it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
+        {asked.every((s) => s.id === 'harbor.passphrase') ? null : asked.every((s) => s.id === 'harbor.login') ? "Kept on this machine as a secret of the app; the app's page shows it again after you type your Harbor password." : 'Kept on this machine as a secret of the app (like the ones Harbor generates); never shown again, never in logs.'}
       </p>
     </fieldset>
   );

@@ -3,6 +3,17 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Overview → *Update*
 ([how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## Unreleased (0.59.0)
+
+**Who can open my apps**
+
+- One page answers it now, in one table: every app, whether it opens at home, on Tailscale and on the internet, and what
+  it asks for. It replaces *Publishing* and *Settings → Who can reach my apps*; old links lead to it.
+- A search box finds an app by its name, its domain or any other address.
+- Problems come first, in plain words (*The domain does not point here*). **Fix** opens the app's page, which says what to do.
+- *Every app on Tailscale*, *Apps on Tailscale* and Harbor's own Tailscale address are together in Settings → Remote access.
+- To add a domain: **Change** → *Add an address…*.
+
 ## Unreleased (0.58.0)
 
 **Look at these before you update**

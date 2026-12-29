@@ -306,12 +306,10 @@ qualifies, a LAN IP over plain HTTP does not. Do not disable app security settin
 ## 4. Application lifecycle
 
 Console pages (sidebar on desktop, bottom tabs on a phone): **Home** (system strip with processor,
-memory, storage and Docker; your apps as tiles with a plain-words status, Open and a details drawer
+memory, storage and Docker; your apps as tiles with a plain-words status, Open and the app's page
 with Start/Stop/Remove/Reinstall and technical details), **App Store** (catalog cards with icon,
-tagline, category chips and search; an app page with Install and the storage choices), **Publishing**
-(addresses in three groups: *On the internet* with your domains, broken ones first; *On your tailnet*,
-a compact list under the tailnet hostname with the Harbor console toggle; *Not published*, running apps
-with no address yet), **Platform** (Docker, Cockpit,
+tagline, category chips and search; an app page with Install and the storage choices), **Who can open my
+apps** (called *Publishing* until 0.59: every app in one table, section 6a), **Platform** (Docker, Cockpit,
 Portainer, Tailscale, proxy with real state and links; Cockpit and Portainer show a **Set up**
 button when absent — one click starts the install as root and the card reports progress),
 **Settings** (section 4b). Every change goes through the same plan review; the queue at the bottom right shows what runs, what
@@ -585,7 +583,7 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
 - `needs_action`: an operation was interrupted (daemon restart), an ownership/data check failed, or an
   update failed and its rollback failed too. Nothing is replayed automatically. The way out (decision 135):
   if the error names a port or an address, withdraw that address first (`harbor unexpose <app> --via
-  <via>` works in this state), then **Repair** (drawer button, `harbor repair <app>`): it renders the
+  <via>` works in this state), then **Repair** (button on the app's page, or `harbor repair <app>`): it renders the
   stored release again, recreates the containers and checks the app answers. `stop`/`remove`/`reinstall`
   stay available. A failed start removes the containers it half-created (never started, or left with no
   network), and a container with no network is never shown as running.
@@ -759,7 +757,7 @@ Rules and behaviour:
   and claim, plus a random drive id the app generated. A backup restored onto a new drive keeps
   working (copy the folder with its marker); a different or empty drive at the same path makes
   start and reinstall refuse with `DATA_MISSING` — mount the right drive back, restore the
-  folder, or accept the new folder from the app drawer (*Use this folder instead*).
+  folder, or accept the new folder from the app's page (*Use this folder instead*).
 
 ## 4a1. Removable drives (USB sticks, external disks)
 
@@ -778,7 +776,7 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
 - If a drive holding an app folder or a whole app is removed, Harbor stops the app to protect its data and the
   bell says which app lost its drive. Home shows *Needs its drive*; starting is refused
   (`DATA_MISSING`) until the drive (or a restored folder with its marker) is back at the same
-  path. A replacement drive can be accepted from the app drawer (*Use this folder instead* —
+  path. A replacement drive can be accepted from the app's page (*Use this folder instead* —
   available once the app is stopped; not for a whole app, which needs its own drive or a restore
   from a backup); nothing is ever started against the wrong folder.
   When the right folder is back, Harbor starts the app again by itself
@@ -905,15 +903,15 @@ without a passphrase has none, because there is no passphrase to forget: your
 Harbor recovery key is its way back.
 
 A locked app (this machine holds no key for it — after a reboot, before the
-first login) shows a quiet *Locked* tile; its drawer says so and, for a
+first login) shows a quiet *Locked* tile; the app's page says so and, for a
 custom-passphrase app, offers the unlock form. Data-folder apps unlock at the
 next login. Drive apps whose passphrase **is your Harbor password** unlock at
 login too (this machine keeps a wrapping of their key behind your login, like
 data-folder apps — the passphrase still travels with the drive, so another
 Harbor machine adopts it the same way). Drive apps with **any other
-passphrase** ask for it every time they are locked: type it in the drawer
+passphrase** ask for it every time they are locked: type it on the app's page
 (or the 12-word recovery key). Typing the passphrase once on a same-password
-app that predates this behaviour records the wrapping for next time. **Lock** (drawer button while the app is stopped, or
+app that predates this behaviour records the wrapping for next time. **Lock** (on the app's page while the app is stopped, or
 `harbor lock <app>`) evicts the key again: Harbor refuses to lock a running
 app because its files are open. To see for yourself, on the machine:
 `sudo fscrypt status <home>/volumes` (shows `Unlocked: No` while locked) and
@@ -921,7 +919,7 @@ app because its files are open. To see for yourself, on the machine:
 not available*).
 
 Apps installed by a Harbor older than 0.17.0-beta.2 have plaintext data under
-`volumes/` (the drawer says *Not sealed yet*). Their next **Start** seals the
+`volumes/` (the app's page says *Not sealed yet*). Their next **Start** seals the
 data in place: Harbor moves the folder aside, seals a fresh one under the same
 path, copies everything back as root, verifies entry counts and bytes, and only
 then deletes the plaintext copy (any failure puts the original back and the
@@ -1017,7 +1015,6 @@ The console's **Settings** page covers what a household operator needs after boo
 | Section | What you can do |
 |---|---|
 | Account | change the administrator password (every other logged-in browser or CLI is signed out, and every token ends); *Remember this browser* (30-day session), the session list, *Log out of other sessions*, *Log out*; *Scripts and AI agents* (section 4); *What should Home call you?* sets the greeting name Home shows ("Good evening, Carlos") — the login name stays the credential, clearing it falls back to the login name |
-| Who can reach my apps | every app and every way in on one page: your home network, Tailscale, the internet, and whether a password is asked. It changes nothing itself; each line leads to the page that does |
 | Network | **secure addresses** on your home network: turn on HTTPS for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate); the card shows whether *this* browser already trusts it, and *How to trust it on a new device…* walks through macOS, iOS (install the profile, then enable full trust), Windows, Android and Linux, plus the Firefox note. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the card then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
 | Remote access | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the node name; turn *Harbor on your tailnet* on or off; **Every app on Tailscale** (give every app its own tailnet address, see §6a); **Apps on Tailscale** (tick the apps that get an address, *Select all* / *Select none*, review and apply in one go); log out of the tailnet |
 | Public addresses | the wizard for publishing on the internet: this machine's public address, your domains with a DNS check (*Points here* / *Points elsewhere* / *No DNS record yet*), which app uses each, re-check and forget; certificates are automatic |
@@ -1081,7 +1078,7 @@ bottom bar as the *Alerts* tab, with the unread count on it.
 - **Customize…** (in an app's details): give the app the name you use for it ("Photos" instead of "Immich") and pick an icon: the app's own, an emoji or two letters on a colour, or a picture of yours (≤ 1 MB). Also shown in search and in progress messages.
 - **Hide from Home** (in an app's details): helpers without a page of their own (an MCP gateway, a
   document server) leave the launcher; Home shows a quiet *N hidden apps* to reach them, and they stay in
-  the App Store, Publishing, Platform, `harbor list` and notifications. A package can suggest it
+  the App Store, *Who can open my apps*, Platform, `harbor list` and notifications. A package can suggest it
   (`presentation.hideFromHome`); your choice wins. API-only apps have no *Open* button, only addresses.
 - **Wallpaper**: a new Harbor starts with the flat *Harbor* look and downloads no picture. Choose *Picture of the
   day* in the setup wizard or in Settings → Appearance and Harbor gets a new picture every day (Wikimedia Commons
@@ -1214,7 +1211,7 @@ The **Install** button stays off until you tick **Allow … to do this**. On the
 An update that asks for a new permission, or opens a port the app did not have before, waits for you:
 *Update all* and automatic updates skip it, and the review lists the new port next to the permissions.
 
-**Reaching the VPN from outside.** Forward the UDP port on your router to this machine (the app's drawer shows
+**Reaching the VPN from outside.** Forward the UDP port on your router to this machine (the app's page shows
 which), and tell the app your public IP or a domain when it asks for its host. Inside your home network it works
 without that. Only one VPN server can use a port: Harbor refuses a second app, or anything else on the machine,
 that wants the same one.
@@ -1583,7 +1580,7 @@ Without LAN mode, apps answer only on the machine itself (127.0.0.1); with it, a
 | Path | Address | Provider | Set up with |
 |---|---|---|---|
 | tailnet (private) | `https://<node>.<tailnet>.ts.net:<its own port>/` (taken from the top of the app range, never the app's own port: in LAN mode that port already answers plain HTTP on every interface, decision 133) | Tailscale (`tailscale serve`) | `sudo ... bootstrap --with-tailscale`, then `sudo tailscale up` and approve the login URL; enable **MagicDNS + HTTPS certificates** in the Tailscale admin console (DNS settings) |
-| your own proxy | `https://<your hostname>/` | your reverse proxy (Nginx Proxy Manager, Traefik…) keeps the certificate | ports 80/443 already go to another machine: point the hostname's DNS at your home IP, forward it in your proxy to `http://<this machine's LAN IP>:<app port>` with WebSockets on, then **Publish… → Your own proxy** with the hostname and the proxy machine's LAN IP (`harbor expose <app> --via proxy --host <fqdn> --proxy-from <ip>`). Harbor only tells the app about the name and trusts forwarded headers from that IP |
+| your own proxy | `https://<your hostname>/` | your reverse proxy (Nginx Proxy Manager, Traefik…) keeps the certificate | ports 80/443 already go to another machine: point the hostname's DNS at your home IP, forward it in your proxy to `http://<this machine's LAN IP>:<app port>` with WebSockets on, then the app's page → **Access** → **Add an address…** → **Through my own proxy…** with the hostname and the proxy machine's LAN IP (`harbor expose <app> --via proxy --host <fqdn> --proxy-from <ip>`). Harbor only tells the app about the name and trusts forwarded headers from that IP |
 | public | `https://<your hostname>/` | Caddy (Let's Encrypt) | `sudo ... bootstrap --with-public-proxy`; create an A/AAAA record for each hostname pointing at this host; ports 80 and 443 must be reachable from the internet |
 
 ```sh
@@ -1603,9 +1600,19 @@ harbor unexpose erp --via public --host erp.example.com             # withdraw o
 harbor expose --ui --via tailnet                    # Harbor itself on your tailnet (never public)
 ```
 
-In the console, **Add an address…** → *A domain of yours…* and **Manage…** are on the app's **Access** tab and on the Publishing page. A healthy
-address shows just its link; the state, the reason and the last check appear only when it is not
-*active*; the Platform page shows Tailscale enrollment and proxy state.
+**In the console: Who can open my apps** (in the menu; *Access* at the bottom of a phone; called *Publishing* until 0.59)
+
+- **Three cards** say how each way in stands: your home network, Tailscale, the internet. Their links open the settings.
+- **One table** has a row for every app: *Home*, *Tailscale* and *Internet*, and what the app **asks for**. A tick opens
+  the app at that address; a dash means no. Problems come first.
+- **Asks for** says only what Harbor knows: *Harbor password*, *Its own login*, *Nothing*, or *No Harbor password* when the
+  app's package does not say whether it has a login. It is amber when such an app is on the internet.
+- **Find an app or an address** filters the table: part of a name, a domain, a port, or a pasted address.
+- **Change** opens the app's page on **Access**. There you turn its password and Tailscale on or off, add a domain or your
+  own proxy (**Add an address…**), and choose the main address or withdraw one (**Manage…**).
+- **Fix** stands there instead when something is wrong. The app's page then says what, and what to do.
+
+Harbor's own address on Tailscale, and which apps are on Tailscale, are in **Settings → Remote access**.
 
 Notes:
 
@@ -1648,8 +1655,8 @@ Notes:
 
 An address on your tailnet can be reached from every device on it, including people you share the tailnet with.
 **A new Harbor** gives every app its own tailnet address as soon as Tailscale is connected. **A Harbor that already has
-apps** asks once on the **Publishing** page; *Not now* leaves them as they are. The switch is **Publishing → Every app
-on Tailscale** (decisions 177, 197):
+apps** asks once in **Settings → Remote access**; *Not now* leaves them as they are. The switch is **Settings → Remote access →
+Every app on Tailscale** (decisions 177, 197):
 
 - **Turning it on** shows the apps that will get an address and asks first ("any device on your tailnet
   can reach it"). It is refused, with the step to take, while Tailscale is not ready (not installed, not
@@ -1664,7 +1671,7 @@ on Tailscale** (decisions 177, 197):
 - **New installs**: the install review says the app also gets a Tailscale address once it runs. For an
   app whose first visitor creates the owner account (or that ships a default login), the review warns
   that this page is reachable from your tailnet as soon as it runs: create the account right after
-  install, or switch it off in its drawer while it installs.
+  install, or switch it off on the app's page while it installs.
 - **Keep one app off**: open the app → **Access** → switch **On Tailscale** off. If it has an address, the review
   withdraws it, and Harbor keeps the app off from then on. Switch it back on to let Harbor publish it again.
 - **If one fails** (no free port, Tailscale refused it), Harbor tries **once per start** of Harbor, shows
@@ -1678,7 +1685,7 @@ on Tailscale** (decisions 177, 197):
 
 ### Choosing apps for Tailscale in bulk, and at install (since 0.37.0)
 
-- **Publishing → Apps on Tailscale** lists every app with a checkbox: ticked = it has a
+- **Settings → Remote access → Apps on Tailscale** lists every app with a checkbox: ticked = it has a
   tailnet address. Tick or untick apps (or use **Select all** / **Select none**), then **Review N changes**:
   the dialog lists the apps that get an address (with the address each will have) and the ones that lose
   theirs, plus any app that cannot change and why (for example *no free port left*). **Apply** sends them
@@ -1690,7 +1697,7 @@ on Tailscale** (decisions 177, 197):
   (or `--no-tailnet`).
 - **An address in a review is not live yet.** The review of a *Publish* shows the address it will create as
   plain text, "(once you approve)". Nothing answers there until you approve and the operation has run;
-  the address then appears in the app's drawer, on Publishing and in the tray.
+  the address then appears on the app's page, on *Who can open my apps* and in the tray.
 
 ```sh
 harbor tailscale every-app                          # on/off, waiting reason, where each app stands
@@ -1706,7 +1713,7 @@ harbor tailscale every-app off                      # stop; nothing is withdrawn
    record for your domain pointing at it. Behind a home router, forward ports 80 and 443 to this machine.
 2. Add the domain in the same page. Harbor resolves it and says *Points here*, *Points elsewhere* (with
    the address it found) or *No DNS record yet*; *Re-check* after DNS has spread.
-3. Open the app → **Access** → **Add an address…** → **A domain of yours…** (or **Publishing** → *Add a domain…*). Type the name; the dialog shows the DNS record to create and checks it. Caddy requests the Let's Encrypt
+3. Open the app → **Access** → **Add an address…** → **A domain of yours…** (*Who can open my apps* → **Change** leads there too). Type the name; the dialog shows the DNS record to create and checks it. Caddy requests the Let's Encrypt
    certificate as soon as the address is added and renews it; the address is *pending* for a minute and
    then *active*. Apps without their own login get a generated password unless you opt out.
 

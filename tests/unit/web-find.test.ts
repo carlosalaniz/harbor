@@ -62,7 +62,9 @@ describe('searching the console', () => {
     ['logs', 'settings/troubleshoot'],
     ['help', 'settings/help'],
     ['manual', 'settings/help'],
-    ['who can open', 'settings/reach'],
+    ['who can open', 'page/publishing'],
+    ['publish', 'page/publishing'],
+    ['sharing', 'page/publishing'],
     ['docker', 'page/platform'],
     ['install', 'page/store'],
   ])('%s finds %s', (typed, key) => {
