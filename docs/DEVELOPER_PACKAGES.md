@@ -407,12 +407,12 @@ presentation:
   tagline: Short line shown on the card
   category: productivity         # productivity media files automation network developer ai security finance home other
   icon: icon.svg
-  gallery: [shot-1.png, shot-2.png]   # up to 6 screenshots (png/jpg/webp ≤ 1 MiB); a strip on the install page
+  gallery: [shot-1.png, shot-2.png]   # up to 6 screenshots (png/jpg/webp ≤ 1 MiB); a strip on the app's page
   developer: You
   website: https://example.com
-  source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the install page
+  source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the app's page
   releaseNotes: What changed in this revision (shown before an update)
-  sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Needs …" on the install page
+  sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Space it needs" on the app's page
   keywords: ["type: network", ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to
                                  # 20 of 40 chars; "type: …" names the type in the App Store (below)
   recommended: true              # Harbor >= 0.58.0: in the Store's Recommended row. Official catalog only; ignored elsewhere
@@ -430,7 +430,7 @@ Name the type with one search word, in quotes: `"type: photos"`. The words Harbo
 `productivity` becomes *work*, `finance` becomes *money*, `home` becomes *household*; the others keep their name). No new `minHarbor` is
 needed: Harbor 0.58 accepts the word and only searches it.
 
-**The README is shown too** (since 0.58.0), on the install page under *Notes about <app>* and with
+**The README is shown too** (since 0.58.0), on the app's page behind *Notes from its package* and with
 `harbor catalog readme <id>`. Harbor reads a small part of Markdown: headings, lists, tables, code, bold, and `https://`
 links. HTML stays visible as text, a picture shows only its description, and any other link is plain text. Put what a new
 user needs there: the login, the limits, what to do first.

@@ -1,55 +1,48 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AddressOptionsDto, CatalogItemDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
 import { api } from '../../api';
-import { nextStepText } from '../access-text';
+import { nextStepText, openAppText, ownLoginText } from '../access-text';
 import { linkCandidates } from '../app-links';
-import { Dialog, FolderPicker, copiesOf } from '../components';
+import { FolderPicker, InPage, copiesOf } from '../components';
 import { defaultCopyName, installView, nameProblem } from '../copies';
-import { DefaultLogin } from '../DefaultLogin';
 import { FormatDriveDialog } from '../FormatDriveDialog';
-import type { InternetMode } from '../internet-text';
-import { PackageNotes } from '../ReadmeView';
+import { internetLabel, type InternetMode } from '../internet-text';
+import { reachText } from '../reach-text';
+import { usePackageNotes } from '../ReadmeView';
 import type { Action } from '../store';
-import { AccessStep } from './AccessStep';
-import { AdvancedStep } from './AdvancedStep';
-import { AppIntro } from './AppIntro';
-import { CopyNotice, RemovedCopyNotice } from './CopyNotice';
-import { InstalledCopies } from './InstalledCopies';
-import { InternetStep } from './InternetStep';
-import { LinksStep } from './LinksStep';
+import { PageWindow } from '../window';
+import { AppPage } from './AppPage';
+import { stillNeeded } from './app-facts';
+import { InstallPage } from './InstallPage';
 import { chosenLocation } from './location';
-import { FilesStep, OwnFolderChoices } from './OwnFolders';
+import { FilesPage, MorePage, NotesPage, PlacePage, ReachPage, WayOutPage, driveName } from './pages';
 import { freeBytes } from './sizes';
-import { StorageStep } from './StorageStep';
 
-// Which of the page's choices are open (behind "Change").
-export type Changing = { storage: boolean; access: boolean; internet: boolean };
+type Page = 'install' | 'notes' | 'place' | 'reach' | 'internet' | 'files' | 'more';
 
-// An app's page in the Store: everything the operator picks lives here, so nothing typed is lost when a part of the
-// page closes; the parts themselves, in the order they show, are the components next to this file.
-export function InstallWizard({ item, instances = [], installed = 0, mode: startMode = 'page', onClose, onStart, onRemovePackage, onOpenInstance }: { item: CatalogItemDto; instances?: InstanceSummary[]; installed?: number; mode?: 'page' | 'copy'; onClose: () => void; onStart: (a: Action) => void; onRemovePackage?: () => void; onOpenInstance?: (i: InstanceSummary) => void }) {
-  // Decision 170: an installed app's page opens the copy you have; "Add another copy…" (copyable apps only)
-  // turns it into the install page, which says it is a separate copy and asks for its name (prefilled
-  // with the name the daemon proposes, e.g. immich-2).
+// An app in the App Store, in one window: its page, the install page behind it, and a page for each choice. Everything the
+// operator picks lives here, so nothing typed is lost on the way back; the pages are the files next to this one.
+export function InstallWizard({ item, from, instances = [], onClose, onStart, onRemovePackage, onOpenInstance }: { item: CatalogItemDto; from: string; instances?: InstanceSummary[]; onClose: () => void; onStart: (a: Action) => void; onRemovePackage?: () => void; onOpenInstance?: (i: InstanceSummary) => void }) {
+  // Decision 170: an installed app's page opens the copy you have; "Add another copy" (copyable apps only) opens the
+  // install page, which says it is a separate copy and asks for its name (prefilled with the name the daemon proposes,
+  // e.g. immich-2). A one-copy app whose only copy was removed with its data kept brings that copy back instead of
+  // offering an install the daemon refuses (decision 170: no dead buttons).
+  const [page, setPage] = useState<Page | null>(null);
   const copies = copiesOf(item.id, instances);
   const copyable = item.multiInstance !== false;
-  const [mode, setMode] = useState<'page' | 'copy'>(startMode);
-  const view = installView(item, instances, mode);
-  // 'reinstall': a one-copy app whose only copy was removed with its data kept — its page brings that copy
-  // back instead of offering an install the daemon refuses (decision 170: no dead buttons)
-  const appPage = view === 'page' || view === 'reinstall';
-  const copyMode = view === 'copy';
-  const [name, setName] = useState(() => (copies.active.length > 0 ? defaultCopyName(item, instances) : ''));
+  const copyMode = copies.active.length > 0;
+  const notes = usePackageNotes(item.id);
+  const [name, setName] = useState(() => (copyMode ? defaultCopyName(item, instances) : ''));
   const nameTrim = name.trim();
-  // the same check, shown next to whichever name field is on screen (the copy notice, or Advanced)
+  // the same check, shown next to whichever name field is on screen (the copy notice, or More options)
   const nameError = nameProblem(name, instances, copyMode);
-  const nameBlocked = nameError !== null;
   // Decision 126: which installed app satisfies each link ('' = none, optional links only).
   const [linkPick, setLinkPick] = useState<Record<string, string>>({});
   const linkSel = (l: CatalogItemDto['links'][number]) => linkPick[l.id] ?? (l.optional ? '' : (linkCandidates(l, instances)[0]?.id ?? ''));
   const links = Object.fromEntries(item.links.filter((l) => linkSel(l)).map((l) => [l.id, { instanceId: linkSel(l) }]));
-  const missingLink = item.links.some((l) => !l.optional && !linkSel(l));
-  const [gallery, setGallery] = useState<number | null>(null); // decision 164: the enlarged screenshot, if any
+  const missingLinks = item.links.filter((l) => !l.optional && !linkSel(l));
+  // values the app needs from the operator (decision 125): in memory only, sent with the approval of the review
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
   // storage claim id -> host folder ('' = managed volume)
   const [folders, setFolders] = useState<Record<string, string>>({});
   const [picking, setPicking] = useState<string | null>(null); // claim id being chosen
@@ -81,11 +74,11 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
     );
   }, []);
   const localOk = !item.requiresHttps || (addr?.local.kind ?? 'loopback') !== 'http';
-  const mainChoices: { id: string; label: string; ok: boolean }[] = addr
+  const mainChoices: { id: string; label: string; sub: string; ok: boolean }[] = addr
     ? [
-        { id: 'local', label: addr.local.kind === 'loopback' ? 'This machine only' : `Your home network — ${addr.local.kind}://${addr.local.host}`, ok: localOk },
-        ...(addr.tailnet ? [{ id: 'tailnet', label: `Tailscale — https://${addr.tailnet.hostname}`, ok: true }] : []),
-        ...(item.access?.keepPrivate ? [] : addr.domains).map((d) => ({ id: `public:${d}`, label: `Your domain — https://${d}`, ok: true })),
+        { id: 'local', label: addr.local.kind === 'loopback' ? 'This machine only' : 'Your home network', sub: addr.local.kind === 'loopback' ? 'No other device can open it' : `${addr.local.kind}://${addr.local.host}`, ok: localOk },
+        ...(addr.tailnet ? [{ id: 'tailnet', label: 'Tailscale', sub: `https://${addr.tailnet.hostname}`, ok: true }] : []),
+        ...(item.access?.keepPrivate ? [] : addr.domains).map((d) => ({ id: `public:${d}`, label: `Your domain ${d}`, sub: `https://${d}`, ok: true })),
       ]
     : [];
   const mainSel = mainPick ?? mainChoices.find((m) => m.ok)?.id ?? null;
@@ -97,13 +90,9 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
   const tailnetReq = offerTailnet && tailnetPick !== null && tailnetPick !== tailnetPolicyOn ? { tailnet: tailnetPick } : {};
   const [askPassword, setAskPassword] = useState(item.access?.askByDefault ?? true); // decision 195; on unless the app asks itself
   const external = item.claims.filter((c) => c.external);
-  const missingRequired = external.some((c) => c.external!.required && !(folders[c.id] ?? '').trim());
   const storage = Object.fromEntries(Object.entries(folders).filter(([, v]) => v.trim()).map(([k, v]) => [k, { hostPath: v.trim() }]));
-  // The enforced package dir: <candidate>/<packageId>. The home itself
-  // (<dir>/<instanceName>) is created at apply time from the planned name,
-  // so the instance name is NOT part of the dir (the wizard cannot know the
-  // unique -2 suffix before planning). The preview below shows the full home
-  // path for honesty; only the package dir is sent.
+  // Only the package folder is sent (<candidate>/<packageId>): the app's own folder gets its name at apply time, with the
+  // -2 the daemon may add.
   const slugName = name.trim() || item.id;
   const dataCandidate = (candidates ?? []).find((cd) => cd.label.startsWith('Harbor data folder')) ?? null;
   const roomiest = (candidates ?? [])
@@ -115,9 +104,8 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
   const driveWins = roomiest !== null && (localFree === null || (freeBytes(roomiest) ?? 0) > localFree);
   const place = placePick ?? (driveWins && item.claims.some((c) => c.external) ? 'external' : 'local');
   const location = chosenLocation(place, driveDir, candidates, devices, dataCandidate);
-  const { driveCandidate, formattedDrive, locationNeedsFormat, locationBlocked } = location;
+  const { driveCandidate, formattedDrive, locationDrive, unmountedDrive, locationNeedsFormat, locationNeedsMount, locationBlocked } = location;
   const locationDir = place === 'local' ? (dataCandidate ? `${dataCandidate.dir}/${item.id}` : null) : driveCandidate ? `${driveCandidate.dir}/${item.id}` : null;
-  const locationHome = locationDir ? `${locationDir}/${slugName}` : null;
   const reloadStorage = () => {
     api.hostStorage().then(
       (s) => {
@@ -234,131 +222,138 @@ export function InstallWizard({ item, instances = [], installed = 0, mode: start
     crypto.getRandomValues(bytes);
     setPassphrase(btoa(String.fromCharCode(...bytes)).replace(/[^a-zA-Z0-9]/g, '').slice(0, 24) || 'harbor-recovery-key');
   };
-  // Decision 148: summaries in plain words, the choices behind "Change", everything that can wait
-  // (name, own passphrase, own folders, versions) behind "Advanced".
-  const [changing, setChanging] = useState<Changing>({ storage: false, access: false, internet: false });
   // decision 184: internet access; the package's default unless the operator picks another
   const internetDefault: InternetMode = item.internet ?? 'direct';
   const [internetPick, setInternetPick] = useState<InternetMode>(internetDefault);
-  const [howOpen, setHowOpen] = useState(false);
-  const sectionId = useId();
-  const optionalFolders = external.filter((c) => !c.external!.required);
   // apps about your own films, music or documents ask for the folder up front; for the others it is an option (#60)
-  const askFolders = ['media', 'files'].includes(item.presentation.category);
+  const optionalFolders = external.filter((c) => !c.external!.required);
+  const askFolders = optionalFolders.length > 0 && ['media', 'files'].includes(item.presentation.category);
+  const own = optionalFolders.length > 0 ? { claims: optionalFolders, folders, setFolders, setPicking } : null;
+  const chosenFolders = optionalFolders.filter((c) => (folders[c.id] ?? '').trim());
   const canAsk = item.login?.locked === null;
   const hasPassword = item.login?.locked === 'required' || (canAsk && askPassword);
-  // decision 195: an app behind Harbor's password has no account to create at the door
-  const nextStep = nextStepText(item, hasPassword);
-  const ownFolderChoices = optionalFolders.length > 0 ? <OwnFolderChoices optionalFolders={optionalFolders} folders={folders} setFolders={setFolders} setPicking={setPicking} /> : null;
+  const onTailscale = Boolean(addr?.tailnet) && (mainSel === 'tailnet' || alsoTailnet);
+  const home = addr !== null && addr.local.kind !== 'loopback';
+  const onInternet = mainSel?.startsWith('public:') ? mainSel.slice('public:'.length) : null;
+  const reach = reachText({ home, tailscale: onTailscale, internet: onInternet !== null });
+  const urls = [home ? `${addr.local.kind}://${addr.local.host}` : null, onTailscale && addr?.tailnet ? `https://${addr.tailnet.hostname}` : null, onInternet ? `https://${onInternet}` : null].filter(Boolean).join(' · ');
+  const plain = external.filter((c) => (folders[c.id] ?? '').trim()).map((c) => c.purpose.toLowerCase());
+  const opens = `After a restart it opens when you ${customPass ? 'type its passphrase' : 'log in'}.`;
+  const encrypted = `Encrypted${customPass ? ' with your own passphrase' : ''}${plain.length ? `, except ${plain.join(' and ')} in your folder` : ''}`;
+  const placeName = place === 'local' ? 'This machine' : driveCandidate ? driveName(driveCandidate, devices) : (formattedDrive?.label ?? unmountedDrive?.label ?? locationDrive?.label ?? 'A drive');
+  const placeReady = !locationBlocked && (place === 'local' ? locationDir !== null : locationDir !== null || formattedDrive !== null);
+  const needs = stillNeeded({ item, nameError, mainBlocked, folders, secrets, missingLinks: missingLinks.map((l) => l.purpose), passphraseShort: locationMissingPass, place: { ready: placeReady, needsFormat: locationNeedsFormat, needsMount: locationNeedsMount, checking: candidates === null } });
+  const homeDir = locationDir ?? (formattedDrive && driveDir ? `${driveDir}/${item.id}` : null);
+  const typed = Object.fromEntries(Object.entries(secrets).filter(([, v]) => v !== ''));
+  const inMore = [copyMode ? null : 'name', item.links.length ? 'links to other apps' : null, own && !askFolders ? 'your own folders' : null, item.operatorSecrets.some((s) => s.optional) ? 'keys and passwords you can give it' : null, 'passphrase', 'technical details'].filter(Boolean).join(', ');
+  const moreText = inMore.charAt(0).toUpperCase() + inMore.slice(1);
+  const install = () =>
+    onStart({
+      kind: 'install',
+      packageId: item.id,
+      name: nameTrim,
+      storage,
+      ...(main ? { main } : {}),
+      ...tailnetReq,
+      ...(canAsk ? { login: askPassword } : {}),
+      ...(Object.keys(links).length ? { links } : {}),
+      ...(internetPick !== internetDefault ? { internet: internetPick } : {}),
+      ...(homeDir ? { location: { dir: homeDir, ...(customPass ? { passphrase } : {}) } } : {}),
+      ...(Object.keys(typed).length ? { secrets: typed } : {}),
+    });
+
+  // Back on the install page, the focus goes to the row that was open. Runs after the page put it on its own name.
+  const root = useRef<HTMLDivElement>(null);
+  const last = useRef<Page | null>(null);
+  useEffect(() => {
+    if (page === 'install' && last.current) root.current?.querySelector<HTMLElement>(`[data-row="${last.current}"]`)?.focus();
+    last.current = page === 'install' ? null : page;
+  }, [page]);
+  const toInstall = () => setPage('install');
+  const back = () => setPage(page === null || page === 'install' || page === 'notes' ? null : 'install');
+  const sub = () => {
+    switch (page) {
+      case 'place':
+        return <PlacePage item={item} onBack={toInstall} place={place} setPlace={setPlace} driveDir={driveDir} setDriveDir={setDriveDir} location={location} candidates={candidates} dataCandidate={dataCandidate} devices={devices} busyDevice={busyDevice} deviceError={deviceError} mount={mount} setFormatTarget={setFormatTarget} encrypted={encrypted} customPass={customPass} />;
+      case 'reach':
+        return <ReachPage item={item} onBack={toInstall} onClose={onClose} addr={addr} mainChoices={mainChoices} mainSel={mainSel} setMainPick={setMainPick} reach={reach} urls={urls} offerTailnet={offerTailnet} alsoTailnet={alsoTailnet} tailnetPolicyOn={tailnetPolicyOn} setTailnetPick={setTailnetPick} />;
+      case 'internet':
+        return <WayOutPage item={item} onBack={toInstall} value={internetPick} byDefault={internetDefault} onPick={setInternetPick} />;
+      case 'files':
+        return own && <FilesPage item={item} onBack={toInstall} own={own} />;
+      case 'more':
+        return (
+          <MorePage
+            item={item}
+            onBack={toInstall}
+            name={copyMode ? null : { value: name, set: setName, error: nameError }}
+            passphrase={{ on: customPass, setOn: setCustomPass, value: passphrase, set: setPassphrase, shown: showPass, setShown: setShowPass, make: genPassphrase }}
+            links={{ instances, pick: linkSel, set: (linkId, instanceId) => setLinkPick((p) => ({ ...p, [linkId]: instanceId })) }}
+            own={askFolders ? null : own}
+            secrets={{ values: secrets, set: setSecrets }}
+            storedAt={homeDir ? `${homeDir}/${slugName}` : 'Not known yet'}
+          />
+        );
+      case 'install':
+      case 'notes':
+      case null:
+        return null;
+    }
+  };
   return (
-    <Dialog title={item.name} onClose={onClose} wide>
-      {copyMode && <CopyNotice item={item} copies={copies} name={name} setName={setName} nameTrim={nameTrim} nameError={nameError} nameBlocked={nameBlocked} />}
-      {!appPage && !copyMode && copies.removed.length > 0 && copyable && <RemovedCopyNotice item={item} copies={copies} onOpenInstance={onOpenInstance} />}
-      <AppIntro item={item} gallery={gallery} setGallery={setGallery} />
-      {item.availability === 'available' && <PackageNotes id={item.id} name={item.name} />}
-      {appPage ? (
-        <InstalledCopies item={item} instances={instances} copies={copies} copyable={copyable} view={view} sectionId={sectionId} onAddCopy={() => setMode('copy')} onClose={onClose} onStart={onStart} onOpenInstance={onOpenInstance} />
-      ) : (
-        <>
-          {item.defaultCredentials && <DefaultLogin creds={item.defaultCredentials} />}
-          <StorageStep
-            item={item}
-            sectionId={sectionId}
-            place={place}
-            setPlace={setPlace}
-            driveDir={driveDir}
-            setDriveDir={setDriveDir}
-            location={location}
-            candidates={candidates}
-            dataCandidate={dataCandidate}
-            devices={devices}
-            busyDevice={busyDevice}
-            deviceError={deviceError}
-            mount={mount}
-            setFormatTarget={setFormatTarget}
-            external={external}
-            folders={folders}
-            setPicking={setPicking}
-            customPass={customPass}
-            howOpen={howOpen}
-            setHowOpen={setHowOpen}
-            changing={changing}
-            setChanging={setChanging}
-          />
-          {askFolders && ownFolderChoices && <FilesStep item={item} sectionId={sectionId} ownFolderChoices={ownFolderChoices} />}
-          <AccessStep
-            item={item}
-            sectionId={sectionId}
-            addr={addr}
-            mainChoices={mainChoices}
-            mainSel={mainSel}
-            setMainPick={setMainPick}
-            mainBlocked={mainBlocked}
-            onClose={onClose}
-            offerTailnet={offerTailnet}
-            alsoTailnet={alsoTailnet}
-            tailnetPolicyOn={tailnetPolicyOn}
-            setTailnetPick={setTailnetPick}
-            askPassword={askPassword}
-            setAskPassword={setAskPassword}
-            hasPassword={hasPassword}
-            changing={changing}
-            setChanging={setChanging}
-          >
-            <InternetStep item={item} sectionId={sectionId} internetDefault={internetDefault} internetPick={internetPick} setInternetPick={setInternetPick} changing={changing} setChanging={setChanging} />
-          </AccessStep>
-          {item.links.length > 0 && <LinksStep item={item} instances={instances} linkSel={linkSel} linkPick={linkPick} setLinkPick={setLinkPick} />}
-          <AdvancedStep
-            item={item}
-            copyMode={copyMode}
-            name={name}
-            setName={setName}
-            nameError={nameError}
-            nameBlocked={nameBlocked}
-            customPass={customPass}
-            setCustomPass={setCustomPass}
-            passphrase={passphrase}
-            setPassphrase={setPassphrase}
-            showPass={showPass}
-            setShowPass={setShowPass}
-            genPassphrase={genPassphrase}
-            ownFolderChoices={askFolders ? null : ownFolderChoices}
-            storedAt={locationHome ?? (formattedDrive && driveDir ? `${driveDir}/${item.id}/${slugName}` : '…')}
-            installed={installed}
-            onRemovePackage={onRemovePackage}
-          />
-          {picking && (
-            <FolderPicker
-              title={`Folder for ${external.find((c) => c.id === picking)?.purpose ?? 'this app'}`}
-              hint={external.find((c) => c.id === picking)?.external?.hint}
-              initial={folders[picking] || null}
-              onClose={() => setPicking(null)}
-              onPick={(p) => {
-                setFolders((f) => ({ ...f, [picking]: p }));
-                setPicking(null);
-              }}
+    <>
+      <PageWindow
+        title={item.name}
+        small
+        page={page}
+        onBack={back}
+        onClose={onClose}
+        list={<AppPage item={item} from={from} instances={instances} copies={copies} copyable={copyable} view={installView(item, instances, 'page')} hasNotes={notes !== null} onInstall={() => setPage('install')} onNotes={() => setPage('notes')} onClose={onClose} onStart={onStart} onOpenInstance={onOpenInstance} onRemovePackage={onRemovePackage} />}
+      >
+        <div ref={root} className="install-pages">
+          {page === 'install' && (
+            <InstallPage
+              item={item}
+              copy={copyMode ? { copies, name, setName, error: nameError } : null}
+              asks={{ folders: external.filter((c) => c.external!.required) }}
+              folders={folders}
+              setPicking={setPicking}
+              secrets={secrets}
+              setSecrets={setSecrets}
+              missingLinks={missingLinks}
+              addressMissing={mainBlocked}
+              place={{ value: placeName, warn: candidates !== null && !placeReady }}
+              encrypted={`${encrypted}. ${opens}`}
+              reach={reach}
+              password={{ state: canAsk ? 'choice' : item.login?.locked === 'required' ? 'required' : 'none', on: askPassword, set: setAskPassword, sub: ownLoginText(item.name, item.access), open: hasPassword ? null : openAppText(item.name, item.access) }}
+              internet={{ label: internetLabel(internetPick), asked: internetPick === internetDefault && internetDefault !== 'direct' }}
+              files={askFolders ? (chosenFolders.length ? (chosenFolders.length === 1 ? 'In your folder' : `In ${chosenFolders.length} folders`) : 'With the app') : null}
+              more={moreText}
+              next={nextStepText(item, hasPassword)}
+              needs={needs}
+              onOpen={setPage}
+              onClose={onClose}
+              onBack={() => setPage(null)}
+              onInstall={install}
             />
           )}
-          <p className="next-step muted small">{nextStep}</p>
-          <div className="row end">
-            <button className="btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              className="btn primary"
-              disabled={item.availability !== 'available' || nameBlocked || mainBlocked || missingRequired || missingLink || locationMissingPass || locationBlocked || (place === 'local' && !locationDir) || (place === 'external' && !locationDir && !formattedDrive)}
-              onClick={() => onStart({ kind: 'install', packageId: item.id, name: nameTrim, storage, ...(main ? { main } : {}), ...tailnetReq, ...(canAsk ? { login: askPassword } : {}), ...(Object.keys(links).length ? { links } : {}), ...(internetPick !== internetDefault ? { internet: internetPick } : {}), ...(locationDir ? (customPass ? { location: { dir: locationDir, passphrase } } : { location: { dir: locationDir } }) : formattedDrive && driveDir ? (customPass ? { location: { dir: `${driveDir}/${item.id}`, passphrase } } : { location: { dir: `${driveDir}/${item.id}` } }) : {}) })}
-              aria-label={`Install ${item.name} now`}
-              title={nameError ? nameError : locationBlocked ? (locationNeedsFormat ? 'This drive needs formatting as ext4 first' : 'Mount the drive before installing') : locationMissingPass ? 'The encryption passphrase needs 8+ characters' : undefined}
-            >
-              Install
-            </button>
-          </div>
-        </>
+          {page === 'notes' && notes !== null && <NotesPage item={item} onBack={() => setPage(null)} text={notes} />}
+          <InPage.Provider value={`Install ${item.name}`}>{sub()}</InPage.Provider>
+        </div>
+      </PageWindow>
+      {picking && (
+        <FolderPicker
+          title={`Folder for ${external.find((c) => c.id === picking)?.purpose ?? 'this app'}`}
+          hint={external.find((c) => c.id === picking)?.external?.hint}
+          initial={folders[picking] || null}
+          onClose={() => setPicking(null)}
+          onPick={(p) => {
+            setFolders((f) => ({ ...f, [picking]: p }));
+            setPicking(null);
+          }}
+        />
       )}
-      {formatTarget && (
-        <FormatDriveDialog d={formatTarget} onClose={() => setFormatTarget(null)} onFormat={() => format(formatTarget.name)} />
-      )}
-    </Dialog>
+      {formatTarget && <FormatDriveDialog d={formatTarget} onClose={() => setFormatTarget(null)} onFormat={() => format(formatTarget.name)} />}
+    </>
   );
 }

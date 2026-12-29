@@ -26,7 +26,9 @@ export interface Data {
 }
 
 export type Action =
-  | { kind: 'install'; packageId: string; name: string; storage?: Record<string, { hostPath: string }>; location?: { dir: string; passphrase?: string }; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
+  // secrets: what was typed on the install page for the app (decision 125). It fills the review in and is sent with the
+  // approval, never with the plan.
+  | { kind: 'install'; packageId: string; name: string; secrets?: Record<string, string>; storage?: Record<string, { hostPath: string }>; location?: { dir: string; passphrase?: string }; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
   // decisions 125/126/180: replace typed-in secrets (values asked in the review dialog), change link providers
   // and/or settings (the new values, from the app page's Settings → Change…)
   // decision 184: internet access (a mode, or 'default' to follow the package again)

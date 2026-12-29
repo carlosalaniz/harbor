@@ -1841,6 +1841,12 @@
           },
           "requireVpn": {
             "type": "boolean"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PermissionDto"
+            }
           }
         },
         "required": [

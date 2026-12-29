@@ -18,6 +18,17 @@ describe('bundled catalog', () => {
       }
     }
   });
+  it('says what an app asks to be allowed, and nothing for an app that asks nothing', () => {
+    const dir = cloneCatalog();
+    const image = `example/demo@${DIGEST_A}`;
+    writePackage(dir, 'demo', { manifest: `${MINIMAL_MANIFEST}permissions:\n  web: [net-admin]\n`, compose: MINIMAL_COMPOSE, images: { web: image } });
+    const index = path.join(dir, 'index.json');
+    const all = JSON.parse(readFileSync(index, 'utf8')) as { packages: Record<string, unknown> };
+    writeFileSync(index, JSON.stringify({ ...all, packages: { ...all.packages, demo: { revision: '1', dir: 'demo' } } }));
+    const items = listCatalog(dir);
+    expect(items.find((i) => i.id === 'demo')?.permissions).toEqual([{ service: 'web', permission: 'net-admin', label: expect.any(String) }]);
+    expect(items.find((i) => i.id === 'excalidraw')).not.toHaveProperty('permissions');
+  });
   it('rejects a package whose bytes changed after the inventory was written', () => {
     const dir = cloneCatalog();
     const readme = path.join(dir, 'excalidraw', 'README.md');

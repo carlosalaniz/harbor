@@ -58,6 +58,8 @@ export function StatusPill({ inst }: { inst: InstanceSummary }) {
 export const InPage = createContext<string | null>(null); // what the way back leads to
 interface DialogProps {
   title: string;
+  icon?: ReactNode; // before the name
+  lead?: ReactNode; // one quiet line under the name
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
@@ -69,16 +71,21 @@ export function Dialog(props: DialogProps) {
   if (back === null || (props.bare ?? null) !== null) return <DialogWindow {...props} />;
   return (
     <InPage.Provider value={null}>
-      <WindowPage title={props.title} back={back} onBack={props.onClose}>
+      <WindowPage title={props.title} icon={props.icon} lead={props.lead} back={back} onBack={props.onClose}>
         {props.children}
       </WindowPage>
     </InPage.Provider>
   );
 }
 // The keyboard follows: opening a page puts the focus on its name.
-function WindowPage({ title, back, onBack, children }: { title: string; back: string; onBack: () => void; children: ReactNode }) {
+function WindowPage({ title, icon, lead, back, onBack, children }: { title: string; icon?: ReactNode; lead?: ReactNode; back: string; onBack: () => void; children: ReactNode }) {
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus({ preventScroll: true }), []);
+  const name = (
+    <h2 ref={h} tabIndex={-1}>
+      {title}
+    </h2>
+  );
   return (
     <div className="window-page">
       <button type="button" className="sub-back" onClick={onBack}>
@@ -86,16 +93,24 @@ function WindowPage({ title, back, onBack, children }: { title: string; back: st
         <span className="visually-hidden">Back to </span>
         {back}
       </button>
-      <h2 ref={h} tabIndex={-1}>
-        {title}
-      </h2>
+      {icon || lead ? (
+        <header className="window-title">
+          {icon}
+          <div>
+            {name}
+            {lead && <p className="muted">{lead}</p>}
+          </div>
+        </header>
+      ) : (
+        name
+      )}
       {children}
     </div>
   );
 }
 
 // `bare` drops the heading row and closes on a click outside (the search box); the title is then only spoken.
-function DialogWindow({ title, children, onClose, wide = false, bare = null, onOutside = onClose }: DialogProps) {
+function DialogWindow({ title, icon, lead, children, onClose, wide = false, bare = null, onOutside = onClose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const headingId = useId(); // dialogs can nest (install page → folder picker); each needs its own label
@@ -150,7 +165,17 @@ function DialogWindow({ title, children, onClose, wide = false, bare = null, onO
   return (
     <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''}`} aria-labelledby={headingId}>
       <div className="dialog-head">
-        <h2 id={headingId}>{title}</h2>
+        {icon || lead ? (
+          <div className="window-title">
+            {icon}
+            <div>
+              <h2 id={headingId}>{title}</h2>
+              {lead && <p className="muted">{lead}</p>}
+            </div>
+          </div>
+        ) : (
+          <h2 id={headingId}>{title}</h2>
+        )}
         <button className="btn ghost icon" onClick={onClose} aria-label="Close dialog">
           ×
         </button>
@@ -215,11 +240,13 @@ export function EventList({ events }: { events: OperationDto['events'] }) {
   );
 }
 
-export function Copy({ text }: { text: string }) {
+// label: what is copied, in words; the button then says "Copy", and a password is not part of its name.
+export function Copy({ text, label }: { text: string; label?: string }) {
   return (
     <button
-      className="btn ghost icon"
-      aria-label={`Copy ${text}`}
+      type="button"
+      className={label ? 'btn small' : 'btn ghost icon'}
+      aria-label={`Copy ${label ?? text}`}
       title="Copy"
       onClick={() => {
         // navigator.clipboard needs a secure context; on http://harbor.local fall back to the selection trick
@@ -240,7 +267,7 @@ export function Copy({ text }: { text: string }) {
         }
       }}
     >
-      ⧉
+      {label ? 'Copy' : '⧉'}
     </button>
   );
 }
