@@ -17,6 +17,11 @@ What changed in Harbor, for the people who use it. The newest release is first. 
   *Messages to your phone* (Notifications in Settings). *Recovery key*, *Scripts and AI agents* and *Developer mode* have
   their own row. The search finds the old names, and old addresses lead to the new pages.
 - Calmer colours, dark and light, also on a phone.
+- Every page of Settings is a list of rows now. Click a row to change it.
+- *Account* shows where you are logged in. *Log out everywhere else* keeps this browser logged in.
+- *Recovery key*: *Check my paper* says if your twelve words are right, *Make a new key* is for a lost paper.
+- A token is ended with *Take back* (was *Revoke*).
+- Fixed: *Copy* inside a window did nothing when Harbor was opened over plain http.
 
 **Home**
 
