@@ -1724,12 +1724,14 @@ test('Notifications: new ones first, then the earlier ones; read, clear one, cle
   const row = (id: string, title: string, read: boolean, severity = 'info') => ({ id, createdAt: new Date(Date.now() - 3_600_000).toISOString(), kind: 'backup-failed', severity, title, body: '', instanceId: null, read, link: '#/settings/backups', actions: [] });
   let items = [row('n1', 'The backup did not finish', false, 'error'), row('n2', 'A backup is old', true)];
   const answer = () => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ unread: items.filter((i) => !i.read).length, items }) });
-  await page.route('**/v1/notifications**', (route) => route.fulfill(answer()));
+  await page.route('**/v1/notifications', async (route) => {
+    if (route.request().method() === 'DELETE') items = [];
+    await route.fulfill(answer());
+  });
   await page.route('**/v1/notifications/**', async (route) => {
     const url = route.request().url();
     if (url.includes('read')) items = items.map((i) => (url.includes('n2') ? i : { ...i, read: true }));
-    else if (url.includes('n2')) items = items.filter((i) => i.id !== 'n2');
-    else items = [];
+    else items = items.filter((i) => !url.endsWith(i.id));
     await route.fulfill(answer());
   });
   await login(page);
@@ -1739,7 +1741,9 @@ test('Notifications: new ones first, then the earlier ones; read, clear one, cle
   await expect(fresh.getByRole('listitem')).toHaveText([/^The backup did not finish.*Problem · Today/]); // a word, not only a colour
   await expect(earlier.getByRole('listitem')).toHaveText([/^A backup is old/]);
   // its name opens where it is fixed and marks it read; on the next visit it is an earlier one
+  const marked = page.waitForResponse((r) => r.url().endsWith('/v1/notifications/n1/read'));
   await fresh.getByRole('button', { name: 'The backup did not finish', exact: true }).click();
+  await marked;
   await expect(page).toHaveURL(/#\/settings\/backups$/);
   await page.goto('/#/notifications');
   await expect(fresh).toHaveCount(0);

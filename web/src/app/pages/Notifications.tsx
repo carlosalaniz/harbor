@@ -19,7 +19,11 @@ export function Notifications({ c, onOpenApp }: { c: Console; onOpenApp: (instan
   for (const i of items) if (!i.read) kept.current.add(i.id);
   const { fresh, earlier } = noteGroups(items, kept.current);
   const apply = (res: NonNullable<typeof n>) => c.patchData((d) => ({ ...d, notifications: res }));
-  const markRead = (id: string) => api.markNotificationRead(id).then(apply).catch(() => {});
+  const markRead = (id: string) => {
+    // at once: the click leaves this page, and coming back quickly must not find it new again
+    if (n) apply({ unread: Math.max(0, n.unread - 1), items: n.items.map((i) => (i.id === id ? { ...i, read: true } : i)) });
+    return api.markNotificationRead(id).then(apply).catch(() => {});
+  };
   const markAll = () =>
     api.markAllNotificationsRead().then(
       (res) => {
