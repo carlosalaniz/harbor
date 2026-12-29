@@ -34,4 +34,4 @@ export interface UnlockResult {
   left: number; // locks still there: a live run's, or one that is not old enough yet
 }
 
-export const LOCKED_NEXT = 'Another run may be using this place: wait for it to end. If a run was cut off (a power cut), Harbor clears its lock by itself before the next run, once it is 30 minutes old. To clear it yourself after that: Settings → Backups → More about the place → Unlock.';
+export const LOCKED_NEXT = 'Another run may be using this place: wait for it to end. If a run was cut off (a power cut), Harbor clears its lock by itself before the next run, once it is 30 minutes old. To clear it yourself after that: Settings → Backups → the place → Unlock.';

@@ -560,12 +560,12 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
   its data. Data you deleted with a full uninstall does not come back.
 - **An app you installed later** is not in Harbor any more. It keeps running with its data, but Harbor cannot manage it,
   and its internet limits and the password in front of it may stop working.
-  - Is it encrypted, or is the whole app on a drive? You get it back: Settings → Disks → *Adopt…*, or
+  - Is it encrypted, or is the whole app on a drive? You get it back: Settings → Disks → *Use it here…*, or
     `sudo /opt/harbor/bin/harbor adopt <folder of the app>`, with its passphrase or the 12 recovery words. An app without
     a passphrase of its own opens by itself at your next login, like before.
 - **An app you encrypted or moved later:** its old entry in Harbor knows only the place where the data was before. First
   choose **Uninstall completely** for that entry; the encrypted folder stays, because the entry does not know it. Then
-  adopt the folder as above. *Adopt* itself tells you when this is the case; do not uninstall an app before it says so.
+  use the folder as above. Harbor itself tells you when this is the case; do not uninstall an app before it says so.
 - **Settings, addresses, backup places and history** go back to that day.
 
 ### Failure states
@@ -632,38 +632,44 @@ own backup key (so the nightly runs need no one; it works after the first login 
 Harbor made, on any machine, even with plain `restic` (the words, lowercase, single spaces, are the
 password).
 
-**1. Add a place** (Settings → Backups → *Add a place*):
+**1. Add a place** (Settings → Backups → *Add a place…*):
 
 | Place | You fill in | Notes |
 |---|---|---|
 | Another disk | pick a mounted drive from the list (its folder is then `harbor-backups`), *Choose a folder…*, or type a folder under `/mnt/…` or `/media/…` | fast; same house as the original. A drive your desktop opened must first be handed to Harbor in Settings → Disks |
-| S3-compatible | endpoint, bucket, folder, access key ID + secret | Backblaze B2, Cloudflare R2, Wasabi, AWS, MinIO; a bucket with object lock keeps backups even a hacked machine cannot delete |
-| SFTP server | server, port, user, folder, a private key (no passphrase) | put the key's public half in the server's `authorized_keys`; Harbor shows the server key's fingerprint and pins it only after you click **Trust this key** (compare it first: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server). CLI: `harbor backup add sftp NAS … --host-key SHA256:…`, or answer *yes* at the prompt |
+| Cloud storage (S3) | endpoint, bucket, folder, access key ID + secret | Backblaze B2, Cloudflare R2, Wasabi, AWS, MinIO; a bucket with object lock keeps backups even a hacked machine cannot delete |
+| Another computer (SFTP) | server, port, user, folder, a private key (no passphrase) | put the key's public half in the server's `authorized_keys`; Harbor shows the server key's fingerprint and pins it only after you click **Trust this key** (compare it first: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server). CLI: `harbor backup add sftp NAS … --host-key SHA256:…`, or answer *yes* at the prompt |
 | Proton Drive (beta) | Proton email, password, the current 2FA code | through rclone's unofficial Proton backend: it can break when Proton changes things, pair it with another place |
-| An app that holds backups (since 0.54, e.g. IDrive) | nothing: install the app from the App Store, sign in on its own page, then *Add a place* → the app → *Test and add* | the app keeps the encrypted backups on this machine and sends them to its cloud; they are off this machine once it has (its page says when). The app itself is not backed up: after a dead disk, install it again and sign in, and it fetches them. Delete its data only after removing the place |
+| An app that holds backups (since 0.54, e.g. IDrive) | nothing: install the app from the App Store, sign in on its own page, then *Add a place…* → the app → *Test and add* | the app keeps the encrypted backups on this machine and sends them to its cloud; they are off this machine once it has (its page says when). The app itself is not backed up: after a dead disk, install it again and sign in, and it fetches them. Delete its data only after removing the place |
 
 Harbor tests a place before it saves it. An empty place is set up there and then; a place that already
 holds this Harbor's backups is simply ready; a place holding **another Harbor's** backups says so
 (see 4 below). Add as many places as you like ("B2", "USB disk", "Mom's NAS").
 
-**At a glance** (Settings → Backups, since 0.55): the top line says *Up to date* with a check, what did
-not back up, or *Backing up <app>* with one bar for the whole run (by size: each app weighs what its
-last backup held) and *Back up now* for every app that is on. The places are listed under it; *More
-about …* holds restoring from a place and removing it.
+**At a glance** (Settings → Backups): the line under the title says how many apps are backed up, when the last
+backup was and when the next one starts, or what did not back up. *Back up now* starts every app that is on, and one
+bar shows the whole run (by size: each app weighs what its last backup held). *Where they go* lists the places, each
+with its state (*Works*, *Does not answer*, *Another Harbor's backups*). Click a place to test it, change it, restore
+an app from it, or remove it. *What ran lately* (under *When*) lists the last runs.
 
-**2. Turn backups on per app.** Settings → Backups → *Apps*: one switch per app (it goes to every place
-that is ready, or to the places it already had), its own bar while it runs, *Up to date* once its last
-backup succeeded (*Up to date, except your own folder* when it uses one), *Back up now* per app, and *Back up every app*. An app that is not encrypted says so
-and has no switch. The app's own window (Home → the app → *Backups*) still picks places one by one and
-can give it its own start time.
+**2. Turn backups on.** Settings → Backups → *Apps* → *Back up every app* turns on every app you have now (each goes
+to every place that is ready, or to the places it already had). An app you install later starts without backups.
+Turning the switch off asks first; the backups you have stay. Under it is one row per app: when its last backup was,
+*Not backed up*, or why it cannot be backed up (an app that is not encrypted). Click an app to open its own window at
+*Backups* (also Home → the app → *Backups*). There you turn on that one app, pick its places, give it its own start
+time, back it up now, or go back to an earlier day.
 
-**3. The schedule** (Settings → Backups → Schedule): *How often* (*Every night*, *Once a week* with its
-day, or *Only when I ask*, which pauses scheduled backups; the start time sits on the same row, default
-02:00, picked as hour, minute and *AM/PM* (or a 24-hour clock where your browser reads time that way), in **your own time**: the time zone of the browser you save it from, whatever zone the machine runs in;
-a schedule saved before 0.55.1 is shown at the same moment in your time until you save it), **how far back you can restore** (*1 week* = 7 nightly points, *1 month* = 7 nightly + 4 weekly,
-*6 months* = 7 + 4 + 6 monthly, the default, or *Custom* with your own numbers; a sentence says what
-that means), and under *Advanced* the **longest pause per app** (default 5 min). *Save schedule*
-shows up once something changed. Apps go **one at a time**. Each one is first copied while it keeps
+**3. When** (Settings → Backups → *When*):
+
+- *How often*: *Every night*, *Once a week* with its day, or *Only when I ask* (nothing starts by itself). The start
+  time (default 02:00) is picked as hour, minute and *AM/PM*, or on a 24-hour clock where your browser reads time that
+  way. It is in **your own time**: the time zone of the browser you save it from, whatever zone the machine runs in. A
+  schedule saved before 0.55.1 is shown at the same moment in your time until you save it. Under *Advanced* is the
+  **longest pause per app** (default 5 min).
+- *How far back you can go*: *1 week* = 7 nightly points, *1 month* = 7 nightly + 4 weekly, *6 months* = 7 + 4 + 6
+  monthly (the default), or *My own numbers*. A sentence says what that means.
+
+Press *Save* on each page. Apps go **one at a time**. Each one is first copied while it keeps
 running (the slow part), then paused only to send what changed in the last minutes, then started
 again. The pause depends on how much changed, not on how big the app is: a 100 GB database usually
 pauses for seconds. If the last pass would take longer than your limit, the app keeps running, the
@@ -677,7 +683,7 @@ skipped, never forced open.
   those files; a notification says so, and the notice goes away with the next complete backup.
 - **A place left locked** by a run that was cut off (a power cut, a crash): the next run clears the lock by
   itself once every lock there is more than half an hour old. For a lock another machine left, this machine's clock
-  must also be synchronized. *More about …* → *Unlock* does the same without waiting for the next run. A lock that
+  must also be synchronized. Settings → Backups → the place → *Unlock* does the same without waiting for the next run. A lock that
   may belong to a running backup is left alone.
 - **A notification** also tells you when old backups could not be removed, when the weekly cleanup of a place failed,
   and when *Only when I ask* is on and nothing was backed up for two weeks.
@@ -692,9 +698,9 @@ kept aside stays until you press *Delete it* (or `harbor backup forget-previous 
 completely, so a wrong
 restore point costs nothing. Everything the app saved after the restore point is only in that copy.
 
-**4. Restore on a new machine.** Install Harbor, then Settings → Backups → *Add a place* with the same
-details. It shows *Another Harbor's backups*: type the old Harbor's 12 words, then *Restore apps from
-here* → pick the app and where it should live → review → *Restore here*. It comes back with the same
+**4. Restore on a new machine.** Install Harbor, then Settings → Backups → *Add a place…* with the same
+details. It shows *Another Harbor's backups*: open that place, type the old Harbor's 12 words, then *Restore an app from
+here…* → pick the app and where it should live → review → *Restore here*. It comes back with the same
 data and secrets on fresh ports (addresses differ). The app's package must be on this Harbor (bundled
 ones are; re-upload your own apps first). From then on this Harbor can back it up to the same place.
 
@@ -759,7 +765,7 @@ Rules and behaviour:
 
 ## 4a1. Removable drives (USB sticks, external disks)
 
-Plug in a drive and it appears under **Settings → Disks → Removable** and in the folder
+Plug in a drive and it appears in **Settings → Disks**, beside the machine's own disk, and in the folder
 picker's *Removable* section — mounted drives open like any disk, unmounted ones show *Mount*.
 Mounting puts the drive at `/mnt/<label>` (the label, lowercased and sanitized, or the device
 name); unmounting is the *Eject* button. Harbor only ever mounts removable media — system disks
@@ -769,8 +775,8 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
 `/mnt/<label>` already holds a drive, Mount says so — eject that one or give the new drive another label.
 
 - Insert and removal also raise a notification (one row per drive, resolved when it leaves).
-  A freshly inserted drive is mounted automatically (Settings → Disks has an
-  *Automatically mount inserted drives* toggle, on by default).
+  A freshly inserted drive is mounted automatically (Settings → Disks → *When you plug in a drive* →
+  *Make it ready to use*, on by default).
 - If a drive holding an app folder or a whole app is removed, Harbor stops the app to protect its data and the
   notification says which app lost its drive. Home shows *Needs its drive*; starting is refused
   (`DATA_MISSING`) until the drive (or a restored folder with its marker) is back at the same
@@ -778,7 +784,7 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   available once the app is stopped; not for a whole app, which needs its own drive or a restore
   from a backup); nothing is ever started against the wrong folder.
   When the right folder is back, Harbor starts the app again by itself
-  (*Automatically start apps when their drive returns*, on by default) and the
+  (*Start its apps again*, on by default) and the
   notification disappears. A whole app comes back locked: if nobody has logged in since the machine
   started, it starts after the next login (an app with its own passphrase, after you type it). An app you
   stopped yourself stays stopped.
@@ -786,8 +792,8 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   links to another place) and its data is encrypted and unlocked. Otherwise the start is refused with
   `DATA_MISSING`. If Harbor finds this while the app runs, it stops the app and a notification says why. Put the
   right drive or folder back, or restore the app from a backup.
-- A drive on the wrong filesystem (exFAT, NTFS, vfat — shown as *cannot hold
-  apps as-is*) can be converted in place: **Format…** next to the drive
+- A drive on the wrong filesystem (exFAT, NTFS, vfat — *Harbor must format it before
+  apps can use it*) can be converted in place: **Format…** next to the drive
   erases everything on it and formats it as ext4, then remounts it at the usual
   place so it qualifies for whole-app installs. Mounting such a drive would only
   dead-end (an app database on exFAT/NTFS is corruption, not portability), so
@@ -856,7 +862,7 @@ app's key to the kernel. Not sealed: the passwords Harbor generates for the app,
 Compose file and its container logs, which stay on the system disk (swap can hold copies of what an app
 has in memory). Unplug the drive and the app stops; plug it into
 another Harbor machine and it appears under **Settings → Disks → Found
-apps**, where *Adopt* (with the passphrase) installs it there with fresh
+on a drive**, where *Use it here…* (with the passphrase) installs it there with fresh
 ports. Only ext4 drives qualify for sealing (Harbor turns on the ext4 `encrypt`
 feature and sets fscrypt up by itself, at format time and again at install; a
 database on exFAT/NTFS is corruption, not portability — those show a *needs
@@ -1017,12 +1023,12 @@ right say how it is now, for example the time of the last backup or the free spa
 | Account: two-factor login | turn on a 6-digit authenticator code at login (QR code or typed key; asks for your password first); turn off with the password; lost the app? on the machine: `sudo /opt/harbor/bin/harbor account totp reset --local --config /etc/harbor/harbor.json` |
 | Account: password again | Harbor asks for your password again (and the two-factor code, if it is on) before anything that can change the whole machine: opening the terminal, *Restart* / *Shut down*, adding your own package or repository, *Uninstall completely*, turning on two-factor login. One answer lasts ten minutes in that browser. The `harbor` command on the machine itself is not asked, except to turn on two-factor login |
 | You: **Recovery key** | the 12 words that open your encrypted apps and backups when this machine dies: check the ones on your paper, or replace them |
-| You: **Look** | Harbor in *Auto* (follows the device), *Light* or *Dark*, over the *Picture of the day* (or your own picture) or flat *Harbor*; *Readability over pictures* (how solid cards are, per browser); your own picture (PNG/JPEG/WebP up to 6 MB), or **rotating wallpapers**: Harbor itself fetches a new picture on a schedule from Wikimedia Commons or Bing (no account) or from your favourite subreddits (needs a free Reddit "script" app key; the page walks you through it). The picture and its credit show on Home. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
+| You: **Look** | Harbor in *Auto* (follows the device), *Light* or *Dark*; the picture behind it: *Plain Harbor* (none), *A new one every day*, or *Your own picture* (PNG/JPEG/WebP up to 6 MB); where new pictures come from and how often: Harbor itself fetches them from Wikimedia Commons or Bing (no account) or from your favourite subreddits (needs a free Reddit "script" app key; the page walks you through it). The picture and its credit show on Home. *Get new pictures* off: Harbor asks nobody. *Easier to read over pictures* sets how solid the windows are, per browser. Harbor downloads pictures over https only and never from an address on this machine or your home network, not even when a site redirects there. |
 | Your data: **Backups** | which apps are copied, when and to where; add a place for the copies; restore (section 4g) |
-| Your data: **Disks** | disks with free space, removable drives (mount/eject, auto-mount/auto-start toggles), the Harbor data folder (`/srv/harbor`, where Harbor may create folders for you), folders currently used by apps, and a folder browser with *Create folder here* |
+| Your data: **Disks** | every disk with its free space; mount, eject or format a removable drive; what happens *When you plug in a drive*; apps *Found on a drive*; the space each app uses; *Folders of your own* that apps use, the Harbor data folder (`/srv/harbor`, where Harbor may create folders for you), and a folder browser with *Create folder here* |
 | Help: **Help and guide** | this guide, for the version you run (it opens on GitHub), the same guide as plain text from your own machine for when there is no internet, and where to ask a question or report a problem |
 | Help: **About Harbor** | the version, the licence, the installation ID, and what Harbor protects and what it does not |
-| This machine: **Machine and updates** | how busy the machine is, *Update to x.y.z* when a release is out, the automatic app-update default, the machine's name (shown in the browser tab too) and what it runs on, the tools behind Harbor (section 6), *Restart* and *Shut down* (each asks first) |
+| This machine: **Machine and updates** | how busy the machine is, *Update Harbor to x.y.z* when a release is out, *Update new apps by itself* (the default for apps you install later), the machine's name (shown in the browser tab too) and what it runs on, the tools behind Harbor (section 6), *Restart* and *Shut down* (each asks first) |
 | This machine: **Messages to your phone** | where Harbor sends its notifications: ntfy, a webhook or email (see *Notifications* below) |
 | This machine: **VPN and private links** | send apps through a VPN or keep them offline, and see which apps talk to each other |
 | For experts: **Scripts and AI agents** | tokens for programs that use Harbor (section 4) |
@@ -1106,8 +1112,8 @@ answering → **Open app**, a channel that failed → **Check channels**.
   the App Store, *Who can open my apps*, `harbor list` and notifications. A package can suggest it
   (`presentation.hideFromHome`); your choice wins. API-only apps have no *Open* button, only addresses.
 - **Wallpaper**: a new Harbor starts with the flat *Harbor* look and downloads no picture. Choose *Picture of the
-  day* in the setup wizard or in Settings → Look and Harbor gets a new picture every day (Wikimedia Commons
-  unless you pick another source; credit on Home); offline it keeps the last picture or flat Harbor. The other backgrounds are flat *Harbor* (light or dark,
+  day* in the setup wizard, or *A new one every day* in Settings → Look, and Harbor gets a new picture every day (Wikimedia Commons
+  unless you pick another source; credit on Home); offline it keeps the last picture or flat Harbor. The other backgrounds are *Plain Harbor* (light or dark,
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
   shows the picture).
 - CLI: `harbor look <app> --name Photos --glyph 📷 --color #3366ff`, `harbor look <app> --hide` / `--show`, `harbor look <app> --reset`; `harbor wallpaper`, `harbor wallpaper set --on --source wikimedia|bing|reddit [--subreddits a,b] [--every 24] [--reddit-client-id ID --reddit-secret-stdin]`, `harbor wallpaper next`; `harbor power restart|shutdown`.
@@ -1363,8 +1369,8 @@ says what the app gets:
 When Intel or AMD graphics sit next to an NVIDIA card Harbor cannot use yet, the app uses the Intel/AMD graphics
 and every screen also names the NVIDIA card and what to do for it. You allow the permission even on a machine
 without a card: a card added later is then used without a new question. *Settings → Machine and updates → Graphics card*,
-`harbor inspect <app>` and `harbor gpu` show what Harbor found. Adopting such an app from a drive asks the same
-question (*Settings → Disks → Adopt…*: tick *Allow … to do this*; CLI: `harbor adopt <home> --accept-permissions`;
+`harbor inspect <app>` and `harbor gpu` show what Harbor found. Using such an app from a drive asks the same
+question (*Settings → Disks → Use it here…*: tick *Allow … to do this*; CLI: `harbor adopt <home> --accept-permissions`;
 `harbor found-apps` lists the permissions).
 
 **Drivers: Harbor checks, you install** (decision 181). Harbor never installs, updates or removes the NVIDIA
@@ -1628,7 +1634,8 @@ console, like after a power cut.
 
 ## 6. Platform tools
 
-In the console: Settings → Machine and updates → *Tools behind Harbor*. Cockpit and Portainer wait behind *Show them*.
+In the console: Settings → Machine and updates → *Tools behind Harbor*. *Tailscale* and *Internet addresses* open their
+pages; *Cockpit and Portainer* have a page of their own, behind *Show them*. Versions and the other facts are in *Technical details*.
 
 - **Cockpit** (OS console): installed from Ubuntu repositories; `cockpit.socket` restricted to
   `127.0.0.1:9090`; log in with an OS account (not the Harbor administrator); self-signed certificate,

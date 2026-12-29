@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import type { GuideTopic } from '../guide';
 import { GROUPS, SECTIONS, type SectionId } from '../places';
 import { rowValues, type SettingsFacts } from '../settings-values';
 import { SubPage, listShown } from '../SubPage';
+import type { InstanceSummary } from '../../../../src/contracts/api';
 import { api } from '../../api';
 import { Help } from './Help';
-import { BackupsSettings } from './Backups';
+import { BackupsPage } from './backups/BackupsPage';
 import { TokensCard } from '../Tokens';
+import type { AppPage } from '../app-rows';
 import type { Console } from '../store';
 import { readTheme } from '../theme';
 import { Machine } from './settings/Machine';
@@ -36,19 +38,21 @@ const SECTION_GUIDE: Partial<Record<SectionId, [GuideTopic, string]>> = {
 
 // Settings is one list of rows (decision 357), the same on a phone and on a wide screen; each row opens its own page
 // with a way back. Names, groups and search words: ../places.ts; the grey words at the end: ../settings-values.ts.
-export function Settings({ c, section, onSection }: { c: Console; section?: string; onSection: (s: SectionId) => void }) {
+export function Settings({ c, section, onApp }: { c: Console; section?: string; onApp: (i: InstanceSummary, page: AppPage) => void }) {
   const place = SECTIONS.find((s) => s.id === section);
   if (!place || place.id === 'developer') return <SettingsList c={c} at={place?.id ?? null} />;
+  const head: Omit<ComponentProps<typeof SubPage>, 'children'> = { title: place.label, back: ['#/settings', 'Settings'], guide: SECTION_GUIDE[place.id], version: c.data.system?.version };
+  const own = section === 'backups' && <BackupsPage c={c} onApp={onApp} {...head} />; // draws its own head: a line and a button that say how it stands
+  if (own) return own;
   return (
-    <SubPage key={place.id} title={place.label} back={['#/settings', 'Settings']} guide={SECTION_GUIDE[place.id]} version={c.data.system?.version}>
+    <SubPage key={place.id} {...head}>
       {section === 'account' && <Account />}
       {section === 'recovery' && <RecoveryKey />}
       {section === 'appearance' && <Appearance c={c} />}
-      {section === 'backups' && <BackupsSettings c={c} />}
-      {section === 'storage' && <Storage />}
+      {section === 'storage' && <Storage c={c} />}
       {section === 'help' && <Help c={c} />}
       {section === 'about' && <About c={c} />}
-      {section === 'overview' && <Machine c={c} go={onSection} />}
+      {section === 'overview' && <Machine c={c} />}
       {section === 'notifications' && <Notifications />}
       {section === 'vpn' && <VpnAndLinks c={c} />}
       {section === 'scripts' && <TokensCard />}

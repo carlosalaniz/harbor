@@ -9,6 +9,7 @@ import './styles.css';
 import './styles/rows.css';
 import './styles/space.css';
 import './styles/settings.css';
+import './styles/settings-b.css';
 import './styles/access.css';
 import './styles/store.css';
 import './styles/shell.css';

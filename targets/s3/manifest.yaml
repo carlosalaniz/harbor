@@ -2,11 +2,11 @@ apiVersion: harbor/v1alpha1
 kind: BackupTarget
 metadata:
   id: s3
-  name: S3-compatible storage
+  name: Cloud storage (S3)
   description: Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO. Cheap and far away; buckets with object lock keep backups even a hacked machine cannot delete.
   status: stable
 release:
-  revision: "1"
+  revision: "2"
 transport: s3
 fields:
   - id: endpoint

@@ -46,6 +46,12 @@ export function toolStatus(t: ToolShape): ToolStatus {
   }
 }
 
+// The end of a tool's row in Settings → Machine and updates: one or two words.
+export function toolRow(t: ToolShape): { value: string; warn: boolean } {
+  const st = toolStatus(t);
+  return { value: st.label === 'Ready' ? 'Works' : st.label, warn: st.tone === 'warn' || st.tone === 'bad' };
+}
+
 const FACTS: Record<string, string> = { dnsName: 'Name on Tailscale', tailnet: 'Tailnet', tailscaleIps: 'Tailscale addresses', httpsEnabled: 'HTTPS certificates', magicDnsEnabled: 'MagicDNS', online: 'Online', keyExpiry: 'Node key expires', adminConsole: 'Admin console', adminApi: 'Caddy admin API', publicIp: 'Public address' };
 export function toolFacts(facts: Record<string, string | boolean | null> | undefined): [string, string][] {
   return Object.entries(facts ?? {})

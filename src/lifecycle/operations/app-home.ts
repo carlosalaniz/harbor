@@ -36,7 +36,7 @@ export async function createAppHomeForInstall(run: OpRun, op: OperationRow, plan
   switch (secret.kind) {
     case 'adopted': {
       const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-      if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Adopt the app again from Storage.' });
+      if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Choose Use it here again in Settings → Disks.' });
       // A folder from another machine: the record does not know whether it
       // is sealed. Ask root once, then unlock it (or seal a never-sealed one
       // in place) before any volume is rooted inside.

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { expectRestart } from '../../connection';
 import { takeHarborUpdateRequest } from '../../harbor-update';
-import { type SectionId } from '../../places';
 import type { SelfUpdateStatusDto, SystemHostDto } from '../../../../../src/contracts/api';
 import { ApiError, api, isNoAnswer } from '../../../api';
-import { Dialog, Pill } from '../../components';
+import { Dialog } from '../../components';
 import { Tools } from '../Tools';
-import { PencilIcon } from '../../icons';
 import { fmtBytes, fmtUptime } from '../../format';
-import { gpuMachineText } from '../../gpu-text';
+import { gpuMachineText, gpuProblem } from '../../gpu-text';
+import { Technical } from '../../help';
+import { GoRow, InfoRow, RowGroup, SwitchRow, type Dot } from '../../rows';
+import { whenText } from '../../settings-values';
 import type { Console } from '../../store';
 import { updateLine } from '../../self-update-text.js';
 
@@ -83,66 +84,71 @@ function HarborUpdate({ c }: { c: Console }) {
   if (!st) return null;
   const line = st.applying ? updateLine(st.applying, st.current) : null;
   const running = line?.running ?? false;
+  const update = st.available && st.latest ? st.latest : null;
+  const tone: Dot = running || (!update && !st.error && !st.pending && st.checkedAt) ? 'ok' : update || st.error ? 'warn' : 'off';
   return (
-    <section className={`card harbor-update ${st.available ? 'attention-soft' : ''}`} aria-labelledby="hu-h">
-      <div className="row between wrap">
-        <div>
-          <h2 id="hu-h">Harbor {st.current}</h2>
-          <p className="muted small">
-            {st.available && st.latest
-              ? `Version ${st.latest.version} is available${st.latest.publishedAt ? ` (released ${new Date(st.latest.publishedAt).toLocaleDateString()})` : ''}.`
-              : st.pending
-                ? `${st.pending}.`
-                : st.error
-                  ? `Could not check for updates: ${st.error}`
-                  : st.checkedAt
-                    ? `Up to date · checked ${new Date(st.checkedAt).toLocaleTimeString()}`
-                    : 'Not checked yet.'}
-          </p>
-        </div>
-        <div className="row wrap">
-          <button className="btn" onClick={() => void check()} disabled={busy || Boolean(running)}>
-            Check now
+    <>
+      <InfoRow
+        label={`Harbor ${st.current}`}
+        dot={tone}
+        warn={Boolean(st.error) && !update}
+        sub={
+          update
+            ? `Version ${update.version} is available${update.publishedAt ? ` · released ${new Date(update.publishedAt).toLocaleDateString()}` : ''}`
+            : st.pending
+              ? `${st.pending}.`
+              : st.error
+                ? `Could not check for updates: ${st.error}`
+                : st.checkedAt
+                  ? `Up to date · checked ${whenText(st.checkedAt)}`
+                  : 'Not checked yet'
+        }
+      >
+        <button className="btn small" onClick={() => void check()} disabled={busy || running}>
+          Check now
+        </button>
+        {update && !running && (
+          <button className="btn small primary" onClick={() => setConfirm(true)} disabled={busy}>
+            Update Harbor to {update.version}
           </button>
-          {st.available && !running && (
-            <button className="btn primary" onClick={() => setConfirm(true)} disabled={busy}>
-              Update Harbor to {st.latest?.version}
+        )}
+      </InfoRow>
+      {(update?.notes || line || msg || cuts) && (
+        <li className="row-more">
+          {update?.notes && (
+            <details>
+              <summary className="muted small">What is new in {update.version}</summary>
+              <pre className="code wrap notes">{update.notes}</pre>
+              {update.url && (
+                <a className="small" href={update.url} target="_blank" rel="noopener noreferrer">
+                  Release page ↗
+                </a>
+              )}
+            </details>
+          )}
+          {line && (
+            <div className={`small ${line.tone}`} role="status">
+              {line.running ? <progress aria-label="update progress" /> : null}
+              {line.text}
+              {line.details ? (
+                <details>
+                  <summary>What the machine said</summary>
+                  <p className="muted">{line.details}</p>
+                </details>
+              ) : null}
+            </div>
+          )}
+          {msg && (
+            <p className="error small" role="alert">
+              {msg}
+            </p>
+          )}
+          {cuts && (
+            <button className="btn danger" disabled={busy} onClick={() => void apply(true)}>
+              Update anyway
             </button>
           )}
-        </div>
-      </div>
-      {st.available && st.latest?.notes && (
-        <details>
-          <summary className="muted small">What is new in {st.latest.version}</summary>
-          <pre className="code wrap notes">{st.latest.notes}</pre>
-          {st.latest.url && (
-            <a className="small" href={st.latest.url} target="_blank" rel="noopener noreferrer">
-              Release page ↗
-            </a>
-          )}
-        </details>
-      )}
-      {line && (
-        <div className={`small ${line.tone}`} role="status">
-          {line.running ? <progress aria-label="update progress" /> : null}
-          {line.text}
-          {line.details ? (
-            <details>
-              <summary>What the machine said</summary>
-              <p className="muted">{line.details}</p>
-            </details>
-          ) : null}
-        </div>
-      )}
-      {msg && (
-        <p className="error small" role="alert">
-          {msg}
-        </p>
-      )}
-      {cuts && (
-        <button className="btn danger" disabled={busy} onClick={() => void apply(true)}>
-          Update anyway
-        </button>
+        </li>
       )}
       {confirm && st.latest && (
         <Dialog title={`Update Harbor to ${st.latest.version}?`} onClose={() => setConfirm(false)}>
@@ -157,7 +163,7 @@ function HarborUpdate({ c }: { c: Console }) {
           </div>
         </Dialog>
       )}
-    </section>
+    </>
   );
 }
 
@@ -169,17 +175,16 @@ function AutoUpdateDefault() {
   }, []);
   if (on === null) return null;
   return (
-    <label className="row auto-upd">
-      <input
-        type="checkbox"
-        checked={on}
-        onChange={(e) => {
-          setOn(e.target.checked);
-          void api.setUpdatesPolicy(e.target.checked).catch(() => setOn(!e.target.checked));
-        }}
-      />
-      <span className="muted small">Turn on automatic updates for newly installed apps (each app can be changed on its page; if a new version fails, Harbor starts the old one again)</span>
-    </label>
+    <SwitchRow
+      label="Update new apps by itself"
+      sub="You can change it for each app. If a new version fails, Harbor starts the old one again."
+      name="Update new apps by itself"
+      checked={on}
+      onChange={(want) => {
+        setOn(want);
+        void api.setUpdatesPolicy(want).catch(() => setOn(!want));
+      }}
+    />
   );
 }
 
@@ -189,15 +194,32 @@ function usedOf(used: number, total: number): string {
   return `${fmtBytes(total).endsWith(` ${unit}`) ? n : `${n} ${unit}`} of ${fmtBytes(total)}`;
 }
 
+// One number of the machine. The bar repeats it; a word says so when it is high.
+function Meter({ name, value, used, href, warm = 75, hot = 90, words = ['High', 'Almost full'] }: { name: string; value: string; used: number | null; href?: string; warm?: number; hot?: number; words?: [string, string] }) {
+  const level = used === null || used <= warm ? '' : used > hot ? 'hot' : 'warm';
+  const inside = (
+    <>
+      <span className="meter-name">
+        {name}
+        {level && <span className="warn"> · {level === 'hot' ? words[1] : words[0]}</span>}
+      </span>{' '}
+      <span className="meter-now">{value}</span>
+      <span className="bar" aria-hidden="true">
+        <span className={level} style={{ width: `${used ?? 0}%` }} />
+      </span>
+    </>
+  );
+  return <li>{href ? <a href={href}>{inside}</a> : <div>{inside}</div>}</li>;
+}
+
 // Machine and updates (until 0.58 two places: Overview and Platform): how it does, updates, what it is, the tools
 // behind Harbor, and the power buttons.
-export function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
+export function Machine({ c }: { c: Console }) {
   const m = c.data.metrics;
   const [host, setHost] = useState<SystemHostDto | null>(null);
   const [confirm, setConfirm] = useState<'reboot' | 'poweroff' | null>(null);
   const [powerMsg, setPowerMsg] = useState<string | null>(null);
   const [powerCuts, setPowerCuts] = useState<'reboot' | 'poweroff' | null>(null); // refused because an app is being changed
-  const [live, setLive] = useState(false);
   const wasDown = useRef(false);
   useEffect(() => {
     if (wasDown.current && !c.down) setPowerMsg(null); // it is back
@@ -211,13 +233,21 @@ export function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
   const name = c.data.system?.deviceName ?? hostname;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
   const saveName = async () => {
-    const sys = await api.setDeviceName(draft.trim() || null).catch(() => null);
-    if (sys) c.patchData((d) => ({ ...d, system: sys }));
-    setEditing(false);
+    try {
+      const sys = await api.setDeviceName(draft.trim() || null);
+      c.patchData((d) => ({ ...d, system: sys }));
+      setEditing(false);
+    } catch (e) {
+      setNameError(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
+    }
   };
   const temp = m?.temperatureC ?? null;
-  const tempTone = temp === null ? 'muted' : temp < 70 ? 'ok' : temp < 85 ? 'warn' : 'bad';
+  const os = host ? `${host.os} · ${host.arch}` : m ? `${m.host.os} · ${m.host.arch}` : '—';
+  const cpuModel = host?.cpuModel ?? m?.host.cpuModel;
+  const gpu = host?.gpu ? gpuMachineText(host.gpu) : null;
+  const gpuTrouble = Boolean(host?.gpu && gpuProblem(host.gpu));
   const doPower = async (a: 'reboot' | 'poweroff', anyway = false) => {
     setConfirm(null);
     setPowerCuts(null);
@@ -232,56 +262,27 @@ export function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
       setPowerMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     }
   };
+  const cpu = m ? pct(m.cpu.load1, m.cpu.cores) : null;
+  const memory = m ? pct(m.memory.usedBytes, m.memory.totalBytes) : null;
+  const disk = m?.disk ? pct(m.disk.usedBytes, m.disk.totalBytes) : null;
   return (
-    <>
-      <div className="vitals">
-        <button className="card vital" onClick={() => setLive((v) => !v)} aria-expanded={live}>
-          <span className="meter-label">Processor</span>{' '}
-          <span className="meter-value">{m ? `${pct(m.cpu.load1, m.cpu.cores)}%` : '—'}</span>
-          <span className="bar" aria-hidden="true">
-            <span className={m && pct(m.cpu.load1, m.cpu.cores) > 90 ? 'hot' : ''} style={{ width: `${m ? pct(m.cpu.load1, m.cpu.cores) : 0}%` }} />
-          </span>
-          <span className="muted small">{live ? 'Hide details' : 'Details'}</span>
-        </button>
-        <div className="card vital">
-          <span className="meter-label">Memory</span>
-          <span className="meter-value">
-            {m ? usedOf(m.memory.usedBytes, m.memory.totalBytes) : '—'}
-          </span>
-          <span className="bar" aria-hidden="true">
-            <span className={m && pct(m.memory.usedBytes, m.memory.totalBytes) > 90 ? 'hot' : ''} style={{ width: `${m ? pct(m.memory.usedBytes, m.memory.totalBytes) : 0}%` }} />
-          </span>
-        </div>
-        <button className="card vital" onClick={() => go('storage')}>
-          <span className="meter-label">Storage</span>{' '}
-          <span className="meter-value">
-            {m?.disk ? `${fmtBytes(m.disk.totalBytes - m.disk.usedBytes)} free` : '—'}
-          </span>
-          <span className="bar" aria-hidden="true">
-            <span className={m?.disk && pct(m.disk.usedBytes, m.disk.totalBytes) > 90 ? 'hot' : ''} style={{ width: `${m?.disk ? pct(m.disk.usedBytes, m.disk.totalBytes) : 0}%` }} />
-          </span>
-        </button>
-        <div className="card vital">
-          <span className="meter-label">Temperature</span>
-          <span className="meter-value">{temp === null ? 'n/a' : `${Math.round(temp)}°C`}</span>
-          <span className="row">
-            <Pill tone={tempTone}>
-              <span className="dot" aria-hidden="true" />
-              {temp === null ? 'Not reported' : temp < 70 ? 'Optimal' : temp < 85 ? 'Warm' : 'Hot'}
-            </Pill>
-          </span>
-        </div>
-      </div>
-      {live && m && (
-        <section className="card" aria-label="Live usage">
-          <dl className="kv">
+    <div className="set-groups">
+      <ul className="meters" aria-label="How the machine is doing">
+        <Meter name="Processor" value={cpu === null ? '—' : `${cpu}%`} used={cpu} />
+        <Meter name="Memory" value={m ? usedOf(m.memory.usedBytes, m.memory.totalBytes) : '—'} used={memory} />
+        <Meter name="Storage" value={m?.disk ? `${fmtBytes(m.disk.totalBytes - m.disk.usedBytes)} free` : '—'} used={disk} href="#/settings/storage" />
+        <Meter name="Temperature" value={temp === null ? 'Not known' : `${Math.round(temp)} °C`} used={temp === null ? null : Math.min(100, Math.max(0, Math.round(temp)))} warm={70} hot={85} words={['Warm', 'Hot']} />
+      </ul>
+      {m && (
+        <Technical label="Details of these numbers">
+          <dl className="kv" aria-label="Live usage">
             <dt>Processor</dt>
             <dd>
               {m.cpu.cores} cores · load {m.cpu.load1.toFixed(2)} / {m.cpu.load5.toFixed(2)} / {m.cpu.load15.toFixed(2)} (1 / 5 / 15 min)
             </dd>
             <dt>Memory</dt>
             <dd>
-              {fmtBytes(m.memory.usedBytes)} used of {fmtBytes(m.memory.totalBytes)} ({pct(m.memory.usedBytes, m.memory.totalBytes)}%)
+              {fmtBytes(m.memory.usedBytes)} used of {fmtBytes(m.memory.totalBytes)} ({memory}%)
             </dd>
             <dt>Storage</dt>
             <dd>{m.disk ? `${fmtBytes(m.disk.usedBytes)} used of ${fmtBytes(m.disk.totalBytes)} on ${m.disk.path}` : 'unknown'}</dd>
@@ -290,82 +291,37 @@ export function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
             <dt>Sampled</dt>
             <dd>{new Date(m.sampledAt).toLocaleTimeString()}</dd>
           </dl>
-        </section>
+        </Technical>
       )}
-      <HarborUpdate c={c} />
-      <section className="card" aria-labelledby="au-h">
-        <h2 id="au-h">App updates</h2>
+      <RowGroup title="Updates">
+        <HarborUpdate c={c} />
         <AutoUpdateDefault />
-      </section>
-      <section className="card" aria-labelledby="dev-h">
-        <h2 id="dev-h">This machine</h2>
-        <dl className="kv">
-          <dt>Name</dt>
-          <dd>
-            {editing ? (
-              <form
-                className="row wrap"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveName();
-                }}
-              >
-                <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={40} placeholder={hostname} aria-label="Device name" autoFocus />
-                <button className="btn primary" type="submit">
-                  Save
-                </button>
-                <button className="btn ghost" type="button" onClick={() => setEditing(false)}>
-                  Cancel
-                </button>
-              </form>
-            ) : (
-              <>
-                {name}{' '}
-                <button
-                  className="btn ghost icon rename"
-                  onClick={() => {
-                    setDraft(c.data.system?.deviceName ?? '');
-                    setEditing(true);
-                  }}
-                  aria-label="Rename this machine"
-                  title="Rename"
-                >
-                  <PencilIcon />
-                </button>
-              </>
-            )}
-          </dd>
-          {c.data.system?.deviceName && (
-            <>
-              <dt>Hostname</dt>
-              <dd>{hostname}</dd>
-            </>
-          )}
-          <dt>Running on</dt>
-          <dd>
-            {host ? `${host.os} · ${host.arch}` : m ? `${m.host.os} · ${m.host.arch}` : '—'}
-            {(host?.cpuModel ?? m?.host.cpuModel) ? <span className="muted"> · {host?.cpuModel ?? m?.host.cpuModel}</span> : null}
-          </dd>
-          {host?.gpu && (
-            // decision 179: what apps that ask for the graphics card get here
-            <>
-              <dt>Graphics card</dt>
-              <dd>
-                {gpuMachineText(host.gpu)}
-              </dd>
-            </>
-          )}
-          <dt>Up for</dt>
-          <dd>{m ? fmtUptime(m.uptimeSeconds) : '—'}</dd>
-        </dl>
-      </section>
+      </RowGroup>
+      <RowGroup title="This machine">
+        <GoRow
+          label="Name"
+          id="name"
+          value={name}
+          onGo={() => {
+            setDraft(c.data.system?.deviceName ?? '');
+            setNameError(null);
+            setEditing(true);
+          }}
+        />
+        {c.data.system?.deviceName && <InfoRow label="Hostname" value={hostname} />}
+        <InfoRow label="System" value={os} />
+        {cpuModel && <InfoRow label="Processor" value={cpuModel} />}
+        {/* decision 179: what apps that ask for the graphics card get here */}
+        {gpu && (gpuTrouble ? <InfoRow label="Graphics card" sub={gpu} warn /> : <InfoRow label="Graphics card" value={gpu} />)}
+        <InfoRow label="On for" value={m ? fmtUptime(m.uptimeSeconds) : '—'} />
+      </RowGroup>
       <Tools c={c} />
       <section className="machine-power" aria-label="Power">
         <div className="row wrap">
           <button className="btn" onClick={() => setConfirm('reboot')} disabled={host ? !host.power.available : false}>
             Restart…
           </button>
-          <button className="btn danger" onClick={() => setConfirm('poweroff')} disabled={host ? !host.power.available : false}>
+          <button className="btn" onClick={() => setConfirm('poweroff')} disabled={host ? !host.power.available : false}>
             Shut down…
           </button>
         </div>
@@ -381,6 +337,36 @@ export function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
           </button>
         )}
       </section>
+      {editing && (
+        <Dialog title="Name of this machine" onClose={() => setEditing(false)}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveName();
+            }}
+          >
+            <label>
+              Name
+              <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={40} placeholder={hostname} autoFocus />
+              <span className="muted small">Harbor shows it in the browser tab and in the codes of your two-factor app. Empty: the hostname, {hostname}.</span>
+            </label>
+            {nameError && (
+              <p className="error small" role="alert">
+                {nameError}
+              </p>
+            )}
+            <div className="row end">
+              <button className="btn" type="button" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+              <button className="btn primary" type="submit">
+                Save
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
       {confirm && (
         <Dialog title={confirm === 'reboot' ? 'Restart this machine?' : 'Shut down this machine?'} onClose={() => setConfirm(null)}>
           <p>{confirm === 'reboot' ? 'Apps stop while the machine restarts. Your encrypted apps stay locked until you log in to Harbor again. This page reconnects when Harbor is up.' : 'Everything stops. You will need to turn the machine on again yourself (its power button, or your provider’s console) before Harbor is back. Your encrypted apps stay locked until you log in to Harbor again.'}</p>
@@ -394,6 +380,6 @@ export function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
           </div>
         </Dialog>
       )}
-    </>
+    </div>
   );
 }
