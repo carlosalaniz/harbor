@@ -137,7 +137,7 @@ ordinary `expose` plan `{ via: 'tailnet', makePrimary: false }` with actor `tail
   `pending` row, no orphan serve entry). A daemon restart in the middle of an expose, unexpose or
   reconfigure leaves the app's `installState` as it was (the operation alone is `needs_action`), as a
   failure of those kinds already did.
-- Exceptions: the drawer switch sets/clears one (shown while the policy is on, or while Tailscale is ready);
+- Exceptions: the switch in the app's settings sets/clears one (shown while the policy is on, or while Tailscale is ready);
   it never withdraws an address. An `unexpose` of the primary endpoint's tailnet address submitted by
   anyone but `tailnet-policy`, with the policy on or off, adds the app (its plan says so). Purged instances
   are dropped from `except` (when the observer's check or a write next runs; reads filter them); a retained
@@ -146,6 +146,9 @@ ordinary `expose` plan `{ via: 'tailnet', makePrimary: false }` with actor `tail
   app says `access.ownLogin: first-visitor` or has `defaultCredentials` and no Harbor password in front (its first-run page is reachable from the tailnet as soon as it
   answers; Harbor cannot tell when setup is done).
 - Isolated since 0.42.0 (decision 196): `tailscale serve` targets a loopback relay on `hostPort + 10000` with the decision-167 cookie firewall and cross-app Origin checks; headers pass untouched. A new Harbor starts with the policy on, an existing one is asked once (decision 197).
+- A space can decide (decision 355, 0.59.0, [SPACES.md](SPACES.md) §4): `on` publishes its apps whatever `enabled` and
+  `except` say, `off` withdraws every tailnet address they have (`unexpose` plans by the same policy, before any publish;
+  a failed one is tried again every 5 minutes). What an app had by itself is stored first in `own` and restored after.
 - API: `GET`/`PUT /v1/exposures/tailnet-all` (`TailnetAllDto`: enabled, status off|waiting|on, reason,
   nextAction, except, apps[] with published|pending|waiting|failed|excluded; GET writes nothing), `PUT
   /v1/instances/:id/tailnet-all`. CLI: `harbor tailscale every-app [on|off] [--app <app>] [--yes]`.

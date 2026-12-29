@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { InstanceResourcesDto, InstanceSummary, ResourceChangeRequest, ResourcePriority } from '../../../src/contracts/api';
 import { Dialog } from './components';
+import { fmtBytes } from './format';
 
 // Decision 205: CPU priority, a CPU limit and a memory limit for each of the app's services. Each field can follow
 // the package (the default) or take the operator's value; the plan review says whether it applies without a restart.
@@ -11,12 +12,6 @@ const PRIORITY_CHOICES: { value: ResourcePriority; label: string; hint: string }
   { value: 'background', label: 'Background', hint: 'only uses the CPU other apps leave free' },
 ];
 const memLabel = (m: number | null): string => (m === null ? 'none' : m % 1024 === 0 ? `${m / 1024} GiB` : `${m} MiB`);
-export function limitsSummary(l: InstanceResourcesDto): string {
-  const p = PRIORITY_CHOICES.find((c) => c.value === l.priority)!.label;
-  const cpu = l.cpus === null ? 'no CPU limit' : `at most ${l.cpus} ${l.cpus === 1 ? 'core' : 'cores'}`;
-  const mem = l.memoryMiB === null ? 'no memory limit' : `at most ${memLabel(l.memoryMiB)}`;
-  return `${p} priority · ${cpu} · ${mem}`;
-}
 
 export function ResourcesDialog({ inst, limits, title, onClose, onReview }: { inst: InstanceSummary; limits: InstanceResourcesDto; title: string; onClose: () => void; onReview: (r: ResourceChangeRequest) => void }) {
   const [priority, setPriority] = useState<ResourcePriority | 'default'>(limits.chosen.priority ? limits.priority : 'default');
@@ -50,6 +45,7 @@ export function ResourcesDialog({ inst, limits, title, onClose, onReview }: { in
         <p className="muted small">
           For each of {inst.name}'s services. This machine has {limits.host.cpus} CPU threads and {memLabel(limits.host.memoryMiB)} of memory. Setting or tightening a limit applies at once; removing one restarts the app.
         </p>
+        <p className="small">{inst.usage ? `Using now: CPU ${inst.usage.cpuPercent}%, memory ${fmtBytes(inst.usage.memoryBytes)}` : inst.runtime === 'stopped' ? 'It is not running now.' : 'Harbor has not measured it yet.'}</p>
         <fieldset className="storage-choices">
           <legend>CPU priority</legend>
           <label className="check">
@@ -57,8 +53,10 @@ export function ResourcesDialog({ inst, limits, title, onClose, onReview }: { in
           </label>
           {PRIORITY_CHOICES.map((c) => (
             <label key={c.value} className="check">
-              <input type="radio" name="limits-priority" checked={priority === c.value} onChange={() => setPriority(c.value)} /> {c.label}
-              <span className="muted small"> · {c.hint}</span>
+              <input type="radio" name="limits-priority" checked={priority === c.value} onChange={() => setPriority(c.value)} />
+              <span>
+                {c.label} <span className="muted small block">{c.hint}</span>
+              </span>
             </label>
           ))}
         </fieldset>

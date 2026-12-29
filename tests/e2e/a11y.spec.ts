@@ -1,7 +1,9 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { ACCESS, SECTIONS } from '../../web/src/app/places.js';
 import { expect, test } from './fixtures.js';
 import { SETUP_PORT } from './halves.js';
+import { appPage, appWindow, backToInstall, installNow, installResult, installRow, openInstall, wideFont } from './helpers.js';
 
 // Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
 // everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
@@ -12,31 +14,65 @@ const APP_ID = 'uptime-kuma';
 
 async function login(page: Page) {
   await page.goto('/#/home');
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel(/Stay logged in/).uncheck();
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
 }
 
-// The tests need one installed app; made through the API so nothing here depends on another spec.
+// The tests need two installed apps (Home offers Arrange from two on); made through the API so nothing here depends on
+// another spec.
+const SECOND_APP = 'memos';
 let instanceId = '';
 let instanceName = '';
 test.beforeAll(async ({ request }) => {
   const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
   const headers = { authorization: `Bearer ${token}` };
   type Inst = { id: string; name: string; packageId: string; installState: string; runtime: string };
-  const find = async () => ((await (await request.get('/v1/instances', { headers })).json()) as { items: Inst[] }).items.find((i) => i.packageId === APP_ID && i.installState === 'installed' && i.runtime === 'running');
-  if (!(await find())) {
-    const plan = (await (await request.post('/v1/plans', { headers, data: { kind: 'install', packageId: APP_ID } })).json()) as { id: string };
-    const op = await request.post('/v1/operations', { headers: { ...headers, 'idempotency-key': `a11y-${plan.id}` }, data: { planId: plan.id } });
-    expect(op.ok()).toBe(true);
+  const find = async (packageId: string) => ((await (await request.get('/v1/instances', { headers })).json()) as { items: Inst[] }).items.find((i) => i.packageId === packageId && i.installState === 'installed' && i.runtime === 'running');
+  for (const packageId of [APP_ID, SECOND_APP]) {
+    if (!(await find(packageId))) {
+      const plan = (await (await request.post('/v1/plans', { headers, data: { kind: 'install', packageId } })).json()) as { id: string };
+      const op = await request.post('/v1/operations', { headers: { ...headers, 'idempotency-key': `a11y-${plan.id}` }, data: { planId: plan.id } });
+      expect(op.ok()).toBe(true);
+    }
+    await expect.poll(async () => Boolean(await find(packageId)), { timeout: 30_000 }).toBe(true);
   }
-  await expect.poll(async () => Boolean(await find()), { timeout: 30_000 }).toBe(true);
-  const inst = (await find())!;
+  const inst = (await find(APP_ID))!;
   instanceId = inst.id;
   instanceName = inst.name;
 });
+
+// The pages behind the rows of Backups, Look and Machine and updates: each opens in a window on the page. `look` runs
+// with the window open.
+async function settingsWindows(page: Page, look: (where: string) => Promise<void>) {
+  const close = page.getByRole('dialog').getByRole('button', { name: 'Close dialog', exact: true });
+  for (const [route, rows] of [
+    ['backups', ['add', 'often', 'far', 'runs']],
+    ['appearance', ['from', 'often']],
+    ['overview', ['name', 'experts']],
+  ] as const) {
+    await page.goto(`/#/settings/${route}`);
+    for (const row of rows) {
+      await page.locator(`main [data-row="${row}"]`).click();
+      await expect(page.getByRole('dialog').getByRole('heading', { level: 2 }).first()).toBeVisible();
+      await look(`${route}, ${row}`);
+      if (row === 'add') {
+        await page.getByRole('dialog').getByRole('button', { name: /^Another computer \(SFTP\)/ }).click();
+        await expect(page.getByRole('dialog').getByRole('textbox').first()).toBeVisible();
+        await look(`${route}, the form of a place`);
+      }
+      const show = page.getByRole('dialog').getByRole('button', { name: 'Show them' });
+      if (row === 'experts' && (await show.isVisible())) {
+        await show.click();
+        await look(`${route}, ${row}, shown`);
+      }
+      await close.click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  }
+}
 
 // Reduced motion still runs every colour change as a 0.01 ms transition: a scan in that frame reads the old colour.
 const SETTLED = `new Promise(requestAnimationFrame).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null)))).then(() => true)`;
@@ -72,14 +108,28 @@ for (const scheme of ['light', 'dark'] as const) {
       await login(page);
       await expect(page.locator('.icon-tile.instance').first()).toBeVisible();
       await scan(page, 'home');
-      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Publishing'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
+      for (const [route, name] of [['store', 'App Store'], ['own-apps', 'Your own apps'], ['publishing', 'Who can open my apps'], ['notifications', 'Notifications'], ['settings', 'Settings']] as const) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
         await scan(page, route);
       }
+      // what opens over a page: the search and what Harbor is doing
+      await page.keyboard.press('/');
+      await page.getByLabel('Search everything').fill('back');
+      await expect(page.getByRole('option').first()).toBeVisible();
+      await scan(page, 'search');
+      await page.getByLabel('Search everything').fill('What Harbor is doing');
+      await page.keyboard.press('Enter');
+      const doing = page.getByRole('dialog', { name: 'What Harbor is doing', exact: true });
+      await expect(doing.getByRole('region', { name: 'Finished lately' })).toBeVisible();
+      await scan(page, 'what Harbor is doing');
+      await doing.getByRole('region', { name: 'Finished lately' }).getByRole('button').first().click();
+      await expect(doing.locator('.events')).toBeVisible();
+      await scan(page, 'one operation');
+      await doing.getByRole('button', { name: 'Close dialog', exact: true }).click();
       // #62: an empty Store search, and Harbor not answering
       await page.goto('/#/store');
-      await page.getByLabel('Search apps').fill('jelyfin');
+      await page.getByLabel('Find an app').fill('jelyfin');
       await expect(page.getByText('These are close:')).toBeVisible();
       await page.route(/\/(v1\/|healthz)/, (route) => route.abort());
       await expect(page.locator('.down-banner')).toContainText('Trying again…', { timeout: 20_000 });
@@ -87,32 +137,86 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.unroute(/\/(v1\/|healthz)/);
       await expect(page.locator('.down-banner')).toBeEmpty({ timeout: 20_000 });
       await page.goto(`/#/app/${instanceId}`);
-      const app = page.getByRole('dialog');
-      for (const tab of ['Overview', 'Access', 'Network', 'Settings', 'Data']) {
-        await app.getByRole('tab', { name: tab, exact: true }).click();
-        await scan(page, `app page, ${tab}`);
+      const app = appWindow(page);
+      await expect(app.locator('[data-row="backups"] .set-value')).toBeVisible();
+      await scan(page, 'app window, the list');
+      const seen = new Set<string>(); // the rows of "Who can open it" share one page
+      for (const row of await app.locator('[data-row]').evaluateAll((els) => els.map((e) => e.getAttribute('data-row')!))) {
+        await appPage(app, row as Parameters<typeof appPage>[1]);
+        const title = await app.locator('.window-page > h2').innerText();
+        if (seen.has(title)) continue;
+        seen.add(title);
+        await scan(page, `app window, ${title}`);
       }
+      expect(seen.size).toBeGreaterThanOrEqual(9);
       await app.getByRole('button', { name: 'Close dialog' }).click();
-      const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
-      const openInstall = async () => {
-        await page.goto('/#/store/jellyfin');
-        const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
-        await expect(install.or(another).first()).toBeVisible();
-        if (await another.isVisible()) await another.click();
-        await expect(install).toBeVisible();
-      };
-      await openInstall();
-      await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+      await page.goto('/#/store/jellyfin');
+      await expect(page.getByRole('dialog', { name: 'Jellyfin', exact: true }).getByRole('region', { name: 'Good to know' })).toBeVisible();
+      await scan(page, "an app's page in the App Store");
+      const wiz = await openInstall(page, 'Jellyfin');
       await scan(page, 'install page');
-      await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+      for (const row of ['place', 'reach', 'internet', 'files', 'more'] as const) {
+        await installRow(wiz, row);
+        await expect(wiz.locator('.window-page')).not.toContainText('Looking at your disks');
+        await scan(page, `install page, ${row}`);
+      }
+      await backToInstall(wiz);
+      await installNow(wiz, 'Jellyfin');
       await expect(page.getByRole('dialog', { name: 'Review install' })).toBeVisible();
       await scan(page, 'install review');
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      // Cancel comes back to the install page
+      await expect(wiz.getByRole('heading', { name: 'Install Jellyfin', exact: true })).toBeVisible();
+      await wiz.getByRole('button', { name: 'Close dialog', exact: true }).click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.keyboard.press('/');
       await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
       await scan(page, 'search');
+    });
+
+    test(`no serious finding on Home with a folder and an app that needs you (${scheme})`, async ({ page, request }) => {
+      const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+      const headers = { authorization: `Bearer ${token}` };
+      const space = (await (await request.post('/v1/spaces', { headers, data: { name: `Folder ${scheme}`, apps: [instanceId], shared: false } })).json()) as { id: string };
+      // the app answers no more: its folder has the red dot, and Home has the button
+      await page.route('**/v1/instances', async (route) => {
+        const res = await route.fetch();
+        const body = (await res.json()) as { items: { id: string }[] };
+        await route.fulfill({ response: res, json: { ...body, items: body.items.map((i) => (i.id === instanceId ? { ...i, readiness: 'unhealthy' } : i)) } });
+      });
+      await login(page);
+      const tile = page.locator(`.space-folder[data-space="Folder ${scheme}"]`);
+      await expect(tile.locator('.folder-dot')).toBeVisible();
+      await scan(page, 'home, a folder');
+      await tile.getByRole('button').click();
+      await expect(page.getByRole('dialog', { name: `Folder ${scheme}`, exact: true })).toBeVisible();
+      await scan(page, 'an open folder');
+      await page.getByRole('button', { name: 'Space settings', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+      await scan(page, 'the settings of a space');
+      for (const row of ['name', 'apps', 'internet', 'tailnet', 'delete'] as const) {
+        await settings.locator(`[data-row="${row}"]`).click();
+        await expect(settings.locator('.window-page')).toBeVisible();
+        await scan(page, `the settings of a space, ${row}`);
+        await page.keyboard.press('Escape');
+        await expect(settings.locator('.window-page')).toHaveCount(0);
+      }
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.locator('.home-pills').getByRole('button', { name: /needs? you$/ }).click();
+      await expect(page.getByRole('dialog', { name: /needs? you$/ })).toBeVisible();
+      await scan(page, 'the apps that need you');
+      await page.keyboard.press('Escape');
+      // out of the folder again: Arrange needs an icon that stands on Home by itself
+      expect((await request.delete(`/v1/spaces/${space.id}`, { headers })).ok()).toBe(true);
+      await expect(tile).toHaveCount(0, { timeout: 15_000 });
+      await page.locator(`.icon-tile[data-instance="${instanceName}"]`).click({ button: 'right' });
+      await expect(page.getByRole('menu', { name: `Menu of ${instanceName}` })).toBeVisible();
+      await scan(page, 'the menu of an icon');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Home menu' }).click();
+      await page.getByRole('menuitem', { name: 'Arrange' }).click();
+      await scan(page, 'arranging');
     });
 
     test(`no serious finding around tokens and the changes they ask for (${scheme})`, async ({ page, request }) => {
@@ -132,38 +236,51 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
       await asks.getByRole('button', { name: /^No thanks/ }).click();
       await expect(asks).toHaveCount(0);
-      await page.goto('/#/settings/account');
-      const card = page.getByRole('region', { name: 'Scripts and AI agents' });
+      await page.goto('/#/settings/scripts');
+      const card = page.locator('.sub-page');
       await card.getByRole('button', { name: 'Make a token' }).click();
       await scan(page, 'make a token');
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-      await card.getByRole('button', { name: `Revoke A11y ${scheme}` }).click();
-      await scan(page, 'revoke a token');
-      await page.getByRole('dialog').getByRole('button', { name: 'Revoke token' }).click();
+      await card.getByRole('button', { name: `Take back A11y ${scheme}` }).click();
+      await scan(page, 'take back a token');
+      await page.getByRole('dialog').getByRole('button', { name: 'Take it back' }).click();
       await expect(card.getByText(`A11y ${scheme}`)).toHaveCount(0);
-      await scan(page, 'settings, account');
+      await scan(page, 'settings, scripts');
     });
 
-    test(`no serious finding in Settings (${scheme})`, async ({ page }) => {
+    test(`no serious finding in the windows of the Settings pages (${scheme})`, async ({ page }) => {
       await login(page);
-      await page.goto('/#/settings');
-      const nav = page.getByRole('navigation', { name: 'Settings sections' });
-      await expect(nav).toBeVisible(); // Settings loads when opened (#62)
-      const n = await nav.getByRole('button').count();
-      expect(n).toBeGreaterThan(10);
-      for (let i = 0; i < n; i++) {
-        const button = nav.getByRole('button').nth(i);
-        await button.click();
-        await expect(page.locator('.settings-body section').first()).toBeVisible();
-        await scan(page, `settings, ${(await button.innerText()).split('\n')[0]}`);
+      for (const [section, row] of [['account', /^Name on Home/], ['account', /^Password/], ['account', /^Two-factor login/], ['recovery', /^Check my paper/], ['recovery', /^Make a new key/], ['notifications', /^Add email/], ['notifications', /^Add ntfy/], ['notifications', /^Add a webhook/], ['vpn', /^(Add VPN|E2E VPN)/]] as const) {
+        await page.goto(`/#/settings/${section}`);
+        await page.locator('.sub-page').getByRole('button', { name: row }).first().click();
+        await expect(page.getByRole('dialog')).toBeVisible();
+        await scan(page, `settings, ${section}, ${row}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
       }
+    });
+
+    test(`no serious finding on any page under Settings and Who can open my apps (${scheme})`, async ({ page }) => {
+      await login(page);
+      for (const [under, rows] of [['settings', SECTIONS.filter((s) => s.id !== 'developer')], ['publishing', ACCESS]] as const) {
+        for (const row of rows) {
+          await page.goto(`/#/${under}/${row.id}`);
+          await expect(page.getByRole('heading', { level: 1, name: row.label, exact: true })).toBeVisible();
+          await scan(page, `${under}, ${row.label}`);
+        }
+      }
+    });
+
+    test(`no serious finding in the windows of Backups, Look and Machine and updates (${scheme})`, async ({ page }) => {
+      await login(page);
+      await settingsWindows(page, (where) => scan(page, where));
     });
 
     test(`no serious finding on a phone (${scheme})`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await login(page);
       await scan(page, 'home');
-      for (const route of ['store', 'publishing', 'platform', 'notifications', 'settings', 'settings/storage', `app/${instanceId}`]) {
+      for (const route of ['store', 'publishing', 'publishing/home', 'publishing/tailscale', 'publishing/internet', 'publishing/allowed', 'notifications', 'settings', 'settings/overview', 'settings/storage', 'settings/backups', 'settings/appearance', `app/${instanceId}`]) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1 }).first()).toBeAttached();
         await scan(page, route);
@@ -190,10 +307,10 @@ for (const scheme of ['light', 'dark'] as const) {
       await password.fill('four-FIXTURE-words-here');
       await page.getByLabel('Password again').fill('four-FIXTURE-words-here');
       await page.getByRole('button', { name: 'Create account' }).click();
-      await expect(page.getByRole('heading', { name: 'Your recovery key' })).toBeVisible();
-      await scan(page, 'recovery key');
-      await page.getByLabel('I wrote down the recovery key').check();
-      await page.getByRole('button', { name: 'Dismiss recovery key' }).click();
+      await expect(page.getByRole('heading', { name: 'Write down these 12 words' })).toBeVisible();
+      await scan(page, 'recovery words');
+      await page.getByLabel('I wrote them down').check();
+      await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.getByRole('heading', { name: 'Make it yours' })).toBeVisible();
       await scan(page, 'look');
     });
@@ -239,31 +356,32 @@ test('keyboard: the skip link, search that keeps and returns the focus, arrow ke
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/#\/store$/);
 
-  // Store categories
-  const cats = page.getByRole('tablist', { name: 'Categories' });
-  await cats.getByRole('tab', { name: 'All', exact: true }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(cats.getByRole('tab').nth(1)).toBeFocused();
-  await expect(cats.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true');
-  await expect(cats.locator('[tabindex="0"]')).toHaveCount(1);
+  // the App Store's types are radio buttons: one Tab stop, the arrows choose
+  const types = page.getByRole('group', { name: 'Type', exact: true });
+  await types.getByRole('radio', { name: /^All apps, / }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(types.getByRole('radio').nth(1)).toBeFocused();
+  await expect(types.getByRole('radio').nth(1)).toBeChecked();
 
-  // the app page: opened from its tile, arrows move, closing gives the focus back
+  // the app's window: from the menu of its icon; a page puts the focus on its name, Esc goes one step back each time
   await page.goto('/#/home');
-  const details = page.getByRole('button', { name: `Details of ${instanceName}`, exact: true });
-  await details.focus();
+  const more = page.getByRole('button', { name: `Menu of ${instanceName}`, exact: true });
+  await more.focus();
   await page.keyboard.press('Enter');
-  const app = page.getByRole('dialog');
-  await app.getByRole('tab', { name: 'Overview' }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(app.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
+  const menu = page.getByRole('menu', { name: `Menu of ${instanceName}` });
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
   await page.keyboard.press('End');
-  await expect(app.getByRole('tab', { name: 'Data' })).toBeFocused();
-  await expect(app.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('ArrowRight');
-  await expect(app.getByRole('tab', { name: 'Overview' })).toBeFocused();
-  await app.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(menu.getByRole('menuitem', { name: 'App settings' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  const app = appWindow(page);
+  await app.locator('[data-row="updates"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(app.getByRole('heading', { name: 'Updates', level: 2 })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(app.locator('[data-row="updates"]')).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(app).toHaveCount(0);
-  await expect(details).toBeFocused();
+  await expect(page.locator(`.icon-tile[data-instance="${instanceName}"] .icon-btn`)).toBeFocused();
 });
 
 test('spoken names start with what the button shows; lists are lists', async ({ page }) => {
@@ -272,7 +390,7 @@ test('spoken names start with what the button shows; lists are lists', async ({ 
   await page.goto('/#/store');
   await expect(page.locator('.store-wrap').first()).toBeVisible();
   expect(await page.locator('li li.tile').count()).toBe(0);
-  for (const route of ['home', 'store', 'publishing', 'settings/overview', 'settings/storage', 'settings/account', `app/${instanceId}`]) {
+  for (const route of ['home', 'store', 'publishing', 'settings', 'settings/overview', 'settings/storage', 'settings/account', 'settings/access', 'settings/troubleshoot', 'settings/help', 'settings/vpn', 'settings/backups', 'settings/appearance', `app/${instanceId}`]) {
     await page.goto(`/#/${route}`);
     await expect(page.locator('main')).toBeVisible();
     // a monogram or emoji icon is a drawing (aria-hidden), but this experimental rule reads its letter as part of the label
@@ -295,42 +413,38 @@ test('each page has its own title and one h1; a slow first request shows Harbor,
   await expect(page).toHaveTitle('Log in · Harbor');
   await page.unroute('**/v1/setup');
   await login(page);
-  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Publishing · .*Harbor$/], ['platform', /^Platform · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/]] as const) {
+  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Who can open my apps · .*Harbor$/], ['publishing/internet', /^Internet · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/], ['settings/storage', /^Disks · .*Harbor$/]] as const) {
     await page.goto(`/#/${route}`);
     await expect(page).toHaveTitle(title);
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   }
 });
 
-test('a tablet opens Settings as a list, then the section on its own with a way back', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
+test('Settings by keyboard: Enter opens a row, the focus lands on the name of the page, and the way back returns to the row', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings');
-  const list = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(list).toBeVisible();
-  await expect(page.locator('.settings-body')).toHaveCount(0);
-  await list.getByRole('button', { name: /^Storage/ }).click();
-  await expect(list).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Disks' })).toBeInViewport();
-  await page.getByRole('button', { name: 'Back to all settings' }).click();
-  await expect(list).toBeVisible();
+  const row = page.locator('a.set-row[data-row="storage"]');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  const name = page.getByRole('heading', { level: 1, name: 'Disks', exact: true });
+  await expect(name).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('link', { name: 'Settings', exact: true }).and(page.locator('.sub-back'))).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(row).toBeFocused();
 });
 
-// Each system brings its own font, and the usual one of Linux is much wider than that of a Mac. Verdana is as wide (and
-// where it is missing, DejaVu Sans is there): what fits with it fits for everybody.
-const wideFont = (page: Page) => page.evaluate(`document.querySelectorAll('body, body *').forEach((el) => { el.style.fontFamily = 'Verdana, "DejaVu Sans", sans-serif'; })`);
-
-test('App Store cards: no text runs under the buttons of a card, at any width', async ({ page }) => {
+test('App Store: no name or text of an app runs under its state, and nothing is wider than the page', async ({ page }) => {
   await login(page);
   await page.goto('/#/store');
-  await expect(page.locator('.tile.store').first()).toBeVisible();
+  await expect(page.locator('.store-app').first()).toBeVisible();
   const widths = [360, 768, 1100, 1280, 1440, 1920];
   for (const [i, width] of [...widths, ...widths].entries()) {
     if (i === widths.length) await wideFont(page);
     await page.setViewportSize({ width, height: 900 });
-    // every line of text in a card against every button of that card (the first button is the text itself)
-    const under = await page.evaluate(`[...document.querySelectorAll('.tile.store')].flatMap((card) => {
-      const text = card.querySelector('.tile-main');
+    // every line of text in a tile against the picture and the state beside it
+    const under = await page.evaluate(`[...document.querySelectorAll('.store-app')].flatMap((card) => {
+      const text = card.querySelector('.store-app-text');
       const lines = [...text.querySelectorAll('h3, p')].flatMap((el) => {
         const r = document.createRange();
         r.selectNodeContents(el);
@@ -338,73 +452,99 @@ test('App Store cards: no text runs under the buttons of a card, at any width', 
         // what an ellipsis cuts off is not on the screen
         return [...r.getClientRects()].map((c) => ({ left: c.left, right: getComputedStyle(el).overflow === 'hidden' ? Math.min(c.right, box.right) : c.right, top: c.top, bottom: c.bottom }));
       });
-      return [...card.children].filter((el) => el !== text).map((el) => el.getBoundingClientRect())
+      return [...card.children].filter((el) => el !== text && !el.classList.contains('visually-hidden')).map((el) => el.getBoundingClientRect())
         .filter((b) => lines.some((l) => l.right > b.left + 0.5 && l.left < b.right && l.bottom > b.top && l.top < b.bottom))
         .map(() => card.querySelector('h3').textContent);
     })`);
     expect.soft(under, `${width} px${i < widths.length ? '' : ', wide font'}`).toEqual([]);
+    expect.soft(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), `${width} px, page width`).toBe(true);
   }
 });
 
-test('on a phone all five app tabs are on screen', async ({ page }) => {
+test('the app window on a phone: nothing is cut off or sideways, on any page, with a wide font too', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
-  const tabs = page.getByRole('tablist', { name: 'App sections' });
+  const app = appWindow(page);
+  await expect(app).toBeVisible();
+  const sideways = () => page.evaluate("(() => { const el = document.querySelector('.app-window-panel'); return el.scrollWidth - el.clientWidth; })()");
   for (const wide of [false, true]) {
     if (wide) await wideFont(page);
-    for (const name of ['Overview', 'Access', 'Network', 'Settings', 'Data']) await expect(tabs.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate("(() => { const el = document.querySelector('.tabs'); return el.scrollWidth <= el.clientWidth; })()")).toBe(true);
+    expect.soft(await sideways(), `the list, wide font: ${wide}`).toBe(0);
+    for (const row of ['home', 'backups', 'encrypted', 'stored', 'updates', 'limits', 'wayout', 'name', 'space', 'technical', 'remove'] as const) {
+      await appPage(app, row);
+      expect.soft(await sideways(), `${row}, wide font: ${wide}`).toBe(0);
+    }
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('who can open my apps: a table on a laptop, cards on a phone, nothing cut off or sideways with a wide font', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/publishing');
+  const table = page.getByRole('table', { name: 'Who can open my apps' });
+  const row = table.locator('tbody').getByRole('row').filter({ hasText: APP }).first();
+  await expect(row).toBeVisible();
+  for (const wide of [false, true]) {
+    if (wide) await wideFont(page);
+    for (const width of [360, 820, 1100, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const where = `${width}${wide ? ', wide font' : ''}`;
+      expect(await page.evaluate('document.documentElement.scrollWidth - innerWidth'), where).toBeLessThanOrEqual(0);
+      // no cell runs over its own edge, and the button is whole
+      expect(await page.evaluate(`[...document.querySelectorAll('.who-table tbody th, .who-table tbody td')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)`), where).toEqual([]);
+      // a name is a name, not a column of letters
+      expect(await row.locator('strong').evaluate((el) => (el as unknown as { getClientRects(): { length: number } }).getClientRects().length), where).toBeLessThanOrEqual(2);
+      // drawn as cards or not, it is a table for a screen reader
+      await expect(row.getByRole('rowheader')).toContainText(APP);
+      await expect(row.getByRole('cell')).toHaveCount(5);
+    }
   }
 });
 
 test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
   await login(page);
-  const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
-  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
-  const openInstall = async () => {
-    await page.goto('/#/store/jellyfin');
-    const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
-    await expect(install.or(another).first()).toBeVisible();
-    if (await another.isVisible()) await another.click();
-    await expect(install).toBeVisible();
-  };
-  await openInstall();
-  const files = wiz.getByRole('region', { name: 'Where are your files?' });
-  const own = files.getByLabel(/in a folder of my own \(not encrypted\)/);
-  await own.check(); // no need to open More options
-  await expect(files.getByRole('button', { name: 'Choose folder for Your media library' })).toBeVisible();
+  await page.goto('/#/store/jellyfin');
+  const wiz = await openInstall(page, 'Jellyfin');
+  // on the install page itself, not behind More options
+  await expect(wiz.locator('[data-row="files"]')).toContainText('With the app');
+  await installRow(wiz, 'files');
+  const own = wiz.getByRole('checkbox', { name: /in a folder of my own \(not encrypted\)/ });
+  await own.check();
+  await expect(wiz.getByRole('button', { name: 'Choose folder… for Your media library' })).toBeVisible();
   await own.uncheck();
+  await installRow(wiz, 'place');
   await expect(wiz).toContainText('After this machine restarts, Jellyfin stays locked until you log in to Harbor.');
-  await wiz.getByRole('button', { name: 'How the encryption works' }).click();
+  await wiz.getByText('How the encryption works').click();
   await expect(wiz).toContainText('Not encrypted: the passwords Harbor makes for the app, its settings file and its logs');
   await expect(wiz).not.toContainText('not even by root');
   // also on Tailscale: the install page and the review use the same words
-  await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
-  const tailscale = wiz.getByLabel('Also on Tailscale');
+  await installRow(wiz, 'reach');
+  const tailscale = wiz.getByRole('checkbox', { name: 'Also on Tailscale' });
   await tailscale.check();
-  await expect(wiz.getByRole('region', { name: 'Who can reach it' })).toContainText('This machine and Tailscale');
-  await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await backToInstall(wiz);
+  const reach = wiz.locator('[data-row="reach"]');
+  await expect(reach).toContainText('This machine and Tailscale');
+  await installNow(wiz, 'Jellyfin');
   const review = page.getByRole('dialog', { name: 'Review install' });
-  await expect(review.locator('li', { hasText: 'Access' }).first()).toContainText('This machine and Tailscale');
+  await expect(review.getByRole('listitem').filter({ hasText: 'Who can open it' })).toContainText('This machine and Tailscale');
   await expect(review).not.toContainText('Only you, on this machine');
   await expect(review).not.toContainText('Harbor never deletes data');
   await review.getByRole('button', { name: 'Cancel' }).click();
-  // and without it
-  await page.goto('/#/home');
-  await openInstall();
-  await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
+  // the choice is still there, and without it the review says so
+  await expect(reach).toContainText('This machine and Tailscale');
+  await installRow(wiz, 'reach');
   await tailscale.uncheck();
-  await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await backToInstall(wiz);
+  await installNow(wiz, 'Jellyfin');
   await expect(review).toContainText('Only you, on this machine');
 });
 
 test('deleting everything: the review never says data is kept, and the button is red', async ({ page }) => {
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
-  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: `Remove ${instanceName}`, exact: true }).click();
-  const ask = page.getByRole('dialog', { name: `Remove ${instanceName}` });
+  const ask = appWindow(page);
+  await appPage(ask, 'remove');
   await ask.getByRole('radio', { name: 'Delete everything' }).check();
   await ask.getByLabel(`Type ${instanceName} to confirm`).fill(instanceName);
   await ask.getByRole('button', { name: `Uninstall ${instanceName} completely` }).click();
@@ -446,7 +586,7 @@ test('a restart while an app is being changed is refused by name, and the person
   });
   await login(page);
   await page.goto('/#/settings/overview');
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('button', { name: 'Restart…', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /^Restart/ }).click();
   await expect(page.getByText('board is being updated.')).toBeVisible();
   await page.getByRole('button', { name: 'Restart anyway' }).click();
@@ -476,4 +616,62 @@ test('an empty Harbor describes installing as it is', async ({ page }) => {
   await login(page);
   await expect(page.getByText('Harbor shows you where an app is kept and who can reach it before it installs anything.')).toBeVisible();
   await expect(page.getByText(/One click installs/)).toHaveCount(0);
+});
+
+test('Backups, Disks, Look and Machine and updates on a phone: nothing is wider than the page, with a wide font too', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await login(page);
+  // the page, and every row, button and open window on it
+  const sideways = () =>
+    page.evaluate(`[document.documentElement, ...document.querySelectorAll('main .rows > li, main button, dialog, dialog .rows > li, dialog button')]
+      .filter((el) => el.checkVisibility() && !el.closest('.visually-hidden') && (el.getBoundingClientRect().right > innerWidth + 0.5 || el.scrollWidth > innerWidth))
+      .map((el) => el.outerHTML.slice(0, 120))`);
+  for (const wide of [false, true]) {
+    const look = async (where: string) => {
+      if (wide) await wideFont(page);
+      expect.soft(await sideways(), `${where}, wide font: ${wide}`).toEqual([]);
+    };
+    for (const route of ['backups', 'storage', 'appearance', 'overview']) {
+      await page.goto(`/#/settings/${route}`);
+      await expect(page.locator('main .rows').first()).toBeVisible();
+      await look(route);
+    }
+    await settingsWindows(page, look);
+  }
+});
+
+// Last: it installs an app.
+test('an app in the App Store on a phone: its pages, the review and "it is ready" fit, in light and dark', async ({ page }) => {
+  await login(page);
+  const fits = async (what: string) => {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const wide = await page.evaluate(`[document.documentElement, ...document.querySelectorAll('dialog[open], .app-window-panel')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className || el.tagName)`);
+      expect(wide, `${what} at ${width}px goes sideways`).toEqual([]);
+      const cut = await page.evaluate(`[...document.querySelectorAll('dialog[open] .btn, dialog[open] .set-row')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.left < -1 || r.right > innerWidth + 1); }).map((el) => el.textContent)`);
+      expect(cut, `${what} at ${width}px cuts a button`).toEqual([]);
+    }
+  };
+  await page.goto('/#/store/excalidraw');
+  const wiz = page.getByRole('dialog', { name: 'Excalidraw', exact: true });
+  await expect(wiz.getByRole('region', { name: 'About' })).toBeVisible();
+  await fits("the app's page");
+  await openInstall(page, 'Excalidraw');
+  await fits('the install page');
+  for (const row of ['place', 'reach', 'internet', 'more'] as const) {
+    await installRow(wiz, row);
+    await fits(`the page ${row}`);
+  }
+  await backToInstall(wiz);
+  await installNow(wiz, 'Excalidraw');
+  const review = page.getByRole('dialog', { name: 'Review install' });
+  await expect(review.getByRole('button', { name: 'Install', exact: true })).toBeEnabled();
+  await fits('the review');
+  await review.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect(installResult(page).getByRole('heading', { name: /^Excalidraw.* is ready$/ })).toBeVisible({ timeout: 30_000 });
+  await fits('it is ready');
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await scan(page, `it is ready (${scheme})`);
+  }
 });

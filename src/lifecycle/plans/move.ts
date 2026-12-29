@@ -31,7 +31,7 @@ export function movePlan(ctx: Ctx, service: PlanHost, inst: InstanceRow, dirReq:
   // an unfinished copy of this app at the target is deleted by the move itself before it starts again
   if (existsSync(target) && unfinishedOf(repo, inst.id)?.newHome !== target) throw new HarborError('NAME_CONFLICT', `${target} already exists`, { nextAction: 'Pick another place, or remove that folder first.' });
   const cand = service.installCandidates().find((c) => dir.startsWith(c.dir + '/'));
-  if (cand && cand.fsType !== 'unknown' && !['ext4', 'f2fs'].includes(cand.fsType.toLowerCase())) throw new HarborError('INVALID_STATE', `${cand.label} uses ${cand.fsType}, which cannot seal apps (needs ext4)`, { nextAction: 'Format the drive as ext4 in Settings → Storage, then move the app.' });
+  if (cand && cand.fsType !== 'unknown' && !['ext4', 'f2fs'].includes(cand.fsType.toLowerCase())) throw new HarborError('INVALID_STATE', `${cand.label} uses ${cand.fsType}, which cannot seal apps (needs ext4)`, { nextAction: 'Format the drive as ext4 in Settings → Disks, then move the app.' });
   const toDrive = !isDataFolderLocation(ctx, service, dir);
   const plain = plainPartsOf(repo.resources(inst.id));
   const proposal: PlanProposal = {

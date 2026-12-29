@@ -35,7 +35,7 @@ export async function basicPlan(ctx: Ctx, service: PlanHost, req: Extract<PlanRe
       // Refuse at plan time (not only at apply): starting against a missing
       // or swapped drive must never reach Docker.
       const need = service.needsDrive(inst.id);
-      if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: need.purpose === HOME_PURPOSE ? 'Connect the drive at the same place, then start it again. If the drive is broken, restore the app from a backup.' : 'Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder from the app drawer.' });
+      if (need) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive: ${need.path} (${need.purpose}) is not the folder it was using (${need.detail})`, { nextAction: need.purpose === HOME_PURPOSE ? 'Connect the drive at the same place, then start it again. If the drive is broken, restore the app from a backup.' : "Re-insert the drive (or restore the folder with its marker) at the same path, or adopt the new folder in the app's settings." });
       // Custom-passphrase apps stay locked until the operator unlocks them
       // per-app (Start carries the passphrase, or unlock first). Refuse a
       // locked start here so the drawer can prompt instead of failing deep

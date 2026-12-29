@@ -28,7 +28,7 @@ export const updateAfterBackup = (api: ApiClient, plan: PlanDto, body: Record<st
 
 /** Wait until the update started and return its operation id; throws when the backup held it. */
 export async function waitForUpdateStart(api: ApiClient, plan: Updating, wait = 2000): Promise<string> {
-  const again = `Look at its Backups tab, then run ${PRODUCT.cliName} update ${plan.name} again (add --no-backup to update without a backup).`;
+  const again = `Look at Backups in its settings, then run ${PRODUCT.cliName} update ${plan.name} again (add --no-backup to update without a backup).`;
   for (;;) {
     let u: UpdateAfterBackupDto;
     try {

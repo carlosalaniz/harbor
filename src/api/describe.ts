@@ -17,7 +17,7 @@ export const API_DESCRIPTION = [
   '',
   '**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.',
   '',
-  '**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Account, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.',
+  '**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Scripts and AI agents, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.',
   '',
   '**A person decides** what a token may not: every plan of a token without `operate`, and plans that lower a protection, delete or replace data, open an app to the internet or give it more of the machine. Such a plan has `approval`. Poll `GET /v1/plans/{id}` until `approval.state` is `approved` (then `approval.operationId` is the operation), `declined` or `expired`.',
   '',

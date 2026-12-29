@@ -362,7 +362,7 @@ export class ApplicationService {
     const now = Date.now();
     const held = (why: string): 'wait' => {
       this.autoBackups.set(i.id, { revision, since: this.ctx.repo.now(), over: [], heldUntil: now + AUTO_UPDATE_BACKUP_RETRY_MS });
-      this.ctx.notifier.notify({ kind: 'auto-update-held', severity: 'warning', title: `${label} was not updated automatically`, body: `Harbor backs ${label} up before an automatic update, and that backup did not succeed: ${why} It tries again in a few hours. You can also update from the app page and choose there whether to back up first.`, instanceId: i.id, dedupeKey: `auto-update-held:${i.id}` });
+      this.ctx.notifier.notify({ kind: 'auto-update-held', severity: 'warning', title: `${label} was not updated automatically`, body: `Harbor backs ${label} up before an automatic update, and that backup did not succeed: ${why} It tries again in a few hours. You can also update it yourself from Home and choose there whether to back up first.`, instanceId: i.id, dedupeKey: `auto-update-held:${i.id}` });
       return 'wait';
     };
     const pending = this.autoBackups.get(i.id);
@@ -599,7 +599,7 @@ export class ApplicationService {
     if (!bad.length) return;
     const list = bad.map((p) => `${p.service} ${p.permission}`).join(', ');
     throw new HarborError('UNTRUSTED_SOURCE', `${what} asks for ${list}, which only apps from the official app catalog may have`, {
-      nextAction: 'Install it from the App Store instead, or, if you trust where this package comes from, turn on developer mode (Settings → Advanced access; CLI: harbor developer-mode on) and try again.',
+      nextAction: 'Install it from the App Store instead, or, if you trust where this package comes from, turn on developer mode (Settings → Developer mode; CLI: harbor developer-mode on) and try again.',
     });
   }
   // Decision 190: the machine key is not in memory (the daemon restarted since the last password),
@@ -764,7 +764,7 @@ export class ApplicationService {
     else this.ctx.repo.deleteSetting('device.name');
     return this.system();
   }
-  // Troubleshoot: the daemon's own log (journal on a systemd host, in-memory otherwise) and app container logs.
+  // Settings → Logs: the daemon's own log (journal on a systemd host, in-memory otherwise) and app container logs.
   async harborLogs(lines: number): Promise<LogsDto> {
     const fromJournal = this.ctx.config.docker.mode === 'socket' ? await journalTail('harbor', lines) : null;
     if (fromJournal) return { source: 'journal', lines: fromJournal };
@@ -953,7 +953,7 @@ export class ApplicationService {
     });
   }
 
-  // Settings → Internal networks: every link of every app on this machine.
+  // Settings → VPN and private links: every link of every app on this machine.
   linksList(): LinkDto[] {
     const out: LinkDto[] = [];
     for (const i of this.ctx.repo.listInstances()) {
@@ -1239,7 +1239,7 @@ export class ApplicationService {
       this.refuseUntrusted(pkg.manifest, pkg.origin, manifest.displayName);
       const asked = permissionsOf(pkg.manifest);
       if (asked.length && opts?.acceptPermissions !== true) {
-        throw new HarborError('PERMISSION_REQUIRED', `${manifest.displayName} asks for permissions you have not accepted: ${asked.map((p) => `${p.service} ${p.permission}`).join(', ')}`, { nextAction: 'Adopt it with them accepted (console: tick the box under Adopt; CLI: harbor adopt --accept-permissions; API: acceptPermissions: true).' });
+        throw new HarborError('PERMISSION_REQUIRED', `${manifest.displayName} asks for permissions you have not accepted: ${asked.map((p) => `${p.service} ${p.permission}`).join(', ')}`, { nextAction: 'Adopt it with them accepted (console: Settings → Disks → Use it here, and tick the box; CLI: harbor adopt --accept-permissions; API: acceptPermissions: true).' });
       }
       const instances = this.ctx.repo.listInstances();
       const taken = new Set(instances.map((i) => i.name));
@@ -1292,7 +1292,7 @@ export class ApplicationService {
           ...(gpu ? gpuChanges(pkg.manifest, gpu) : []),
           ...storage.map((s) => `Use the drive's data at ${home}/volumes/${s.composeVolume} (${s.purpose})`),
           // decision 180: settings stay with the instance on its old machine, not on the drive
-          ...(pkg.manifest.settings?.length ? ['Start its settings at the defaults (the values chosen on the other machine stay there); change them on the app page'] : []),
+          ...(pkg.manifest.settings?.length ? ['Start its settings at the defaults (the values chosen on the other machine stay there); change them in the app\'s settings'] : []),
         ],
         warnings: ['Ports are allocated fresh on this machine; addresses differ from the previous one.'],
         releaseHashes: pkg.hashes,
@@ -1837,6 +1837,7 @@ export class ApplicationService {
     } catch {
       primary = null;
     }
+    this.tailnetAll.operatorChanged(plan.instanceId, plan.proposal.exposure.endpointId, false);
     if (plan.proposal.exposure.endpointId === primary) this.tailnetAll.operatorWithdrew(plan.instanceId);
   }
 
@@ -1853,7 +1854,7 @@ export class ApplicationService {
       const origin = this.ctx.packages.originOf(plan.proposal.packageId);
       if (origin) this.refuseUntrusted(this.ctx.packages.load(plan.proposal.packageId).manifest, origin, plan.proposal.name, {});
     }
-    if (opts.unattended && plan.proposal.loginReview) throw new HarborError('REVIEW_NEEDED', `this update of ${plan.proposal.name} changes whether it asks for a password`, { nextAction: 'Update it from the app page and read the review first.' });
+    if (opts.unattended && plan.proposal.loginReview) throw new HarborError('REVIEW_NEEDED', `this update of ${plan.proposal.name} changes whether it asks for a password`, { nextAction: 'Update it from Home and read the review first.' });
     const asked = plan.proposal.permissions ?? [];
     const opened = plan.proposal.opensPorts ?? [];
     if ((asked.length || opened.length) && opts.acceptPermissions !== true) {
@@ -1951,9 +1952,9 @@ export function notificationLink(kind: string): string | null {
   if (kind.startsWith('backup-')) return '#/settings/backups';
   if (kind === 'disk-pressure') return '#/settings/storage';
   if (kind === 'exposure-degraded') return '#/publishing';
-  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/settings/remote';
+  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/publishing/tailscale';
   if (kind === 'delivery-failed') return '#/settings/notifications';
-  if (kind === 'harbor-update') return '#/settings';
+  if (kind === 'harbor-update') return '#/settings/overview';
   return null;
 }
 
@@ -1977,7 +1978,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
   const route = (label: string, to: string): NotificationActionDto => ({ label, do: 'route', route: to });
   const app = (label: string, d: NotificationActionDto['do']): NotificationActionDto[] => (instanceId ? [{ label, do: d, route: null }] : []);
   // a stored kind this build does not produce (an older or newer Harbor's)
-  if (!isNotificationKind(kind)) return kind.startsWith('device-') ? [route('Open Storage', '#/settings/storage')] : [];
+  if (!isNotificationKind(kind)) return kind.startsWith('device-') ? [route('Open Disks', '#/settings/storage')] : [];
   switch (kind) {
     case 'harbor-update':
       return [{ label: 'Install now', do: 'update-harbor', route: null }];
@@ -2006,21 +2007,21 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'backup-target':
       return [route('Open Backups', '#/settings/backups')];
     case 'exposure-degraded':
-      return [...app('Open app', 'open-app'), route('Open Publishing', '#/publishing')];
+      return [...app('Open app', 'open-app'), route('Who can open my apps', '#/publishing')];
     case 'tailnet-all-failed':
-      return [route('Open Remote access', '#/settings/remote'), ...app('Open app', 'open-app')];
+      return [route('Open Tailscale settings', '#/publishing/tailscale'), ...app('Open app', 'open-app')];
     case 'tailnet-key-expiring':
-      return [route('Open Remote access', '#/settings/remote')];
+      return [route('Open Tailscale settings', '#/publishing/tailscale')];
     case 'delivery-failed':
       return [route('Check channels', '#/settings/notifications')];
     case 'disk-pressure':
-      return [route('See storage', '#/settings/storage')];
+      return [route('See disks', '#/settings/storage')];
     case 'storage-missing':
-      return [...app('Open app', 'open-app'), route('Open Storage', '#/settings/storage')];
+      return [...app('Open app', 'open-app'), route('Open Disks', '#/settings/storage')];
     case 'drive-attention':
     case 'device-inserted':
     case 'device-mount-failed':
-      return [route('Open Storage', '#/settings/storage')];
+      return [route('Open Disks', '#/settings/storage')];
     // no call to action yet: the body says where to go
     case 'apps-locked':
     case 'source-refused':

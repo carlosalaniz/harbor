@@ -196,7 +196,7 @@ export function failure(r: RunResult, what: string, action: BackupRequest['actio
   if (kind === 'repo-missing') return Object.assign(new HarborError('DATA_MISSING', `${what}: there are no Harbor backups at this place yet`, { nextAction: 'Test the place again; Harbor sets it up on the first test.' }), { backupCode: 'repo-missing' as const });
   if (kind === 'locked') return Object.assign(new HarborError('BUSY', `${what}: the backups there are locked by another run`, { nextAction: LOCKED_NEXT }), { backupCode: 'locked' as const });
   if (UNREACHABLE_RE.test(r.stderr)) return Object.assign(new HarborError('OPERATION_FAILED', `${what}: cannot reach the place (${tail})`, { nextAction: 'Check the address, the credentials and that the place is online, then test it again.' }), { backupCode: 'unreachable' as const });
-  return new HarborError('OPERATION_FAILED', `${what} failed (exit ${r.code}): ${tail || 'no output'}`, { nextAction: 'Check the details in Settings → Troubleshoot (journal) and try again.' });
+  return new HarborError('OPERATION_FAILED', `${what} failed (exit ${r.code}): ${tail || 'no output'}`, { nextAction: 'Check the details in Settings → Logs (journal) and try again.' });
 }
 
 // ---------------------------------------------------------------- locks

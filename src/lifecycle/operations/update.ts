@@ -143,7 +143,7 @@ export async function update(run: OpRun, op: OperationRow, plan: PlanRow, inst: 
     } catch (re) {
       if (re instanceof InterruptedError || (HarborError.is(re, 'OPERATION_FAILED') && re.reason === 'rolled-back')) throw re;
       run.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);
-      throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs revision ${before.revision} again (drawer → Repair, or harbor repair ${inst.name}).` });
+      throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs revision ${before.revision} again (in the app's settings: Repair, or harbor repair ${inst.name}).` });
     }
   }
 }

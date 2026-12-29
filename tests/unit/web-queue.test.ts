@@ -3,7 +3,7 @@
 // tray keeps once an operation finishes, how often the console polls, and the tray's quiet "why" lines.
 import { describe, expect, it } from 'vitest';
 import type { InstanceSummary, OperationDto } from '../../src/contracts/api.js';
-import { REFRESH_MS, alreadyQueued, appActionGates, clearFinished, keepFinished, notCancellableReason, notDeleted, opTitle, queuePollMs, reviewHasValues } from '../../web/src/app/queue.js';
+import { REFRESH_MS, alreadyQueued, appActionGates, clearFinished, finishedSummary, keepFinished, notCancellableReason, notDeleted, opTitle, queuePollMs, reviewHasValues } from '../../web/src/app/queue.js';
 
 const inst = (installState: InstanceSummary['installState'], extra: Partial<InstanceSummary> = {}): InstanceSummary =>
   ({ id: 'i1', name: 'immich', packageId: 'immich', packageName: 'Immich', installState, runtime: 'running', desired: 'running', displayName: null, ...extra }) as unknown as InstanceSummary;
@@ -142,5 +142,13 @@ describe('a full uninstall that could not reach the data (#49)', () => {
     expect(notDeleted(done)).toEqual(['/mnt/photos/harbor-apps/immich/immich']);
     expect(opTitle(op({ kind: 'purge', state: 'succeeded' }), 'immich')).not.toMatch(/not all/);
     expect(notDeleted(op({ result: null }))).toEqual([]);
+  });
+});
+
+describe('the line on what finished', () => {
+  it('counts, and names what needs the operator first', () => {
+    expect(finishedSummary([op({ state: 'succeeded' }), op({ state: 'cancelled' })])).toBe('Finished · 2');
+    expect(finishedSummary([op({ state: 'failed' })])).toBe('1 needs you');
+    expect(finishedSummary([op({ state: 'needs_action' }), op({ state: 'failed' }), op({ state: 'succeeded' })])).toBe('2 need you · 1 done');
   });
 });

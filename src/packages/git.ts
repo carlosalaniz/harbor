@@ -119,7 +119,7 @@ export const isCredentialLost = (message: string | null): boolean => message?.st
 
 export function sourceRefused(withToken: boolean): HarborError {
   return withToken
-    ? new HarborError('SOURCE_REFUSED', 'the repository refused the token', { nextAction: 'The token may have expired, been revoked, or not cover this repository. Make a new one that can read it (GitHub: a fine-grained token for this one repository with Contents: read-only), then replace it: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token (API: token).' })
+    ? new HarborError('SOURCE_REFUSED', 'the repository refused the token', { nextAction: 'The token may have expired, been revoked, or not cover this repository. Make a new one that can read it (GitHub: a fine-grained token for this one repository with Contents: read-only), then replace it: harbor sources token <app> --token-stdin, or App Store → Your repositories → Change the sign-in (API: token).' })
     : new HarborError('SOURCE_REFUSED', 'the repository asked for a sign-in: it is private, or it does not exist', { nextAction: 'Check the URL. For a private repository, add an access token that can read it (harbor sources add <url> --token-stdin, the Access token field, or token in the API; GitHub: a fine-grained token for this one repository with Contents: read-only).' });
 }
 

@@ -11,7 +11,7 @@ export interface PlainError {
 
 const DISK_FULL: { when: RegExp; say: PlainError } = {
   when: /no space left on device|ENOSPC|disk quota exceeded/i,
-  say: { message: 'The disk is full.', fix: 'Free some space (Settings → Storage shows what uses it).' },
+  say: { message: 'The disk is full.', fix: 'Free some space (Settings → Disks shows what uses it).' },
 };
 const RULES: { when: RegExp; say: PlainError }[] = [
   DISK_FULL,
@@ -53,7 +53,7 @@ function composeFailure(command: string, timedOut: boolean, raw: string): PlainE
   if (command !== 'up' && command !== 'start') return null;
   if (timedOut) return { message: 'The app took too long to start, so Harbor stopped waiting.', fix: 'The first start can be slow.' };
   if (/dependency failed to start|is unhealthy/i.test(raw)) return { message: 'A part of the app started but does not answer properly.', fix: 'The first start can be slow.' };
-  if (/exited \(\d+\)|exited with code/i.test(raw)) return { message: 'A part of the app stopped right after it started.', fix: 'Its log says why (app page → Logs).' };
+  if (/exited \(\d+\)|exited with code/i.test(raw)) return { message: 'A part of the app stopped right after it started.', fix: 'Its log says why (Settings → Logs).' };
   return null;
 }
 

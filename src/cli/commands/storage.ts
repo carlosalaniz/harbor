@@ -1,4 +1,4 @@
-// Disks and folders on this machine (the console's Settings → Storage).
+// Disks and folders on this machine (the console's Settings → Disks).
 import type { Command } from 'commander';
 import path from 'node:path';
 import { resolveInstance } from '../args.js';

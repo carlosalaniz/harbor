@@ -43,7 +43,7 @@ describe('drives that need attention', () => {
     expect(await dev('sdb1')).toMatchObject({ mountedBy: null, attention: 'unmounted', dismissed: false });
   });
 
-  it('raises one notification per drive only after a 60 s grace, linked to Settings → Storage', async () => {
+  it('raises one notification per drive only after a 60 s grace, linked to Settings → Disks', async () => {
     await new Promise((r) => setTimeout(r, 1200)); // a couple of observer ticks inside the grace
     expect(await driveNotes()).toEqual([]);
     h.clock.advance(61_000);

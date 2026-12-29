@@ -118,7 +118,7 @@ export function gatesFor(run: OpRun, op: OperationRow, pkg: LoadedPackage, inst:
   const dirs = run.dirs(inst);
   adoptLegacyLogin(dirs.secrets, pkg.manifest);
   if (!secretExists(dirs.secrets, LOGIN_PASSWORD_SECRET)) {
-    if (appLoginOf(pkg.manifest, {})?.locked !== 'required') throw new HarborError('SECRET_MISSING', `${inst.name} has no password yet`, { nextAction: 'Set one: app page → Access → Change password, or `harbor app-login <app> --password-stdin` (API: a configure plan with login: {password: true}, then secrets["harbor.login"] in POST /v1/operations).' });
+    if (appLoginOf(pkg.manifest, {})?.locked !== 'required') throw new HarborError('SECRET_MISSING', `${inst.name} has no password yet`, { nextAction: 'Set one: open the app\'s settings → Harbor password → Change, or `harbor app-login <app> --password-stdin` (API: a configure plan with login: {password: true}, then secrets["harbor.login"] in POST /v1/operations).' });
     generateLogin(run, op, pkg, inst);
   }
   generateSecretOnce(dirs.secrets, LOGIN_KEY_SECRET, run.ctx.ids);

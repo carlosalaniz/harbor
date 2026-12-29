@@ -28,7 +28,7 @@ export async function exposureTarget(ctx: Ctx, via: ExposureVia, alloc: Endpoint
   let port: number;
   let protection: 'none' | 'basic';
   if (via !== 'tailnet') {
-    if (pkg.manifest.access?.keepPrivate) throw new HarborError('INVALID_STATE', `${pkgName} must stay off public addresses: its package says it is not safe on the internet`, { nextAction: 'Use it at home, or from elsewhere over Tailscale (Settings → Remote access).' });
+    if (pkg.manifest.access?.keepPrivate) throw new HarborError('INVALID_STATE', `${pkgName} must stay off public addresses: its package says it is not safe on the internet`, { nextAction: 'Use it at home, or from elsewhere over Tailscale (Who can open my apps → Tailscale).' });
     if (req.gated !== true && !req.installing) warnings.push(...beforePublishing(pkg.manifest, pkgName));
     if (req.gated !== true && req.installing && packageAccessOf(pkg.manifest).ownLogin === 'first-visitor') warnings.push(`Whoever opens ${pkgName} first becomes its owner, and it is on the internet as soon as it runs. Safer: install it for your own network, create your account, then add the domain.`);
   }
@@ -69,7 +69,7 @@ export async function exposureTarget(ctx: Ctx, via: ExposureVia, alloc: Endpoint
     const known = repo.domain(hostname);
     if (known?.dnsState === 'points_here') warnings.push(`${hostname} points at this machine (checked ${known.checkedAt ?? 'recently'}); the certificate is requested from Let's Encrypt automatically once published.`);
     else if (known) warnings.push(`${hostname} does not point at this machine yet (${known.dnsState.replace('_', ' ')}${known.note ? `: ${known.note}` : ''}); the certificate cannot be issued until it does.`);
-    else warnings.push(`DNS: an A/AAAA record for ${hostname} must point at this host's public address, and ports 80/443 must be reachable from the internet, or the certificate cannot be issued. Register the domain under Settings → Public addresses to have Harbor check it.`);
+    else warnings.push(`DNS: an A/AAAA record for ${hostname} must point at this host's public address, and ports 80/443 must be reachable from the internet, or the certificate cannot be issued. Register the domain under Who can open my apps → Internet to have Harbor check it.`);
   }
   return { hostname, port, protection };
 }

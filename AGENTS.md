@@ -10,7 +10,7 @@ New here? Start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the dev loops, w
 A self-hosted application manager ("a private cloud for humans", Umbrel/HexOS-like but simpler):
 one Ubuntu 24.04 x86-64 machine, one administrator, apps installed from a catalog of **data-only
 packages** (manifest + Compose subset pinned by image digest), a React console (launcher home screen,
-App Store, Publishing, Platform, Settings), and a `harbor` CLI against the same local API.
+App Store, Who can open my apps, Notifications, Settings), and a `harbor` CLI against the same local API.
 The official apps live in their own repo, **carlosalaniz/harbor-apps** (decision 158): its CI publishes
 a catalog bundle as a GitHub release; the daemon downloads it over HTTPS, checks its signature (`catalog.json.sig`,
 Harbor's release key, decision 168) and its integrity, and swaps it in at runtime, and every Harbor release tarball
@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **351**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **364**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -77,7 +77,9 @@ src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
                 per command group, flow.ts = plan → approve → operation, args.ts + text.ts = shared options and wording
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
 web/src/        React 19 + Vite, plain CSS tokens, strict CSP; App.tsx, app/pages/*, app/icons.tsx,
-                app/install/ (the install page: InstallWizard.tsx = its state and the order of its parts, one file per part),
+                app/install/ (an app in the store: AppPage.tsx, InstallPage.tsx + pages.tsx = its rows and what is behind them,
+                InstallWizard.tsx = its state, InstallResult.tsx = how it goes), app/pages/settings/ (one file per page of Settings),
+                styles/ (CSS per area; styles.css keeps what all share),
                 mock/ fixtures for `pnpm dev:ui`
                 (the app catalog is NOT here: carlosalaniz/harbor-apps, checked out beside this repo as
                 ../harbor-apps; apps/<id>/ = manifest.yaml + compose.yaml + README.md + release.json (+ icon))
@@ -186,9 +188,9 @@ Key separations (do not blur them):
    ```sh
    pnpm gate    # 5 to 9 min: the CI commands in parallel groups, like CI's jobs (decision 231)
    ```
-   It runs, side by side: lint, typecheck, unit (1,826 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
-   `tests/fixtures/catalog`, `openapi -- --check`; integration (757 + 4 live-Docker skipped) in 4 shards, files
-   serial inside each; `build`, then e2e (96 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
+   It runs, side by side: lint, typecheck, unit (2,015 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
+   `tests/fixtures/catalog`, `openapi -- --check`; integration (789 + 4 live-Docker skipped) in 4 shards, files
+   serial inside each; `build`, then e2e (120 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
    ports 18500 to 18959). Each group
    logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine; `--slot 1` or `2` moves every
    port, so gates in other checkouts can run together (decision 235). A single step still
@@ -196,7 +198,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **351**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **364**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes

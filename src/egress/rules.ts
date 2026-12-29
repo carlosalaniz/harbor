@@ -255,10 +255,23 @@ export function flushRouteTableArgs(): string[] {
 // The mode an app runs with (decision 184): the operator's choice, else the package's default, else direct;
 // "every app through the VPN" turns direct into VPN and leaves offline alone. An app that requires the VPN
 // (decision 208) never runs direct, whatever a stored choice says.
-export function effectiveInternet(choice: InternetMode | null, packageDefault: InternetMode | null | undefined, allApps: boolean, requireVpn = false): InternetMode {
+// space: what the app's space says (decision 355; null = each app chooses). It takes the place of the operator's choice,
+// but never loosens what the package ships with (while nobody chose on the app) or requires, nor the every-app switch.
+export function effectiveInternet(choice: InternetMode | null, packageDefault: InternetMode | null | undefined, allApps: boolean, requireVpn = false, space: InternetMode | null = null): InternetMode {
+  if (space !== null) return stricterInternet(stricterInternet(space, choice === null ? (packageDefault ?? 'direct') : 'direct'), allApps || requireVpn ? 'vpn' : 'direct');
   const chosen = choice ?? packageDefault ?? 'direct';
   if (chosen === 'direct' && (allApps || requireVpn)) return 'vpn';
   return chosen;
+}
+
+const STRICTNESS: Record<InternetMode, number> = { direct: 0, vpn: 1, offline: 2 };
+export function stricterInternet(a: InternetMode, b: InternetMode): InternetMode {
+  return STRICTNESS[a] >= STRICTNESS[b] ? a : b;
+}
+
+// Does the app reach more than before? (offline -> VPN -> direct)
+export function opensInternet(from: InternetMode, to: InternetMode): boolean {
+  return STRICTNESS[to] < STRICTNESS[from];
 }
 
 export function isInternetMode(v: unknown): v is InternetMode {

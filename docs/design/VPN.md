@@ -10,11 +10,11 @@ First shipped in 0.36.0.
 
 ## 1. What the operator sees
 
-- **Settings → VPN.** *Add VPN…* takes a WireGuard configuration file from the VPN provider (Mullvad, Proton, IVPN,
-  AirVPN and most others export one), pasted or uploaded. The page then shows whether it is connected (last handshake),
-  the server, the tunnel address and its DNS, and a switch **Send every app through the VPN**. *Replace…* and
+- **Settings → VPN and private links.** *Add VPN…* takes a WireGuard configuration file from the VPN provider (Mullvad, Proton, IVPN,
+  AirVPN and most others export one), pasted or uploaded. The page then shows whether it is connected; a click on it shows the last handshake,
+  the server, the tunnel address and its DNS. The page has a switch **Send every app through the VPN**. *Replace…* and
   *Remove…* change or drop it. The private key is never shown again.
-- **Each app has an *Internet access* choice** (app drawer → *Internet* → *Change…*, the install review, CLI):
+- **Each app has an *Internet access* choice** (the app's settings → *Way out to the internet*, the install review, CLI):
   - **Direct**: as today.
   - **Through the VPN**: everything the app opens towards the internet leaves through the tunnel, its DNS lookups
     included. Your own network stays reachable (a NAS, a printer, the router's web page).
@@ -25,6 +25,8 @@ First shipped in 0.36.0.
   and updates are done by Docker on the host, so offline apps still update.
 - **Send every app through the VPN** turns every *Direct* app into *Through the VPN*. Offline apps stay offline. There
   are no exceptions under it ("everything", Carlos's words); an app that must go direct needs the switch off.
+- **A space can decide for its apps** (decision 355, 0.59.0): it takes the place of the operator's choice on the app, never
+  of what is stricter (`effectiveInternet`, table in [SPACES.md](SPACES.md) §4). Same mechanism: rules first, then restarts.
 - **Kill switch:** an app that goes through the VPN never falls back to direct. While the VPN is not connected, or no
   VPN is set up, it has no internet. The review says so before such a choice is approved, and a notification says how
   many apps are cut off while the VPN is down.
@@ -136,7 +138,9 @@ that loaded last, for the boot unit).
   mode change on a running app is a configure that re-creates it (rules between create and start); on a stopped app
   it loads the rules only, and `start` re-creates the containers when their rendered resolver no longer matches.
   *Every app through the VPN* moves the firewall at once and queues a restart (actor `vpn-policy`) for each running
-  app whose mode it changed; until its turn, such an app's lookups still use its old resolver.
+  app whose mode it changed; until its turn, such an app's lookups still use its old resolver. A space's internet setting
+  takes the same way (`moveApps`, actor `space-policy`). The restarts owed are stored with the switch (`restarts` in the
+  `vpn` row) and stay there until each ended, so a Harbor that stops in the middle queues them again at its next start.
 - Daemon start: one apply (the boot unit has already loaded the same rules; this catches anything that changed
   while the daemon was down).
 - No VPN set up, no non-direct app, no state file: no root call at all.

@@ -10,7 +10,7 @@ import type {
   DeveloperModeDto, DiagnosticsDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, FoundAppDto, FoundBackupAppDto, GithubAccountsDto, GithubCheckDto, GithubRepoDto,
   GithubSignInDto, GuardLookupDto, HostStorageDto, InstanceDetail, InstanceLogsDto, InstanceSummary, LinkDto, LogsDto, NetworkHttpsDto, NewApiTokenDto, NotificationChannelDto, NotificationsDto,
   OperationDto, OperationQueueDto, PackageImportResultDto, PackageReadmeDto, PackageSourceDto, PassphraseCheckDto, PlanDto, PlatformToolDto, RecoveryKeyCheckDto, RecoveryKeyRotationDto, SecurityDto,
-  SelfUpdateStatusDto, SessionDto, SessionInfoDto, SetupResultDto, SetupStatusDto, SpaceDto, SpacesDto, StorageUsageDto, SystemDto, SystemHostDto, SystemMetricsDto, TailnetAllDto,
+  SelfUpdateStatusDto, SessionDto, SessionInfoDto, SetupResultDto, SetupStatusDto, SpaceDto, SpaceEffectDto, SpacesDto, StorageUsageDto, SystemDto, SystemHostDto, SystemMetricsDto, TailnetAllDto,
   ConfirmPasswordDto, RecoveryKeyShownDto, RecoveryReconnectDto, TailscaleLoginDto, TokenScope, TotpSetupDto, UiExposureDto, UpdateAfterBackupDto, VpnDto, WidgetDto,
 } from './api.js';
 
@@ -249,7 +249,8 @@ export const API_ROUTES = {
 
   'GET /v1/spaces': route<SpacesDto>('listSpaces', 'Spaces', 'List spaces'),
   'POST /v1/spaces': route<SpaceDto>('createSpace', 'Spaces', 'Make a space', { status: 201, errors: [404, 409] }),
-  'PATCH /v1/spaces/{id}': route<SpaceDto>('updateSpace', 'Spaces', "Change a space's name, apps or shared network", { errors: [409] }),
+  'POST /v1/spaces/preview': route<SpaceEffectDto>('previewSpace', 'Spaces', 'See what a change of a space does to its apps', { errors: [404, 409] }),
+  'PATCH /v1/spaces/{id}': route<SpaceDto>('updateSpace', 'Spaces', "Change a space's name, apps, shared network or connection settings", { errors: [409] }),
   'DELETE /v1/spaces/{id}': route<SpacesDto>('deleteSpace', 'Spaces', 'Delete a space; its apps stay'),
 
   'GET /v1/notifications': route<NotificationsDto>('listNotifications', 'Notifications', 'List notifications'),
@@ -434,6 +435,7 @@ export const ROUTE_ACCESS: Readonly<Record<ApiRouteKey, RouteAccess>> = {
   'POST /v1/access-guard/lookup': 'person',
   'GET /v1/spaces': ['read'],
   'POST /v1/spaces': 'person',
+  'POST /v1/spaces/preview': 'person',
   'PATCH /v1/spaces/{id}': 'person',
   'DELETE /v1/spaces/{id}': 'person',
   'GET /v1/notifications': ['read'],

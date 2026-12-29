@@ -1,22 +1,27 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { ApiTokenDto, NewApiTokenDto, TokenScope } from '../../../src/contracts/api';
+import type { ApiTokenDto, NewApiTokenDto, PlanDto, TokenScope } from '../../../src/contracts/api';
 import { ApiError, api } from '../api';
 import { Copy, Dialog } from './components';
+import { HomeNotice } from './HomeNotice';
+import type { PageHead } from './pages/settings/parts';
+import { InfoRow, RowGroup } from './rows';
+import { tokenLine } from './settings-text';
 import type { Console } from './store';
+import { SubPage } from './SubPage';
 
-// Issue #71: tokens for scripts and AI agents (Settings → Account), and on Home the changes they asked for.
+// Issue #71: tokens for scripts and AI agents (Settings → Scripts and AI agents), and on Home the changes they asked for.
 
 const problemOf = (e: unknown): string => (e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
 const date = (iso: string): string => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
-const RIGHTS: { scope: TokenScope; label: string; short: string; text: string }[] = [
-  { scope: 'read', label: 'See your apps and this machine', short: 'see', text: 'Never passwords, keys or the logs of your apps.' },
-  { scope: 'plan', label: 'Suggest changes', short: 'suggest changes', text: 'Each one waits on Home until you say yes or no.' },
-  { scope: 'operate', label: 'Make changes on its own', short: 'make changes', text: 'Install, update, start, stop and uninstall apps without asking you. It still has to ask before it deletes data, opens an app to the internet, turns a password off or gives an app more access to this machine.' },
+const RIGHTS: { scope: TokenScope; label: string; text: string }[] = [
+  { scope: 'read', label: 'See your apps and this machine', text: 'Never passwords, keys or the logs of your apps.' },
+  { scope: 'plan', label: 'Suggest changes', text: 'Each one waits on Home until you say yes or no.' },
+  { scope: 'operate', label: 'Make changes on its own', text: 'Install, update, start, stop and uninstall apps without asking you. It still has to ask before it deletes data, opens an app to the internet, turns a password off or gives an app more access to this machine.' },
 ];
 
-export function TokensCard() {
-  const [items, setItems] = useState<ApiTokenDto[]>([]);
+export function Tokens({ head }: { head: PageHead }) {
+  const [items, setItems] = useState<ApiTokenDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [ending, setEnding] = useState<ApiTokenDto | null>(null);
@@ -28,40 +33,36 @@ export function TokensCard() {
   }, []);
   useEffect(load, [load]);
   return (
-    <section className="card" aria-labelledby="tokens-h">
-      <h2 id="tokens-h">Scripts and AI agents</h2>
-      <p className="muted small">Let a program use Harbor for you without giving it your password. You make a token, a long secret text, and give it to the program. You choose what it may do and when it ends, and you can take it back at any time. A new Harbor password ends every token.</p>
+    <SubPage
+      {...head}
+      lead="A program uses Harbor with a token, not with your password. You choose what it may do and when it ends."
+      action={
+        <button className="btn primary" onClick={() => setMaking(true)}>
+          Make a token
+        </button>
+      }
+    >
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {items.length > 0 && (
-        <ul className="plain sessions" aria-label="Tokens">
+      {items && (
+        <RowGroup title="Tokens" level={2}>
+          {items.length === 0 && <InfoRow label="No tokens yet" sub="Make one for a script or an AI agent that should use this Harbor." />}
           {items.map((t) => (
-            <li key={t.id} className="row between wrap">
-              <span>
-                <strong>{t.name}</strong>
-                <span className="muted small"> · can {RIGHTS.filter((r) => t.scopes.includes(r.scope)).map((r) => r.short).join(', ')}</span>
-                <span className="muted small block">
-                  made {date(t.createdAt)} · {t.lastUsedAt ? `last used ${date(t.lastUsedAt)}` : 'never used'} · {t.expired ? 'ended' : 'ends'} {date(t.expiresAt)}
-                </span>
-              </span>
-              <button className="btn" onClick={() => setEnding(t)} aria-label={`Revoke ${t.name}`}>
-                Revoke
+            <InfoRow key={t.id} label={t.name} sub={tokenLine(t)}>
+              <button className="btn small" onClick={() => setEnding(t)} aria-label={`Take back ${t.name}`}>
+                Take back
               </button>
-            </li>
+            </InfoRow>
           ))}
-        </ul>
+        </RowGroup>
       )}
-      <div className="row">
-        <button className="btn" onClick={() => setMaking(true)}>
-          Make a token
-        </button>
-      </div>
+      <p className="muted small rows-note">A new Harbor password ends every token.</p>
       {making && <MakeToken onClose={() => (setMaking(false), load())} />}
-      {ending && <RevokeToken token={ending} onClose={() => (setEnding(null), load())} />}
-    </section>
+      {ending && <TakeBack token={ending} onClose={() => (setEnding(null), load())} />}
+    </SubPage>
   );
 }
 
@@ -93,9 +94,9 @@ function MakeToken({ onClose }: { onClose: () => void }) {
         <p className="lead">Copy the token now. Harbor cannot show it again.</p>
         <p className="row wrap">
           <code className="url">{made.token}</code>
-          <Copy text={made.token} />
+          <Copy text={made.token} what="the token" />
         </p>
-        <p className="muted small">Give it to your script or AI agent as its secret for Harbor. Anyone who has it can do what you chose, until {date(made.expiresAt)}. If it gets into the wrong hands, revoke it here.</p>
+        <p className="muted small">Give it to your script or AI agent as its secret for Harbor. Anyone who has it can do what you chose, until {date(made.expiresAt)}. If it gets into the wrong hands, take it back here.</p>
         <div className="row end">
           <button className="btn primary" onClick={onClose}>
             Done
@@ -148,10 +149,10 @@ function MakeToken({ onClose }: { onClose: () => void }) {
   );
 }
 
-function RevokeToken({ token, onClose }: { token: ApiTokenDto; onClose: () => void }) {
+function TakeBack({ token, onClose }: { token: ApiTokenDto; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   return (
-    <Dialog title={`Revoke ${token.name}?`} onClose={onClose}>
+    <Dialog title={`Take back the token of ${token.name}?`} onClose={onClose}>
       <p className="lead">It stops working at once. Changes it asked for that have not started are dropped.</p>
       {error && (
         <p className="error" role="alert">
@@ -163,7 +164,7 @@ function RevokeToken({ token, onClose }: { token: ApiTokenDto; onClose: () => vo
           Keep it
         </button>
         <button className="btn danger" onClick={() => void api.revokeToken(token.id).then(onClose, (e) => setError(problemOf(e)))}>
-          Revoke token
+          Take it back
         </button>
       </div>
     </Dialog>
@@ -173,37 +174,63 @@ function RevokeToken({ token, onClose }: { token: ApiTokenDto; onClose: () => vo
 // Home: what a token asked for and only a person may decide. "Look at it" opens the same review as the person's own changes.
 export function TokenAsks({ c }: { c: Console }) {
   const [error, setError] = useState<string | null>(null);
-  if (!c.data.asks.length) return null;
+  const [all, setAll] = useState(false);
+  const asks = c.data.asks;
+  if (!asks.length) return null;
+  const say = (p: PlanDto) => (
+    <>
+      <strong>{p.approval!.what}</strong>
+      <span className="muted small"> · asked by {p.approval!.tokenName}</span>
+    </>
+  );
+  const answers = (p: PlanDto) => (
+    <>
+      <button className="btn small" onClick={() => void api.declinePlan(p.id).then(() => setError(null), (e) => setError(problemOf(e))).then(() => c.refresh())} aria-label={`No thanks: ${p.approval!.what}`}>
+        No thanks
+      </button>
+      <button className="btn primary small" onClick={() => void c.start({ kind: 'review-plan', planId: p.id })} aria-label={`Look at it: ${p.approval!.what}`}>
+        Look at it
+      </button>
+    </>
+  );
+  const problem = error && (
+    <p className="error small" role="alert">
+      {error}
+    </p>
+  );
+  const one = asks.length === 1 ? asks[0]! : null;
+  const title = one ? 'A program asks you for a change' : `Programs ask you for ${asks.length} changes`;
   return (
-    <section className="card attention" aria-labelledby="asks-h">
-      <h2 id="asks-h">{c.data.asks.length === 1 ? 'A program asks you for a change' : `Programs ask you for ${c.data.asks.length} changes`}</h2>
-      <p className="muted small">{c.data.asks.length === 1 ? 'It comes from a token' : 'They come from tokens'} you made for scripts and AI agents. Nothing changes until you say yes.</p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+    <>
+      <HomeNotice
+        title={title}
+        actions={
+          one ? (
+            answers(one)
+          ) : (
+            <button className="btn primary small" onClick={() => setAll(true)}>
+              Show them
+            </button>
+          )
+        }
+      >
+        <p>{one ? say(one) : <span className="muted small">Nothing changes until you say yes.</span>}</p>
+        {!all && problem}
+      </HomeNotice>
+      {all && (
+        <Dialog title={title} onClose={() => setAll(false)}>
+          <p className="muted small">They come from tokens you made for scripts and AI agents. Nothing changes until you say yes.</p>
+          {problem}
+          <ul className="plain need-list">
+            {asks.map((p) => (
+              <li key={p.id} className="row between wrap">
+                <span>{say(p)}</span>
+                <span className="row">{answers(p)}</span>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
       )}
-      <ul className="plain">
-        {c.data.asks.map((p) => {
-          const a = p.approval!;
-          return (
-            <li key={p.id} className="row between wrap">
-              <span>
-                <strong>{a.what}</strong>
-                <span className="muted small"> · asked by {a.tokenName}</span>
-              </span>
-              <span className="row">
-                <button className="btn" onClick={() => void api.declinePlan(p.id).then(() => setError(null), (e) => setError(problemOf(e))).then(() => c.refresh())} aria-label={`No thanks: ${a.what}`}>
-                  No thanks
-                </button>
-                <button className="btn primary" onClick={() => void c.start({ kind: 'review-plan', planId: p.id })} aria-label={`Look at it: ${a.what}`}>
-                  Look at it
-                </button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    </>
   );
 }

@@ -3,6 +3,7 @@ import type { InstanceSummary, PlanDto } from '../../../src/contracts/api';
 import { beforeUpdate, type BeforeUpdate } from '../../../src/backups/before-update.js';
 import { ApiError, api } from '../api';
 import { fmtWhen } from './format';
+import { InfoRow, SwitchRow } from './rows';
 
 // #53: an app update after a fresh backup of the app. The review offers it; Home and the app page show how it goes.
 
@@ -43,22 +44,15 @@ export function useBackupFirst(plan: PlanDto | null): BackupFirst {
   return { loading: id !== null && !mine, info: mine?.info ?? null, error: mine?.error ?? null, on: Boolean(id && mine?.info?.can && on), setOn };
 }
 
-export function BackupFirstField({ b }: { b: BackupFirst }) {
-  if (b.loading) return <p className="muted small">Looking at its backups…</p>;
-  if (b.error) return <p className="warn">Harbor could not read this app&apos;s backups ({b.error}), so it cannot back it up first.</p>;
+const NO_WAY_BACK = 'Without a new backup, what this update changes in the app’s data cannot be undone.';
+export function BackupFirstRow({ b }: { b: BackupFirst }) {
+  if (b.loading) return <InfoRow label="Back up first" sub="Looking at its backups…" />;
+  if (b.error) return <InfoRow label="No backup first" warn sub={`Harbor could not read this app’s backups (${b.error}). ${NO_WAY_BACK}`} />;
   if (!b.info) return null;
-  return (
-    <div>
-      <p>Last backup: {b.info.last}</p>
-      {b.info.can && (
-        <label className="row small">
-          <input type="checkbox" checked={b.on} onChange={(e) => b.setOn(e.target.checked)} /> Back up first
-        </label>
-      )}
-      {b.info.can && <p className="muted small">{b.on ? 'The update starts by itself when the backup is done. If the backup fails or is not complete, nothing is updated and Harbor asks you.' : 'Without a new backup, what this update changes in the app’s data cannot be undone.'}</p>}
-      {b.info.note && <p className="muted small">{b.info.note}</p>}
-    </div>
-  );
+  const last = `Last backup: ${b.info.last}.`;
+  if (!b.info.can) return <InfoRow label="No backup first" warn sub={[last, b.info.note, NO_WAY_BACK].filter(Boolean).join(' ')} />;
+  const how = b.on ? 'Takes a few minutes more. If the backup fails or is not complete, nothing is updated and Harbor asks you.' : NO_WAY_BACK;
+  return <SwitchRow label="Back up first" sub={[how, last, b.info.note].filter(Boolean).join(' ')} name="Back up first" checked={b.on} onChange={b.setOn} />;
 }
 
 /** An approved update that waits for its backup, or that the backup held. Nothing when there is neither. */

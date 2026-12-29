@@ -1,0 +1,250 @@
+/* Settings: Backups, Disks, Look, Machine and updates. The rows themselves are in rows.css. */
+.set-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* every group title is the first thing of its section: only the first group stands close to what is above it */
+.sub-page .set-groups > * + section > .rows-title:first-child,
+.sub-page .window-page > :not(h2) + section > .rows-title:first-child {
+  margin-top: 22px;
+}
+.set-groups .row-icon .appicon {
+  width: 34px;
+  height: 34px;
+}
+/* a window of these pages is as high as what it asks, like the drawing */
+@media (min-width: 761px) {
+  .set-groups .dialog.app-window.compact {
+    width: min(660px, calc(100% - 48px));
+    height: fit-content;
+    max-height: calc(100dvh - 48px);
+  }
+  .set-groups .dialog.app-window.compact .app-window-panel {
+    height: auto;
+    max-height: calc(100dvh - 50px);
+  }
+}
+.set-groups > .technical {
+  margin: 8px 6px 0;
+}
+.set-foot {
+  margin: 12px 6px 0;
+}
+/* what belongs to the row above it: notes, a progress line, an error */
+.row-more {
+  display: grid;
+  gap: 8px;
+  padding: 0 16px 12px 43px;
+  overflow-wrap: anywhere;
+}
+.row-more .notes {
+  max-height: 200px;
+  overflow: auto;
+}
+.row-more .btn {
+  justify-self: start;
+}
+
+/* on a phone the buttons of a disk, and two or more buttons, stand under the words of their row */
+@media (max-width: 560px) {
+  .disks .set-row,
+  .set-groups .set-row:has(.row-do > .btn + .btn) {
+    flex-wrap: wrap;
+  }
+  .disks .set-name,
+  .set-groups .set-row:has(.row-do > .btn + .btn) .set-name {
+    flex-basis: calc(100% - 40px);
+  }
+  .disks .row-do,
+  .set-groups .set-row:has(.row-do > .btn + .btn) .row-do {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 2px 0 4px;
+  }
+  .set-groups .set-row:has(> .row-dot):has(.row-do > .btn + .btn) .row-do,
+  .disks .set-row:has(> .row-dot) .row-do,
+  .expert-tool .set-row .row-do {
+    padding-left: 27px;
+  }
+  /* a time, or the button of a tool with a long line: beside the words while there is room for both */
+  .window-page .set-row:has(.row-do select),
+  .expert-tool .set-row {
+    flex-wrap: wrap;
+  }
+  .window-page .set-row:has(.row-do select) .set-name,
+  .expert-tool .set-name {
+    flex-basis: 150px;
+  }
+}
+/* words that stand on the picture itself, as on Home */
+:root[data-wallpaper='photo'] .set-groups > section > .rows-title,
+:root[data-wallpaper='photo'] .set-groups > .technical > summary,
+:root[data-wallpaper='photo'] .set-groups > .set-foot,
+:root[data-wallpaper='photo'] .sub-page:has(.set-groups) .sub-lead,
+:root[data-wallpaper='photo'] .look-name {
+  color: var(--fg);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.set-groups > .machine-power .btn:not(.danger) {
+  background: var(--card);
+}
+
+/* Backups */
+.window-page .bk-next,
+.bk-remove {
+  margin-top: 18px;
+}
+.window-page .bk-total {
+  margin: 0;
+}
+
+/* Disks: the bar stands under its row */
+.disks .disk {
+  display: block;
+  padding: 0;
+}
+.disks .disk .bar {
+  margin: 2px 16px 14px 43px;
+}
+.disks .set-row {
+  align-items: center;
+  min-height: 62px;
+}
+
+/* Look */
+.look-seg {
+  justify-self: start;
+  background: color-mix(in srgb, var(--fg) 7%, var(--card));
+}
+.look-seg .seg-btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.look-seg .seg-btn.active {
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  box-shadow: none;
+}
+.look-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 18px;
+}
+.look-card {
+  position: relative;
+  display: block;
+  cursor: pointer;
+  text-align: center;
+}
+.look-card input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.look-pic {
+  display: block;
+  aspect-ratio: 16 / 10;
+  border-radius: 14px;
+  outline: 1px solid var(--line-strong);
+  background: var(--ground) var(--bg);
+}
+.look-pic.daily {
+  background: linear-gradient(#f3b680, #c96f6a 45%, #3b3f63 46%, #20283f);
+}
+.look-pic.own {
+  background: linear-gradient(#a8d3e6, #dcecdf 50%, #4f7f5a 51%, #2f5a44);
+}
+.look-pic.real {
+  background: var(--wallpaper-url) center / cover;
+}
+.look-card.active .look-pic {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.look-card input:focus-visible + .look-pic {
+  outline: 3px solid var(--focus);
+  outline-offset: 5px;
+}
+.look-name {
+  display: block;
+  margin-top: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.look-solid {
+  margin-top: 18px;
+}
+.look-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.look-range input {
+  width: 140px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent-fill);
+}
+.look-reddit {
+  margin-top: 18px;
+}
+.look-reddit .pill {
+  margin-left: 6px;
+}
+
+/* Machine and updates */
+.meters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.meters li > * {
+  display: grid;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--fg);
+  text-decoration: none;
+}
+.meter-name {
+  color: var(--muted);
+  font-size: 13px;
+}
+.meter-now {
+  margin: 2px 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .meters a:hover {
+    background: color-mix(in srgb, var(--fg) 5%, var(--card));
+  }
+}
+.set-groups > .machine-power {
+  margin-top: 22px;
+}
+.expert-tool + .expert-tool {
+  margin-top: 20px;
+}
+@media (max-width: 420px) {
+  .meters,
+  .look-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

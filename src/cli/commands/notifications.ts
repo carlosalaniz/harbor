@@ -1,5 +1,5 @@
 // `harbor notifications …`: what Harbor has to tell you, and where else it sends it (the console's bell and
-// Settings → Notifications).
+// Settings → Messages to your phone).
 import type { Command } from 'commander';
 import { readUserFile } from '../args.js';
 import type { CliDeps } from '../context.js';

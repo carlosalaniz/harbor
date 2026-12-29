@@ -40,11 +40,14 @@ export function fmtAgo(s: string | null | undefined, now = Date.now()): string {
   return d === 1 ? '1 day ago' : `${d} days ago`;
 }
 
+/** How long the machine is on, in words: "3 days", "1 day 4 hours", "12 minutes". */
 export function fmtUptime(seconds: number): string {
+  const n = (x: number, unit: string) => `${x} ${unit}${x === 1 ? '' : 's'}`;
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+  if (d > 1) return n(d, 'day');
+  if (d === 1) return h ? `${n(d, 'day')} ${n(h, 'hour')}` : n(d, 'day');
+  return h ? n(h, 'hour') : n(Math.floor(seconds / 60), 'minute');
 }
 
 // Plain-words status for a tile; the technical states live in the drawer.

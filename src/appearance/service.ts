@@ -167,7 +167,7 @@ export class AppearanceService {
       }
     }
     if (patch.enabled !== undefined) next.enabled = patch.enabled;
-    if (next.enabled && next.source === 'reddit' && !next.reddit) throw new HarborError('INVALID_REQUEST', 'Reddit wallpapers need your Reddit app credentials first', { nextAction: 'Create a "script" app at reddit.com/prefs/apps and paste its client id and secret in Settings → Appearance.' });
+    if (next.enabled && next.source === 'reddit' && !next.reddit) throw new HarborError('INVALID_REQUEST', 'Reddit wallpapers need your Reddit app credentials first', { nextAction: 'Create a "script" app at reddit.com/prefs/apps and paste its client id and secret in Settings → Look.' });
     this.repo.setSetting('appearance.rotation', next);
     const changed = next.source !== prev.source || next.subreddits.join() !== prev.subreddits.join() || JSON.stringify(next.reddit) !== JSON.stringify(prev.reddit);
     const rot = this.rotatingState();
@@ -177,7 +177,7 @@ export class AppearanceService {
   }
 
   async next(): Promise<AppearanceDto> {
-    if (!this.settings().enabled) throw new HarborError('INVALID_STATE', 'rotating wallpapers are turned off', { nextAction: 'Turn them on in Settings → Appearance first.' });
+    if (!this.settings().enabled) throw new HarborError('INVALID_STATE', 'rotating wallpapers are turned off', { nextAction: 'Turn them on in Settings → Look first.' });
     await this.refresh();
     return this.status();
   }

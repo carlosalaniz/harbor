@@ -28,7 +28,7 @@ export function FolderField({ field, value, onChange, onBrowse }: { field: Backu
           {drives.map((d) => (
             <button key={d.mountpoint} type="button" className={`place-type ${current === d ? 'active' : ''}`} aria-pressed={current === d} disabled={d.desktop} onClick={() => onChange(folderOnDrive(d.mountpoint, d.mountpoint))}>
               <strong>{d.label}</strong>
-              <span className="muted small">{d.desktop ? 'Your desktop opened this drive. In Settings → Storage, let Harbor manage it first.' : `${d.mountpoint}${d.freeBytes !== null ? ` · ${fmtBytes(d.freeBytes)} free` : ''}`}</span>
+              <span className="muted small">{d.desktop ? 'Your desktop opened this drive. In Settings → Disks, let Harbor manage it first.' : `${d.mountpoint}${d.freeBytes !== null ? ` · ${fmtBytes(d.freeBytes)} free` : ''}`}</span>
             </button>
           ))}
           {drives.length === 0 && <p className="muted small">No mounted drive found. Plug one in, then mount it with Choose a folder.</p>}

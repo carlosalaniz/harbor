@@ -82,7 +82,7 @@ export class PackageSources {
       try {
         b = unwrapSecretForMachine(wrapped, mk);
       } catch {
-        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token.');
+        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your own apps → ⋯ → Change the sign-in.');
       }
       try {
         return { token: b.toString('utf8') };
@@ -102,7 +102,7 @@ export class PackageSources {
   private refusalFor(s: PackageSourceRow, e: HarborError): HarborError {
     const account = this.ctx.github?.accountOfSource(s.id);
     if (!account || e.code !== 'SOURCE_REFUSED' || isCredentialLost(e.message)) return e;
-    return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
+    return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own apps → Add an app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
   }
   private recordSourceRefused(s: PackageSourceRow, e: HarborError): void {
     this.ctx.repo.updatePackageSource(s.id, { note: e.message, checkedAt: rfc3339(this.ctx.clock.now()) });
@@ -227,7 +227,7 @@ export class PackageSources {
     validateGitSourceInput(s.url, ref, s.subpath);
     if (ref === s.ref) return this.sourceDto(s);
     if (this.ctx.repo.packageSources().some((o) => o.id !== id && o.url === s.url && o.ref === ref && (o.subpath ?? null) === (s.subpath ?? null))) {
-      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Forget that source first, or keep this one on its branch.' });
+      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Stop following that one first, or keep this one on its branch.' });
     }
     const auth = this.sourceAuth(id);
     const head = await this.ctx.git.head(s.url, ref, auth);
@@ -243,7 +243,7 @@ export class PackageSources {
     this.clearSourceRefused(s);
     this.ctx.log.info('git source branch changed', { url: s.url, from: s.ref, to: ref, commit: head.commit, packageId: s.packageId, actor });
     if (head.commit !== s.pinnedCommit) {
-      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
+      this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} now follows ${ref}, at ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : "Update the app from Home or its settings."}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
     }
     return this.sourceDto(this.ctx.repo.packageSource(id)!);
   }
@@ -273,7 +273,7 @@ export class PackageSources {
         await this.ctx.packages.importGitTree(tree, { url: s.url, ref: s.ref, subpath: s.subpath, expectedId: s.packageId, permit: (m) => this.service.refuseUntrusted(m, 'local', m.metadata.name, {}) });
         this.ctx.repo.updatePackageSource(id, { pinnedCommit: head.commit, note: null });
         this.ctx.log.info('git source updated', { url: s.url, from: s.pinnedCommit, to: head.commit, actor });
-        this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} ${s.ref} moved to ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : 'Update the app from its drawer or Home.'}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
+        this.ctx.notifier.notify({ kind: 'source-commit', severity: 'info', title: `New commit for ${s.packageId}`, body: `${s.url.replace(/^https:\/\//, '')} ${s.ref} moved to ${head.commit.slice(0, 12)}. ${s.autoRedeploy ? 'Redeploy starts automatically.' : "Update the app from Home or its settings."}`, dedupeKey: `source-commit:${s.id}:${head.commit}` });
       } catch (e) {
         // A broken commit must not wedge the source: record the failure and keep the old revision installed.
         const msg = e instanceof Error ? e.message : String(e);

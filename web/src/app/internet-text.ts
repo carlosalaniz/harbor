@@ -12,7 +12,7 @@ export interface InternetShape {
 
 export const INTERNET_CHOICES: { mode: InternetMode; label: string; hint: string }[] = [
   { mode: 'direct', label: 'Direct', hint: 'It reaches the internet straight from this machine.' },
-  { mode: 'vpn', label: 'Through the VPN', hint: 'Everything it opens goes through the VPN (Settings → VPN). While the VPN is not connected, it has no internet.' },
+  { mode: 'vpn', label: 'Through the VPN', hint: 'Everything it opens goes through the VPN (Settings → VPN and private links). While the VPN is not connected, it has no internet.' },
   { mode: 'offline', label: 'Offline', hint: 'It opens no connection at all: not the internet, not your network, not other apps. You can still open it as usual.' },
 ];
 
@@ -22,13 +22,6 @@ export function internetLabel(m: InternetMode): string {
 
 export function internetHint(m: InternetMode): string {
   return INTERNET_CHOICES.find((c) => c.mode === m)!.hint;
-}
-
-// "Through the VPN · every app goes through the VPN", "Offline · the app's default", "Direct · your choice"
-export function internetSummary(i: InternetShape): { label: string; why: string } {
-  if (i.unreadable) return { label: internetLabel(i.mode), why: i.unreadable === 'choice' ? 'Harbor cannot read your choice: choose again' : 'Harbor cannot read its copy of the package' };
-  const why = i.allApps && i.mode === 'vpn' && i.choice !== 'vpn' ? 'every app goes through the VPN' : i.choice === null ? "the app's default" : 'your choice';
-  return { label: internetLabel(i.mode), why };
 }
 
 export interface VpnStatusShape {

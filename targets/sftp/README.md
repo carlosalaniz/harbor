@@ -1,4 +1,4 @@
-# SFTP server
+# Another computer (SFTP)
 
 Any machine you can reach over SSH: a NAS, a friend's server, a rented box. Make an SSH key without a
 passphrase (`ssh-keygen -t ed25519 -N '' -f harbor-backup`), put `harbor-backup.pub` into

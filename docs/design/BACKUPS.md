@@ -47,7 +47,7 @@ A target package is a **form plus a transport word**. Bundled under `targets/<id
 ```yaml
 apiVersion: harbor/v1alpha1
 kind: BackupTarget
-metadata: { id: s3, name: S3-compatible storage, description: "…", status: stable }
+metadata: { id: s3, name: Cloud storage (S3), description: "…", status: stable }
 release: { revision: "1" }
 transport: s3                 # local | s3 | sftp | rclone | rest
 fields:

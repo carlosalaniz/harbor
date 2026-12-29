@@ -150,7 +150,7 @@ recorded (a mismatch records nothing). Without that pin a downloaded catalog cou
 Two package roots behind one `PackageStore`: the official catalog (hash-verified; shipped with Harbor, and since 0.28.0 also downloaded, §9)
 and `localPackagesDir` for packages the operator uploads as a zip. Uploads are validated exactly like
 bundled packages; Harbor writes `release.json` itself and pins tag images by digest through the registry
-API at upload (decision 61). The console shows them with a *Your app* badge and a *Your apps* filter.
+API at upload (decision 61). The console lists them on *Your own apps*; in the App Store the filter *Show → Your own apps* finds them (0.59.0).
 
 Updates (decision 62): a `PackageStore` revision higher than an instance's revision is an available
 update, offered on Home, in the drawer and by `harbor list`/`harbor update`. The `update` plan keeps the

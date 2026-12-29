@@ -175,6 +175,14 @@ export async function upAndRecord(run: OpRun, op: OperationRow, inv: { projectDi
   return containers;
 }
 
+// Create the containers of a stopped app again without starting them (its Compose file changed); start does the rest
+// (links, spaces, internet rules).
+export async function createStopped(run: OpRun, op: OperationRow, inv: { projectDir: string; projectName: string; file: string }, identity: InstanceIdentity, inst: InstanceRow): Promise<void> {
+  await assertHomeReady(run.ctx.crypto, inst.id, run.ctx.repo.resources(inst.id));
+  await run.ctx.compose.up(inv, run.ctx.config.startTimeoutMs, { noStart: true });
+  await recordProjectResources(run, op, identity, inst);
+}
+
 // Stop an instance's recorded containers without touching `desired` (backup cold pass).
 export async function stopContainers(run: OpRun, op: OperationRow, inst: InstanceRow, phase: string): Promise<void> {
   const { repo, docker } = run.ctx;

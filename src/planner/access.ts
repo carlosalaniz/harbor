@@ -62,9 +62,9 @@ export interface UpdateLogin {
 export function updateLogin(current: Manifest, next: Manifest, stored: Record<string, boolean>, name: string): UpdateLogin {
   const before = appLoginOf(current, stored)?.on ?? false;
   const after = appLoginOf(next, stored);
-  if (!before && after?.on) return { choices: null, changes: [`Ask for ${name}'s password first at every address: this release requires it (Harbor makes one and shows it when this finishes and on the app page)`], needsReview: true };
+  if (!before && after?.on) return { choices: null, changes: [`Ask for ${name}'s password first at every address: this release requires it (Harbor makes one and shows it when this finishes and in the app's settings)`], needsReview: true };
   if (before && !after?.on) {
-    if (after && after.locked === null) return { choices: loginChoices(after, true), changes: [`Keep asking for ${name}'s password first (this release no longer requires it; you can turn it off on the app page)`], needsReview: false };
+    if (after && after.locked === null) return { choices: loginChoices(after, true), changes: [`Keep asking for ${name}'s password first (this release no longer requires it; you can turn it off in the app's settings)`], needsReview: false };
     return { choices: null, changes: [`Stop asking for ${name}'s password: this release does not allow Harbor's login in front of it`], needsReview: true };
   }
   return { choices: null, changes: [], needsReview: false };

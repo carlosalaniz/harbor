@@ -67,7 +67,7 @@ export function appearanceRoutes(app: FastifyInstance, { service, appearance }: 
       preHandler: requireAuth,
       bodyLimit: 2 * 1024 * 1024,
       schema: {
-        description: 'Customise how an app appears on the launcher: display name, icon (default, an emoji/letters on a colour, or an uploaded picture up to 1 MB) and whether Home shows it (hidden apps stay in the Store, Platform and lists).',
+        description: 'Customise how an app appears on the launcher: display name, icon (default, an emoji/letters on a colour, or an uploaded picture up to 1 MB) and whether Home shows it (hidden apps stay in the Store, Who can open my apps and lists).',
         params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: UUID_PATTERN } } },
         body: {
           type: 'object',

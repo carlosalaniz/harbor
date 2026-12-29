@@ -1,5 +1,8 @@
+import { ApiError } from '../api';
+import { MOCK_LOGIN, mockRepoApps, mockRepoInstances, mockReposMode, mockSources } from './repos';
 import { mockTokens } from './tokens';
 import type {
+  PackageSourceDto,
   AppearanceDto,
   CatalogItemDto,
   DomainsDto,
@@ -29,7 +32,7 @@ import type {
   AccessGuardDto,
   GuardLookupDto,
   DeveloperModeDto,
-  SpaceDto,
+  SpaceDto, SpaceEffectDto,
   SpacesDto,
   UpdateAfterBackupDto,
 } from '../../../src/contracts/api';
@@ -72,20 +75,30 @@ export const isMockUi = (): boolean => {
 const beat = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 
 let instances = mockInstances();
+instances = [...instances, ...mockRepoInstances(instances.find((i) => i.packageId === 'jellyfin')!)];
+let sources = mockSources();
+const editSource = async (id: string, change: Partial<PackageSourceDto>): Promise<PackageSourceDto> => {
+  await beat(300);
+  sources = sources.map((s) => (s.id === id ? { ...s, ...change } : s));
+  return sources.find((s) => s.id === id)!;
+};
 // decision 202: spaces. "AI tooling" shares a network (open-webui + ollama); ?spaces=none starts without any.
-let mockSpaces: { id: string; name: string; shared: boolean; apps: string[] }[] =
+type MockSpace = { id: string; name: string; shared: boolean; apps: string[]; internet?: SpaceDto['internet']; tailnet?: SpaceDto['tailnet'] };
+let mockSpaces: MockSpace[] =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('spaces') === 'none'
     ? []
     : [
         { id: 'a1b2c3d4', name: 'AI tooling', shared: true, apps: ['inst-open-webui', 'inst-ollama'] },
         { id: 'e5f6a7b8', name: 'Media', shared: false, apps: ['inst-jellyfin'] },
       ];
-function spaceDto(s: { id: string; name: string; shared: boolean; apps: string[] }): SpaceDto {
+function spaceDto(s: MockSpace): SpaceDto {
   const apps = s.apps.map((id) => instances.find((i) => i.id === id)).filter((i): i is InstanceSummary => Boolean(i));
   return {
     id: s.id,
     name: s.name,
     shared: s.shared,
+    internet: s.internet ?? null,
+    tailnet: s.tailnet ?? null,
     network: s.shared ? `hb_space_${s.id}` : null,
     conflicts: [],
     apps: apps.map((i) => ({
@@ -157,7 +170,7 @@ const MOCK_GEO: Record<string, GuardLookupDto['geo']> = {
 const vpnParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('vpn') : null;
 let vpnTunnel: VpnDto['tunnel'] = vpnParam === 'on' || vpnParam === 'down' ? { name: 'Mullvad Stockholm', endpoint: '185.65.134.82:51820', addresses: ['10.66.12.34/32'], dns: ['10.64.0.1'], dnsFallback: false, mtu: 1420, peerPublicKey: 'MOCKpublicKEYforDESIGNmodeONLYxxxxxxxxxxxA=', setAt: new Date(Date.now() - 86_400_000).toISOString() } : null;
 let vpnAllApps = false;
-// decision 193: the Settings → Advanced access switch flips it, the banner follows
+// decision 193: the Settings → Terminal and commands switch flips it, the banner follows
 let devMode: DeveloperModeDto = mockSystem().developerMode;
 function mockVpn(): VpnDto {
   const apps = instances.filter((i) => i.internet.mode !== 'direct' || vpnAllApps).map((i) => ({ instanceId: i.id, name: i.displayName ?? i.name, mode: (i.internet.mode === 'offline' ? 'offline' : 'vpn') as 'vpn' | 'offline' }));
@@ -300,13 +313,13 @@ const detailFor = (inst: InstanceSummary): InstanceDetail => ({
 // Backups (decisions 149–154): two places, one app on, a week of restore points.
 const BK_PACKAGES: BackupsOverviewDto['packages'] = [
   { id: 'folder', name: 'Another disk', description: 'A folder on a second disk or a USB drive plugged into this machine.', status: 'stable', revision: '1', transport: 'local', fields: [{ id: 'path', label: 'Folder', type: 'folder', required: true, default: null, hint: 'Pick a drive above, or type a folder on a mounted drive.' }], readme: null },
-  { id: 's3', name: 'S3-compatible storage', description: 'Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO.', status: 'stable', revision: '1', transport: 's3', fields: [{ id: 'endpoint', label: 'Endpoint', type: 'text', required: true, default: null, hint: null }, { id: 'bucket', label: 'Bucket', type: 'text', required: true, default: null, hint: null }, { id: 'accessKeyId', label: 'Access key ID', type: 'text', required: true, default: null, hint: null }, { id: 'secretAccessKey', label: 'Secret access key', type: 'secret', required: true, default: null, hint: null }], readme: null },
-  { id: 'sftp', name: 'SFTP server', description: 'Any machine you can reach over SSH.', status: 'stable', revision: '1', transport: 'sftp', fields: [{ id: 'host', label: 'Server', type: 'text', required: true, default: null, hint: null }, { id: 'user', label: 'User', type: 'text', required: true, default: null, hint: null }, { id: 'path', label: 'Folder on the server', type: 'text', required: true, default: null, hint: null }, { id: 'privateKey', label: 'Private key', type: 'secret', required: true, default: null, hint: null }], readme: null },
+  { id: 's3', name: 'Cloud storage (S3)', description: 'Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, MinIO.', status: 'stable', revision: '1', transport: 's3', fields: [{ id: 'endpoint', label: 'Endpoint', type: 'text', required: true, default: null, hint: null }, { id: 'bucket', label: 'Bucket', type: 'text', required: true, default: null, hint: null }, { id: 'accessKeyId', label: 'Access key ID', type: 'text', required: true, default: null, hint: null }, { id: 'secretAccessKey', label: 'Secret access key', type: 'secret', required: true, default: null, hint: null }], readme: null },
+  { id: 'sftp', name: 'Another computer (SFTP)', description: 'Any machine you can reach over SSH.', status: 'stable', revision: '1', transport: 'sftp', fields: [{ id: 'host', label: 'Server', type: 'text', required: true, default: null, hint: null }, { id: 'user', label: 'User', type: 'text', required: true, default: null, hint: null }, { id: 'path', label: 'Folder on the server', type: 'text', required: true, default: null, hint: null }, { id: 'privateKey', label: 'Private key', type: 'secret', required: true, default: null, hint: null }], readme: null },
   { id: 'protondrive', name: 'Proton Drive', description: 'Your Proton Drive, through rclone. Beta.', status: 'beta', revision: '1', transport: 'rclone', fields: [{ id: 'username', label: 'Proton email', type: 'text', required: true, default: null, hint: null }, { id: 'password', label: 'Password', type: 'secret', required: true, default: null, hint: null }], readme: null },
 ];
 let bkPolicy: BackupPolicyDto = { window: '02:00', cadence: 'daily', weekday: 0, maxDowntimeMinutes: 5, retention: { daily: 7, weekly: 4, monthly: 6 }, paused: false, timeZone: 'UTC' };
 let bkTargets: BackupTargetDto[] = [
-  { id: 'aaaaaaaa-0000-4000-8000-000000000001', packageId: 's3', packageName: 'S3-compatible storage', status: 'stable', name: 'Backblaze B2', values: { endpoint: 's3.us-west-002.backblazeb2.com', bucket: 'harbor-home', accessKeyId: 'K002', secretAccessKey: '••••' }, createdAt: '2026-10-01T10:00:00Z', repo: 'ready', note: null, checkedAt: '2026-10-10T02:04:00Z', lastPruneAt: '2026-10-06T03:00:00Z', lastCheckAt: '2026-10-01T03:00:00Z', usedBy: [] },
+  { id: 'aaaaaaaa-0000-4000-8000-000000000001', packageId: 's3', packageName: 'Cloud storage (S3)', status: 'stable', name: 'Backblaze B2', values: { endpoint: 's3.us-west-002.backblazeb2.com', bucket: 'harbor-home', accessKeyId: 'K002', secretAccessKey: '••••' }, createdAt: '2026-10-01T10:00:00Z', repo: 'ready', note: null, checkedAt: '2026-10-10T02:04:00Z', lastPruneAt: '2026-10-06T03:00:00Z', lastCheckAt: '2026-10-01T03:00:00Z', usedBy: [] },
   { id: 'aaaaaaaa-0000-4000-8000-000000000002', packageId: 'folder', packageName: 'Another disk', status: 'stable', name: 'USB disk', values: { path: '/mnt/backup/harbor' }, createdAt: '2026-10-01T10:05:00Z', repo: 'ready', note: null, checkedAt: '2026-10-10T02:03:00Z', lastPruneAt: null, lastCheckAt: null, usedBy: [] },
 ];
 const bkApps: Record<string, BackupAppPolicyDto> = {};
@@ -347,7 +360,7 @@ function bkOverview(): BackupsOverviewDto {
   return { available: true, reason: null, engine: 'fake', keyReady: true, policy: bkPolicy, packages: BK_PACKAGES, targets: bkTargets.map((t) => ({ ...t, usedBy: apps.filter((a) => a.policy.targets.includes(t.id)).map((a) => ({ instanceId: a.instanceId, name: a.name })) })), apps, activity: bkActivity(), recent: apps.flatMap((a) => (a.lastRun ? [a.lastRun] : [])) };
 }
 
-const mockGithub = { looks: 0, accounts: [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }] as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
+const mockGithub = { looks: 0, accounts: (mockReposMode() === 'signin' ? [] : mockReposMode() === 'many' ? [{ id: 'gh-example', login: MOCK_LOGIN, addedAt: '2026-12-21T10:00:00Z', usedBy: ['tide-table'] }] : [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }]) as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
 
 export const mockApi = {
   async login(): Promise<{ token: string; expiresAt: string; device: string }> {
@@ -380,7 +393,8 @@ export const mockApi = {
   catalog: async (): Promise<CatalogItemDto[]> => {
     const taken = new Set(instances.map((i) => i.name));
     const next = (id: string) => (taken.has(id) ? `${id}-${[...Array(998).keys()].map((n) => n + 2).find((n) => !taken.has(`${id}-${n}`))}` : id);
-    return mockCatalog().map((item) => ({ ...item, proposedName: next(item.id) }));
+    const apps = mockCatalog();
+    return [...apps, ...mockRepoApps(apps[0]!)].map((item) => ({ ...item, proposedName: next(item.id) }));
   },
   packageReadme: async (id: string) => ({ id, revision: '1', text: `# ${id}\n\n**There is no sign-in**: anyone who can open the address can use it.\n\n- Website: https://${id}.example.org\n\n## First start\n\n1. Open it.\n2. Pick a folder in \`Settings\`.\n` }),
   catalogStatus: async () => mockCatalogStatus(),
@@ -415,6 +429,18 @@ export const mockApi = {
   exposures: async (): Promise<{ items: ExposureDto[]; ui: UiExposureDto | null }> => mockExposures(),
   links: async (): Promise<LinkDto[]> => [],
   spaces: async (): Promise<SpacesDto> => ({ items: mockSpaces.map(spaceDto) }),
+  previewSpace: async (body: { id?: string; apps?: string[]; shared?: boolean; internet?: SpaceDto['internet']; tailnet?: SpaceDto['tailnet']; remove?: boolean }): Promise<SpaceEffectDto> => {
+    await beat(80);
+    const cur = mockSpaces.find((x) => x.id === body.id);
+    const shared = !body.remove && (body.shared ?? cur?.shared ?? false);
+    const members = body.apps ?? cur?.apps ?? [];
+    const apps = members.flatMap((id) => {
+      const i = instances.find((x) => x.id === id);
+      const to = body.internet;
+      return i && to && i.internet.mode !== to ? [{ instanceId: id, name: i.displayName ?? i.name, internet: { from: i.internet.mode, to }, restarts: i.runtime === 'running' }] : [];
+    });
+    return { apps, cannotFollow: [], confirm: shared && !cur?.shared ? ['confirmShared'] : [], warnings: [] };
+  },
   createSpace: async (body: { name: string; apps?: string[]; shared?: boolean }): Promise<SpaceDto> => {
     await beat();
     if (mockSpaces.some((x) => x.name.toLowerCase() === body.name.trim().toLowerCase())) throw new Error(`there is already a space called ${body.name.trim()}`);
@@ -422,12 +448,12 @@ export const mockApi = {
     mockSpaces = [...mockSpaces.map((x) => ({ ...x, apps: x.apps.filter((a) => !s.apps.includes(a)) })), s];
     return spaceDto(s);
   },
-  updateSpace: async (id: string, body: { name?: string; apps?: string[]; shared?: boolean; confirmShared?: boolean }): Promise<SpaceDto> => {
+  updateSpace: async (id: string, body: { name?: string; apps?: string[]; shared?: boolean; internet?: SpaceDto['internet']; tailnet?: SpaceDto['tailnet']; confirmShared?: boolean }): Promise<SpaceDto> => {
     await beat();
     const cur = mockSpaces.find((x) => x.id === id);
     if (!cur) throw new Error('unknown space');
     if (body.shared && !cur.shared && !body.confirmShared) throw new Error('sharing a network needs your confirmation');
-    const next = { ...cur, ...(body.name !== undefined ? { name: body.name.trim() } : {}), ...(body.apps ? { apps: body.apps } : {}), ...(body.shared !== undefined ? { shared: body.shared } : {}) };
+    const next = { ...cur, ...(body.name !== undefined ? { name: body.name.trim() } : {}), ...(body.apps ? { apps: body.apps } : {}), ...(body.shared !== undefined ? { shared: body.shared } : {}), ...(body.internet !== undefined ? { internet: body.internet } : {}), ...(body.tailnet !== undefined ? { tailnet: body.tailnet } : {}) };
     mockSpaces = mockSpaces.map((x) => (x.id === id ? next : { ...x, apps: x.apps.filter((a) => !next.apps.includes(a)) }));
     return spaceDto(next);
   },
@@ -757,7 +783,7 @@ export const mockApi = {
     await beat(100);
     delete instances.find((x) => x.id === id)?.updateAfterBackup;
   },
-  packageSources: async () => [],
+  packageSources: async () => sources,
   // decision 226: one signed-in account; a new sign-in finishes on the third look
   githubAccounts: async () => ({ items: mockGithub.accounts, installUrl: 'https://github.com/apps/harbor-app-manager/installations/new' }),
   removeGithubAccount: async (id: string): Promise<void> => {
@@ -798,29 +824,26 @@ export const mockApi = {
     if (branch === 'next') return { apps: [{ folder: '', id: 'dritmo', name: 'Dritmo', version: '0.9.0', problem: 'manifest.yaml, line 7, column 1: release.revision is missing' }], truncated: false };
     return { apps: [{ folder: '', id: repo.split('/')[1]!, name: repo.endsWith('dritmo') ? 'Dritmo' : 'Swatch Lab', version: '1.2.0', problem: null }, ...(repo.endsWith('dritmo') ? [{ folder: 'tools/admin', id: 'dritmo-admin', name: 'Dritmo Admin', version: '0.1.0', problem: null }] : [])], truncated: false };
   },
-  setSourceAccount: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
+  setSourceAccount: async (id: string, accountId: string | null) => {
+    const account = mockGithub.accounts.find((a) => a.id === accountId) ?? null;
+    // one repository says no, so the "not switched" answer can be seen
+    if (account && id === 'src-choir-notes') {
+      await beat(300);
+      throw new ApiError(422, 'SOURCE_REFUSED', 'the repository refused the token', '');
+    }
+    return editSource(id, { account: account && { id: account.id, login: account.login }, hasToken: false, note: null });
   },
   addPackageSource: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
+    throw new Error('Design mode: adding an app needs a real Harbor.');
   },
-  checkPackageSource: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  setSourceAutoRedeploy: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  setSourceToken: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  setSourceRef: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  clearSourceToken: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  removePackageSource: async (): Promise<void> => {
+  checkPackageSource: async (id: string) => editSource(id, { checkedAt: new Date().toISOString() }),
+  setSourceAutoRedeploy: async (id: string, on: boolean) => editSource(id, { autoRedeploy: on }),
+  setSourceToken: async (id: string) => editSource(id, { hasToken: true, account: null, note: null }),
+  setSourceRef: async (id: string, ref: string) => editSource(id, { ref }),
+  clearSourceToken: async (id: string) => editSource(id, { hasToken: false }),
+  removePackageSource: async (id: string): Promise<void> => {
     await beat(150);
+    sources = sources.filter((s) => s.id !== id);
   },
   folders: async (path: string) => ({ path, parent: path === '/' ? null : '/', writable: true, entries: [{ name: 'Photos', path: `${path.replace(/\/$/, '')}/Photos`, writable: true }] }),
   createFolder: async (parent: string, name: string) => {

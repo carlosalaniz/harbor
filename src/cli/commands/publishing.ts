@@ -14,7 +14,7 @@ const exposuresTable = (items: ExposureDto[], ui: UiExposureDto | null) =>
     ...items.map((e) => [e.instanceName, e.endpointId, e.via, e.url, e.protection, e.state, e.isPrimary ? 'yes' : '', e.note ?? '']),
   ]);
 
-// Decision 177: "Give every app a Tailscale address" (Settings → Remote access, from the terminal).
+// Decision 177: "Give every app a Tailscale address" (Who can open my apps → Tailscale, from the terminal).
 function everyAppText(p: TailnetAllDto): string {
   const head = p.status === 'off' ? 'Every app on Tailscale: OFF (apps are published one by one). Turn on with: harbor tailscale every-app on' : p.status === 'waiting' ? `Every app on Tailscale: ON, waiting: ${p.reason}.\nNext: ${p.nextAction}` : 'Every app on Tailscale: ON';
   const rows = p.apps.map((a) => [a.name, a.state, a.url ?? a.note ?? '']);

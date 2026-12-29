@@ -288,7 +288,7 @@ describe('every app gets a Tailscale address (decision 177)', () => {
     expect(await failureRows(ids['delta']!)).toHaveLength(1);
     const notes = (await h.api.expect<NotificationsDto>(200, 'GET', '/v1/notifications')).items;
     expect(notes.some((n) => n.kind === 'operation-failed' && n.instanceId === ids['delta'])).toBe(false);
-    expect(notes.find((n) => n.kind === 'tailnet-all-failed')!.link).toBe('#/settings/remote');
+    expect(notes.find((n) => n.kind === 'tailnet-all-failed')!.link).toBe('#/publishing/tailscale');
     h.tailscale.serveFails = null;
     await h.restart();
     await onTailnet('delta');

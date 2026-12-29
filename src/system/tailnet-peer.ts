@@ -2,7 +2,7 @@ import { BlockList } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { localSubnets } from './lan.js';
 
-// "Harbor on your tailnet" (Settings → Remote access) is the one switch for the console on Tailscale. In LAN mode
+// "Open Harbor itself with Tailscale" (Who can open my apps → Tailscale) is the one switch for the console on Tailscale. In LAN mode
 // Harbor listens on every interface, the Tailscale one included, so a request that came over Tailscale has to be
 // recognised to follow that switch. Without a Tailscale interface nothing here applies: 100.64.0.0/10 is then only
 // a provider's or another VPN's range and counts as the local network, as before.

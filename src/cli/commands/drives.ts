@@ -1,4 +1,4 @@
-// `harbor drives …`: USB sticks and external disks (the console's Settings → Storage → Removable drives).
+// `harbor drives …`: USB sticks and external disks (the console's Settings → Disks).
 import type { Command } from 'commander';
 import { onOff } from '../args.js';
 import type { ApiClient } from '../client.js';

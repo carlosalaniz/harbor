@@ -4,7 +4,7 @@
 files, notes, media, passwords and more. You install, open, update and back up apps in the browser. You do not need to
 know Docker.
 
-![Harbor's Home page with eight apps](docs/assets/screenshots/home.png)
+![Harbor's Home page: two spaces and eight apps](docs/assets/screenshots/home.png)
 
 Harbor is a **beta** for one administrator. Try it on a machine that you can reinstall, and keep a second copy of
 everything you care about.
@@ -51,7 +51,7 @@ turn LAN mode off.
 2. **Create your account** with the setup code.
 3. **Write down the 12 recovery words** on paper. Without them, nobody can open your backups on another machine.
 4. **Install an app** from the App Store: read the review, press *Install*, then *Open*.
-5. **Add a backup place** in Settings → Backups: another disk, S3-compatible storage, an SFTP server or Proton Drive
+5. **Add a backup place** in Settings → Backups: another disk, cloud storage (S3), another computer (SFTP) or Proton Drive
    ([backups](docs/OPERATOR_GUIDE.md#4g-backups-of-your-apps-encrypted-incremental-to-several-places)).
 
 After a restart of the machine, log in once: encrypted apps start only then
@@ -83,7 +83,7 @@ The pictures show example data.
 - **Harbor has no telemetry today.** It checks GitHub for new versions of Harbor and its apps. Tailscale, Docker images
   and the apps themselves make their own connections. [PRIVACY.md](docs/PRIVACY.md) lists every service Harbor calls and
   how to turn each one off.
-- **Plain `http://` on your home network is not private.** Turn on *Secure addresses* in Settings → Network
+- **Plain `http://` on your home network is not private.** Turn on *Secure addresses* in Who can open my apps → At home
   ([how](docs/OPERATOR_GUIDE.md#2a-the-one-line-installer-recommended)).
 - **Limits:** [what Harbor protects and what it does not](SECURITY.md). Report a security problem there, never in
   a public issue.

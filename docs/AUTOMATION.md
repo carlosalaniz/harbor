@@ -28,7 +28,7 @@ This one can also make changes on its own:
 harbor tokens create my-script --can read,plan,operate --days 90 --file ~/harbor-script.token
 ```
 
-Without a terminal: Settings → Account → *Scripts and AI agents*.
+Without a terminal: Settings → *Scripts and AI agents*.
 
 | Right | The program can |
 |---|---|
@@ -238,6 +238,7 @@ An operation that failed has the same `code`, `message` and `nextAction` in its 
 | `MALFORMED_JSON` | 400 | The body is not JSON. Fix the request |
 | `NOT_FOUND` | 404 | Check the id |
 | `NAME_CONFLICT` | 409 | An app with this name exists. Look at it, or choose another name |
+| `SPACE_DECIDES` | 409 | The app's space decides its internet access or its Tailscale address. Ask the person to change the space |
 | `BUSY` | 409 | The app is doing something else. Wait for `operationId`, then plan again |
 | `STATE_CHANGED`, `PLAN_STALE` | 409 | Something changed after the plan. Make a new plan |
 | `PORT_CONFLICT` | 409 | Another program took the port. Make a new plan |
@@ -329,5 +330,5 @@ and the column.
 - The JSON Schemas are [manifest.schema.json](schemas/manifest.schema.json) and
   [compose.schema.json](schemas/compose.schema.json). `validate` also checks that the two files fit together.
 - Every field is explained in [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md).
-- Only a person can add a package to a Harbor: `harbor packages add my-app.zip`, or App Store → *+ Your own app*. After
+- Only a person can add a package to a Harbor: `harbor packages add my-app.zip`, or App Store → *Your own apps* → *Add an app*. After
   that a token can install it like any other app.

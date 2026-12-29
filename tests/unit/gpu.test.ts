@@ -310,7 +310,7 @@ describe('the NVIDIA toolkit variables belong to Harbor on a service granted gpu
 describe('the console wording for every machine (web/src/app/gpu-text.ts)', () => {
   const RTX = 'NVIDIA GeForce RTX 3090';
   const failed = { kind: 'none' as const, detail: 'Could not check for a graphics card: EACCES' };
-  it('Settings → Overview (what this machine offers)', () => {
+  it('Settings → Machine and updates (what this machine offers)', () => {
     expect(gpuMachineText(gpuDto(NVIDIA))).toBe(RTX);
     expect(gpuMachineText(gpuDto(DRI))).toBe('Intel graphics');
     expect(gpuMachineText(gpuDto(DRI_MISSING))).toBe('Intel graphics · an NVIDIA card is also here, but the NVIDIA container toolkit is not installed (Operator Guide → GPU)');
@@ -519,7 +519,7 @@ describe('driver wording (decision 181)', () => {
     expect(gpuStatusLine({ ...gpuDto(REBOOT), inUse: false })).toContain('— runs on the CPU');
     expect(gpuStatusLine({ ...gpuDto(INTEL_REBOOT), inUse: true })).toBe(`Intel graphics (in use). An NVIDIA card is also in this machine, but the machine has not restarted since the NVIDIA driver update (595.99.02 installed, 550.163.01 running). ${DRIVER_REBOOT_NEXT_STEP}.`);
   });
-  it('the console: Settings → Overview, the app page and the review', () => {
+  it('the console: Settings → Machine and updates, the app page and the review', () => {
     expect(gpuMachineText(gpuDto(USABLE))).toBe(`${RTX} (driver 595.99.02)`);
     expect(gpuMachineText(gpuDto(NO_TOOLKIT))).toBe(`${RTX} (driver 595.99.02) · the NVIDIA container toolkit is not installed (Operator Guide → GPU)`);
     expect(gpuMachineText(gpuDto(NO_DRIVER))).toBe('NVIDIA graphics card · the NVIDIA driver is not running (Operator Guide → GPU)');

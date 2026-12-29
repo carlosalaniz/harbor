@@ -98,7 +98,7 @@ async function uiLogin(page, route = 'home', { ephemeral = false } = {}) {
   // "reload asks for the password again" need the ephemeral session instead.
   if (ephemeral) await page.getByLabel(/Stay logged in/).uncheck();
   await page.getByRole('button', { name: 'Log in' }).click();
-  const heading = { home: 'Your apps', store: 'App Store', platform: 'Platform tools', publishing: 'Published addresses', settings: 'Settings' }[route];
+  const heading = { home: 'Your apps', store: 'App Store', platform: 'Platform tools', publishing: 'Who can open my apps', settings: 'Settings' }[route];
   await page.getByRole('heading', { name: heading }).waitFor({ timeout: 30_000 });
 }
 

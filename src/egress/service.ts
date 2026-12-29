@@ -8,13 +8,15 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import type { Ctx } from '../lifecycle/context.js';
-import type { InstanceRow } from '../state/repo.js';
+import { FINAL_OPERATION_STATES, type InstanceRow } from '../state/repo.js';
 import type { InternetMode, Manifest } from '../contracts/types.js';
 import type { InternetDto, VpnDto } from '../contracts/api.js';
-import { instanceDir, loadReleaseSnapshot, readInternetChoice } from '../lifecycle/instance-dir.js';
+import { instanceDir, loadReleaseSnapshot, readInternetChoice, readRuntimeModel } from '../lifecycle/instance-dir.js';
 import { defaultNetworkName, identityFor } from '../planner/identity.js';
-import { effectiveInternet, isAppBridge, isAppSubnet, type EgressApp, type EgressState } from './rules.js';
+import { spaceRule } from '../lifecycle/space-members.js';
+import { effectiveInternet, renderedDns, stricterInternet, isAppBridge, isAppSubnet, type EgressApp, type EgressState } from './rules.js';
 import { packageInternet, packageRequiresVpn } from '../planner/internet.js';
+import { internetReason, type InternetFacts } from '../planner/space-connection.js';
 import { accessOf, KNOWN_ACCESS_SETTING, unreadableText, type KnownAccess, type PackageNetwork, type Unreadable } from './known.js';
 import { parseWireguardConfig, tunnelSummary, type TunnelSummary } from './wireguard.js';
 import type { EgressProvider, TunnelReport } from './provider.js';
@@ -25,6 +27,9 @@ export interface VpnSetting {
   tunnel: (TunnelSummary & { name: string | null; setAt: string }) | null;
   // the last apply covered something (apps or a tunnel): the next daemon start applies again even when it is empty
   applied: boolean;
+  // decision 355: running apps whose mode a switch changed (instance -> the actor of its restart), stored with the
+  // switch itself: a Harbor that stops between the two still restarts them when it is back
+  restarts?: Record<string, string>;
 }
 
 // A tunnel with no handshake for this long is down (keepalive 25 s, rekey every 2 minutes).
@@ -38,6 +43,11 @@ export const RESYNC_BASE_MS = 30_000;
 export const RESYNC_MAX_MS = 15 * 60_000;
 export const OUT_OF_SYNC_KEY = 'egress-out-of-sync';
 
+// A running app is re-created so its lookups follow its new mode; any other one follows at its next start.
+export function restartsToFollow(inst: Pick<InstanceRow, 'installState' | 'desired'>): boolean {
+  return inst.installState === 'installed' && inst.desired === 'running';
+}
+
 export class EgressService {
   private lastApplied: string | null = null;
   private chain: Promise<unknown> = Promise.resolve();
@@ -50,6 +60,10 @@ export class EgressService {
   private lastError: { message: string; at: string } | null = null;
   private appliedAt: string | null = null;
   private rx: { bytes: number | null; changedAt: number } | null = null;
+  // switches that are loading their rules right now: their restarts wait for them
+  private moving = 0;
+  // the restart queued for an app by this daemon run
+  private readonly restartOps = new Map<string, string>();
   // the host rules may not match the stored choices: the observer retries a forced sync until one loads
   private resync: { due: number; attempts: number; running: boolean } | null = null;
 
@@ -60,7 +74,7 @@ export class EgressService {
 
   setting(): VpnSetting {
     const s = this.ctx.repo.setting<Partial<VpnSetting>>(VPN_SETTING);
-    return { allApps: s?.allApps === true, tunnel: s?.tunnel ?? null, applied: s?.applied === true };
+    return { allApps: s?.allApps === true, tunnel: s?.tunnel ?? null, applied: s?.applied === true, ...(s?.restarts && Object.keys(s.restarts).length ? { restarts: s.restarts } : {}) };
   }
   private saveSetting(next: VpnSetting): void {
     this.ctx.repo.setSetting(VPN_SETTING, next);
@@ -107,15 +121,27 @@ export class EgressService {
     }
   }
 
-  modeOf(inst: InstanceRow, manifest?: Manifest): InternetMode {
+  // space: what the app's space says (decision 355); given, it answers for that instead of the stored one (the preview)
+  modeOf(inst: InstanceRow, manifest?: Manifest, space: InternetMode | null = spaceRule(this.ctx, inst.id)?.internet ?? null): InternetMode {
     const a = this.access(inst, manifest);
-    return effectiveInternet(a.choice, a.mode, this.setting().allApps, a.requireVpn);
+    const allApps = this.setting().allApps;
+    const mode = effectiveInternet(a.choice, a.mode, allApps, a.requireVpn, space);
+    // what Harbor cannot read may be stricter than it knows: a space never loosens the access it kept
+    return a.unreadable && space !== null ? stricterInternet(mode, effectiveInternet(a.choice, a.mode, allApps, a.requireVpn)) : mode;
+  }
+
+  factsOf(inst: InstanceRow): InternetFacts {
+    const a = this.access(inst);
+    return { choice: a.choice, packageDefault: a.mode, allApps: this.setting().allApps, requireVpn: a.requireVpn };
   }
 
   internetDto(inst: InstanceRow): InternetDto {
     const a = this.access(inst);
     const allApps = this.setting().allApps;
-    return { mode: effectiveInternet(a.choice, a.mode, allApps, a.requireVpn), choice: a.choice, packageDefault: a.mode, allApps, ...(a.requireVpn ? { requireVpn: true } : {}), ...(a.unreadable ? { unreadable: a.unreadable } : {}) };
+    const rule = spaceRule(this.ctx, inst.id);
+    const space = rule?.internet ? { id: rule.id, name: rule.name, internet: rule.internet } : null;
+    const mode = this.modeOf(inst, undefined, space?.internet ?? null);
+    return { mode, choice: a.choice, packageDefault: a.mode, allApps, ...(a.requireVpn ? { requireVpn: true } : {}), ...(a.unreadable ? { unreadable: a.unreadable } : {}), ...(space ? { space, reason: internetReason(this.factsOf(inst), space, mode) } : {}) };
   }
 
   // Observer tick: say which apps have files Harbor cannot read, and take it back once they can be read.
@@ -200,7 +226,7 @@ export class EgressService {
       kind: OUT_OF_SYNC_KEY,
       severity: 'error',
       title: 'The internet rules of your apps could not be reloaded',
-      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than its drawer says until they load. Harbor retries on its own; Settings → VPN shows the rules' state.`,
+      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than the app's settings say until they load. Harbor retries on its own; Settings → VPN and private links shows the rules' state.`,
       instanceId,
       dedupeKey: OUT_OF_SYNC_KEY,
     });
@@ -268,28 +294,83 @@ export class EgressService {
   }
 
   async setAllApps(enabled: boolean): Promise<VpnDto> {
-    const before = this.setting();
-    if (before.allApps === enabled) return this.vpn();
-    const modesBefore = new Map(this.ctx.repo.listInstances().map((i) => [i.id, this.modeOf(i)]));
-    this.saveSetting({ ...before, allApps: enabled });
+    const before = this.setting().allApps;
+    if (before === enabled) return this.vpn();
+    await this.moveApps('vpn-policy', () => this.saveSetting({ ...this.setting(), allApps: enabled }), () => this.saveSetting({ ...this.setting(), allApps: before }));
+    return this.vpn();
+  }
+
+  // One change that moves several apps at once (every app through the VPN; a space, decision 355). The stored change is
+  // only kept when the rules that make it true are loaded: the firewall moves the apps first. Their containers still
+  // ask the resolver of their old mode (it is part of the container), so each running app that changed is restarted in
+  // turn. A stopped one follows at its next start.
+  async moveApps(actor: 'vpn-policy' | 'space-policy', change: () => void, undo: () => void): Promise<void> {
+    this.moving += 1;
     try {
-      await this.sync();
-    } catch (e) {
-      // the switch is only on when the rules that make it true are loaded
-      this.saveSetting({ ...this.setting(), allApps: before.allApps });
-      throw e;
-    }
-    // The firewall moved them already; their containers still ask the resolver of their old mode (it is part of the
-    // container), so each running app that changed is restarted in turn. A stopped one follows at its next start.
-    for (const inst of this.ctx.repo.listInstances()) {
-      if (inst.installState !== 'installed' || inst.desired !== 'running' || modesBefore.get(inst.id) === this.modeOf(inst)) continue;
+      const waiting = this.setting().restarts;
+      this.ctx.repo.transaction(() => {
+        const before = new Map(this.ctx.repo.listInstances().map((i) => [i.id, this.modeOf(i)]));
+        change();
+        const moved = this.ctx.repo.listInstances().filter((i) => before.get(i.id) !== this.modeOf(i) && restartsToFollow(i));
+        this.saveRestarts({ ...waiting, ...Object.fromEntries(moved.map((i) => [i.id, actor])) });
+      });
       try {
-        this.ctx.service.queueAction(inst.id, 'restart', 'vpn-policy', this.ctx.ids.uuid());
+        await this.sync();
       } catch (e) {
-        this.ctx.log.warn(`could not queue the restart of ${inst.name} after the every-app VPN switch: ${(e as Error).message}`);
+        this.ctx.repo.transaction(() => {
+          undo();
+          this.saveRestarts(waiting ?? {});
+        });
+        // a step that failed late may have loaded the new rules all the same: put the old ones back, now or later
+        if (this.provider.available().ok) await this.sync({ force: true }).catch((u: Error) => this.resyncLater(u.message, null));
+        throw e;
+      }
+    } finally {
+      this.moving -= 1;
+    }
+    this.queueRestarts();
+  }
+
+  private saveRestarts(restarts: Record<string, string>): void {
+    const { restarts: _, ...s } = this.setting();
+    this.saveSetting(Object.keys(restarts).length ? { ...s, restarts } : s);
+  }
+
+  // The restarts a switch still owes, one queued operation per app. An app stays on the list until its restart ended
+  // (a Harbor that stops cancels what waits in the queue, so the next one asks again) or its containers follow anyway.
+  private queueRestarts(): void {
+    const owed = this.setting().restarts;
+    if (this.moving || !owed) return;
+    const left: Record<string, string> = {};
+    for (const [id, actor] of Object.entries(owed)) {
+      const inst = this.ctx.repo.instance(id);
+      const op = this.restartOps.has(id) ? this.ctx.repo.operation(this.restartOps.get(id)!) : null;
+      if (op && !(FINAL_OPERATION_STATES as readonly string[]).includes(op.state)) {
+        left[id] = actor;
+        continue;
+      }
+      this.restartOps.delete(id);
+      // a restart that failed or was cancelled says so itself; it is not tried again
+      if (!inst || inst.purgedAt || !restartsToFollow(inst) || (op && op.state !== 'succeeded') || !this.resolverStale(inst)) continue;
+      try {
+        this.restartOps.set(id, this.ctx.service.queueAction(id, 'restart', actor, this.ctx.ids.uuid()).operation.id);
+        left[id] = actor;
+      } catch (e) {
+        this.ctx.log.warn(`could not queue the restart of ${inst.name} after its internet access changed: ${(e as Error).message}`, { instanceId: id });
       }
     }
-    return this.vpn();
+    if (Object.keys(left).length !== Object.keys(owed).length) this.saveRestarts(left);
+  }
+
+  // Do the app's containers still ask the resolver of another mode? (as written in its runtime Compose file)
+  private resolverStale(inst: InstanceRow): boolean {
+    try {
+      const model = readRuntimeModel(path.join(instanceDir(this.ctx.config.stateDir, inst.id), 'runtime')) as { services?: Record<string, { dns?: unknown }> } | null;
+      const want = JSON.stringify(renderedDns(this.modeOf(inst)) ?? null);
+      return Object.values(model?.services ?? {}).some((svc) => JSON.stringify(svc.dns ?? null) !== want);
+    } catch {
+      return true;
+    }
   }
 
   async check(): Promise<VpnDto> {
@@ -351,6 +432,7 @@ export class EgressService {
   // step here is a due retry after a sync that could not load (resyncLater); it runs in the background.
   observe(now = Date.now()): void {
     if (this.resync) void this.retryResync(now);
+    if (!this.lastError) this.queueRestarts();
     this.observeUnreadable();
     const s = this.setting();
     const users = this.ctx.repo.listInstances().filter((i) => i.installState === 'installed' && i.desired === 'running' && this.modeOf(i) === 'vpn');
@@ -371,7 +453,7 @@ export class EgressService {
         kind: 'vpn-down',
         severity: 'warning',
         title: s.tunnel ? 'The VPN is not connected' : 'No VPN is set up',
-        body: `${n === 1 ? `${users[0]!.displayName ?? users[0]!.name} goes` : `${n} apps go`} through the VPN and ${n === 1 ? 'has' : 'have'} no internet until it is back. Check Settings → VPN.`,
+        body: `${n === 1 ? `${users[0]!.displayName ?? users[0]!.name} goes` : `${n} apps go`} through the VPN and ${n === 1 ? 'has' : 'have'} no internet until it is back. Check Settings → VPN and private links.`,
         dedupeKey: 'vpn-down',
       });
     } else this.ctx.notifier.resolve('vpn-down');

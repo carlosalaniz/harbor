@@ -127,7 +127,7 @@ describe('VPN and offline apps (decision 184)', () => {
   it('the operator picks the VPN at install with no VPN set up: a warning, the choice is stored, the kill switch holds', async () => {
     const plan = await h.api.plan({ kind: 'install', packageId: 'plain', internet: 'vpn' });
     expect(plan.internet).toMatchObject({ to: 'vpn', choice: 'vpn', packageDefault: 'direct', vpnReady: false });
-    expect(plan.warnings).toContain(`No VPN is set up: ${plan.name} has no internet until you add one in Settings → VPN.`);
+    expect(plan.warnings).toContain(`No VPN is set up: ${plan.name} has no internet until you add one in Settings → VPN and private links.`);
     const op = await h.api.waitOperation((await h.api.submit(plan.id)).operationId);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
     tunneled = await byName(plan.name);
@@ -259,7 +259,7 @@ describe('VPN and offline apps (decision 184)', () => {
     svc.observe(t0 + 6 * 60_000);
     const down = (await h.api.expect<{ items: { kind: string; title: string; body: string }[] }>(200, 'GET', '/v1/notifications')).items.find((n) => n.kind === 'vpn-down');
     expect(down?.title).toBe('The VPN is not connected');
-    expect(down?.body).toBe(`${tunneled.name} goes through the VPN and has no internet until it is back. Check Settings → VPN.`);
+    expect(down?.body).toBe(`${tunneled.name} goes through the VPN and has no internet until it is back. Check Settings → VPN and private links.`);
     egress.connected = true;
     svc.observe(t0 + 7 * 60_000);
     expect((await h.api.expect<{ items: { kind: string }[] }>(200, 'GET', '/v1/notifications')).items.some((n) => n.kind === 'vpn-down')).toBe(false);
@@ -392,7 +392,7 @@ describe('VPN and offline apps (decision 184)', () => {
     await upload('quiet', '2', 'vpn');
     const plan = await h.api.plan({ kind: 'update', instanceId: quiet.id });
     expect(plan.internet).toMatchObject({ from: 'offline', to: 'vpn', choice: null, packageDefault: 'vpn' });
-    expect(plan.changes).toContain('Internet access: Offline → Through the VPN, the new release\'s default (you have not chosen one for this app; change it in its drawer)');
+    expect(plan.changes).toContain('Internet access: Offline → Through the VPN, the new release\'s default (you have not chosen one for this app; change it in the app\'s settings)');
     const op = await h.api.waitOperation((await h.api.submit(plan.id)).operationId);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
     expect(modes()[quiet.id]).toBe('vpn');

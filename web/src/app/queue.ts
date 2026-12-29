@@ -7,14 +7,14 @@ export const isFinal = (op: Pick<OperationDto, 'state'>) => op.state === 'succee
 export const isQueueable = (kind: string): kind is QueueableKind => (QUEUEABLE_KINDS as readonly string[]).includes(kind);
 
 // "Installing Immich…"
-export const DOING: Record<string, string> = { install: 'Installing', start: 'Starting', stop: 'Stopping', remove: 'Removing', reinstall: 'Reinstalling', purge: 'Uninstalling', update: 'Updating', expose: 'Publishing', unexpose: 'Withdrawing the address of', reconfigure: 'Switching the address of', restart: 'Restarting', configure: 'Applying new settings to', seal: 'Encrypting', move: 'Moving', backup: 'Backing up', restore: 'Restoring', relink: 'Securing the links of', space: 'Changing the space network of' };
+export const DOING: Record<string, string> = { install: 'Installing', start: 'Starting', stop: 'Stopping', remove: 'Removing', reinstall: 'Reinstalling', purge: 'Uninstalling', update: 'Updating', expose: 'Adding an address to', unexpose: 'Removing an address of', reconfigure: 'Switching the address of', restart: 'Restarting', configure: 'Applying new settings to', seal: 'Encrypting', move: 'Moving', backup: 'Backing up', restore: 'Restoring', relink: 'Securing the links of', space: 'Changing the space network of' };
 // "Immich is ready"
-export const DONE: Record<string, string> = { install: 'is ready', start: 'is running again', stop: 'is stopped', remove: 'was removed (data kept)', reinstall: 'is back', purge: 'was uninstalled completely', update: 'is up to date', expose: 'is published', unexpose: 'address withdrawn', reconfigure: 'address switched', restart: 'restarted', configure: 'settings applied', seal: 'is encrypted', move: 'moved', backup: 'is backed up', restore: 'is restored', relink: 'links secured', space: 'space network set' };
+export const DONE: Record<string, string> = { install: 'is ready', start: 'is running again', stop: 'is stopped', remove: 'was removed (data kept)', reinstall: 'is back', purge: 'was uninstalled completely', update: 'is up to date', expose: 'has its new address', unexpose: 'address removed', reconfigure: 'address switched', restart: 'restarted', configure: 'settings applied', seal: 'is encrypted', move: 'moved', backup: 'is backed up', restore: 'is restored', relink: 'links secured', space: 'space network set' };
 export const PHASE: Record<string, string> = { rollback: 'putting the previous version back', purging: 'deleting its data', queued: 'waiting for its turn', preparing: 'preparing', pulling: 'downloading the app', starting: 'starting containers', checking: 'waiting until it answers', stopping: 'stopping', removing: 'cleaning up', reconfiguring: 'applying the new address', verifying: 'checking the result', exposing: 'setting up the address', unexposing: 'removing the address', 'backing-up': 'sending the last changes', restoring: 'restoring its data', copying: 'copying its data', planning: 'planning it now' };
 // The bare verb: "Cancel update Immich", "Queue update", "Update Immich"
-export const VERB: Record<string, string> = { install: 'install', start: 'start', stop: 'stop', remove: 'remove', reinstall: 'reinstall', purge: 'uninstall', update: 'update', expose: 'publish', unexpose: 'withdraw', reconfigure: 'switch the address of', restart: 'restart', configure: 'apply settings to', seal: 'encrypt', move: 'move', backup: 'back up', restore: 'restore', relink: 'secure the links of', space: 'change the space network of' };
+export const VERB: Record<string, string> = { install: 'install', start: 'start', stop: 'stop', remove: 'remove', reinstall: 'reinstall', purge: 'uninstall', update: 'update', expose: 'add an address to', unexpose: 'remove an address of', reconfigure: 'switch the address of', restart: 'restart', configure: 'apply settings to', seal: 'encrypt', move: 'move', backup: 'back up', restore: 'restore', relink: 'secure the links of', space: 'change the space network of' };
 // Tiles: "Updating…" while it runs
-const TILE: Record<string, string> = { install: 'Installing…', start: 'Starting…', stop: 'Stopping…', remove: 'Removing…', reinstall: 'Reinstalling…', purge: 'Uninstalling…', update: 'Updating…', expose: 'Publishing…', unexpose: 'Withdrawing…', reconfigure: 'Switching address…', restart: 'Restarting…', configure: 'Applying settings…', seal: 'Encrypting…', move: 'Moving…', backup: 'Backing up…', restore: 'Restoring…', relink: 'Securing links…', space: 'Joining its space…' };
+const TILE: Record<string, string> = { install: 'Installing…', start: 'Starting…', stop: 'Stopping…', remove: 'Removing…', reinstall: 'Reinstalling…', purge: 'Uninstalling…', update: 'Updating…', expose: 'Adding an address…', unexpose: 'Removing an address…', reconfigure: 'Switching address…', restart: 'Restarting…', configure: 'Applying settings…', seal: 'Encrypting…', move: 'Moving…', backup: 'Backing up…', restore: 'Restoring…', relink: 'Securing links…', space: 'Joining its space…' };
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -66,10 +66,12 @@ export function hasShownOnce(op: Pick<OperationDto, 'result'>): boolean {
   return Boolean(r['credentials'] || (Array.isArray(r['shownOnce']) && r['shownOnce'].length) || r['recoveryKey'] || r['installationRecoveryKey']);
 }
 
-// "Queue · 1 running, 2 waiting"
-export function queueSummary(running: number, waiting: number, finished: number): string {
-  const parts = [running ? `${running} running` : '', waiting ? `${waiting} waiting` : '', finished ? `${finished} done` : ''].filter(Boolean);
-  return `Queue · ${parts.join(', ') || 'empty'}`;
+// The line on top of what finished: "Finished · 3", "1 needs you", "1 needs you · 2 done"
+export function finishedSummary(finished: Pick<OperationDto, 'state'>[]): string {
+  const bad = finished.filter((f) => f.state === 'failed' || f.state === 'needs_action').length;
+  if (!bad) return `Finished · ${finished.length}`;
+  const well = finished.length - bad;
+  return `${bad === 1 ? '1 needs' : `${bad} need`} you${well ? ` · ${well} done` : ''}`;
 }
 
 // The name the tray and the queue review use for an app ("Immich", "Immich (immich-2)", or its own display name).
@@ -164,5 +166,5 @@ export function appActionGates(inst: Pick<InstanceSummary, 'installState' | 'run
 
 // The app page's quiet line while the app is busy: "Installing… · Update waiting".
 export function appQueueLine(ops: OperationDto[]): string {
-  return ops.map((op) => (isRunning(op) ? tileStatus(op).label : `${capitalize(VERB[op.kind] ?? op.kind)} waiting`)).join(' · ');
+  return ops.map((op) => (isRunning(op) ? tileStatus(op).label : `${capitalize((VERB[op.kind] ?? op.kind).replace(/ (to|of)$/, ''))} waiting`)).join(' · ');
 }

@@ -1,9 +1,115 @@
 # Changelog
 
-What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Overview → *Update*
-([how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
+What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
+*Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
-## Unreleased (0.58.0)
+## 0.59.0 (2026-12-29)
+
+**Menu and Settings**
+
+- The menu has five entries: Home, App Store, Who can open my apps, Notifications, Settings. Notifications is there once,
+  with the number of new ones. The search is on top.
+- Settings is one list. Each row opens its own page, and *‹ Settings* goes back. The grey words say how it is now: the last
+  backup, the free space, the version.
+- *Platform* is now part of Settings → Machine and updates, next to updates, *Restart* and *Shut down*.
+- Everything about reaching your apps is under *Who can open my apps*: At home, Tailscale and Internet.
+- New names: *Disks* (was Storage), *Look* (Appearance), *Logs* (Troubleshoot), *Terminal and commands* (Advanced access),
+  *Messages to your phone* (Notifications in Settings). *Recovery key*, *Scripts and AI agents* and *Developer mode* have
+  their own row. The search finds the old names, and old addresses lead to the new pages.
+- Calmer colours, dark and light, also on a phone.
+- Every page of Settings is a list of rows now. Click a row to change it.
+- *Account* shows where you are logged in. *Log out everywhere else* keeps this browser logged in.
+- *Recovery key*: *Check my paper* says if your twelve words are right, *Make a new key* is for a lost paper.
+- *Machine and updates* shows processor, memory, storage and temperature at the top. A high value says so in a word.
+- *Backups*: where they go, when, and which apps, on one page. *Restore an app from here* is on the page of the place.
+- Backup places have plain names: *Cloud storage (S3)* and *Another computer (SFTP)*.
+- A token is ended with *Take back* (was *Revoke*).
+- *Backups* and *Disks* show an app by its name on Home, also when you renamed it.
+- Fixed: *Copy* inside a window did nothing when Harbor was opened over plain http.
+
+**Home**
+
+- Home is icons now, like a phone. Each space is a folder: click it to see its apps, drag an app onto it to put it in, drag
+  an app out of the open folder to take it out.
+- The big cards are gone. *3 apps need you* and *2 updates* are small buttons under your name, and only when there is
+  something. Each opens a list that says what is wrong or new, with a button to the right place.
+- An app that runs well shows only its name. A state is written only when you should know it.
+- One line shows the processor, the memory and the free space. Click it for more.
+- *New space* and *Arrange* are under **⋯** at the top right.
+- Fixed: a click on a space right after moving an app could do nothing, because another icon was sliding over it.
+
+**Login, first setup, search and notifications**
+
+- New look for the login page and the four steps of the first setup.
+- Search shows your apps, the App Store and the pages of Harbor in groups.
+- *What Harbor is doing* is a window: what runs now, what waits, what finished, each with its log. The small card at the foot
+  of the menu opens it.
+- Notifications are split into *New* and *Earlier*. Each has a button to the right place.
+- Fixed: "(undefined)" behind the address of an app after its install.
+- Fixed: a notification you had opened could show as new again.
+
+**The settings of an app**
+
+- One window instead of five tabs. It is a list, like Settings: who can open the app, its data, the app itself, how it looks
+  on Home. The grey words say how it is now; click a row to change it. The window keeps its size on every page.
+- Right click an app on Home, or press and hold it on a phone: *Open*, *Stop*, *Restart*, *Move to a space*, *Hide from
+  Home*, *App settings*. On a phone the round buttons on the icons are gone.
+- To arrange icons on a phone, press and hold, then move your finger.
+- *Remove* is a page that says what goes, how much data that is, and that backups stay.
+- A backup of an app shows its last backups and the days you can go back to, newest first.
+
+**Who can open my apps**
+
+- One page answers it now, in one table: every app, whether it opens at home, on Tailscale and on the internet, and what
+  it asks for. It replaces *Publishing* and *Settings → Who can reach my apps*; old links lead to it.
+- A search box finds an app by its name, its domain or any other address.
+- Problems come first, in plain words (*The domain does not point here*). **Fix** opens the app's page, which says what to do.
+- *Every app on Tailscale*, *Apps on Tailscale* and Harbor's own Tailscale address are together in Who can open my apps → Tailscale.
+- To add a domain: **Change** → *Add an address…*. The words are now *Add an address* and *Remove the address*, everywhere.
+- The pages *At home*, *Tailscale*, *Internet* and *Who may come in* (was *Allowed addresses*) are new. Click a domain to see
+  if it works, which DNS record it needs and which app it opens.
+- Harbor asks before it disconnects from Tailscale, because you may be using it at that moment.
+
+**App Store**
+
+- Choose a type of app: *Photos*, *Money*, *Notes* and 14 more, each with its number of apps.
+- Three more filters: installed or not, with or without a login, and the size of the download.
+- Click an app to read about it. Its page says if it has a login, how it starts, what it asks to be allowed and how much room
+  it needs. The small *Install* buttons in the list are gone.
+- *Install* opens a short list that is right as it is. Change only what you want: where the app lives, who can open it, a
+  password in front, its way out to the internet.
+- The same window then shows how the install goes. When the app is ready you see its address, the password Harbor made and
+  the first steps. When it failed, you see why, what to do next, and *Try again*.
+- The review of an update says what is new. It can back up first, and turn on automatic updates for that app.
+- *Backup places* moved out: they are in Settings → Backups.
+- *Your own apps* is a page of its own, for apps from a repository or a zip file.
+
+**Your repositories** (App Store → *Your own apps*)
+
+- One row per app, with its state in plain words, one choice for new commits (*Ask me* or *Install by itself*) and one
+  **⋯** menu for everything else. A search box appears when the list is long.
+- Apps that still use a pasted token can be switched to your GitHub sign-in, all at once. An app that GitHub refuses keeps
+  its token and is named. Tokens still work, also for other git hosts.
+- *Stop following…* (it was *Forget*) now asks first. The app and its data stay.
+- *Add an app* opens on GitHub.
+
+**Spaces**
+
+- *Space settings*, a button in the open folder: the name, the apps, one connection for all of them, and *Delete this
+  space*. **−** takes an app out, *Add apps* puts more in.
+- A space can decide how all its apps reach the internet (direct, through the VPN, or not at all) and whether they open with
+  Tailscale. Apps you add later follow too. *Each app chooses* stays the default.
+- Harbor says first which apps change and which ones restart, and asks before an app gets more open.
+- Each app keeps its own choice underneath. It comes back when the space no longer decides.
+- New commands: `harbor spaces internet` and `harbor spaces tailscale`.
+
+**Also**
+
+- Taking down or changing the main address of a stopped app no longer starts that app.
+- **New space** asks for the name first, then the apps. A search box finds apps when you have many, the apps you chose
+  stay on top, and the shared network is under *Advanced*.
+
+## 0.58.0 (2026-12-29)
 
 **Look at these before you update**
 

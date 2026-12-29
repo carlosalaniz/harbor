@@ -177,7 +177,7 @@ export class PackageStore {
     // Decision 161: a package written for a newer Harbor is refused by name before the schema check, which a
     // newer manifest may fail here for fields this Harbor does not know yet.
     const needs = missingHarbor(peekMinHarbor(manifestDoc), this.readOpts.harborVersion);
-    if (needs) throw needsHarborError(needs, `This package declares release.minHarbor ${needs}. Update Harbor (Settings → Overview) to ${needs} or newer, then add it again.`);
+    if (needs) throw needsHarborError(needs, `This package declares release.minHarbor ${needs}. Update Harbor (Settings → Machine and updates) to ${needs} or newer, then add it again.`);
     const manifest = validateManifestShape(manifestDoc, 'manifest.yaml');
     ctx.permit?.(manifest);
     const id = manifest.metadata.id;

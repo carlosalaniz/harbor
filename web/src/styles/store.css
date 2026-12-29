@@ -1,0 +1,264 @@
+/* An app in the App Store, installing it, and the review of a change. */
+
+/* The window of an app and "it is ready" wait behind a review, out of sight (install/StoreWindow.tsx). */
+.store-window:not([hidden]) {
+  display: contents;
+}
+
+/* An icon, a name and one quiet line under it: the head of a page and of a review. */
+.window-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.window-title > div {
+  min-width: 0;
+}
+.window-title h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.window-title p {
+  margin: 2px 0 0;
+}
+.window-title img.appicon,
+.install-done-head img.appicon {
+  flex: none;
+  background: #ffffff; /* the plate the icon has on Home */
+}
+.window-page > .window-title {
+  margin: 8px 0 20px;
+}
+
+/* the app's page */
+.store-head {
+  margin-top: 10px;
+}
+.store-head h2 {
+  font-size: 26px;
+}
+.store-head .appicon {
+  width: 80px;
+  height: 80px;
+}
+.window-page > .window-title .appicon {
+  width: 52px;
+  height: 52px;
+}
+.install-done-head .appicon {
+  width: 84px;
+  height: 84px;
+}
+.store-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (min-width: 761px) {
+  .store-do {
+    padding-right: 24px; /* clear of the × */
+  }
+}
+.store-text {
+  margin: 20px 2px 0;
+  white-space: pre-line;
+}
+.app-window .gallery {
+  margin: 18px 0 0;
+}
+.app-window .gallery-strip > li {
+  border: 0;
+}
+.app-window .default-login,
+.app-window .copy-notice {
+  margin-top: 16px;
+}
+
+/* the install page */
+.install-pages fieldset.storage-choices {
+  margin-top: 14px;
+}
+.install-pages .storage-choices .row input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.install-pages .copy-notice {
+  margin: 0 0 14px;
+}
+.store-ask {
+  margin: 0 0 14px;
+}
+.store-ask > p {
+  margin: 0 0 8px;
+}
+.window-page > .store-warn {
+  margin: 10px 6px 0;
+}
+.window-page > .store-warn + .rows,
+.window-page > section + .rows,
+.window-page > fieldset + .rows {
+  margin-top: 14px;
+}
+.window-page > .store-next {
+  margin: 14px 6px 0;
+}
+.store-needs {
+  margin: 12px 6px 0;
+  padding: 0 0 0 18px;
+  color: var(--warn);
+}
+.store-end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+.store-end.middle {
+  justify-content: center;
+}
+.window-page > ul.own-folder + ul.own-folder {
+  margin-top: 8px;
+}
+.window-field {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0 0;
+}
+.window-field input {
+  width: 100%;
+  max-width: 420px;
+  box-sizing: border-box;
+}
+.window-field .row input {
+  flex: 1 1 200px;
+}
+.window-details {
+  margin-top: 14px;
+}
+.app-window .row-do select {
+  max-width: 220px;
+}
+.app-window .package-notes img {
+  max-width: 100%;
+}
+.app-window .package-notes pre,
+.app-window .package-notes table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* it installs, it is ready, or it failed */
+.dialog.install-done {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 26px 30px 28px;
+  overflow-x: hidden;
+}
+.install-done > .app-window-close {
+  position: absolute;
+  float: none;
+  top: 14px;
+  right: 14px;
+  margin: 0;
+}
+.install-done-head {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 8px 28px 0;
+}
+.install-done-head h2 {
+  margin: 10px 0 0;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.install-done-head h2:focus {
+  outline: none;
+}
+.install-done-head p {
+  margin: 0;
+}
+.install-done-head progress {
+  width: min(280px, 100%);
+  margin-top: 8px;
+}
+.install-done .rows {
+  background: var(--card-2);
+}
+.install-done .store-ask {
+  margin: 20px 0 0;
+}
+.install-done-note {
+  margin: 10px 6px 0;
+}
+.install-done-head + .install-done-note,
+.install-done-head ~ .install-done-note:not(section ~ *) {
+  text-align: center;
+}
+.install-done .once {
+  overflow-wrap: anywhere;
+}
+
+/* the review of a change */
+.dialog-head > .window-title h2 {
+  font-size: 22px;
+  letter-spacing: -0.01em;
+}
+.dialog-head:has(> .window-title) {
+  margin-bottom: 16px;
+}
+.dialog-head:has(> .window-title) > .btn.icon,
+.install-done > .app-window-close {
+  color: var(--fg);
+  font-size: 24px;
+}
+.dialog:has(> .plan) .rows {
+  background: var(--card-2);
+}
+.plan > .rows {
+  list-style: none;
+  margin: 14px 0;
+}
+.plan > .rows,
+.dialog .plan ul.rows {
+  padding-left: 0;
+}
+.plan .set-row .url {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .store-do {
+    flex: 1 1 100%;
+  }
+  .store-do .btn {
+    flex: 1;
+    justify-content: center;
+  }
+  .store-end .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .dialog.install-done {
+    width: 100%;
+    max-height: 100%;
+    padding: 22px 16px 24px;
+  }
+  /* the name of a value stays whole; a long value takes a line of its own */
+  .install-done .set-row:has(.once) {
+    flex-wrap: wrap;
+  }
+  .install-done .set-row:has(.once) .set-name {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
+  .install-done .set-row:has(.once) .set-value {
+    max-width: 100%;
+  }
+}

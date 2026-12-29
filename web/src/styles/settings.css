@@ -1,0 +1,121 @@
+/* The pages behind the rows of Settings: account, recovery key, messages, VPN, tokens, terminal, logs, help. */
+.sub-page > p,
+.sub-page .rows-note {
+  margin: 0;
+}
+.sub-page > .rows-note {
+  padding: 0 6px;
+  margin-top: -8px;
+}
+.sub-page :not(.sub-page) > .rows-note {
+  padding: 0 6px;
+  margin-top: 10px;
+}
+.said {
+  overflow-wrap: anywhere;
+}
+/* a group has its own space above it already */
+.sub-page > section > .rows-title:first-child {
+  margin-top: 4px;
+}
+
+/* a value that opens the browser's list of choices */
+.select-row {
+  cursor: pointer;
+  font-weight: 500;
+}
+.select-row select {
+  max-width: 60%;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: right;
+  text-align-last: right;
+  text-overflow: ellipsis;
+  appearance: none;
+  cursor: pointer;
+}
+.select-row select option {
+  background: var(--window);
+  color: var(--fg);
+}
+
+/* what a machine wrote or reads stands on darker ground than a card */
+.sub-page pre.code,
+.command-list {
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+}
+.sub-page textarea,
+.sub-page .stack textarea {
+  font: inherit;
+  padding: 9px 11px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg-2) 80%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  resize: vertical;
+}
+.sub-page textarea.code {
+  font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+/* a warning with a button: on a phone the button goes under the words */
+@media (max-width: 760px) {
+  .sub-page .set-row:has(> .row-dot):has(> .row-do) {
+    flex-wrap: wrap;
+  }
+  .sub-page .set-row:has(> .row-do) > .row-dot + .set-name {
+    flex-basis: calc(100% - 40px);
+  }
+}
+
+/* logs: the lines need the width */
+.content.below:has(.logs-page) {
+  max-width: 964px;
+}
+.sub-page .logbox {
+  min-height: 300px;
+  margin: 0;
+}
+
+/* terminal and commands */
+.command-list {
+  list-style: none;
+  margin: 0;
+  padding: 12px 16px;
+  display: grid;
+  gap: 8px;
+}
+.command-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+}
+.command-list code {
+  background: none;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.sub-page .cmd {
+  align-items: center;
+  margin: 0;
+}
+.kv-pair {
+  display: contents;
+}
+
+/* two-factor login in its window */
+.dialog .tfa-setup {
+  margin-top: 0;
+}
+.dialog .tfa-setup p {
+  margin: 0;
+}
+.dialog .kv {
+  margin: 12px 0;
+}

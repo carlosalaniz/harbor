@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appUrlFrom, type EndpointUrls } from './app-url';
-import { copiesOf, copyName, storeAction } from './copies';
-import type { CatalogItemDto, FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
+import { copiesOf, copyName } from './copies';
+import type { FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
 import { api } from '../api';
 import { FormatDriveDialog } from './FormatDriveDialog';
-import { fmtBytes, fmtTime, fmtVersion, monogram, plainStatus, updateLine } from './format';
+import { fmtBytes, fmtTime, monogram, plainStatus, updateLine } from './format';
 import { from12, minuteChoices, to12, uses12h, withHour24, withMinute } from './time-text';
 
 export { copiesOf, copyName };
@@ -52,8 +52,65 @@ export function StatusPill({ inst }: { inst: InstanceSummary }) {
   );
 }
 
+// Decision 358: inside the app window a dialog is a page of that window: a way back instead of a cross, its name, its
+// content. The same component is a window everywhere else. Its own children are windows again (a password question, the
+// folder picker), so only the first one becomes a page.
+export const InPage = createContext<string | null>(null); // what the way back leads to
+interface DialogProps {
+  title: string;
+  icon?: ReactNode; // before the name
+  lead?: ReactNode; // one quiet line under the name
+  children: ReactNode;
+  onClose: () => void;
+  wide?: boolean;
+  bare?: string | null;
+  onOutside?: () => void; // bare only: a click outside; closes when left out
+}
+export function Dialog(props: DialogProps) {
+  const back = useContext(InPage);
+  if (back === null || (props.bare ?? null) !== null) return <DialogWindow {...props} />;
+  return (
+    <InPage.Provider value={null}>
+      <WindowPage title={props.title} icon={props.icon} lead={props.lead} back={back} onBack={props.onClose}>
+        {props.children}
+      </WindowPage>
+    </InPage.Provider>
+  );
+}
+// The keyboard follows: opening a page puts the focus on its name.
+function WindowPage({ title, icon, lead, back, onBack, children }: { title: string; icon?: ReactNode; lead?: ReactNode; back: string; onBack: () => void; children: ReactNode }) {
+  const h = useRef<HTMLHeadingElement>(null);
+  useEffect(() => h.current?.focus({ preventScroll: true }), []);
+  const name = (
+    <h2 ref={h} tabIndex={-1}>
+      {title}
+    </h2>
+  );
+  return (
+    <div className="window-page">
+      <button type="button" className="sub-back" onClick={onBack}>
+        <span aria-hidden="true">‹ </span>
+        <span className="visually-hidden">Back to </span>
+        {back}
+      </button>
+      {icon || lead ? (
+        <header className="window-title">
+          {icon}
+          <div>
+            {name}
+            {lead && <p className="muted">{lead}</p>}
+          </div>
+        </header>
+      ) : (
+        name
+      )}
+      {children}
+    </div>
+  );
+}
+
 // `bare` drops the heading row and closes on a click outside (the search box); the title is then only spoken.
-export function Dialog({ title, children, onClose, wide = false, bare = null }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; bare?: string | null }) {
+function DialogWindow({ title, icon, lead, children, onClose, wide = false, bare = null, onOutside = onClose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const headingId = useId(); // dialogs can nest (install page → folder picker); each needs its own label
@@ -89,14 +146,36 @@ export function Dialog({ title, children, onClose, wide = false, bare = null }: 
   }, [opener]);
   if (bare !== null)
     return (
-      <dialog ref={ref} className={`dialog ${bare}`} aria-label={title} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <dialog
+        ref={ref}
+        className={`dialog ${bare}`}
+        aria-label={title}
+        onMouseDown={(e) => {
+          // outside the panel, and not on the scrollbar of a dialog that scrolls
+          const box = e.currentTarget.getBoundingClientRect();
+          const onScrollbar = e.clientX < box.right && e.clientX >= box.left + e.currentTarget.clientLeft + e.currentTarget.clientWidth;
+          if (e.target !== e.currentTarget || onScrollbar) return;
+          e.preventDefault(); // the browser would take the focus away from where it goes back to
+          onOutside();
+        }}
+      >
         {children}
       </dialog>
     );
   return (
     <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''}`} aria-labelledby={headingId}>
       <div className="dialog-head">
-        <h2 id={headingId}>{title}</h2>
+        {icon || lead ? (
+          <div className="window-title">
+            {icon}
+            <div>
+              <h2 id={headingId}>{title}</h2>
+              {lead && <p className="muted">{lead}</p>}
+            </div>
+          </div>
+        ) : (
+          <h2 id={headingId}>{title}</h2>
+        )}
         <button className="btn ghost icon" onClick={onClose} aria-label="Close dialog">
           ×
         </button>
@@ -116,70 +195,9 @@ export function Empty({ title, hint, action }: { title: string; hint?: string; a
   );
 }
 
-// Decision 170: once an app is installed the card opens it (the first copy) instead of offering a dead or
-// surprising Install; an app that allows copies also offers "Add another copy…" (another label and style).
-// An installed copy with a newer revision waiting: the Store card's primary action becomes Update (Open stays next to it).
+// An installed copy with a newer revision waiting.
 export function outdatedCopy(copies: InstanceSummary[]): InstanceSummary | null {
   return copies.find((i) => i.updateAvailable && i.installState === 'installed') ?? null;
-}
-
-export function StoreCard({ item, copies = [], removed = [], onOpen, onInstall, onAddCopy, onManage, onUpdate }: { item: CatalogItemDto; copies?: InstanceSummary[]; removed?: InstanceSummary[]; onOpen: () => void; onInstall: () => void; onAddCopy: () => void; onManage: (i: InstanceSummary) => void; onUpdate: (i: InstanceSummary) => void }) {
-  const installed = copies.length;
-  const action = storeAction(item, [...copies, ...removed]);
-  const addCopy = action === 'open-or-copy';
-  const outdated = outdatedCopy(copies);
-  return (
-    <div className={`tile store ${addCopy || outdated ? 'two-actions' : ''}`}>
-      <button className="tile-main" onClick={onOpen}>
-        <AppIcon packageId={item.id} icon={item.presentation.icon} name={item.name} size={56} />
-        <div>
-          <h3>{item.name}</h3>
-          <p className="muted small">{item.presentation.tagline ?? item.description}</p>
-          <p className="row wrap badges">
-            {installed > 0 && !outdated && <Pill tone="ok">{installed === 1 ? 'Installed' : `${installed} installed`}</Pill>}
-            {outdated && <Pill tone="info">Update available</Pill>}
-            {installed === 0 && removed.length > 0 && <Pill tone="muted">Removed · data kept</Pill>}
-            {item.origin === 'local' && <Pill tone="info">Your app</Pill>}
-            {outdated ? (
-              <span className="muted small store-ver">{updateLine(outdated, outdated.updateAvailable!)}</span>
-            ) : (
-              item.version && (
-                <span className="muted small store-ver" title={`App version ${item.version} · Harbor package revision ${item.revision}`}>
-                  {fmtVersion(item.version)}
-                </span>
-              )
-            )}
-            {item.qualification !== 'passed' && item.availability === 'available' && (
-              <Pill tone={item.qualification === 'blocked' ? 'warn' : 'muted'}>{item.qualification === 'blocked' ? 'Install test failed' : 'Not install tested yet'}</Pill>
-            )}
-          </p>
-          <span className="visually-hidden"> About {item.name}</span>
-        </div>
-      </button>
-      {installed > 0 ? (
-        <div className="row wrap store-actions">
-          {addCopy && !outdated && (
-            <button className="btn" onClick={onAddCopy} aria-label={`Add another copy of ${item.name}`}>
-              Add another copy…
-            </button>
-          )}
-          <OpenCopy inst={copies[0]!} name={item.name} onManage={onManage} primary={!outdated} />
-          {outdated && <UpdateButton inst={outdated} copies={copies} onUpdate={onUpdate} />}
-        </div>
-      ) : action === 'unavailable' ? (
-        <Pill tone="bad">Unavailable</Pill>
-      ) : action === 'reinstall' ? (
-        // one copy per machine and a removed one keeps its data: bring that one back (its page has Reinstall)
-        <button className="btn primary" onClick={() => onManage(removed[0]!)} aria-label={`Reinstall ${item.name}`}>
-          Reinstall…
-        </button>
-      ) : (
-        <button className="btn primary" onClick={onInstall} aria-label={`Install ${item.name}`}>
-          Install
-        </button>
-      )}
-    </div>
-  );
 }
 
 // "Open" for an installed copy: its address in a new tab when it is running, else its page in Harbor
@@ -210,10 +228,10 @@ export function OpenCopy({ inst, name, onManage, primary = true }: { inst: Insta
   );
 }
 
-export function EventList({ events }: { events: OperationDto['events'] }) {
+export function EventList({ events, max = 8 }: { events: OperationDto['events']; max?: number }) {
   return (
     <ol className="events">
-      {events.slice(-8).map((e) => (
+      {events.slice(-max).map((e) => (
         <li key={e.cursor}>
           <span className="muted small">{fmtTime(e.at)}</span> <code>{e.phase}</code> {e.message}
         </li>
@@ -222,32 +240,41 @@ export function EventList({ events }: { events: OperationDto['events'] }) {
   );
 }
 
-export function Copy({ text }: { text: string }) {
+// Puts a text on the clipboard; false when the browser refused. navigator.clipboard needs a secure context: on
+// http://harbor.local the selection trick does it, inside the open dialog, because the page behind it takes no selection.
+export async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard && window.isSecureContext)
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+  const from = document.activeElement as HTMLElement | null;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  (from?.closest('dialog[open]') ?? document.body).appendChild(ta);
+  ta.focus({ preventScroll: true });
+  ta.select();
+  try {
+    return document.execCommand('copy');
+  } finally {
+    ta.remove();
+    from?.focus({ preventScroll: true });
+  }
+}
+// `word`: a button that says Copy. `what` names a text that is secret or long, so that it does not stand in the button's name.
+export function Copy({ text, what, word }: { text: string; what?: string; word?: boolean }) {
   return (
     <button
-      className="btn ghost icon"
-      aria-label={`Copy ${text}`}
+      type="button"
+      className={word ? 'btn small' : 'btn ghost icon'}
+      aria-label={`Copy ${what ?? text}`}
       title="Copy"
-      onClick={() => {
-        // navigator.clipboard needs a secure context; on http://harbor.local fall back to the selection trick
-        if (navigator.clipboard && window.isSecureContext) void navigator.clipboard.writeText(text);
-        else {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', '');
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          try {
-            document.execCommand('copy');
-          } finally {
-            ta.remove();
-          }
-        }
-      }}
+      onClick={() => void copyText(text)}
     >
-      ⧉
+      {word ? 'Copy' : '⧉'}
     </button>
   );
 }

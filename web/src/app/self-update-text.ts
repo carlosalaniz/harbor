@@ -1,4 +1,4 @@
-// How the last update of Harbor itself went, in words (Settings → Overview).
+// How the last update of Harbor itself went, in words (Settings → Machine and updates).
 import type { SelfUpdateStatusDto } from '../../../src/contracts/api.js';
 import { assertNever } from '../../../src/assert-never.js';
 

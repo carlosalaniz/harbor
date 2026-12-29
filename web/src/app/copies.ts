@@ -1,5 +1,5 @@
 // Decision 170: the pure half of "this app is already here" (no DOM, no runtime imports, so unit tests can
-// import it). The Store card, the app page and Home all decide from these.
+// import it). The App Store, the app page and Home all decide from these.
 import type { CatalogItemDto, InstanceSummary } from '../../../src/contracts/api.js';
 
 // The copies of a package the Store counts (removed ones keep their data but are not "installed").
@@ -13,19 +13,6 @@ export function copiesOf(packageId: string, all: InstanceSummary[]): { active: I
 export function copyName(inst: InstanceSummary, all: InstanceSummary[]): string | null {
   if (inst.displayName) return null;
   return all.some((o) => o.id !== inst.id && o.packageId === inst.packageId) ? inst.name : null;
-}
-
-// What a Store card offers: Install (nothing here yet), Open (+ Add another copy… for copyable apps),
-// Reinstall… (a one-copy app whose only copy was removed with its data kept), or nothing (unavailable).
-export type StoreAction = 'install' | 'open' | 'open-or-copy' | 'reinstall' | 'unavailable';
-export function storeAction(item: CatalogItemDto, all: InstanceSummary[]): StoreAction {
-  const copies = copiesOf(item.id, all);
-  const copyable = item.multiInstance !== false;
-  const available = item.availability === 'available';
-  if (copies.active.length > 0) return copyable && available ? 'open-or-copy' : 'open';
-  if (!available) return 'unavailable';
-  if (!copyable && copies.removed.length > 0) return 'reinstall';
-  return 'install';
 }
 
 // Which face the app's own page shows: 'page' (the copies you have, Open), 'reinstall' (a one-copy app whose

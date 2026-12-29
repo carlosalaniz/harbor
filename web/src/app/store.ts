@@ -26,7 +26,9 @@ export interface Data {
 }
 
 export type Action =
-  | { kind: 'install'; packageId: string; name: string; storage?: Record<string, { hostPath: string }>; location?: { dir: string; passphrase?: string }; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
+  // secrets: what was typed on the install page for the app (decision 125). It fills the review in and is sent with the
+  // approval, never with the plan.
+  | { kind: 'install'; packageId: string; name: string; secrets?: Record<string, string>; storage?: Record<string, { hostPath: string }>; location?: { dir: string; passphrase?: string }; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
   // decisions 125/126/180: replace typed-in secrets (values asked in the review dialog), change link providers
   // and/or settings (the new values, from the app page's Settings → Change…)
   // decision 184: internet access (a mode, or 'default' to follow the package again)
@@ -126,6 +128,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   const tracked = useRef(new Set<string>());
   // accepted from this console: their results stay in the tray until dismissed, whatever the outcome
   const acceptedHere = useRef(new Set<string>());
+  const [acceptedCount, setAcceptedCount] = useState(0); // Home closes its windows when something starts
   const cancelledHere = useRef(new Set<string>());
   const afterBackup = useRef(new Set<string>()); // apps whose update, approved here, waits for its backup
   const polling = useRef<Promise<void> | null>(null);
@@ -260,6 +263,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
   const accepted = (op: OperationDto) => {
     tracked.current.add(op.id);
     acceptedHere.current.add(op.id);
+    setAcceptedCount((n) => n + 1);
     setQueue((q) => (q.active.some((x) => x.id === op.id) ? q : { ...q, active: [...q.active, op] }));
     setTrayCollapsed(null);
     void pollQueue();
@@ -401,6 +405,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       if (backupFirst) {
         await api.updateAfterBackup(plan.instanceId, plan.id, secrets, acceptPermissions, settings);
         afterBackup.current.add(plan.instanceId);
+        setAcceptedCount((n) => n + 1);
         await refresh();
         setPending(null);
         setPlan(null);
@@ -493,7 +498,7 @@ export function useConsole(onAuthLost: (msg?: string) => void) {
       for (const p of prev) if (!left.includes(p)) acceptedHere.current.delete(p.id);
       return left;
     });
-  return { data, loaded, loadError, down, pending, plan, planError, waitingFor, queuedBehind, duplicate, cancelDuplicate, clearFinished, locked, unlockAndRetry, queue, activeFor, finished, dismiss, cancelOperation, trayCollapsed, setTrayCollapsed, start, approve, cancel, refresh, patchData, accepted };
+  return { data, loaded, loadError, down, pending, plan, planError, waitingFor, queuedBehind, duplicate, cancelDuplicate, clearFinished, locked, unlockAndRetry, queue, activeFor, finished, dismiss, cancelOperation, trayCollapsed, setTrayCollapsed, start, approve, cancel, refresh, patchData, accepted, acceptedCount };
 }
 
 export type Console = ReturnType<typeof useConsole>;

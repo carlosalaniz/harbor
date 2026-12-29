@@ -158,7 +158,7 @@ export interface LinkClaim {
   provider?: { packages?: string[]; endpoint?: string };
   bindings: { service: string; environment: string; format?: LinkFormat }[];
 }
-// Decision 180: a typed, non-secret value the operator can see and change (install review → Options, app page →
+// Decision 180: a typed, non-secret value the operator can see and change (install review → Options, the app window →
 // Settings → Change…). Rendered as environment literals of the bound services; the default comes from the release.
 export type SettingType = 'integer' | 'number' | 'boolean' | 'string' | 'choice';
 export type SettingValue = string | number | boolean;

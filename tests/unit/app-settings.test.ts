@@ -268,7 +268,7 @@ describe('values, plans and submissions (pure)', () => {
     expect(r.changes).toEqual([
       'Context length (tokens): your value 65536 is not allowed by this release (it takes a whole number from 2048 to 32768); it goes back to the default 4096',
       'Memory cache precision: the default changes from Full precision (f16) to q8_0 (you kept the default, so the app follows it)',
-      'New setting Parallel requests: 1 (the default; change it under Options or later on the app page)',
+      "New setting Parallel requests: 1 (the default; change it under Options, now or later in the app's settings)",
       'Setting Flash attention is no longer part of this release',
       'Setting Keep models loaded is no longer part of this release; your value 10m is dropped',
       'Setting Temperature is no longer part of this release',

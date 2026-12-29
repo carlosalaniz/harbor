@@ -20,7 +20,7 @@ const contrast = (a: string, b: string) => {
 };
 
 describe.each(Object.entries(themes))('colour contrast, %s', (_name, t) => {
-  const surfaces = ['bg', 'bg-2', 'card-solid', 'card-2-solid'] as const;
+  const surfaces = ['bg', 'bg-2', 'window', 'card-solid', 'card-2-solid'] as const;
   it.each(['fg', 'muted', 'accent', 'ok', 'warn', 'bad', 'info'])('%s text is readable on every surface (4.5:1)', (name) => {
     for (const s of surfaces) expect(contrast(t[name]!, t[s]!), `${name} on ${s}`).toBeGreaterThanOrEqual(4.5);
   });

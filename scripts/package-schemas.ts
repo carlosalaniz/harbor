@@ -152,7 +152,7 @@ const MANIFEST: Record<string, string> = {
   'presentation.source': 'Where the source code is. minHarbor 0.30.0.',
   'presentation.releaseNotes': 'What changed; shown before an update.',
   'presentation.sizeHint': 'How much room it needs, such as "About 300 MB, plus your files".',
-  'presentation.keywords': 'More words people search for. minHarbor 0.58.0.',
+  'presentation.keywords': 'More words people search for. One of them may name the type in the App Store: `type: photos` (Harbor 0.59.0 reads it, older ones ignore it). minHarbor 0.58.0.',
   'presentation.recommended': 'Only for the official App Store. minHarbor 0.58.0.',
   'presentation.hideFromHome': 'true: no tile on the home screen, for helpers without a page.',
   'presentation.widget': 'A small box with live values on the home screen.',

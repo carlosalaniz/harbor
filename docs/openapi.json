@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Harbor API",
-    "version": "0.58.0",
-    "description": "The API of one Harbor. The console and the `harbor` command use these same routes.\n\n**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.\n\n**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Account, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.\n\n**A person decides** what a token may not: every plan of a token without `operate`, and plans that lower a protection, delete or replace data, open an app to the internet or give it more of the machine. Such a plan has `approval`. Poll `GET /v1/plans/{id}` until `approval.state` is `approved` (then `approval.operationId` is the operation), `declined` or `expired`.\n\n**Change an app:** `POST /v1/plans` says what would happen and changes nothing. `POST /v1/operations` with the plan id does it. Then poll `GET /v1/operations/{id}` until `state` is `succeeded`, `failed`, `needs_action` or `cancelled`.\n\n**Errors:** every error has the same shape. Decide by `error.code` (and `error.reason` when present); the texts are for people and may change.\n\nFields and values may be added to any answer, so ignore the ones you do not know."
+    "version": "0.59.0",
+    "description": "The API of one Harbor. The console and the `harbor` command use these same routes.\n\n**Log in:** `POST /v1/sessions` gives a token. Send it as `Authorization: Bearer <token>`. A session can do everything the administrator can.\n\n**A script or an AI agent** uses an API token instead: the administrator makes one with `POST /v1/tokens` (Settings → Scripts and AI agents, or `harbor tokens create`). It starts with `harbor_pat_`, is sent the same way, has an end date and can be revoked. Its rights add up: `read` sees apps, operations, the catalog and the machine; `plan` makes plans, which change nothing; `operate` approves plans too. An operation a token may use lists `token` with those rights under `security`; every other one answers 403 `TOKEN_NOT_ALLOWED`.\n\n**A person decides** what a token may not: every plan of a token without `operate`, and plans that lower a protection, delete or replace data, open an app to the internet or give it more of the machine. Such a plan has `approval`. Poll `GET /v1/plans/{id}` until `approval.state` is `approved` (then `approval.operationId` is the operation), `declined` or `expired`.\n\n**Change an app:** `POST /v1/plans` says what would happen and changes nothing. `POST /v1/operations` with the plan id does it. Then poll `GET /v1/operations/{id}` until `state` is `succeeded`, `failed`, `needs_action` or `cancelled`.\n\n**Errors:** every error has the same shape. Decide by `error.code` (and `error.reason` when present); the texts are for people and may change.\n\nFields and values may be added to any answer, so ignore the ones you do not know."
   },
   "components": {
     "securitySchemes": {
@@ -1602,6 +1602,28 @@
           "presentation": {
             "type": "object",
             "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "media",
+                  "photos",
+                  "notes",
+                  "documents",
+                  "sharing",
+                  "household",
+                  "start-pages",
+                  "money",
+                  "bitcoin",
+                  "ai",
+                  "automation",
+                  "chat",
+                  "work",
+                  "network",
+                  "developer",
+                  "security",
+                  "other"
+                ]
+              },
               "keywords": {
                 "type": "array",
                 "items": {
@@ -1670,6 +1692,7 @@
               }
             },
             "required": [
+              "type",
               "tagline",
               "category",
               "icon",
@@ -1818,6 +1841,12 @@
           },
           "requireVpn": {
             "type": "boolean"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PermissionDto"
+            }
           }
         },
         "required": [
@@ -4664,6 +4693,33 @@
           "requireVpn": {
             "type": "boolean"
           },
+          "space": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "internet": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "vpn",
+                  "offline"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "internet"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
           "unreadable": {
             "type": "string",
             "enum": [
@@ -7400,6 +7456,29 @@
           "shared": {
             "type": "boolean"
           },
+          "internet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "direct",
+              "vpn",
+              "offline",
+              null
+            ]
+          },
+          "tailnet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "on",
+              "off",
+              null
+            ]
+          },
           "network": {
             "type": [
               "string",
@@ -7417,15 +7496,173 @@
             "items": {
               "type": "string"
             }
+          },
+          "effect": {
+            "$ref": "#/components/schemas/SpaceEffectDto"
           }
         },
         "required": [
           "id",
           "name",
           "shared",
+          "internet",
+          "tailnet",
           "network",
           "apps",
           "conflicts"
+        ]
+      },
+      "SpaceEffectAppDto": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "internet": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "vpn",
+                  "offline"
+                ]
+              },
+              "to": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "vpn",
+                  "offline"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "tailnet": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "boolean"
+              },
+              "to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "network": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "boolean"
+              },
+              "to": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "restarts": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "instanceId",
+          "name",
+          "restarts"
+        ]
+      },
+      "SpaceEffectDto": {
+        "type": "object",
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceEffectAppDto"
+            }
+          },
+          "cannotFollow": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceEffectStayDto"
+            }
+          },
+          "confirm": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "confirmShared",
+                "confirmInternet",
+                "confirmTailnet"
+              ]
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "apps",
+          "cannotFollow",
+          "confirm",
+          "warnings"
+        ]
+      },
+      "SpaceEffectStayDto": {
+        "type": "object",
+        "properties": {
+          "instanceId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "setting": {
+            "type": "string",
+            "enum": [
+              "internet",
+              "tailnet"
+            ]
+          },
+          "internet": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "vpn",
+              "offline"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "nextAction": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "instanceId",
+          "name",
+          "setting",
+          "reason",
+          "nextAction"
         ]
       },
       "SpacesDto": {
@@ -7436,6 +7673,9 @@
             "items": {
               "$ref": "#/components/schemas/SpaceDto"
             }
+          },
+          "effect": {
+            "$ref": "#/components/schemas/SpaceEffectDto"
           }
         },
         "required": [
@@ -7959,6 +8199,29 @@
               "string",
               "null"
             ]
+          },
+          "space": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "tailnet": {
+                "type": "string",
+                "enum": [
+                  "on",
+                  "off"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "tailnet"
+            ]
           }
         },
         "required": [
@@ -8444,7 +8707,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "What went wrong, for programs. Known codes: INVALID_PACKAGE, UNSUPPORTED_CAPABILITY, INVALID_REQUEST, MALFORMED_JSON, NAME_CONFLICT, PORT_CONFLICT, STATE_CHANGED, IDEMPOTENCY_CONFLICT, OWNERSHIP_CONFLICT, INVALID_STATE, MACHINE_KEY_LOCKED, HOST_KEY_UNCONFIRMED, BUSY, NOT_CANCELLABLE, REVIEW_NEEDED, CANCELLED, DATA_MISSING, SECRET_MISSING, PERMISSION_REQUIRED, UNTRUSTED_SOURCE, SOURCE_REFUSED, KERNEL_MODULE_MISSING, SETTING_INVALID, PLAN_EXPIRED, PLAN_STALE, READINESS_TIMEOUT, DOCKER_UNAVAILABLE, STATE_UNAVAILABLE, UNAUTHENTICATED, TOTP_REQUIRED, CONFIRM_PASSWORD, TOKEN_NOT_ALLOWED, FORBIDDEN_ORIGIN, NOT_FOUND, RATE_LIMITED, OPERATION_FAILED, INTERNAL. New ones may be added."
+                "description": "What went wrong, for programs. Known codes: INVALID_PACKAGE, UNSUPPORTED_CAPABILITY, INVALID_REQUEST, MALFORMED_JSON, NAME_CONFLICT, PORT_CONFLICT, STATE_CHANGED, IDEMPOTENCY_CONFLICT, OWNERSHIP_CONFLICT, INVALID_STATE, MACHINE_KEY_LOCKED, HOST_KEY_UNCONFIRMED, BUSY, NOT_CANCELLABLE, REVIEW_NEEDED, CANCELLED, DATA_MISSING, SECRET_MISSING, PERMISSION_REQUIRED, SPACE_DECIDES, UNTRUSTED_SOURCE, SOURCE_REFUSED, KERNEL_MODULE_MISSING, SETTING_INVALID, PLAN_EXPIRED, PLAN_STALE, READINESS_TIMEOUT, DOCKER_UNAVAILABLE, STATE_UNAVAILABLE, UNAUTHENTICATED, TOTP_REQUIRED, CONFIRM_PASSWORD, TOKEN_NOT_ALLOWED, FORBIDDEN_ORIGIN, NOT_FOUND, RATE_LIMITED, OPERATION_FAILED, INTERNAL. New ones may be added."
               },
               "message": {
                 "type": "string",
@@ -18310,7 +18573,7 @@
           "Apps"
         ],
         "summary": "Change how the app looks on Home",
-        "description": "Customise how an app appears on the launcher: display name, icon (default, an emoji/letters on a colour, or an uploaded picture up to 1 MB) and whether Home shows it (hidden apps stay in the Store, Platform and lists).",
+        "description": "Customise how an app appears on the launcher: display name, icon (default, an emoji/letters on a colour, or an uploaded picture up to 1 MB) and whether Home shows it (hidden apps stay in the Store, Who can open my apps and lists).",
         "requestBody": {
           "required": true,
           "content": {
@@ -24621,7 +24884,7 @@
           "Spaces"
         ],
         "summary": "Make a space",
-        "description": "Make a space. `apps` leave any other space. `shared: true` needs `confirmShared: true`: every service of every member, databases included, can reach every other one.",
+        "description": "Make a space. `apps` leave any other space. `shared: true` needs `confirmShared: true`: every service of every member, databases included, can reach every other one. `internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer's `effect` lists the apps that changed. `confirmInternet: true` when an app reaches more of the internet than now (offline to VPN, VPN or offline to direct), `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).",
         "requestBody": {
           "required": true,
           "content": {
@@ -24649,7 +24912,28 @@
                   "shared": {
                     "type": "boolean"
                   },
+                  "internet": {
+                    "enum": [
+                      null,
+                      "direct",
+                      "vpn",
+                      "offline"
+                    ]
+                  },
+                  "tailnet": {
+                    "enum": [
+                      null,
+                      "on",
+                      "off"
+                    ]
+                  },
                   "confirmShared": {
+                    "type": "boolean"
+                  },
+                  "confirmInternet": {
+                    "type": "boolean"
+                  },
+                  "confirmTailnet": {
                     "type": "boolean"
                   }
                 }
@@ -24741,14 +25025,14 @@
         }
       }
     },
-    "/v1/spaces/{id}": {
-      "patch": {
-        "operationId": "updateSpace",
+    "/v1/spaces/preview": {
+      "post": {
+        "operationId": "previewSpace",
         "tags": [
           "Spaces"
         ],
-        "summary": "Change a space's name, apps or shared network",
-        "description": "Rename a space, set its apps (the full list) or switch its shared network (turning it on needs `confirmShared: true`). Apps whose network changes are attached or detached live, one queued operation each.",
+        "summary": "See what a change of a space does to its apps",
+        "description": "What a change of a space would do, without making it: the apps that change (internet access, Tailscale, shared network) and which of them restart, the apps that cannot follow the space and why, and the confirmations the change needs. `id` = the space (absent: a new one), `remove: true` = deleting it; the rest as in the change itself. It refuses what the change would refuse.",
         "requestBody": {
           "required": true,
           "content": {
@@ -24774,7 +25058,181 @@
                   "shared": {
                     "type": "boolean"
                   },
+                  "internet": {
+                    "enum": [
+                      null,
+                      "direct",
+                      "vpn",
+                      "offline"
+                    ]
+                  },
+                  "tailnet": {
+                    "enum": [
+                      null,
+                      "on",
+                      "off"
+                    ]
+                  },
                   "confirmShared": {
+                    "type": "boolean"
+                  },
+                  "confirmInternet": {
+                    "type": "boolean"
+                  },
+                  "confirmTailnet": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}$"
+                  },
+                  "remove": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceEffectDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON, or a value is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in, or the session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: an API token without the right to do this, an address or website that may not talk to this Harbor, or something the administrator has not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such thing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible in the current state; `error.nextAction` says what to do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `error.details` lists the fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Any other error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/spaces/{id}": {
+      "patch": {
+        "operationId": "updateSpace",
+        "tags": [
+          "Spaces"
+        ],
+        "summary": "Change a space's name, apps, shared network or connection settings",
+        "description": "Rename a space, set its apps (the full list) or switch its shared network (turning it on needs `confirmShared: true`). Apps whose network changes are attached or detached live, one queued operation each. `internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer's `effect` lists the apps that changed. `confirmInternet: true` when an app reaches more of the internet than now (offline to VPN, VPN or offline to direct), `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "apps": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                    }
+                  },
+                  "shared": {
+                    "type": "boolean"
+                  },
+                  "internet": {
+                    "enum": [
+                      null,
+                      "direct",
+                      "vpn",
+                      "offline"
+                    ]
+                  },
+                  "tailnet": {
+                    "enum": [
+                      null,
+                      "on",
+                      "off"
+                    ]
+                  },
+                  "confirmShared": {
+                    "type": "boolean"
+                  },
+                  "confirmInternet": {
+                    "type": "boolean"
+                  },
+                  "confirmTailnet": {
                     "type": "boolean"
                   }
                 }
@@ -24882,8 +25340,30 @@
           "Spaces"
         ],
         "summary": "Delete a space; its apps stay",
-        "description": "Delete a space. Its apps stay installed; a shared network is detached from them and deleted.",
+        "description": "Delete a space. Its apps stay installed; a shared network is detached from them and deleted, and each app goes back to its own internet access and Tailscale choice (`confirmInternet` and `confirmTailnet` as for a change).",
         "parameters": [
+          {
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "confirmInternet",
+            "required": false
+          },
+          {
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "confirmTailnet",
+            "required": false
+          },
           {
             "schema": {
               "type": "string",

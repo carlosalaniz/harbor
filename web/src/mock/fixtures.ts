@@ -20,6 +20,7 @@ import type {
   SettingDto,
   UiExposureDto,
 } from '../../../src/contracts/api';
+import { manyApps, manyExposures, manyInstances, manySystem } from './many-apps';
 
 const now = () => new Date().toISOString();
 const GiB = 1024 * 1024 * 1024;
@@ -41,6 +42,7 @@ export function mockCatalog(): CatalogItemDto[] {
     requiresHttps: false,
     login: { locked: null, ownLogin: false },
     presentation: {
+      type: 'documents',
       tagline: description,
       category: 'productivity',
       icon: null,
@@ -68,6 +70,7 @@ export function mockCatalog(): CatalogItemDto[] {
       version: '3.3.1',
       claims: [{ id: 'library', purpose: 'Photo library', external: { hint: '/photos', required: false, readOnly: false } }],
       presentation: {
+        type: 'media',
         tagline: 'Photo backup and timeline',
         category: 'media',
         icon: null,
@@ -82,6 +85,7 @@ export function mockCatalog(): CatalogItemDto[] {
     }),
     app('jellyfin', 'Jellyfin', 'Movies and shows, streamed at home', {
       presentation: {
+        type: 'media',
         tagline: 'Movies and shows, streamed at home',
         category: 'media',
         icon: null,
@@ -98,6 +102,7 @@ export function mockCatalog(): CatalogItemDto[] {
     app('vaultwarden', 'Vaultwarden', 'Password manager for the whole family', {
       multiInstance: false,
       presentation: {
+        type: 'security',
         tagline: 'Password manager for the whole family',
         category: 'security',
         icon: null,
@@ -112,6 +117,7 @@ export function mockCatalog(): CatalogItemDto[] {
     }),
     app('n8n', 'n8n', 'Automate the boring parts of your week', {
       presentation: {
+        type: 'automation',
         tagline: 'Automate the boring parts of your week',
         category: 'automation',
         icon: null,
@@ -126,6 +132,7 @@ export function mockCatalog(): CatalogItemDto[] {
     }),
     app('memos', 'Memos', 'Quick notes that stay yours', {
       presentation: {
+        type: 'documents',
         tagline: 'Quick notes that stay yours',
         category: 'productivity',
         icon: null,
@@ -143,6 +150,7 @@ export function mockCatalog(): CatalogItemDto[] {
     app('open-webui', 'Open WebUI', 'Chat with models running on your machine', {
       multiInstance: false,
       presentation: {
+        type: 'ai',
         tagline: 'Chat with models running on your machine',
         category: 'ai',
         icon: null,
@@ -159,6 +167,7 @@ export function mockCatalog(): CatalogItemDto[] {
     app('ollama', 'Ollama', 'Run language models on your own machine', {
       multiInstance: false,
       presentation: {
+        type: 'ai',
         tagline: 'Run language models on your own machine',
         category: 'ai',
         icon: null,
@@ -229,7 +238,7 @@ export function mockInstances(): InstanceSummary[] {
     // decision 205: normal priority and no limits, on a 20-thread machine with 32 GiB
     limits: { priority: 'normal' as const, cpus: null, memoryMiB: null, package: { priority: 'normal' as const, cpus: null, memoryMiB: null }, chosen: { priority: false, cpus: false, memoryMiB: false }, host: { cpus: 20, memoryMiB: 32768 } },
   };
-  return [
+  const list: InstanceSummary[] = [
     {
       ...base,
       id: 'inst-nextcloud',
@@ -381,6 +390,7 @@ export function mockInstances(): InstanceSummary[] {
       operationId: 'op-mock-q-install',
     },
   ];
+  return manyApps() ? manyInstances(list[1]!) : list;
 }
 
 // Decision 183: the queue — a running install, then two waiting items in run order: an Update queued by the owner
@@ -401,7 +411,7 @@ function devModeParam(): string | null {
 
 export function mockSystem(): SystemDto {
   const t = now();
-  return {
+  const system: SystemDto = {
     version: '0.9.0',
     profile: 'local-preview',
     deviceName: 'homelab',
@@ -418,6 +428,7 @@ export function mockSystem(): SystemDto {
     // decision 193: ?devmode=on previews the banner
     developerMode: { enabled: devModeParam() === 'on', since: devModeParam() === 'on' ? t : null, untrustedApps: [] },
   };
+  return manyApps() ? manySystem(system) : system;
 }
 
 export function mockMetrics(): SystemMetricsDto {
@@ -512,7 +523,7 @@ export function mockTools(): PlatformToolDto[] {
 
 export function mockExposures(): { items: ExposureDto[]; ui: UiExposureDto | null } {
   return {
-    items: [
+    items: manyApps() ? manyExposures() : [
       {
         id: 'exp-nextcloud',
         instanceId: 'inst-nextcloud',
@@ -579,7 +590,7 @@ export function mockNotifications(): NotificationsDto {
         body: '/mnt/photos is 82% full. Consider freeing space.',
         instanceId: null,
         read: false, link: '#/settings/storage',
-        actions: [{ label: 'See storage', do: 'route', route: '#/settings/storage' }],
+        actions: [{ label: 'See disks', do: 'route', route: '#/settings/storage' }],
       },
       {
         id: 'ntf-3',
@@ -654,6 +665,12 @@ export function mockDomains(): DomainsDto {
         dns: { state: 'points_here', addresses: ['203.0.113.7'], checkedAt: t, note: null },
         usedBy: null,
       },
+      // ?apps=many: the domains of its apps, the one that fails without a record
+      ...(manyApps() ? manyExposures().filter((e) => e.via === 'public' && e.hostname !== 'cloud.example.com') : []).map((e) => ({
+        hostname: e.hostname,
+        dns: e.state === 'degraded' ? { state: 'no_record' as const, addresses: [], checkedAt: t, note: null } : { state: 'points_here' as const, addresses: ['203.0.113.7'], checkedAt: t, note: null },
+        usedBy: { instanceId: e.instanceId, instanceName: e.instanceName, exposureState: e.state, url: e.url },
+      })),
     ],
   };
 }

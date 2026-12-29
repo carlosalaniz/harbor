@@ -1,19 +1,21 @@
-// Settings → VPN (decision 184): the apps' WireGuard tunnel. Add it from the provider's file (pasted or uploaded),
+// Settings → VPN and private links (decision 184): the apps' WireGuard tunnel. Add it from the provider's file (pasted or uploaded),
 // see whether it is connected, send every app through it, replace or remove it. The file goes up once; nothing secret
-// comes back. Each app's own choice (Direct, Through the VPN, Offline) lives in its drawer.
+// comes back. Each app's own choice (Direct, Through the VPN, Offline) lives in its window.
 import { useCallback, useEffect, useState } from 'react';
 import type { VpnDto } from '../../../../src/contracts/api';
-import { ApiError, api } from '../../api';
-import { Dialog, Pill } from '../components';
+import { api } from '../../api';
+import { Dialog } from '../components';
 import { vpnStatusText } from '../internet-text';
+import { GoRow, InfoRow, RowGroup, SwitchRow } from '../rows';
+import { VPN_STATE, everyAppLine } from '../settings-text';
 import type { Console } from '../store';
-
-const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.nextAction ? `. ${e.nextAction}` : ''}` : e instanceof Error ? e.message : String(e));
+import { Say, errText } from './settings/parts';
 
 export function Vpn({ c }: { c: Console }) {
   const [v, setV] = useState<VpnDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [details, setDetails] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
@@ -42,119 +44,75 @@ export function Vpn({ c }: { c: Console }) {
       setBusy(false);
     }
   };
-  if (!v) {
+  const problem = error && <Say said={{ tone: 'bad', text: error }} />;
+  if (!v)
     return (
-      <section className="card" aria-labelledby="vpn-h">
-        <h2 id="vpn-h">VPN</h2>
-        {error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}
-      </section>
+      problem || (
+        <RowGroup title="VPN: how apps go out" level={2}>
+          <InfoRow label="Loading…" />
+        </RowGroup>
+      )
     );
-  }
-  const tone = v.status.state === 'connected' ? 'ok' : v.status.state === 'connecting' ? 'busy' : v.status.state === 'down' ? 'bad' : 'muted';
+  const state = VPN_STATE[v.status.state];
   const viaVpn = v.apps.filter((a) => a.mode === 'vpn');
   const offline = v.apps.filter((a) => a.mode === 'offline');
   return (
     <>
-      <section className="card" aria-labelledby="vpn-h">
-        <h2 id="vpn-h">VPN</h2>
-        <p className="muted small">
-          Send what your apps open towards the internet through a VPN. People still reach your apps the usual ways, and Harbor itself (updates, remote access) keeps going direct. An app that goes through the VPN
-          never falls back to direct: while the VPN is not connected, it has no internet.
+      <RowGroup title="VPN: how apps go out" level={2}>
+        {v.tunnel ? (
+          <GoRow label={v.tunnel.name ?? 'VPN'} sub="From a WireGuard file" dot={state.dot} value={state.text} warn={v.status.state === 'down'} onGo={() => setDetails(true)} />
+        ) : (
+          v.available && <GoRow label="Add VPN…" sub={!v.tunnelAvailable && v.reason ? v.reason : 'With the WireGuard file of your VPN provider'} disabled={!v.tunnelAvailable || busy} onGo={() => setAdding(true)} />
+        )}
+        {!v.available && <InfoRow label="No VPN on this machine" dot="warn" warn sub={v.reason} />}
+        {v.available && <SwitchRow label="Send every app through the VPN" sub={everyAppLine(v)} name="Send every app through the VPN" checked={v.allApps} disabled={busy} onChange={(on) => (on ? setConfirmAll(true) : void act(() => api.setVpnAllApps(false)))} />}
+        {viaVpn.length > 0 && <InfoRow label="Through the VPN" sub={viaVpn.map((a) => a.name).join(', ')} />}
+        {offline.length > 0 && <InfoRow label="Without internet" sub={offline.map((a) => a.name).join(', ')} />}
+      </RowGroup>
+      {v.rules.state === 'failed' && (
+        <p className="error" role="alert">
+          Harbor could not load its rules for VPN and offline apps: {v.rules.message}. Apps that need them do not start until they load.
         </p>
-        {!v.available && (
-          <p className="warn small" role="alert">
-            {v.reason}
-          </p>
-        )}
-        {v.available && !v.tunnel && (
-          <>
-            <p>Use the WireGuard configuration file your VPN provider gives you (Mullvad, Proton VPN, IVPN, AirVPN and most others offer one; pick a single server and “all traffic”).</p>
-            {!v.tunnelAvailable && v.reason && <p className="warn small">{v.reason}</p>}
-            <div className="row">
-              <button className="btn primary" disabled={!v.tunnelAvailable || busy} onClick={() => setAdding(true)}>
-                Add VPN…
-              </button>
-            </div>
-          </>
-        )}
-        {v.tunnel && (
-          <>
-            <p className="row wrap">
-              <Pill tone={tone}>{v.status.state === 'connected' ? 'connected' : v.status.state === 'connecting' ? 'connecting' : 'not connected'}</Pill>
-              <strong>{v.tunnel.name ?? 'VPN'}</strong>
-              <span className="muted small" role="status">
-                {vpnStatusText(v.status)}
-              </span>
-            </p>
-            <dl className="kv">
-              <dt>Server</dt>
-              <dd>
-                <code>{v.tunnel.endpoint}</code>
-              </dd>
-              <dt>Tunnel address</dt>
-              <dd>
-                <code>{v.tunnel.addresses.join(', ')}</code>
-              </dd>
-              <dt>DNS</dt>
-              <dd>
-                <code>{v.tunnel.dns.join(', ')}</code>
-                {v.tunnel.dnsFallback ? <span className="muted small"> · your file named none, so Harbor uses Quad9, through the tunnel</span> : <span className="muted small"> · apps' lookups go here, through the tunnel</span>}
-              </dd>
-            </dl>
-            <p className="row wrap">
-              <button className="btn" disabled={busy} onClick={() => void act(() => api.checkVpn())}>
-                Check now
-              </button>
-              <button className="btn" disabled={busy || !v.tunnelAvailable} onClick={() => setAdding(true)}>
-                Replace…
-              </button>
-              <button className="btn danger" disabled={busy} onClick={() => setRemoving(true)}>
-                Remove…
-              </button>
-            </p>
-          </>
-        )}
-        {v.rules.state === 'failed' && (
-          <p className="error small" role="alert">
-            Harbor could not load its rules for VPN and offline apps: {v.rules.message}. Apps that need them do not start until they load.
-          </p>
-        )}
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
-      {v.available && (
-        <section className="card" aria-labelledby="vpn-apps-h">
-          <h2 id="vpn-apps-h">Apps</h2>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={v.allApps}
-              disabled={busy}
-              onChange={(e) => {
-                if (e.target.checked) setConfirmAll(true);
-                else void act(() => api.setVpnAllApps(false));
-              }}
-              aria-label="Send every app through the VPN"
-            />{' '}
-            Send every app through the VPN
-          </label>
-          <p className="muted small">Apps set to Direct go through it too. Offline apps stay offline.</p>
-          {viaVpn.length > 0 && (
-            <p className="small">
-              <strong>Through the VPN:</strong> {viaVpn.map((a) => a.name).join(', ')}
-            </p>
-          )}
-          {offline.length > 0 && (
-            <p className="small">
-              <strong>Offline:</strong> {offline.map((a) => a.name).join(', ')}
-            </p>
-          )}
-          {!v.apps.length && <p className="muted small">Every app goes direct.</p>}
-          <p className="muted small">Change one app in its drawer: Internet → Change…</p>
-        </section>
+      )}
+      {!details && problem}
+      <p className="muted small rows-note">
+        If the VPN is down, these apps have no internet. They never go direct. To change one app: its settings → Way out to the internet.
+      </p>
+      {details && v.tunnel && (
+        <Dialog title={v.tunnel.name ?? 'VPN'} onClose={() => setDetails(false)}>
+          <dl className="kv">
+            <dt>State</dt>
+            <dd className={v.status.state === 'down' ? 'warn' : ''} role="status">
+              {vpnStatusText(v.status)}
+            </dd>
+            <dt>Server</dt>
+            <dd>
+              <code>{v.tunnel.endpoint}</code>
+            </dd>
+            <dt>Tunnel address</dt>
+            <dd>
+              <code>{v.tunnel.addresses.join(', ')}</code>
+            </dd>
+            <dt>DNS</dt>
+            <dd>
+              <code>{v.tunnel.dns.join(', ')}</code>
+              <span className="muted small block">{v.tunnel.dnsFallback ? 'Your file named none, so Harbor uses Quad9, through the tunnel' : 'The lookups of your apps go here, through the tunnel'}</span>
+            </dd>
+          </dl>
+          <p className="muted small">People still reach your apps the usual ways. Harbor itself (updates, remote access) keeps going direct.</p>
+          {problem}
+          <div className="row wrap end">
+            <button className="btn danger" disabled={busy} onClick={() => setRemoving(true)}>
+              Remove…
+            </button>
+            <button className="btn" disabled={busy || !v.tunnelAvailable} onClick={() => setAdding(true)}>
+              Replace…
+            </button>
+            <button className="btn" disabled={busy} onClick={() => void act(() => api.checkVpn())}>
+              {busy ? 'Checking…' : 'Check now'}
+            </button>
+          </div>
+        </Dialog>
       )}
       {adding && (
         <AddVpnDialog
@@ -178,7 +136,11 @@ export function Vpn({ c }: { c: Console }) {
               className="btn danger"
               onClick={() => {
                 setRemoving(false);
-                void act(() => api.removeVpn());
+                void act(async () => {
+                  const left = await api.removeVpn();
+                  setDetails(false);
+                  return left;
+                });
               }}
             >
               Remove VPN
@@ -237,7 +199,7 @@ function AddVpnDialog({ replacing, onClose, onSave }: { replacing: boolean; onCl
             .finally(() => setBusy(false));
         }}
       >
-        <p className="muted small">Paste the WireGuard configuration from your VPN provider, or choose the .conf file. Its private key stays on this machine, readable by root only; Harbor never shows it again.</p>
+        <p className="muted small">Paste the WireGuard configuration from your VPN provider, or choose the .conf file (Mullvad, Proton VPN, IVPN, AirVPN and most others offer one; pick a single server and “all traffic”). Its private key stays on this machine, readable by root only; Harbor never shows it again.</p>
         <label className="small">
           WireGuard configuration
           <textarea className="code" rows={10} value={config} onChange={(e) => setConfig(e.target.value)} spellCheck={false} autoComplete="off" placeholder={'[Interface]\nPrivateKey = …\nAddress = …\nDNS = …\n\n[Peer]\nPublicKey = …\nAllowedIPs = 0.0.0.0/0\nEndpoint = …'} aria-label="WireGuard configuration" />

@@ -1,12 +1,12 @@
 # Build your own app for Harbor
 
 Harbor installs *packages*: a zip with a manifest, a Compose file and a few optional files. Anyone can
-build one and upload it from the console (**App Store → + Your own app**) or the CLI
+build one and upload it from the console (**App Store → Your own apps → Add an app**) or the CLI
 (`harbor packages add my-app`). Harbor checks the package the same way it checks the built-in
 catalog, pins the images by digest for you, and puts it in *your* App Store. Upload a higher
 `release.revision` later and Harbor offers an **Update** to every app installed from it.
 
-Developing in a repository? Point Harbor at it instead (**App Store → + Your own app → Git
+Developing in a repository? Point Harbor at it instead (**App Store → Your own apps → Add an app → Git
 repository**, or `harbor sources add https://github.com/you/your-app`): Harbor fetches the branch,
 imports the `harbor/` folder below, and every new commit becomes an update — deployed automatically
 if you turn on *redeploy on commit*. See §7.
@@ -24,7 +24,7 @@ if you turn on *redeploy on commit*. See §7.
 4. **Try it on this computer.** `harbor packages try my-app` runs the app on your own Docker, prints its address and
    shows its log. Ctrl+C ends it and removes everything it made. See [Try it on your own computer](#try-it-on-your-own-computer).
 5. **Run it on your Harbor.** `harbor packages add my-app` sends the folder, then `harbor install my-app`. In the
-   console: **App Store → + Your own app** takes a zip of the folder. Did it not start? `harbor logs my-app` shows why.
+   console: **App Store → Your own apps → Add an app** takes a zip of the folder. Did it not start? `harbor logs my-app` shows why.
 6. **Change it.** Raise `release.revision`, check and add it again, then `harbor update my-app`.
 7. **Share it.** Send a zip of the folder, publish the git repository (others add it with `harbor sources add <address>`),
    or propose the app for the official App Store (§10).
@@ -50,7 +50,7 @@ Then, anywhere:
 harbor-app init my-app
 harbor-app validate my-app
 harbor-app try my-app
-harbor-app zip my-app          # my-app.zip, for App Store → + Your own app
+harbor-app zip my-app          # my-app.zip, for App Store → Your own apps → Add an app
 ```
 
 ### Try it on your own computer
@@ -214,7 +214,7 @@ endpoints:
                                  # addresses to copy, no Open button (decision 141). Put it on ui.primaryEndpoint.
     # login: required            # optional (Harbor 0.41.0, decision 194; set release.minHarbor: "0.41.0"): Harbor's
                                  # app login in front of this endpoint. required = on from the install (password
-                                 # generated, shown once, changeable in the drawer; the operator cannot turn it off):
+                                 # generated, shown once, changeable on the app's page; the operator cannot turn it off):
                                  # for an app with no login of its own that must never be open. never = the operator
                                  # cannot turn it on: the app's own clients send their own Authorization header (sync
                                  # clients, WebDAV, mobile apps). Absent = the operator's switch; since Harbor 0.58.0 it
@@ -355,7 +355,7 @@ network:                         # optional, Harbor ≥ 0.36.0 (declare release.
   requireVpn: true               # optional, Harbor ≥ 0.48.0: ONLY the VPN (or offline); direct is never offered and
                                  # install waits for a VPN (decision 208). Not with internet: direct.
 provides:                        # optional, Harbor ≥ 0.48.0: services this app offers to Harbor itself (decision 209)
-  ipLookup:                      # Settings → Allowed addresses → Ask online calls it (see §8 "Address lookups")
+  ipLookup:                      # Who can open my apps → Internet → Who may come in → Ask online calls it (see §8 "Address lookups")
     endpoint: web                # a declared endpoint
     path: /v1/lookup             # Harbor sends GET <path>?ip=<address> on 127.0.0.1
   backupPlace:                   # optional, Harbor ≥ 0.54.0: the app holds Harbor's backups (decision 227, see §8 "Backup place apps")
@@ -407,13 +407,14 @@ presentation:
   tagline: Short line shown on the card
   category: productivity         # productivity media files automation network developer ai security finance home other
   icon: icon.svg
-  gallery: [shot-1.png, shot-2.png]   # up to 6 screenshots (png/jpg/webp ≤ 1 MiB); a strip on the install page
+  gallery: [shot-1.png, shot-2.png]   # up to 6 screenshots (png/jpg/webp ≤ 1 MiB); a strip on the app's page
   developer: You
   website: https://example.com
-  source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the install page
+  source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the app's page
   releaseNotes: What changed in this revision (shown before an update)
-  sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Needs …" on the install page
-  keywords: [ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to 20 of 40 chars
+  sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Space it needs" on the app's page
+  keywords: ["type: network", ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to
+                                 # 20 of 40 chars; "type: …" names the type in the App Store (below)
   recommended: true              # Harbor >= 0.58.0: in the Store's Recommended row. Official catalog only; ignored elsewhere
   hideFromHome: false            # true suggests hiding it from Home (helpers without a page); the operator decides
 ```
@@ -422,7 +423,14 @@ Text the operator reads (names, descriptions, prompts, setup instructions, notes
 shown as text everywhere, never as HTML, so `Bearer <token>` and `https://<domain>/` are fine
 (decision 137). Control characters are refused.
 
-**The README is shown too** (since 0.58.0), on the install page under *Notes about <app>* and with
+**The type in the App Store** (since 0.59.0). People look for an app by what it is for, and `category` is too coarse for that.
+Name the type with one search word, in quotes: `"type: photos"`. The words Harbor knows: `media`, `photos`, `notes`,
+`documents`, `sharing`, `household`, `start-pages`, `money`, `bitcoin`, `ai`, `automation`, `chat`, `work`, `network`,
+`developer`, `security`, `other`. Without it, or with another word, the category decides (`files` becomes *sharing*,
+`productivity` becomes *work*, `finance` becomes *money*, `home` becomes *household*; the others keep their name). No new `minHarbor` is
+needed: Harbor 0.58 accepts the word and only searches it.
+
+**The README is shown too** (since 0.58.0), on the app's page behind *Notes from its package* and with
 `harbor catalog readme <id>`. Harbor reads a small part of Markdown: headings, lists, tables, code, bold, and `https://`
 links. HTML stays visible as text, a picture shows only its description, and any other link is plain text. Put what a new
 user needs there: the login, the limits, what to do first.
@@ -510,8 +518,8 @@ question: what happens when a stranger opens the app's address?
 
 **Trusted-only permissions** (Harbor 0.40.0, decision 193; set `release.minHarbor: "0.40.0"`). Two permissions are
 granted only to apps from the official catalog (carlosalaniz/harbor-apps, signed); an uploaded zip or a git source
-that asks for one is refused (`UNTRUSTED_SOURCE`) unless the operator turned on developer mode (Settings → Advanced
-access, `harbor developer-mode on`), which shows a banner on every page while it is on. Test such a package that way,
+that asks for one is refused (`UNTRUSTED_SOURCE`) unless the operator turned on developer mode (Settings →
+Developer mode, `harbor developer-mode on`), which shows a banner on every page while it is on. Test such a package that way,
 then propose it to harbor-apps.
 
 | Permission | Harbor renders | Use it for |
@@ -569,7 +577,7 @@ that does it: that is what `minHarbor: "0.58.0"` means here. `harbor packages va
 `cpu_shares: 1024` renders nothing: Docker only leaves an app at the kernel's default weight when the key is unset
 (runc before 1.3 turns an explicit 1024 into a lower weight). Other resource keys (`cpuset`, `cpu_quota`,
 `memswap_limit`, `mem_reservation`, `pids_limit`, `deploy`) stay refused (for `pids_limit`, see `hardening` above). The operator can override all three per
-app from the app page or `harbor limits <app>`; their choice applies to every service, on top of the package's values.
+app in the app's settings or `harbor limits <app>`; their choice applies to every service, on top of the package's values.
 
 **Health checks** take one form, a list that starts with `CMD`. When the check needs a shell, name the shell:
 `test: [CMD, sh, -c, "pg_isready -U app || exit 1"]`. `CMD-SHELL` and a plain text `test:` mean the same in Docker
@@ -613,7 +621,7 @@ storage only for what is real data.
 
 ## 5. Updates
 
-**Update** (app drawer, the Home *updates* card, or `harbor update <name>`) keeps the instance name,
+**Update** (the app's page, the Home *updates* card, or `harbor update <name>`) keeps the instance name,
 ports, published addresses, data volumes, your folders and secrets. It stops and deletes the current
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
 release dropped are kept, never deleted, and used again if a later release declares them again; in an encrypted
@@ -700,7 +708,7 @@ is never touched. `harbor sources add/check/redeploy/token/remove` mirror the co
 ### Private repositories (Harbor 0.50.0)
 
 A private repository needs an access token that can read it, given once when the source is added (App Store →
-*+ Your own app* → *Git repository* → *Access token*, or `harbor sources add <url> --token-stdin < token.txt`).
+*Your own apps* → *Add an app* → *Other git host* → *Access token*, or `harbor sources add <url> --token-stdin < token.txt`).
 
 - **GitHub**: a *fine-grained personal access token*, *Repository access: Only select repositories* → the one
   repository, *Permissions → Contents: Read-only* (Metadata: read-only comes with it). Nothing else. Give it an
@@ -730,7 +738,7 @@ it); Harbor asks for it in the install review dialog (a password field) or takes
 line itself is refused). It is stored and bound exactly like a generated secret: a 0600 file in the
 instance's `secrets/`, kept across remove/reinstall/update, deleted by a full uninstall, never shown in
 the console, the API, plans, operation events or logs. An update asks only for operator secrets the new
-release adds. The operator can replace a value later (app page → *Values you provided → Change…*, or
+release adds. The operator can replace a value later (the app's settings → *Saved passwords → Change…*, or
 `harbor configure my-app --secret upstream-token=@new.txt`). `bytes`/`encoding` are for generated
 secrets only; `prompt`/`optional`/`minLength`/`maxLength` for operator ones only.
 
@@ -782,7 +790,7 @@ keep-alive, parallel requests. Declare them as `settings` (decision 180) instead
   update. A stored value your new revision no longer allows (a narrower `max`, a removed choice, another type)
   goes back to the default during the update, and the update review says so; a setting you remove is dropped.
   A setting you add starts at its default (the operator may pick another in the update review).
-- **Where the operator sees them.** Install review → *Options* (collapsed, defaults filled in); app page →
+- **Where the operator sees them.** Install review → *Options* (collapsed, defaults filled in); the app's settings →
   *Settings → Change…* (a form, then a plan "Context length (tokens): 8192 → 16384"); CLI `--set id=value` on
   `install`/`apply`/`update`/`configure` and `harbor settings <app>`.
 - Write labels the way the operator thinks ("Context length (tokens)", not `OLLAMA_CONTEXT_LENGTH`) and put
@@ -803,14 +811,14 @@ the LAN, so Harbor does it on the host with avahi. Declare `release.minHarbor: "
 - **Name:** `name`, else the app's name. Two copies of an app announcing the same name get ` #2`, ` #3`.
 - **Login:** a device that finds the endpoint cannot do a browser login. Use `kind: api` + `login: never` when the
   device talks to the endpoint directly. If the operator turns Harbor's app login on, the device needs its password
-  (basic auth); the app page says so.
+  (basic auth); the app's settings say so.
 - **Trust:** anything on a LAN can announce a lookalike service. Discovery is not authentication: a client that
   matters must check what it connects to (a pairing code, a key, the TLS certificate).
 
 ### Internet access (`network.internet`, Harbor 0.36.0)
 
 Harbor can run any app **Direct**, **Through the VPN** or **Offline** (decision 184; the operator chooses per app
-in its drawer, and Settings → VPN can send every app through the VPN). A package may say which one it should start
+in the app's settings, and Settings → VPN and private links can send every app through the VPN). A package may say which one it should start
 with (decision 185), and declares `release.minHarbor: "0.36.0"`:
 
 - `offline` for an app that never needs the internet (a notes app, a local-only tool). It stays reachable the usual
@@ -833,12 +841,12 @@ capabilities, fails there; check your app in the mode it asks for.
 must never come from the operator's own address (an app that queries third-party services about other people's
 addresses). Its default becomes `vpn` (`internet:` may still say `offline`; `direct` is refused at upload). The
 operator is never offered Direct (the API refuses it too); Offline stays allowed, since nothing leaves. Install is
-refused while no VPN is set up ("Add your VPN in Settings → VPN first"). The kill switch applies as for any VPN app.
+refused while no VPN is set up ("Add your VPN in Settings → VPN and private links first"). The kill switch applies as for any VPN app.
 Declare `release.minHarbor: "0.48.0"`.
 
 ### Address lookups (`provides.ipLookup`, Harbor 0.48.0)
 
-An app may answer Harbor's **Ask online** button in Settings → Allowed addresses (decision 209). Harbor calls the
+An app may answer Harbor's **Ask online** button in Who can open my apps → Internet → Who may come in (decision 209). Harbor calls the
 named endpoint on loopback, `GET http://127.0.0.1:<its port><path>?ip=<address>` (20 s timeout, no redirects,
 64 KiB at most), and expects:
 

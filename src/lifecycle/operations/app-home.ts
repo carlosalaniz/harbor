@@ -36,7 +36,7 @@ export async function createAppHomeForInstall(run: OpRun, op: OperationRow, plan
   switch (secret.kind) {
     case 'adopted': {
       const home = repo.resources(inst.id).find((r) => r.kind === 'volume' && r.role === '__home__');
-      if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Adopt the app again from Storage.' });
+      if (!home) throw new HarborError('STATE_CHANGED', 'adopted app home is not recorded', { nextAction: 'Choose Use it here again in Settings → Disks.' });
       // A folder from another machine: the record does not know whether it
       // is sealed. Ask root once, then unlock it (or seal a never-sealed one
       // in place) before any volume is rooted inside.
@@ -286,7 +286,7 @@ export async function ensureKernelUnlocked(run: OpRun, op: OperationRow, inst: I
       nextAction: defaultKey
         ? wrapped
           ? 'Log in again to unlock apps on this machine, then Start again.'
-          : 'This app has no key on this machine; unlock it with its 12-word recovery key from the app drawer, then Start again.'
+          : "This app has no key on this machine; unlock it with its 12-word recovery key in the app's settings, then Start again."
         : wrapped
           ? 'Log in again (it unlocks with your Harbor password), or unlock it with its passphrase, then Start again.'
           : 'Unlock it with its encryption passphrase (or recovery key), then Start again.',

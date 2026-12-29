@@ -11,7 +11,7 @@ export function UploadPackageDialog({ onClose, onDone, onInstall }: { onClose: (
   const [error, setError] = useState<{ message: string; next?: string; details?: string[] } | null>(null);
   const [result, setResult] = useState<PackageImportResultDto | null>(null);
   const [drag, setDrag] = useState(false);
-  const [mode, setMode] = useState<'zip' | 'github' | 'git'>('zip');
+  const [mode, setMode] = useState<'zip' | 'github' | 'git'>('github');
   const [gitUrl, setGitUrl] = useState('');
   const [gitRef, setGitRef] = useState('main');
   const [gitPath, setGitPath] = useState('');
@@ -58,14 +58,14 @@ export function UploadPackageDialog({ onClose, onDone, onInstall }: { onClose: (
       {!result ? (
         <>
           <div role="radiogroup" aria-label="How to add the app" className="seg">
-            <button role="radio" aria-checked={mode === 'zip'} className={`seg-btn ${mode === 'zip' ? 'active' : ''}`} onClick={() => setMode('zip')}>
-              Package zip
-            </button>
             <button role="radio" aria-checked={mode === 'github'} className={`seg-btn ${mode === 'github' ? 'active' : ''}`} onClick={() => setMode('github')}>
               GitHub
             </button>
             <button role="radio" aria-checked={mode === 'git'} className={`seg-btn ${mode === 'git' ? 'active' : ''}`} onClick={() => setMode('git')}>
               Other git host
+            </button>
+            <button role="radio" aria-checked={mode === 'zip'} className={`seg-btn ${mode === 'zip' ? 'active' : ''}`} onClick={() => setMode('zip')}>
+              Package zip
             </button>
           </div>
           {mode === 'zip' && (

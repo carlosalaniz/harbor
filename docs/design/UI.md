@@ -8,9 +8,9 @@ a nicer client of it, not a second engine.
 
 | From | Pattern | Harbor version |
 |---|---|---|
-| umbrelOS | Home is a launcher: app icons in a grid, one tap opens the app; app store cards with icon, name, tagline, category and a gallery; app page with description, developer, website, release notes | **Home** = installed apps as icon tiles with status dots and quick actions; **App Store** = catalog cards from package `presentation` metadata; app **drawer** with details |
+| umbrelOS | Home is a launcher: app icons in a grid, one tap opens the app; app store cards with icon, name, tagline, category and a gallery; app page with description, developer, website, release notes | **Home** = installed apps as icons, spaces as folders; a state under the name only when it is not "Running" (0.59.0); **App Store** = catalog cards from package `presentation` metadata; app **drawer** with details |
 | umbrelOS | Command-K palette, right-click menus, "every click feels considered" | Search field that filters both installed and store; keyboard focus everywhere; context actions in a `…` menu per tile |
-| HexOS Command Deck | System health cards (processor, memory, network, storage) with drill-down; plain vocabulary ("Apps", "Storage", not "VDEV") | **System** strip on Home: CPU, memory, disk, Docker, with a detail sheet; states in plain words with the technical code one tap away |
+| HexOS Command Deck | System health cards (processor, memory, network, storage) with drill-down; plain vocabulary ("Apps", "Storage", not "VDEV") | One line under the greeting on Home (processor, memory, free space, or "Docker is offline") that leads to Settings → Machine and updates; states in plain words with the technical code one tap away |
 | HexOS | Guided wizards, mobile-optimized dialogs | Install and Publish are step dialogs (choose → review plan → progress → done) that work at phone width |
 | Both | Dark, calm palette; large touch targets; wallpaper/tinted background | Dark theme by default, light theme via system preference; soft surfaces, one accent |
 
@@ -21,18 +21,20 @@ a cloud relay for remote access (Harbor's remote path is the tailnet), hidden "e
 
 ```
 Sidebar (desktop) / bottom tabs (phone)
-├── Home        system strip · installed apps grid (tiles) · attention list (needs action / degraded)
-├── App Store   search · category chips · cards (icon, name, tagline) · install page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · sections *Apps / Backup places / Your repositories* · catalog line + refresh icon under the title (decision 164)
-├── Publishing  On the internet (per app, problems first) · On your tailnet (compact, console toggle) · Not published (decision 189)
-├── Platform    Docker, Cockpit, Portainer, Tailscale, Proxy cards with real state, links and the exact next step
-└── Settings    session, version, installation id, access instructions (SSH forward line), theme
+├── Home        greeting · one line about the machine · "3 apps need you" and "2 updates" (windows) · icons: folders, apps, Add app (section 7d)
+├── App Store   one search · types with counts, and the filters Show, Login, Download beside the apps (on a phone: a row of types and *Filter*) · tiles that open the app's page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · catalog line + refresh under the apps (section 7e)
+│   └── Your own apps   (`#/own-apps`) *Add an app* · *From a repository* (a table, one "⋯" menu per row; cards when it is narrow) · *From a zip file*
+├── Who can open my apps  three cards (At home, Tailscale, Internet), each leads to its page · search by app or address · one table: app, Home, Tailscale, Internet, Asks for, Change/Fix, problems first (`#/publishing`; replaces the groups of decision 189 and the old Reach section)
+│                 └── four pages: At home · Tailscale · Internet · Who may come in (`#/publishing/<id>`; the last one, `allowed`, goes back to Internet)
+├── Notifications  one entry with the number of unread rows; no second bell
+└── Settings    one list of rows in five groups; each row opens its own page (`#/settings/<id>`, section 6)
 Overlay: the queue tray (bottom-right; above the tabs on phones): running item, waiting items with Cancel, finished results (credentials shown once here) — decision 183
 ```
 
 Every tile shows: icon, name, one status pill in plain words ("Running", "Stopped", "Needs attention",
 "Removed, data kept", "Installing…"), the primary address on hover/focus, and actions
 (Open · Publish · Stop/Start · Details · Remove). Technical state (`installState/runtime/readiness`,
-error codes, next action) lives in the drawer.
+error codes, next action) lives on the app's page.
 
 **The tray is the queue (decision 183).** One quiet panel, one line on top (*Queue · 1 running, 2 waiting*) that
 collapses it. Inside, in run order: the running operation (its sentence, the phase in plain words, a progress
@@ -76,7 +78,7 @@ Rules: files are read only from the package directory (contained paths, bounded 
 nosniff` and, for SVG, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. No
 remote images. The UI never renders package text as HTML.
 
-## 4. System strip
+## 4. The numbers of this machine (Home's line, Settings → Machine and updates)
 
 `GET /v1/system/metrics`: CPU load (1/5/15 min, cores), memory (total/used), root filesystem
 (total/used), Docker (available, version, containers running/total from Harbor's own records), uptime.
@@ -94,13 +96,20 @@ no history stored in this iteration (a sparkline needs a ring buffer; later).
 
 ## 6. Settings for self-service (added 2026-09-15)
 
-Umbrel's settings are the reference: one list of sections with plain names and a one-line blurb each.
-Harbor's sections and what they call: Account (`PUT /v1/account/password`), Remote access
+Umbrel's settings are the reference. Since 0.59 (decision 357) Settings is one list: name, a small line only where the
+name does not say enough, the value of now in grey, ›. The groups: You, Your data, Help on the left; This machine, For
+experts on the right; one column when it is narrow. A click opens a page of its own with *‹ Settings* on top
+(`SubPage.tsx`), the same on every screen size; the focus goes to its name and comes back to the row. Names, groups and
+search words are one table (`places.ts`), the grey values are pure (`settings-values.ts`), and `routes.ts` has the
+addresses, the old ones included (`MOVED`: never remove a line). Platform is gone from the menu: its cards are in
+Machine and updates. Everything about reaching apps is under Who can open my apps (`WaysIn.tsx`).
+
+What the pages call: Account (`PUT /v1/account/password`), Tailscale
 (`POST /v1/platform-tools/tailscale/login` with an auth key or none → login URL; `…/logout`;
-`PUT/DELETE /v1/ui-exposure`), Public addresses (tool state), Storage (`GET /v1/host/storage`,
+`PUT/DELETE /v1/ui-exposure`), Internet (tool state), Disks (`GET /v1/host/storage`,
 `GET/POST /v1/host/folders`, device mount/unmount + status, `PUT /v1/host/storage/policy` for the
-auto-mount/auto-start toggles), Appearance (theme + wallpaper, per browser), Advanced access (SSH line, CLI),
-About. Home is a launcher: icon grid with labels and a status dot, "⋯" for the drawer, retained apps folded.
+auto-mount/auto-start toggles), Look (theme + wallpaper, per browser), Terminal and commands (SSH line, CLI),
+About. Home is a launcher: icon grid with labels, "⋯" for the drawer, retained apps folded (section 7d).
 The install page (decision 156) is summaries, not forms: *Storage* (where the whole app lives, free space, "Encrypted") and *Access* (who can reach it) each show the current choice in plain words with a *Change* button; name, own passphrase, own folders and technical details sit under *Advanced*; the footer says what happens after Install. Own folders use a folder picker (places = disks + removable drives + Harbor data folder; navigate; create folder) with a
 "type a path" fallback. An app whose drive left shows "Needs its drive" on Home and a banner with
 "Use this folder instead" (adopt) in its drawer.
@@ -111,26 +120,22 @@ macOS is the visual reference for this pass (Apple HIG: clarity, deference, dept
 wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt spacing, icon corners at
 22.5%, spring-like easing kept under 250 ms, a lock-screen clock over the login card.
 
-- **Launcher**: hold (touch) or drag (mouse) an icon to move it; *Arrange* toggles a jiggle mode with keyboard
+- **Launcher**: hold and move (touch) or drag (mouse) an icon to move it; *⋯ → Arrange* turns on a jiggle mode with keyboard
   moves (arrow keys) and *Done*. Order is saved on the daemon (`PUT /v1/appearance/home`).
-- **Customize…** in the app drawer: display name and icon (app's own, emoji/letters on a colour, or a
-  picture). Saved per installation (`PUT /v1/instances/{id}/appearance`), shown everywhere (tiles, drawer,
+- **Name and icon** in the app window: display name and icon (app's own, emoji/letters on a colour, or a
+  picture). Saved per installation (`PUT /v1/instances/{id}/appearance`), shown everywhere (tiles, app window,
   search, tray).
 - **Wallpapers**: presets, your own picture, or rotating pictures fetched by the daemon from Bing,
   Wikimedia Commons or Reddit (with the operator's Reddit app key). Attribution is shown bottom-left on Home.
-- **Settings → Overview** (default): device card with a live wallpaper preview, Log out / Restart / Shut down
-  (confirmation dialogs; logind via a polkit rule), machine facts, storage/memory/temperature/live usage,
-  wallpaper picker, then the section list.
+- **Settings → Machine and updates**: how busy it is, updates of Harbor and of the apps, name and facts, the tools behind
+  Harbor, Restart / Shut down (confirmation dialogs; logind via a polkit rule).
 
 ## 7a. Readability and phones (decision 164, v0.30.0)
 
-- Surfaces are nearly solid by default (0.94); the Settings section list sits in a solid card, the active
-  row is a solid accent tint with an accent edge. Look = theme *Auto / Light / Dark* + background
+- Surfaces are nearly solid by default (0.94); on the plain background (no picture) they let its soft blue
+  through (`--ground`, `--card`). Look = theme *Auto / Light / Dark* + background
   *Picture of the day* (or your own) / flat *Harbor*.
-- Settings ≥ 1025 px: two columns that scroll on their own (the page itself does not); Overview starts with
-  the Harbor version card (update button when a release is out).
-- Phones and tablets (up to 1024 px): Settings is a list; a section opens alone with *‹ Settings*. On phones the dock uses short labels (Home,
-  Store, Publish, Platform, Alerts, Settings), carries the unread badge, and hides the duplicate bell.
+- On phones the dock uses short labels (Home, Store, Access, Alerts, Settings) and carries the unread number.
 - Notifications carry their own buttons (`actions[]`, derived from the kind); the first is primary.
 - A locked machine key (daemon restarted) asks for the password inside the review dialog and carries on.
 
@@ -166,22 +171,66 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
 - **Plain status first**: what a tool is good for now; addresses, modes and commands behind *Technical details*.
 - **Loaded when opened**: Settings and the terminal are separate files (`lazy-page.tsx`).
 
+## 7d. Home with many apps (0.59.0)
+
+With 26 apps and three spaces, the old Home was cards first and icons below the fold. The order now:
+
+| Part | What it is | Where |
+|---|---|---|
+| Header | greeting, one quiet line of facts, small buttons only when there is something | `pages/Home.tsx`, words in `home-text.ts` (pure) |
+| *n apps need you* | broken apps and addresses, each app once, in plain words → *Details* or *Addresses* | `home/HomeLists.tsx` |
+| *n updates* | the old updates card, in a window | `home/HomeLists.tsx` |
+| One line each | a program asks, a drive, the recovery words; more than one of a kind → *Show them* | `HomeNotice.tsx` |
+| Icons | one list: folders (spaces), apps in the saved order, *Add app* | `home/AppIconTile.tsx`, `home/Folder.tsx` |
+| Under the icons | hidden and removed apps, *Nothing is backed up* | |
+
+- **What waits for a decision stays in sight** (a line), what can wait is a button. *Nothing is backed up* stays under the
+  icons: the server answers late, and a line above them would push the icons away from the pointer.
+- **Quiet when all is well**: an app that runs shows its name only. Colour is never alone: a folder's red dot is also in its
+  spoken name (*Work, 6 apps, 1 needs you*).
+- **Docker offline** is one sentence for the machine, not one problem per app.
+- **An open folder** is a `<dialog>` as large as the window, with a panel in it: the dialog scrolls, so an app can be
+  dragged out of the panel without being cut off. Outside the panel means "out of the space" (`OpenPanel` in `reorder.ts`).
+  Esc puts a lifted icon back, then leaves Arrange, then closes the folder.
+- **The windows of Home close when something starts**, because the queue panel shows its progress behind them.
+- **Columns** come from the width: about six on a laptop, eight from 1800 px, four on a phone. Names take two lines.
+- **Icons stand on white** on Home: many are drawn for a light page (a black mark on a dark tile disappears).
+
+## 7e. App Store with many apps (0.59.0, decision 356)
+
+- **Types, not categories.** Seventeen types in plain words, each with its number of apps (`src/packages/app-type.ts`). The numbers
+  follow the search and the other filters, so a type that would show nothing says so before the click.
+- **Three more questions:** Show (every app, not installed, installed, with an update, and *Your own apps* when there are any), Login, Download size. Each has one answer.
+- **A tile has no button.** The whole tile opens the app's page, where installing starts. On the right it says only what
+  matters: installed, an update, a problem.
+- **Recommended** shows four apps, and only while nothing is searched or filtered.
+- **A search that finds nothing** says why (a filter is on, or no such app) and offers the way out.
+- **Your own apps** is a page of its own: people who only want an app from the store never meet Git or zip files.
+
 ## 8. Advanced access, troubleshoot, security (added 2026-09-15, v0.7.0)
 
-Advanced access hosts a real terminal (xterm.js over a WebSocket, shell of the service account), the SSH
-forwarding lines (copyable, per app) and the CLI cheat sheet. Troubleshoot shows Harbor's journal and app
-container logs. Account gains two-factor login (QR + live code; password to turn off). Overview lets the
+*Terminal and commands* hosts a real terminal (xterm.js over a WebSocket, shell of the service account), the SSH
+forwarding lines (copyable, per app) and the CLI cheat sheet. *Logs* shows Harbor's journal and app
+container logs. Account gains two-factor login (QR + live code; password to turn off). *Machine and updates* lets the
 operator name the machine; the name is the tab title and the TOTP issuer. Login shows the code field only
 after the password was accepted.
 
 ## 9. Out of scope now
 
-Multi-user, factory reset, a files app. (Shipped since: notifications bell + Settings section,
+Multi-user, factory reset, a files app. (Shipped since: notifications + their Settings page,
 app updates UI with rollback, git-source flow, Home widgets, persistent login with a 30-day
 remember session, Umbrel-style login hero, one geometric Harbor mark replacing emoji.)
 
 ## App page and install page (decision 198)
 
-- **App page** (`web/src/app/AppDrawer.tsx`): header (status, Open, Start/Restart/Stop), one slot above the tabs for what blocks the app (failed start, missing drive, locked, update), then five tabs: **Overview** (setup steps, default login, summary), **Access** (how people open it: the one password, one list of every address with its place, Tailscale and the LAN announcement as rows of that list, *Add an address…* (a domain or your own proxy), ports), **Network** (0.46.1: what the app reaches and what reaches it: internet, its space with one main address and *Other names* folded, linked apps), **Settings** (the manifest's options, values you provided, graphics card, name and icon, auto-update, Show on Home, technical details, Remove), **Data** (backups, encryption, what it stores). Sections appear only when they have content; a removed app has no tabs. Red is for deletion only.
-- **Install page**: where it lives, who can reach it, password, internet; the rest under More options. Typed secrets, app options and permissions stay in the review.
-- **Add a domain**: one dialog: the name, the DNS record to create, a live check, the password box, Make main. Publishing is the one list of every app's reach.
+- **App window** (decision 358, `web/src/app/app-window/`): one window of one size, a full page on a phone. Its list has the groups *Who can open it*, *Its data*, *The app*, *On Home* and *More*; each row shows the value of now in grey (amber when a person should look) and opens a page inside the same window. What each row says is in `app-rows.ts` (pure, unit-tested); a row without meaning for this app is left out. Above the list: name, state, Open, Start, Restart, Stop, and what blocks the app. Esc or *‹* goes one step back, with the focus on the row; a click outside closes only the list, never a page with something typed. A `Dialog` drawn inside the window becomes a page of it (`InPage` in `components.tsx`); a question on top (a password, a review) stays a window of its own. Red is for deletion only.
+- **Icon menu** (decision 358, `web/src/app/home/IconMenu.tsx`): right click, press and hold (`HOLD_MS`), the menu key, or the *⋯* that shows on hover. Hold and then move lifts the icon to arrange it. It stands in the browser's top layer, so an open folder does not cut it. It repeats the common actions; everything else is in *App settings*.
+- **Settings pages** (decision 361): a page that needs a line under its name or a button beside it draws its own `SubPage` from `head`. `RowGroup level={2}` on a page, 3 in a window. Every copy goes through `copyText` or `Copy`: on plain http the selection must be inside the open dialog. Give `Copy` a `what` when the text is secret or long. The words of these rows are in `settings-text.ts` (pure). What a row opens is a small `PageWindow`. A choice shows at once, while the daemon still works on it. A meter that is high says so in a word, not only in colour. On a phone the buttons of a row go under its words.
+- **Rows with a picture** (decision 362): two lines and buttons beside a picture use `ItemList` and `ItemRow` (`item-list.tsx`): needs, updates, queue, Notifications. Fields before login use `TextField` and `PasswordField` (`auth.tsx`).
+- **Queue** (decision 362, `web/src/app/QueueWindow.tsx`): a card in the menu opens *What Harbor is doing*. The panel at the bottom right shows only finished work: values shown once, and failures.
+- **Space window** (decision 359, `web/src/app/SpaceWindow.tsx`): the same kind of window (`window.tsx`: a list, pages behind it, Esc one step back), smaller. Each page asks the server what a change does (`Decide`, words in `space-effect.ts`, pure) and shows it above the button that makes it. The cross closes the folder under it too; the way back leads to the folder.
+- **App in the store** (decision 363, `web/src/app/install/`): one window (`StoreWindow`), first the app's page (`AppPage.tsx`; facts in `app-facts.ts`, pure), then the install page (`InstallPage.tsx`; each row's form in `pages.tsx`), then the review, then how it goes (`InstallResult.tsx`). What the app cannot do without stands on top under *It needs this from you*. Cancel in the review comes back with every choice kept.
+- **Add an address** (decision 360): the domain, the DNS record to create, a live check, the password box, Make main. It is a page of the app's window (*Who can open it* → *Add an address…*), or of the domain's own window when it starts on *Internet*.
+- **One pair of words** for a domain on an app: *Add an address* and *Remove the address*. The CLI and the API keep `expose` and `unexpose`.
+- **Who can open my apps** (`web/src/app/pages/WhoCanOpen.tsx`; words, order and search in `reach-text.ts`, pure): the one list of every app's reach. It changes nothing itself: **Change** (**Fix** when something is wrong) opens the app window on its page *Who can open it*. *Asks for* repeats what Harbor or the package says and never guesses a login. Rows become cards when the page, not the screen, is narrower than 700 px (container query); the table keeps its roles there. The old address of that section leads here. Harbor on the tailnet, *Every app on Tailscale* and *Apps on Tailscale* live in Who can open my apps → Tailscale. Design mode: `?apps=many`.
+- **Words**: in visible text it is "the app's settings", never "the drawer"; "the app's page" is its page in the App Store.

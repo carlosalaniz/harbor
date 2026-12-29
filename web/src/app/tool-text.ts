@@ -1,4 +1,4 @@
-// Platform tools in plain words (#62): what it means for the person, before any technical detail. Pure.
+// The tools behind Harbor in plain words (#62): what it means for the person, before any technical detail. Pure.
 interface ToolShape {
   id: string;
   installationState: 'installed' | 'not_installed' | 'setup_required' | 'unknown';
@@ -44,6 +44,12 @@ export function toolStatus(t: ToolShape): ToolStatus {
       if (t.availability === 'unreachable') return { tone: 'bad', label: 'Not answering', text: 'It is installed but does not answer. The technical details say what Harbor saw.' };
       return { tone: 'ok', label: t.availability === 'reachable' ? 'Ready' : 'Installed', text: WORKS[t.id] ?? '' };
   }
+}
+
+// The end of a tool's row in Settings → Machine and updates: one or two words.
+export function toolRow(t: ToolShape): { value: string; warn: boolean } {
+  const st = toolStatus(t);
+  return { value: st.label === 'Ready' ? 'Works' : st.label, warn: st.tone === 'warn' || st.tone === 'bad' };
 }
 
 const FACTS: Record<string, string> = { dnsName: 'Name on Tailscale', tailnet: 'Tailnet', tailscaleIps: 'Tailscale addresses', httpsEnabled: 'HTTPS certificates', magicDnsEnabled: 'MagicDNS', online: 'Online', keyExpiry: 'Node key expires', adminConsole: 'Admin console', adminApi: 'Caddy admin API', publicIp: 'Public address' };

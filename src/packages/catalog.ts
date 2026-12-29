@@ -1,5 +1,6 @@
 import { appLoginOf } from '../planner/gate.js';
 import { asksForOwnLogin, packageAccessOf, type PackageAccess } from '../planner/access.js';
+import { permissionDto, permissionsOf } from '../planner/permissions.js';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { CATALOG_INDEX_SCHEMA, RELEASE_FILES } from '../contracts/release.schema.js';
@@ -13,6 +14,8 @@ import { isNeedsHarbor, missingHarbor, needsHarborError, peekMinHarbor } from '.
 import { parseRestrictedYaml } from './yaml.js';
 import { installTestOf } from './qualification.js';
 import { packageVersionOf } from './version.js';
+import { appTypeOf, searchWords } from './app-type.js';
+import type { AppType } from '../contracts/api.js';
 
 const MAX_README_BYTES = 256 * 1024;
 
@@ -61,7 +64,7 @@ export function loadPackageDir(dir: string, id: string, label = id, opts: Catalo
   };
   const doc = parseRestrictedYaml(raw.manifest, `${label}/manifest.yaml`);
   const needs = missingHarbor(peekMinHarbor(doc), opts.harborVersion);
-  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Overview) to ${needs} or newer, then install ${id}.`);
+  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Machine and updates) to ${needs} or newer, then install ${id}.`);
   const manifest = validateManifestShape(doc, `${label}/manifest.yaml`);
   const compose = validateComposeSource(parseRestrictedYaml(raw.compose, `${label}/compose.yaml`), `${label}/compose.yaml`);
   validateManifestReferences(manifest, compose, `${label}/manifest.yaml`);
@@ -107,7 +110,7 @@ export function loadPackage(catalogDir: string, id: string, expectedRevision?: s
   const entry = index.packages[id];
   if (!entry) throw new HarborError('NOT_FOUND', `unknown package ${id}`);
   const needs = requiredHarbor(entry, opts);
-  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Overview) to ${needs} or newer, then install ${id}.`);
+  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Machine and updates) to ${needs} or newer, then install ${id}.`);
   const dir = containedPath(catalogDir, entry.dir);
   const pkg = loadPackageDir(dir, id, id, opts);
   if (pkg.revision !== entry.revision) throw new HarborError('INVALID_PACKAGE', `${id}: manifest revision ${pkg.revision} does not match catalog index ${entry.revision}`);
@@ -132,7 +135,7 @@ export interface CatalogItem {
   login: { locked: 'required' | 'never' | null; ownLogin: boolean } | null;
   access?: PackageAccess;
   installTest?: { date: string; harbor: string | null };
-  presentation: { keywords?: string[]; recommended?: true; tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
+  presentation: { type: AppType; keywords?: string[]; recommended?: true; tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
   defaultCredentials: { username: string; password: string; note: string | null } | null;
   setup: boolean;
   storage: number;
@@ -141,6 +144,7 @@ export interface CatalogItem {
   links: { id: string; purpose: string; optional: boolean; packages: string[] | null; endpoint: string | null }[];
   multiInstance?: boolean; // decision 170
   internet?: 'direct' | 'vpn' | 'offline'; // decision 185
+  permissions?: ReturnType<typeof permissionDto>[]; // decision 163
 }
 
 // Decisions 125/126: what an install asks for besides storage.
@@ -183,6 +187,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         multiInstance: pkg.manifest.deployment.multiInstance,
         ...(pkg.manifest.network?.internet ? { internet: pkg.manifest.network.internet } : pkg.manifest.network?.requireVpn ? { internet: 'vpn' as const } : {}),
         ...(pkg.manifest.network?.requireVpn ? { requireVpn: true } : {}),
+        ...(Object.keys(pkg.manifest.permissions ?? {}).length ? { permissions: permissionsOf(pkg.manifest).map(permissionDto) } : {}),
       });
     } catch (e) {
       // A package that needs a newer Harbor still shows its name and look when this Harbor can read them.
@@ -206,7 +211,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         qualification: 'invalid',
         requiresHttps: false,
         login: null,
-        presentation: peek ? { ...presentationOf(peek, origin), icon: null, gallery: [] } : { tagline: null, category: 'other', icon: null, gallery: [], developer: null, website: null, source: null, releaseNotes: null, sizeHint: null, hasWidget: false },
+        presentation: peek ? { ...presentationOf(peek, origin), icon: null, gallery: [] } : { type: 'other', tagline: null, category: 'other', icon: null, gallery: [], developer: null, website: null, source: null, releaseNotes: null, sizeHint: null, hasWidget: false },
         defaultCredentials: null,
         setup: false,
         storage: 0,
@@ -225,7 +230,8 @@ export { RELEASE_FILES };
 // `recommended` counts only from the official catalog: an uploaded package cannot put itself in that row
 export function presentationOf(pkg: LoadedPackage, origin: PackageOrigin): CatalogItem['presentation'] {
   const p = pkg.manifest.presentation ?? {};
-  return { ...(p.keywords ? { keywords: p.keywords } : {}), ...(origin === 'bundled' && p.recommended ? { recommended: true as const } : {}), tagline: p.tagline ?? null, category: p.category ?? 'other', icon: p.icon ?? null, gallery: p.gallery ?? [], developer: p.developer ?? null, website: p.website ?? null, source: p.source ?? null, releaseNotes: p.releaseNotes ?? null, sizeHint: p.sizeHint ?? null, hasWidget: p.widget != null };
+  const keywords = searchWords(p.keywords ?? []);
+  return { type: appTypeOf(p.category, p.keywords), ...(keywords.length ? { keywords } : {}), ...(origin === 'bundled' && p.recommended ? { recommended: true as const } : {}), tagline: p.tagline ?? null, category: p.category ?? 'other', icon: p.icon ?? null, gallery: p.gallery ?? [], developer: p.developer ?? null, website: p.website ?? null, source: p.source ?? null, releaseNotes: p.releaseNotes ?? null, sizeHint: p.sizeHint ?? null, hasWidget: p.widget != null };
 }
 
 export function defaultCredentialsOf(m: Manifest): CatalogItem['defaultCredentials'] {

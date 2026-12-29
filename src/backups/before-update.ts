@@ -13,7 +13,7 @@ export function beforeUpdate(b: Pick<BackupAppDto, 'name' | 'eligible' | 'reason
   const newest = b.lastRun?.state === 'failed' || b.lastRun?.state === 'skipped' ? ` (the newest one ${b.lastRun.state === 'failed' ? 'failed' : 'was skipped'})` : b.lastRun?.state === 'partial' ? ' (not complete)' : '';
   const last = b.lastSuccessAt ? `${when(b.lastSuccessAt)}${newest}` : `never${newest}`;
   if (!b.eligible) return { can: false, last, note: `Harbor cannot back it up first. ${b.reason ?? ''}`.trim() };
-  if (!b.policy.targets.length) return { can: false, last, note: `Harbor cannot back it up first: ${b.name} has no backup place. Choose one in its Backups tab.` };
+  if (!b.policy.targets.length) return { can: false, last, note: `Harbor cannot back it up first: ${b.name} has no backup place. Choose one in the settings of the app, under Backups.` };
   const left = [b.notIncluded?.length ? `your own ${b.notIncluded.length === 1 ? 'folder' : 'folders'} ${b.notIncluded.join(', ')}` : null, b.notEncrypted?.length ? `${b.notEncrypted.join(', ')}, which ${b.notEncrypted.length === 1 ? 'is' : 'are'} not encrypted` : null].filter(Boolean);
   return { can: true, last, note: left.length ? `Not in the backup: ${left.join('; ')}.` : null };
 }

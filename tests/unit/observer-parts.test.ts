@@ -73,7 +73,7 @@ describe('a part of an app that keeps failing', () => {
     expect(w.observe('i', 'op2', [part('exited', T0)], T0 + 2000 + PART_FAILING_MS).failing).toEqual([]);
   });
   it('says what to do', () => {
-    expect(partFailingNotice('Immich', ['database']).body).toBe('"database" is down or keeps restarting, so Immich may not work. Open Immich, press Stop and then Start. If it happens again, look at the log of "database" under Troubleshoot.');
+    expect(partFailingNotice('Immich', ['database']).body).toBe('"database" is down or keeps restarting, so Immich may not work. Open Immich, press Stop and then Start. If it happens again, look at the log of "database" in Settings → Logs.');
     expect(partFailingNotice('Immich', ['cache', 'database']).body).toMatch(/^"cache" and "database" are down or keep restarting/);
   });
 });

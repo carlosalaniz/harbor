@@ -90,7 +90,7 @@ export async function prepareFilesystemForSealing(target: string, log: Log, h: C
   if (!mnt) throw new HarborError('OPERATION_FAILED', `cannot resolve the filesystem holding ${target}`, { nextAction: 'Mount the drive (or check the Harbor data folder exists), then try again.' });
   if (!SEALABLE_FS.has(mnt.fsType)) {
     throw new HarborError('INVALID_REQUEST', `${mnt.mountpoint} is ${mnt.fsType}: only ext4 (or f2fs) can seal apps natively`, {
-      nextAction: 'Format the drive as ext4 in Settings → Storage (Harbor enables encryption at format time), or install the app locally.',
+      nextAction: 'Format the drive as ext4 in Settings → Disks (Harbor enables encryption at format time), or install the app locally.',
     });
   }
   if (mnt.fsType === 'ext4') {

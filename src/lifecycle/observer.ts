@@ -23,6 +23,7 @@ import { HOME_NEXT_ACTION } from '../storage/home-layout.js';
 import { HomeWatch } from './home-guard.js';
 import { linkNameDrift } from './link-members.js';
 import { checkTailnetKey } from './tailnet-key.js';
+import { spaceRule } from './space-members.js';
 import type { LinkRow } from '../state/repo.js';
 import { appsLockedNotice, sealedHomeState, waitsForLogin } from './locked-apps.js';
 import { driveUnplugged, HOME_PURPOSE, HOME_ROLE, homeProblem, lostDriveNotice, realHost, setWaitingForDrive, waitingForDrive } from './drive-guard.js';
@@ -249,7 +250,7 @@ export class Observer {
       this.ctx.notifier.notify({ kind: 'app-part-failing', severity: 'warning', ...partFailingNotice(label, parts.failing), instanceId: inst.id, dedupeKey: partKey });
       this.ctx.notifier.resolve(degraded);
     } else if (runtime === 'stopped' || needsPassphrase || (readiness === 'unhealthy' && !parts.trouble)) {
-      this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${label} is not answering`, body: needsPassphrase ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: degraded });
+      this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${label} is not answering`, body: needsPassphrase ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? "Its containers are not running. Start it from Home, or look at its log in Settings → Logs." : 'Its containers run but the app does not answer its health check. Look at its log in Settings → Logs.', instanceId: inst.id, dedupeKey: degraded });
     } else if (!parts.trouble) this.ctx.notifier.resolve(degraded);
   }
 
@@ -292,7 +293,7 @@ export class Observer {
           continue;
         }
         if (key && compareRevisions(cur!.revision, i.revision) > 0) {
-          this.ctx.notifier.notify({ kind: 'update-available', severity: 'info', title: `Update for ${i.displayName ?? i.name}`, body: `Revision ${i.revision} → ${cur!.revision}${cur!.version ? ` (${cur!.version})` : ''}. Update from the app page or Home; the review shows its last backup.`, instanceId: i.id, dedupeKey: key });
+          this.ctx.notifier.notify({ kind: 'update-available', severity: 'info', title: `Update for ${i.displayName ?? i.name}`, body: `Revision ${i.revision} → ${cur!.revision}${cur!.version ? ` (${cur!.version})` : ''}. Update from Home or the app's settings; the review shows its last backup.`, instanceId: i.id, dedupeKey: key });
         } else if (key) this.ctx.notifier.resolve(key);
       }
     } catch {
@@ -307,7 +308,7 @@ export class Observer {
     // Harbor's own update (manual by design, decision 70): notify only.
     const su = this.ctx.selfUpdate.status();
     if (su.available && su.latest && su.latest.version !== su.current) {
-      this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Overview. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
+      this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Machine and updates. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
     }
   }
 
@@ -355,7 +356,7 @@ export class Observer {
       const prev = new Set((JSON.parse(this.lastDevices) as string[]).map((s) => s.split(':')[0]!));
       for (const d of devices) {
         if (!prev.has(d.name)) {
-          this.ctx.notifier.notify({ kind: 'device-inserted', severity: 'info', title: `${d.label ?? d.name} connected`, body: d.mounted && d.mountpoint ? `Mounted at ${d.mountpoint}. Point an app at a folder on it from Settings → Storage.` : 'Inserted but not mounted. Mount it from Settings → Storage before pointing an app at it.', dedupeKey: `device:${d.name}` });
+          this.ctx.notifier.notify({ kind: 'device-inserted', severity: 'info', title: `${d.label ?? d.name} connected`, body: d.mounted && d.mountpoint ? `Mounted at ${d.mountpoint}. Point an app at a folder on it from Settings → Disks.` : 'Inserted but not mounted. Mount it from Settings → Disks before pointing an app at it.', dedupeKey: `device:${d.name}` });
           this.autoMount(d.name, d.mounted);
         }
       }
@@ -369,7 +370,7 @@ export class Observer {
   }
 
   // Decision 122: a drive a desktop mounted where Harbor cannot write, or one plugged in but not
-  // mounted, raises one warning (linked to Settings → Storage) after a 60 s grace — auto-mount and
+  // mounted, raises one warning (linked to Settings → Disks) after a 60 s grace — auto-mount and
   // desktop automounts settle first — and resolves when fixed, dismissed or unplugged.
   private attentionSince = new Map<string, number>();
   private notifyDriveAttention(devices: DeviceInfo[]): void {
@@ -420,7 +421,7 @@ export class Observer {
         .then(() => this.ctx.log.info(`auto-mounted ${name} on insert`, {}))
         .catch((e) => {
           this.autoMountAttempts.delete(name); // a later insert retries; same insert never loops
-          this.ctx.notifier.notify({ kind: 'device-mount-failed', severity: 'warning', title: `Could not mount ${name} automatically`, body: `${e instanceof Error ? e.message : String(e)} Mount it from Settings → Storage.`, dedupeKey: `device-mount-failed:${name}` });
+          this.ctx.notifier.notify({ kind: 'device-mount-failed', severity: 'warning', title: `Could not mount ${name} automatically`, body: `${e instanceof Error ? e.message : String(e)} Mount it from Settings → Disks.`, dedupeKey: `device-mount-failed:${name}` });
         });
     } catch (e) {
       this.ctx.log.warn(`auto-mount check failed: ${(e as Error).message}`);
@@ -748,6 +749,8 @@ export class Observer {
     for (const e of tailnet) {
       const inst = this.ctx.repo.instance(e.instanceId);
       if (!inst || inst.activeOperationId) continue;
+      // decision 355: its space keeps it off Tailscale and the policy is about to withdraw this one: never serve it again
+      if (spaceRule(this.ctx, inst.id)?.tailnet === 'off') continue;
       const alloc = inst.endpoints.find((x) => x.id === e.endpointId);
       // decision 196: through the loopback relay; addresses published before 0.42.0 are moved onto it just below
       const target = tailnetServeTarget(alloc?.hostPort ?? e.port);

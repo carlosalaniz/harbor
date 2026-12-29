@@ -8,6 +8,7 @@ import { exposureUrl, mainPublicExposure } from '../../exposure/urls.js';
 import { retainedExposures } from '../retained-exposures.js';
 import { instanceDir, loadReleaseSnapshot, readLoginChoices } from '../instance-dir.js';
 import { TAILNET_POLICY_ACTOR } from '../tailnet-all.js';
+import { spaceDecides, spaceRule } from '../space-members.js';
 import type { PlanHost } from './host.js';
 import { exposureTarget } from './address.js';
 import { generatedLogin } from './login.js';
@@ -88,6 +89,11 @@ export async function exposurePlan(ctx: Ctx, service: PlanHost, req: Extract<Pla
     repo.insertPlan(plan);
     return service.plan(plan.id);
   }
+  // decision 355: while the app's space decides about Tailscale, only Harbor's policy publishes or withdraws against it
+  if (req.via === 'tailnet' && actor !== TAILNET_POLICY_ACTOR) {
+    const space = spaceRule(ctx, inst.id);
+    if (space?.tailnet === (req.kind === 'expose' ? 'off' : 'on')) throw spaceDecides(space, inst.name, 'tailnet');
+  }
   const endpointId = req.endpointId ?? meta.primaryEndpoint;
   const alloc = inst.endpoints.find((e) => e.id === endpointId);
   if (!alloc) throw new HarborError('INVALID_REQUEST', `instance ${inst.name} has no endpoint ${endpointId}`);
@@ -114,7 +120,7 @@ export async function exposurePlan(ctx: Ctx, service: PlanHost, req: Extract<Pla
     // decision 177: withdrawing it by hand keeps the every-app policy from publishing it again
     // (on or off: a withdrawal by hand is remembered, so turning the policy on later does not undo it)
     if (e.via === 'tailnet' && endpointId === meta.primaryEndpoint && actor !== TAILNET_POLICY_ACTOR) {
-      base.notes = [service.tailnetAll.setting().enabled ? 'Every app on Tailscale is on: withdrawing this one keeps it off the tailnet from now on (turn its "On Tailscale" switch back on in its drawer to undo).' : 'Withdrawing it by hand also keeps it off the tailnet if you turn on Every app on Tailscale later (its "On Tailscale" switch in its drawer undoes that).'];
+      base.notes = [service.tailnetAll.setting().enabled ? `Every app on Tailscale is on: withdrawing this one keeps it off the tailnet from now on (turn its "On Tailscale" switch back on, in the app's settings, to undo).` : `Withdrawing it by hand also keeps it off the tailnet if you turn on Every app on Tailscale later (its "On Tailscale" switch in the app's settings undoes that).`];
     }
     const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'unexpose', instanceId: inst.id, proposal: base, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
     repo.insertPlan(plan);

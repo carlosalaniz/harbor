@@ -1,5 +1,5 @@
 // Decision 233: the answer of a recovery-key check in words, one fact per line. Pure; shared by the CLI
-// (`harbor recovery check`) and the console (Settings → Recovery key → Check it…).
+// (`harbor recovery check`) and the console (Settings → Recovery key → Check my paper).
 import type { RecoveryKeyCheckDto, RecoveryReconnectDto } from './contracts/api.js';
 
 export interface RecoveryCheckLine {

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-// Logs for the Troubleshoot page. The daemon keeps its own recent log lines in memory (works everywhere,
+// Logs for Settings → Logs. The daemon keeps its own recent log lines in memory (works everywhere,
 // including the fake dev loop); on a systemd host the journal has the full history across restarts.
 export class LogBuffer {
   private readonly lines: string[] = [];

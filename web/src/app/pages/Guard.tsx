@@ -1,10 +1,14 @@
-// Settings → Allowed addresses (Access Guard, decision 207): only addresses on the list reach the apps published on the
-// internet; everyone else is dropped before a connection opens. The list, what is never dropped, the addresses that were
-// dropped (packet counts, tags, where they are) and, with an IP lookup app installed (decision 209), an online check.
+// Who can open my apps → Internet → Who may come in (Access Guard, decision 207): everybody, or only the addresses on the
+// list; all others are dropped before a connection opens. The list, who was turned away (packet counts, tags, where they
+// are), what always gets in and, with an IP lookup app installed (decision 209), an online check.
 import { useCallback, useEffect, useState } from 'react';
 import type { AccessGuardDto, BlockedAddressDto, GuardEntryDto, GuardLookupDto } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
 import { Dialog, Pill } from '../components';
+import { Technical } from '../help';
+import { ChoiceRows, GoRow, InfoRow, RowGroup } from '../rows';
+import { SubPage } from '../SubPage';
+import type { WayPage } from './WaysIn';
 
 const errText = (e: unknown) => (e instanceof ApiError ? `${e.message}${e.nextAction ? `. ${e.nextAction}` : ''}` : e instanceof Error ? e.message : String(e));
 const ago = (iso: string): string => {
@@ -33,7 +37,10 @@ const splitTags = (s: string) =>
     .map((t) => t.trim())
     .filter(Boolean);
 
-export function Guard() {
+const LEAD = 'For apps on the internet. Your home and your Tailscale devices always get in.';
+const packets = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'packet' : 'packets'}`;
+
+export function Guard({ page }: { page: WayPage }) {
   const [g, setG] = useState<AccessGuardDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,8 +48,8 @@ export function Guard() {
   const [adding, setAdding] = useState<{ address: string; tags: string } | null>(null);
   const [editing, setEditing] = useState<GuardEntryDto | null>(null);
   const [tagging, setTagging] = useState<BlockedAddressDto | null>(null);
-  const [lookups, setLookups] = useState<Record<string, GuardLookupDto | 'busy' | { error: string }>>({});
-  const [showAll, setShowAll] = useState(false);
+  const [lookups, setLookups] = useState<Lookups>({});
+  const [all, setAll] = useState(false);
   const load = useCallback(async () => {
     try {
       setG(await api.accessGuard());
@@ -80,227 +87,113 @@ export function Guard() {
 
   if (!g) {
     return (
-      <section className="card" aria-labelledby="guard-h">
-        <h2 id="guard-h">Allowed addresses</h2>
-        {error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}
-      </section>
+      <SubPage {...page} lead={LEAD}>
+        {error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="muted">Loading…</p>
+        )}
+      </SubPage>
     );
   }
-  const onlineApp = g.lookupApps.find((a) => a.running);
   const dropped = g.blocked.filter((b) => b.packets > 0 || b.tags.length);
-  const shown = showAll ? dropped : dropped.slice(0, 25);
+  // the first few that are still outside, the last one first; the window behind “See all” has every one
+  const lately = [...dropped].filter((b) => b.packets > 0 && !b.allowed).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)).slice(0, 3);
+  const allow = (b: BlockedAddressDto) => setAdding({ address: b.address, tags: b.tags.join(', ') });
   return (
-    <>
-      <section className="card" aria-labelledby="guard-h">
-        <h2 id="guard-h">Allowed addresses</h2>
-        <p className="muted small">
-          Choose who can reach the apps you publish on the internet. With the list on, a connection from any other address is dropped before it opens: no page, no login screen, no answer at all. Your own network, the tailnet and
-          this machine always get in.
-        </p>
+    <SubPage {...page} lead={LEAD}>
+      <div>
+        <ChoiceRows
+          legend="Who may come in"
+          name="who-may-come-in"
+          value={g.enabled ? 'list' : 'all'}
+          disabled={busy || !g.available}
+          choices={[
+            { id: 'all', label: 'Everybody', sub: 'Anybody who knows the address of an app' },
+            { id: 'list', label: 'Only the addresses on my list', sub: 'All others get no answer at all' },
+          ]}
+          onChange={(v) => (v === 'list' ? setConfirmOn(true) : void act(() => api.setAccessGuard(false)))}
+        />
         {!g.available && (
-          <p className="warn small" role="alert">
+          <p className="rows-note warn" role="alert">
             {g.reason}
           </p>
         )}
-        <div className="row wrap" role="radiogroup" aria-label="Who can reach your public apps">
-          <button className={`btn ${!g.enabled ? 'primary' : ''}`} role="radio" aria-checked={!g.enabled} disabled={busy || !g.available} onClick={() => g.enabled && void act(() => api.setAccessGuard(false))}>
-            Everyone
-          </button>
-          <button className={`btn ${g.enabled ? 'primary' : ''}`} role="radio" aria-checked={g.enabled} disabled={busy || !g.available} onClick={() => !g.enabled && setConfirmOn(true)}>
-            Allowed list only
-          </button>
-          <Pill tone={g.state === 'failed' ? 'bad' : g.enabled ? 'ok' : 'muted'}>{g.state === 'failed' ? 'not applied' : g.enabled ? 'on' : 'off'}</Pill>
-        </div>
-        <p className="small" role="status">
-          {g.publicApps.length ? (
-            <>
-              {g.enabled ? 'Guarding' : 'Published on the internet'}: {g.publicApps.map((p) => p.hostname).join(', ')}
-            </>
-          ) : (
-            <span className="muted">No app is published on the internet yet (Settings → Public addresses). The list applies as soon as one is.</span>
-          )}
-        </p>
         {g.state === 'failed' && (
-          <p className="error small" role="alert">
-            Harbor could not load the list: {g.message}. The previous setting stays in force.
+          <p className="rows-note error" role="alert">
+            Harbor could not load the list: {g.message}. What was in force before stays in force.
           </p>
         )}
         {error && (
-          <p className="error small" role="alert">
+          <p className="rows-note error" role="alert">
             {error}
           </p>
         )}
-      </section>
+        <p className="rows-note muted">{g.publicApps.length ? `On the internet now: ${g.publicApps.map((p) => p.hostname).join(', ')}` : 'No app has an address on the internet yet. Your choice counts as soon as one has.'}</p>
+      </div>
 
-      <section className="card" aria-labelledby="guard-list-h">
-        <div className="row between wrap">
-          <h2 id="guard-list-h">Allowed</h2>
-          <button className="btn primary" disabled={busy} onClick={() => setAdding({ address: '', tags: '' })}>
-            Add address…
-          </button>
-        </div>
-        {g.entries.length === 0 ? (
-          <p className="muted small">{g.enabled ? 'Nobody yet: every connection from the internet is dropped.' : 'Nobody yet. Add the addresses you connect from (your home, your office) before you turn the list on.'}</p>
-        ) : (
-          <ul className="plain guard-list">
-            {g.entries.map((e) => (
-              <li key={e.id} className="guard-row">
-                <div className="guard-main">
-                  <code>{e.address}</code>
-                  <span>{e.label ?? <span className="muted">no label</span>}</span>
-                  {e.tags.map((t) => (
-                    <span key={t} className="guard-tag">
-                      {t}
-                    </span>
-                  ))}
-                  {e.expiresAt && <Pill tone={e.expired ? 'bad' : 'warn'}>{e.expired ? 'expired' : until(e.expiresAt)}</Pill>}
-                </div>
-                <div className="row">
-                  <button className="btn ghost small" disabled={busy} onClick={() => setEditing(e)} aria-label={`Edit ${e.address}`}>
-                    Edit
-                  </button>
-                  <button className="btn ghost small danger" disabled={busy} onClick={() => void act(() => api.removeGuardEntry(e.id))} aria-label={`Remove ${e.address}`}>
-                    Remove
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="muted small">On a phone? Reach your apps through the tailnet (Settings → Remote access). Mobile carriers change your address too often to allow.</p>
-      </section>
+      <div>
+        <RowGroup title="My list" level={2}>
+          {g.entries.map((e) => (
+            <GoRow
+              key={e.id}
+              label={e.label ?? e.address}
+              sub={[e.label ? e.address : null, e.expiresAt && !e.expired ? until(e.expiresAt) : null, ...e.tags].filter(Boolean).join(' · ')}
+              value={e.expired ? 'Expired' : undefined}
+              warn={e.expired}
+              onGo={() => setEditing(e)}
+            />
+          ))}
+          {g.entries.length === 0 && <InfoRow label="Nobody yet" warn={g.enabled} sub={g.enabled ? 'Every visitor from the internet is turned away.' : 'Add the addresses you connect from (your home, your office) before you choose “Only the addresses on my list”.'} />}
+          <GoRow label="Add an address…" onGo={() => setAdding({ address: '', tags: '' })} />
+        </RowGroup>
+        <p className="rows-note muted">On a phone? Use Tailscale: the address of a mobile connection changes too often for a list.</p>
+      </div>
 
-      <section className="card" aria-labelledby="guard-drop-h">
-        <div className="row between wrap">
-          <h2 id="guard-drop-h">Dropped</h2>
-          <button className="btn small" disabled={busy || !g.enabled} onClick={() => void act(() => api.checkAccessGuard())}>
-            Check now
-          </button>
-        </div>
-        {dropped.length === 0 ? (
-          <p className="muted small">{g.enabled ? 'Nothing dropped yet. Harbor reads the counts every 10 minutes.' : 'Nothing is dropped while everyone can reach your apps.'}</p>
-        ) : (
-          <>
-            <p className="muted small">
-              {g.totals.packets.toLocaleString()} packets from {g.totals.addresses.toLocaleString()} addresses, {g.totals.addresses24h.toLocaleString()} of them in the last 24 hours. A client resends its first packet when nobody answers, so one try
-              counts about 2–3.
-            </p>
-            <ul className="plain guard-list">
-              {shown.map((b) => {
-                const l = lookups[b.address];
-                const geo = l && l !== 'busy' && 'geo' in l ? l.geo : b.geo;
-                const online = l && l !== 'busy' && 'online' in l ? l.online : b.online;
-                return (
-                  <li key={b.address} className="guard-row">
-                    <div className="guard-main">
-                      <code>{b.address}</code>
-                      <strong className="guard-count">{b.packets.toLocaleString()}</strong>
-                      <span className="muted small">{b.packets ? `last ${ago(b.lastSeen)}` : 'not dropped yet'}</span>
-                      {b.allowed && <Pill tone="ok">allowed now</Pill>}
-                      {b.tags.map((t) => (
-                        <span key={t} className="guard-tag">
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="guard-where small">
-                      {l === 'busy' ? (
-                        <span className="muted">Looking up…</span>
-                      ) : l && 'error' in l ? (
-                        <span className="error">{l.error}</span>
-                      ) : geo ? (
-                        <span>
-                          {geo.countryName ?? geo.country ?? 'Unknown country'}
-                          {geo.org ? ` · ${geo.org}` : ''}
-                          {geo.asn ? <span className="muted"> ({geo.asn})</span> : null}
-                        </span>
-                      ) : null}
-                      {online && (
-                        <ul className="plain guard-online">
-                          {online.results.map((r, i) => (
-                            <li key={i}>
-                              <span className="muted">{r.source}:</span>{' '}
-                              {r.ok
-                                ? [
-                                    [r.city, r.region, r.country].filter(Boolean).join(', '),
-                                    r.abuseScore !== undefined ? `abuse score ${r.abuseScore}%${r.reports !== undefined ? ` (${r.reports} reports)` : ''}` : '',
-                                    r.usage ?? '',
-                                    r.flags?.length ? r.flags.join(', ') : '',
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ') || 'nothing known'
-                                : `failed (${r.error ?? 'unknown'})`}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                    <div className="row wrap">
-                      {!geo && (
-                        <button className="btn ghost small" disabled={l === 'busy'} onClick={() => void lookup(b.address, false)} aria-label={`Look up ${b.address}`}>
-                          Look up
-                        </button>
-                      )}
-                      {onlineApp && (
-                        <button className="btn ghost small" disabled={l === 'busy'} onClick={() => void lookup(b.address, true)} aria-label={`Ask online about ${b.address}, with ${onlineApp.name}`}>
-                          Ask online
-                        </button>
-                      )}
-                      <button className="btn ghost small" onClick={() => setTagging(b)} aria-label={`Tag ${b.address}`}>
-                        Tag
-                      </button>
-                      {!b.allowed && (
-                        <button className="btn ghost small" onClick={() => setAdding({ address: b.address, tags: b.tags.join(', ') })} aria-label={`Allow ${b.address}`}>
-                          Allow…
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            {dropped.length > shown.length && (
-              <button className="btn ghost small" onClick={() => setShowAll(true)}>
-                Show all {dropped.length}
-              </button>
-            )}
-          </>
-        )}
-        <p className="muted small">
-          Locations come from a database on this machine (downloaded the first time you look one up, refreshed monthly); the address itself never leaves it.{' '}
-          <a href={g.geo.attribution.url} target="_blank" rel="noreferrer">
-            {g.geo.attribution.text}
-          </a>
-          .{' '}
-          {onlineApp
-            ? `Ask online sends the address to the services ${onlineApp.name} uses, through your VPN.`
-            : g.lookupApps.length
-              ? `${g.lookupApps[0]!.name} is installed but not running: start it to ask online.`
-              : 'For abuse reports and more detail, install IP Lookup from the App Store (it goes through your VPN).'}
-        </p>
-      </section>
+      <RowGroup title="Turned away" level={2}>
+        {lately.map((b) => (
+          <InfoRow key={b.address} label={b.address} sub={[packets(b.packets), `last ${ago(b.lastSeen)}`, ...b.tags].join(' · ')}>
+            <button className="btn small" onClick={() => allow(b)} aria-label={`Allow ${b.address}…`}>
+              Allow…
+            </button>
+          </InfoRow>
+        ))}
+        {lately.length === 0 && <InfoRow label="Nobody" sub={g.enabled ? 'Harbor reads the counts every 10 minutes.' : 'Nobody is turned away while everybody may come in.'} />}
+        <GoRow label="See all" sub="Counts, tags, and where an address is" value={g.totals.addresses > 0 ? g.totals.addresses.toLocaleString() : undefined} onGo={() => setAll(true)} />
+      </RowGroup>
 
-      <section className="card" aria-labelledby="guard-exempt-h">
-        <h2 id="guard-exempt-h">Never dropped</h2>
-        <p className="muted small">Your own network, Docker's networks, the tailnet and this machine itself, so a wrong list never locks you out. The console is never on the internet either way.</p>
+      <Technical label="Who always gets in">
+        <p className="small">Your own network, the networks of Docker, your Tailscale devices and this machine itself, so a wrong list never locks you out. Harbor itself is never on the internet.</p>
         <p className="small">
           <code>{g.exempt.join(' · ')}</code>
         </p>
         {g.own.length > 0 && (
           <p className="small">
-            This machine's public address{g.own.length === 1 ? '' : 'es'}: <code>{g.own.join(', ')}</code> <span className="muted">(where your public names point; some routers send home traffic back in through it)</span>
+            The public address{g.own.length === 1 ? '' : 'es'} of this machine: <code>{g.own.join(', ')}</code> <span className="muted">(where your domains point; some routers send home traffic back in through it)</span>
           </p>
         )}
-      </section>
+      </Technical>
 
+      {all && (
+        <Dialog title="Turned away" wide onClose={() => setAll(false)}>
+          {error && (
+            <p className="error small" role="alert">
+              {error}
+            </p>
+          )}
+          <TurnedAway g={g} dropped={dropped} busy={busy} lookups={lookups} onLookup={(a, online) => void lookup(a, online)} onCheck={() => void act(() => api.checkAccessGuard())} onTag={setTagging} onAllow={allow} />
+        </Dialog>
+      )}
       {confirmOn && (
-        <Dialog title="Allow only the addresses on the list?" onClose={() => setConfirmOn(false)}>
+        <Dialog title="Only the addresses on my list?" onClose={() => setConfirmOn(false)}>
           <p>
             {g.entries.length
-              ? `Only ${g.entries.length} allowed ${g.entries.length === 1 ? 'entry' : 'entries'}, your own network and the tailnet will reach ${g.publicApps.length ? g.publicApps.map((p) => p.hostname).join(', ') : 'your public apps'}. Every other connection is dropped from now on.`
-              : 'The list is empty: nobody on the internet will reach your public apps. Your own network and the tailnet still do.'}
+              ? `Only the ${g.entries.length === 1 ? 'one address' : `${g.entries.length} addresses`} on your list, your home and your Tailscale devices will open ${g.publicApps.length ? g.publicApps.map((p) => p.hostname).join(', ') : 'your apps on the internet'}. All others get no answer from now on.`
+              : 'Your list is empty: nobody on the internet will open your apps. Your home and your Tailscale devices still do.'}
           </p>
-          <p className="warn small">That includes you on mobile data or someone else's Wi-Fi, unless you connect through the tailnet.</p>
+          <p className="warn small">That includes you on mobile data or on the Wi-Fi of others, unless you use Tailscale there.</p>
           <div className="row end">
             <button className="btn" onClick={() => setConfirmOn(false)}>
               Cancel
@@ -312,7 +205,7 @@ export function Guard() {
                 void act(() => api.setAccessGuard(true));
               }}
             >
-              Allow only the list
+              Only my list
             </button>
           </div>
         </Dialog>
@@ -335,6 +228,10 @@ export function Guard() {
             setG(await api.updateGuardEntry(editing.id, patch));
             setEditing(null);
           }}
+          onRemove={async () => {
+            setG(await api.removeGuardEntry(editing.id));
+            setEditing(null);
+          }}
         />
       )}
       {tagging && (
@@ -347,6 +244,122 @@ export function Guard() {
           }}
         />
       )}
+    </SubPage>
+  );
+}
+
+type Lookups = Record<string, GuardLookupDto | 'busy' | { error: string }>;
+
+// Every address that was turned away: how often, where it is, a tag, and letting it in.
+function TurnedAway({ g, dropped, busy, lookups, onLookup, onCheck, onTag, onAllow }: { g: AccessGuardDto; dropped: BlockedAddressDto[]; busy: boolean; lookups: Lookups; onLookup: (address: string, online: boolean) => void; onCheck: () => void; onTag: (b: BlockedAddressDto) => void; onAllow: (b: BlockedAddressDto) => void }) {
+  const [showAll, setShowAll] = useState(false);
+  const onlineApp = g.lookupApps.find((a) => a.running);
+  const shown = showAll ? dropped : dropped.slice(0, 25);
+  return (
+    <>
+      <div className="row between guard-head">
+        <p className="muted small">
+          {dropped.length === 0
+            ? g.enabled
+              ? 'Nobody was turned away yet. Harbor reads the counts every 10 minutes.'
+              : 'Nobody is turned away while everybody may come in.'
+            : `${packets(g.totals.packets)} from ${g.totals.addresses.toLocaleString()} ${g.totals.addresses === 1 ? 'address' : 'addresses'}, ${g.totals.addresses24h.toLocaleString()} of them in the last 24 hours. One try counts about 2 or 3 packets.`}
+        </p>
+        <button className="btn small" disabled={busy || !g.enabled} onClick={onCheck}>
+          Check now
+        </button>
+      </div>
+      <ul className="plain guard-list">
+        {shown.map((b) => {
+          const l = lookups[b.address];
+          const geo = l && l !== 'busy' && 'geo' in l ? l.geo : b.geo;
+          const online = l && l !== 'busy' && 'online' in l ? l.online : b.online;
+          return (
+            <li key={b.address} className="guard-row">
+              <div className="guard-main">
+                <code>{b.address}</code>
+                <strong className="guard-count">{b.packets.toLocaleString()}</strong>
+                <span className="muted small">{b.packets ? `last ${ago(b.lastSeen)}` : 'not dropped yet'}</span>
+                {b.allowed && <Pill tone="ok">allowed now</Pill>}
+                {b.tags.map((t) => (
+                  <span key={t} className="guard-tag">
+                    {t}
+                  </span>
+                ))}
+              </div>
+              <div className="guard-where small">
+                {l === 'busy' ? (
+                  <span className="muted">Looking up…</span>
+                ) : l && 'error' in l ? (
+                  <span className="error">{l.error}</span>
+                ) : geo ? (
+                  <span>
+                    {geo.countryName ?? geo.country ?? 'Unknown country'}
+                    {geo.org ? ` · ${geo.org}` : ''}
+                    {geo.asn ? <span className="muted"> ({geo.asn})</span> : null}
+                  </span>
+                ) : null}
+                {online && (
+                  <ul className="plain guard-online">
+                    {online.results.map((r, i) => (
+                      <li key={i}>
+                        <span className="muted">{r.source}:</span>{' '}
+                        {r.ok
+                          ? [
+                              [r.city, r.region, r.country].filter(Boolean).join(', '),
+                              r.abuseScore !== undefined ? `abuse score ${r.abuseScore}%${r.reports !== undefined ? ` (${r.reports} reports)` : ''}` : '',
+                              r.usage ?? '',
+                              r.flags?.length ? r.flags.join(', ') : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || 'nothing known'
+                          : `failed (${r.error ?? 'unknown'})`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="row wrap">
+                {!geo && (
+                  <button className="btn ghost small" disabled={l === 'busy'} onClick={() => onLookup(b.address, false)} aria-label={`Look up ${b.address}`}>
+                    Look up
+                  </button>
+                )}
+                {onlineApp && (
+                  <button className="btn ghost small" disabled={l === 'busy'} onClick={() => onLookup(b.address, true)} aria-label={`Ask online about ${b.address}, with ${onlineApp.name}`}>
+                    Ask online
+                  </button>
+                )}
+                <button className="btn ghost small" onClick={() => onTag(b)} aria-label={`Tag ${b.address}`}>
+                  Tag
+                </button>
+                {!b.allowed && (
+                  <button className="btn ghost small" onClick={() => onAllow(b)} aria-label={`Allow ${b.address}`}>
+                    Allow…
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {dropped.length > shown.length && (
+        <button className="btn ghost small" onClick={() => setShowAll(true)}>
+          Show all {dropped.length}
+        </button>
+      )}
+      <p className="muted small">
+        Locations come from a database on this machine (downloaded the first time you look one up, refreshed monthly); the address itself never leaves it.{' '}
+        <a href={g.geo.attribution.url} target="_blank" rel="noreferrer">
+          {g.geo.attribution.text}
+        </a>
+        .{' '}
+        {onlineApp
+          ? `Ask online sends the address to the services ${onlineApp.name} uses, through your VPN.`
+          : g.lookupApps.length
+            ? `${g.lookupApps[0]!.name} is installed but not running: start it to ask online.`
+            : 'For abuse reports and more detail, install IP Lookup from the App Store (it goes through your VPN).'}
+      </p>
     </>
   );
 }
@@ -359,7 +372,7 @@ function AddDialog({ initial, onClose, onSave }: { initial: { address: string; t
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <Dialog title="Allow an address" onClose={onClose}>
+    <Dialog title="Add an address" onClose={onClose}>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -378,8 +391,8 @@ function AddDialog({ initial, onClose, onSave }: { initial: { address: string; t
         </label>
         <p className="muted small">One address, or a range for a connection whose address changes within it. Home IPv6 usually needs its /64.</p>
         <label className="small">
-          Label (optional)
-          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} placeholder="Home fibre" aria-label="Label" />
+          Name (optional)
+          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} placeholder="Home fibre" aria-label="Name" />
         </label>
         <label className="small">
           Tags (optional, comma separated)
@@ -405,7 +418,7 @@ function AddDialog({ initial, onClose, onSave }: { initial: { address: string; t
             Cancel
           </button>
           <button type="submit" className="btn primary" disabled={busy || !address.trim()} aria-busy={busy}>
-            {busy ? 'Allowing…' : 'Allow'}
+            {busy ? 'Adding…' : 'Add'}
           </button>
         </div>
       </form>
@@ -413,14 +426,14 @@ function AddDialog({ initial, onClose, onSave }: { initial: { address: string; t
   );
 }
 
-function EditDialog({ entry, onClose, onSave }: { entry: GuardEntryDto; onClose: () => void; onSave: (p: { label?: string | null; tags?: string[]; expiresAt?: string | null }) => Promise<void> }) {
+function EditDialog({ entry, onClose, onSave, onRemove }: { entry: GuardEntryDto; onClose: () => void; onRemove: () => Promise<void>; onSave: (p: { label?: string | null; tags?: string[]; expiresAt?: string | null }) => Promise<void> }) {
   const [label, setLabel] = useState(entry.label ?? '');
   const [tags, setTags] = useState(entry.tags.join(', '));
   const [hours, setHours] = useState<string>('keep');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <Dialog title={`Edit ${entry.address}`} onClose={onClose}>
+    <Dialog title={entry.label ?? entry.address} onClose={onClose}>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -432,9 +445,10 @@ function EditDialog({ entry, onClose, onSave }: { entry: GuardEntryDto; onClose:
             .finally(() => setBusy(false));
         }}
       >
+        {entry.label && <p className="muted">{entry.address}</p>}
         <label className="small">
-          Label
-          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} aria-label="Label" />
+          Name
+          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={64} aria-label="Name" />
         </label>
         <label className="small">
           Tags (comma separated)
@@ -456,7 +470,21 @@ function EditDialog({ entry, onClose, onSave }: { entry: GuardEntryDto; onClose:
             {error}
           </p>
         )}
-        <div className="row end">
+        <div className="address-do">
+          <button
+            type="button"
+            className="btn danger"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setError(null);
+              onRemove()
+                .catch((err: unknown) => setError(errText(err)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            Remove from my list
+          </button>
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>

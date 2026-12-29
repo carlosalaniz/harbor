@@ -116,7 +116,7 @@ export interface DockerAdapter {
   disconnectNetwork(networkId: string, containerId: string): Promise<void>;
   // Host ports published by any container on this engine (for allocation conflict checks).
   publishedHostPorts(): Promise<number[]>;
-  // Last N log lines of one container (stdout+stderr, timestamps), for the Troubleshoot page.
+  // Last N log lines of one container (stdout+stderr, timestamps), for Settings → Logs.
   containerLogs(id: string, tail: number): Promise<string>;
   // One-shot usage sample; null when the container is not running or stats are unsupported.
   containerStats(id: string): Promise<ContainerStats | null>;

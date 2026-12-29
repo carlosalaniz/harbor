@@ -216,7 +216,7 @@ export const MANIFEST_SCHEMA = {
       properties: { ownLogin: { enum: ['account', 'first-visitor', 'optional', 'none'] }, keepPrivate: { type: 'boolean' } },
     },
     // Decision 209 (Harbor 0.48.0): services this app offers to Harbor itself. ipLookup = Harbor asks this app about
-    // an address (Settings → Allowed addresses → Ask online): GET http://127.0.0.1:<endpoint port><path>?ip=<address>,
+    // an address (Who can open my apps → Internet → Who may come in → Ask online): GET http://127.0.0.1:<endpoint port><path>?ip=<address>,
     // answered with the documented JSON (docs/DEVELOPER_PACKAGES.md).
     provides: {
       type: 'object',

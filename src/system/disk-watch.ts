@@ -36,7 +36,7 @@ export const diskKey = (mountpoint: string): string => (mountpoint === '/' ? 'di
 export function diskFullNotice(d: WatchedDisk, percent: number): { severity: 'warning' | 'error'; title: string; body: string } {
   const severity = percent >= 95 ? 'error' : 'warning';
   const title = `${d.name} is ${percent}% full`;
-  if (d.mountpoint === '/') return { severity, title, body: 'Apps can fail when the disk fills up. Remove unused apps or data, or check Settings → Storage.' };
+  if (d.mountpoint === '/') return { severity, title, body: 'Apps can fail when the disk fills up. Remove unused apps or data, or check Settings → Disks.' };
   const shown = d.holds.slice(0, 5).join(', ') + (d.holds.length > 5 ? ` and ${d.holds.length - 5} more` : '');
   return { severity, title, body: `It holds ${shown}. They can fail when it is full. Delete what you do not need on it, or move an app to another disk.` };
 }

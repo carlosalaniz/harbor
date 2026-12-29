@@ -3,12 +3,13 @@ import { AppIcon } from './components';
 import { near } from './search';
 
 // #62: a search that finds nothing still helps: apps that are close, a way back, and adding the app yourself.
-export function StoreEmpty({ q, category, catalog, onOpen, onClear, onUpload }: { q: string; category: string | null; catalog: CatalogItemDto[]; onOpen: (item: CatalogItemDto) => void; onClear: () => void; onUpload: () => void }) {
+export function StoreEmpty({ q, filtered, catalog, onOpen, onUnfilter, onClear, onAdd }: { q: string; filtered: boolean; catalog: CatalogItemDto[]; onOpen: (item: CatalogItemDto) => void; onUnfilter: () => void; onClear: () => void; onAdd: () => void }) {
   const close = near(q, catalog, (i) => ({ title: i.name, text: `${i.presentation.tagline ?? ''} ${i.description} ${(i.presentation.keywords ?? []).join(' ')}` }));
+  const asked = q.trim();
   return (
     <div className="store-empty">
       <p className="empty-title" role="status">
-        {q.trim() ? `No app matches “${q.trim()}”${category ? ` in ${category}` : ''}.` : 'No apps here yet.'}
+        {asked ? `No app matches “${asked}”${filtered ? ' with these filters' : ''}.` : filtered ? 'No app fits these filters.' : 'No apps here yet.'}
       </p>
       {close.length > 0 && (
         <>
@@ -30,10 +31,17 @@ export function StoreEmpty({ q, category, catalog, onOpen, onClear, onUpload }: 
         </>
       )}
       <div className="row wrap">
-        <button className="btn" onClick={onClear}>
-          {category ? 'Show all apps' : 'Clear the search'}
-        </button>
-        <button className="btn" onClick={onUpload}>
+        {filtered && (
+          <button className="btn" onClick={onUnfilter}>
+            Take the filters away
+          </button>
+        )}
+        {asked && (
+          <button className="btn" onClick={onClear}>
+            Clear the search
+          </button>
+        )}
+        <button className="btn" onClick={onAdd}>
           Add an app from GitHub…
         </button>
       </div>

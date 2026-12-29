@@ -17,7 +17,7 @@ describe('the two halves of the browser tests', () => {
   it('every spec takes test from fixtures.ts, which removes its route handlers before the page closes', () => {
     for (const { file } of SPECS) {
       const text = readFileSync(path.join(ROOT, 'tests/e2e', file), 'utf8');
-      expect(text, file).toContain("import { expect, test } from './fixtures.js';");
+      expect(text, file).toMatch(/^import \{ expect, (openRow, )?test \} from '\.\/fixtures\.js';$/m);
       expect(text, file).not.toMatch(/import \{[^}]*\btest\b[^}]*\} from '@playwright\/test'/);
     }
   });

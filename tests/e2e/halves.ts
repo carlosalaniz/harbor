@@ -18,6 +18,8 @@ export const SPECS = [
   { name: 'ui', file: 'ui.spec.ts', half: 1, port: PORT },
   // issue #62: search, help, a stopped daemon, who can reach an app
   { name: 'help', file: 'help.spec.ts', half: 1, port: PORT },
+  // decision 358: the menu of an icon, and the app's window
+  { name: 'app-window', file: 'app-window.spec.ts', half: 1, port: PORT },
   { name: 'ui-manage', file: 'ui-manage.spec.ts', half: 2, port: PORT_2 },
   // issue #61: axe, keyboard and wording checks; before setup, so the setup daemon still has no administrator
   { name: 'a11y', file: 'a11y.spec.ts', half: 2, port: PORT_2 },
