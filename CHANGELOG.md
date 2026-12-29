@@ -36,6 +36,16 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - One line shows the processor, the memory and the free space. Click it for more.
 - *New space* and *Arrange* are under **⋯** at the top right.
 
+**Login, first setup, search and notifications**
+
+- New look for the login page and the four steps of the first setup.
+- Search shows your apps, the App Store and the pages of Harbor in groups.
+- *What Harbor is doing* is a window: what runs now, what waits, what finished, each with its log. The small card at the foot
+  of the menu opens it.
+- Notifications are split into *New* and *Earlier*. Each has a button to the right place.
+- Fixed: "(undefined)" behind the address of an app after its install.
+- Fixed: a notification you had opened could show as new again.
+
 **The settings of an app**
 
 - One window instead of five tabs. It is a list, like Settings: who can open the app, its data, the app itself, how it looks

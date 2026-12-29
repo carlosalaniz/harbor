@@ -37,7 +37,8 @@ the **tray becomes the queue**, plus `harbor queue` in the CLI. Implemented in 0
   action: if the app became busy meanwhile, the review waits for it and shows again (decision 173).
 - Other kinds on a busy app (configure, publish/withdraw, main address, move, restore, encrypt, link changes) keep
   decision 173: their review waits for the app, then plans.
-- The tray lists the queue: the running item (phase, progress), the waiting items in run order (each with **Cancel**
+- (0.59: the card at the foot of the menu says what runs and opens the window *What Harbor is doing* with the running and
+  waiting items and the last finished ones; the panel at the bottom right keeps only finished items.) The tray lists the queue: the running item (phase, progress), the waiting items in run order (each with **Cancel**
   when it may be cancelled, else one line saying why) and finished items: every item a person started (decided by its
   actor, so Update all, adopt, another tab or a reload count), anything showing a value once, failures of any actor.
   Successful items of Harbor's own actors leave by themselves. Each is dismissible; **Clear finished** clears all but shown-once values. It collapses to one line.
@@ -163,7 +164,7 @@ plain-status words.
   a BUSY at approve after values were typed waits and re-reviews instead. Other kinds as before.
 - Gates per app (`appActionGates`): a free app keeps its old gating; a busy one offers the queueable actions that can
   follow what is ahead. Navigation buttons are never disabled for busy.
-- Tray = queue panel (§1). Waiting items have **Cancel** (`Cancel <verb> <app>`); not-cancellable ones say why in one
+- The window *What Harbor is doing* = the queue (§1); the panel at the bottom right = finished items. Waiting items have **Cancel** (`Cancel <verb> <app>`); not-cancellable ones say why in one
   quiet line (*Part of a backup run; it cannot be cancelled.*).
 - Home tiles show the app's active operation: running → "Updating…/Removing…/Starting…/…", waiting → "Waiting…".
 - `pnpm dev:ui` mocks: a running install, two waiting items (one not cancellable), cancel and dedupe work.

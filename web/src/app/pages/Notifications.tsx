@@ -1,72 +1,115 @@
+import { useRef } from 'react';
 import type { NotificationDto } from '../../../../src/contracts/api';
 import { api } from '../../api';
-import { Empty } from '../components';
+import { Empty, InstanceIcon } from '../components';
+import { ItemList, ItemRow } from '../item-list';
+import { NoteBox } from '../nav-icons';
+import { noteGroups, noteIcon, severityWord } from '../notes-text';
 import { NotificationActions } from '../NotificationActions';
+import { whenText } from '../settings-values';
 import type { Console } from '../store';
 
-// Full notifications screen (decision 114): every row, newest first. Each row can be marked read
-// (click) or dismissed (×, deletes it); the header clears the badge (Mark all read) or the whole
-// list (Dismiss all). Dismissing a row for a still-true condition re-creates it on the next tick.
+// Every notification (decision 114), what is new first. Its name marks it read and opens what it is about, its buttons
+// do what helps (decision 164), × deletes it; a problem that still exists comes back on the next check.
 export function Notifications({ c, onOpenApp }: { c: Console; onOpenApp: (instanceId: string) => void }) {
   const n = c.data.notifications;
   const items = n?.items ?? [];
   const unread = n?.unread ?? 0;
+  const kept = useRef(new Set<string>());
+  for (const i of items) if (!i.read) kept.current.add(i.id);
+  const { fresh, earlier } = noteGroups(items, kept.current);
   const apply = (res: NonNullable<typeof n>) => c.patchData((d) => ({ ...d, notifications: res }));
-  const markRead = (id: string) => api.markNotificationRead(id).then(apply).catch(() => {});
-  const markAll = () => api.markAllNotificationsRead().then(apply).catch(() => {});
+  const markRead = (id: string) => {
+    // at once: the click leaves this page, and coming back quickly must not find it new again
+    if (n) apply({ unread: Math.max(0, n.unread - 1), items: n.items.map((i) => (i.id === id ? { ...i, read: true } : i)) });
+    return api.markNotificationRead(id).then(apply).catch(() => {});
+  };
+  const markAll = () =>
+    api.markAllNotificationsRead().then(
+      (res) => {
+        kept.current.clear();
+        apply(res);
+      },
+      () => undefined,
+    );
   const dismiss = (id: string) => api.dismissNotification(id).then(apply).catch(() => {});
-  const dismissAll = () => api.dismissAllNotifications().then(apply).catch(() => {});
+  const clearAll = () => api.dismissAllNotifications().then(apply).catch(() => {});
   const openItem = (item: NotificationDto) => {
     if (!item.read) void markRead(item.id);
     if (item.instanceId) onOpenApp(item.instanceId);
     else if (item.link) location.hash = item.link; // decision 122: where it is fixed
   };
+  const row = (item: NotificationDto) => {
+    const inst = c.data.instances.find((i) => i.id === item.instanceId);
+    const word = severityWord(item.severity);
+    return (
+      <ItemRow
+        key={item.id}
+        icon={inst ? <InstanceIcon inst={inst} /> : <NoteBox icon={noteIcon(item.kind)} />}
+        title={
+          item.instanceId || item.link || !item.read ? (
+            <button className="item-open" onClick={() => openItem(item)}>
+              {item.title}
+            </button>
+          ) : (
+            item.title
+          )
+        }
+        sub={
+          <>
+            {word && <span className={item.severity === 'error' ? 'error-text' : 'warn'}>{word} · </span>}
+            {whenText(item.createdAt)}
+            {item.body && ` · ${item.body}`}
+          </>
+        }
+      >
+        <NotificationActions c={c} item={item} onOpenApp={onOpenApp} />
+        <button className="btn ghost icon item-x" aria-label={`Dismiss notification: ${item.title}`} title="Dismiss" onClick={() => void dismiss(item.id)}>
+          ×
+        </button>
+      </ItemRow>
+    );
+  };
   return (
-    <section aria-labelledby="notif-h">
-      <div className="row between">
-        <div>
-          <h1 id="notif-h" className="page-h">Notifications</h1>
-          <p className="muted">Updates, warnings and failures. Dismissing deletes a row; a problem that still exists comes back on the next check.</p>
+    <section aria-labelledby="notif-h" className="notes">
+      <header className="notes-head">
+        <h1 id="notif-h">Notifications</h1>
+        <div className="row wrap">
+          {items.length > 0 && (
+            <button className="btn small" onClick={() => void clearAll()}>
+              Clear all
+            </button>
+          )}
+          <a className="btn small" href="#/settings/notifications">
+            Also on my phone
+          </a>
         </div>
-        {items.length > 0 && (
-          <span className="row" style={{ gap: 6 }}>
+      </header>
+      {items.length === 0 && <Empty title="Nothing yet" hint="Updates, warnings and failures appear here." />}
+      {fresh.length > 0 && (
+        <section aria-labelledby="notes-new">
+          <div className="notes-group">
+            <h2 id="notes-new" className="rows-title">
+              New
+            </h2>
             {unread > 0 && (
               <button className="btn ghost small" onClick={() => void markAll()}>
                 Mark all read
               </button>
             )}
-            <button className="btn ghost small" onClick={() => void dismissAll()}>
-              Dismiss all
-            </button>
-          </span>
-        )}
-      </div>
-      {items.length === 0 ? (
-        <Empty title="Nothing yet" hint="Updates, warnings and failures appear here." />
-      ) : (
-        <ul className="plain bell-list notif-page-list">
-          {items.map((item) => (
-            <li key={item.id} className={item.read ? 'read' : 'unread'}>
-              <div className="bell-row">
-                <button className="bell-item" onClick={() => openItem(item)}>
-                  <span className={`dot tone-${item.severity === 'error' ? 'bad' : item.severity === 'warning' ? 'warn' : 'ok'}`} aria-hidden="true" />
-                  <span className="bell-text">
-                    <strong>{item.title}</strong>
-                    <span className="muted small">{item.body}</span>
-                    <span className="muted small">{new Date(item.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                  </span>
-                </button>
-                <button className="bell-dismiss always" aria-label={`Dismiss notification: ${item.title}`} title="Dismiss" onClick={() => void dismiss(item.id)}>
-                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                    <path d="M4 4l8 8M12 4l-8 8" />
-                  </svg>
-                </button>
-              </div>
-              <NotificationActions c={c} item={item} onOpenApp={onOpenApp} />
-            </li>
-          ))}
-        </ul>
+          </div>
+          <ItemList label="New">{fresh.map(row)}</ItemList>
+        </section>
       )}
+      {earlier.length > 0 && (
+        <section aria-labelledby="notes-earlier">
+          <h2 id="notes-earlier" className="rows-title">
+            Earlier
+          </h2>
+          <ItemList label="Earlier">{earlier.map(row)}</ItemList>
+        </section>
+      )}
+      {items.length > 0 && <p className="muted small notes-foot">A problem that still exists comes back on the next check.</p>}
     </section>
   );
 }

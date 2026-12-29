@@ -90,3 +90,21 @@ export function near<T>(query: string, items: T[], of: (item: T) => Findable, li
     .slice(0, limit)
     .map((s) => s.item);
 }
+
+export interface Hit<G extends string, T> {
+  group: G;
+  rank: number;
+  item: T;
+}
+/** The results in groups, the best first in each. The group with the best result comes first, so the first row is
+ *  still the best one there is; equal groups keep the order given. */
+export function inGroups<G extends string, T>(hits: Hit<G, T>[], order: readonly G[], limit: number): { group: G; items: T[] }[] {
+  return order
+    .map((group, at) => {
+      const mine = hits.filter((h) => h.group === group).sort((a, b) => a.rank - b.rank);
+      return { group, at, best: mine[0]?.rank ?? Infinity, items: mine.slice(0, limit).map((h) => h.item) };
+    })
+    .filter((g) => g.items.length > 0)
+    .sort((a, b) => a.best - b.best || a.at - b.at)
+    .map(({ group, items }) => ({ group, items }));
+}

@@ -307,7 +307,7 @@ test('decision 170: a one-copy app shows only Open once installed, on its page',
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Reinstall tunnel-e2e', exact: true })).toBeVisible();
 });
 
-// Decision 183: the tray is the queue. A dev-only knob (HARBOR_DEV_FAKE_CONTROL, src/dev.ts) holds one image's fake
+// Decision 183: the queue. A dev-only knob (HARBOR_DEV_FAKE_CONTROL, src/dev.ts) holds one image's fake
 // pull until the test releases it, so an install keeps running while the console queues more behind it.
 test.describe('queue', () => {
   const control = fakeControl(PORT_2);
@@ -331,9 +331,28 @@ test.describe('queue', () => {
     await installFromStore(page, 'Uptime Kuma', { open: true });
     await approve(page, 'Install');
     const tray = page.locator('aside.tray');
-    await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
-    await expect(tray.getByRole('heading', { name: /^Queue · 1 running/ })).toBeVisible();
-    const waiting = tray.getByRole('list', { name: 'Waiting' });
+    const card = page.getByRole('navigation', { name: 'Main' }).locator('.queue-card');
+    await expect(card).toContainText('Installing Uptime Kuma…');
+    // the card opens the window with the queue; what is asked of it is asked there
+    const doing = page.getByRole('dialog', { name: 'What Harbor is doing', exact: true });
+    const waiting = doing.getByRole('list', { name: 'Waiting' });
+    const inQueue = async (check: () => Promise<void>) => {
+      await card.click();
+      await check();
+      await doing.getByRole('button', { name: 'Close dialog', exact: true }).click();
+      await expect(doing).toHaveCount(0);
+    };
+    await inQueue(async () => {
+      const now = doing.getByRole('list', { name: 'Now' });
+      await expect(now.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+      await expect(waiting).toHaveCount(0);
+      // its log, while it runs; Esc goes one step back, to the button that opened it
+      await now.getByRole('button', { name: /^Details: / }).click();
+      await expect(doing.getByRole('heading', { name: 'Installing Uptime Kuma…', level: 2 })).toBeVisible();
+      await expect(doing.locator('.events li').first()).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(now.getByRole('button', { name: /^Details: / })).toBeFocused();
+    });
 
     // Home: the busy app says so; the other app's buttons and the busy app's own stay enabled
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
@@ -354,11 +373,14 @@ test.describe('queue', () => {
     await expect(ask).toContainText('Harbor is installing Uptime Kuma right now. Harbor will uninstall it as soon as that finishes');
     await ask.getByRole('button', { name: 'Queue uninstall', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Uninstall Uptime Kuma' })).toHaveCount(1);
-    // changed our mind: it never started, so it leaves the queue and the install goes on
-    await tray.getByRole('button', { name: 'Cancel uninstall Uptime Kuma', exact: true }).click();
-    await expect(tray.getByRole('list', { name: 'Waiting' })).toHaveCount(0);
-    await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+    await expect(card).toContainText('1 more waiting');
+    await inQueue(async () => {
+      await expect(waiting.getByRole('listitem').filter({ hasText: 'Uninstall Uptime Kuma' })).toHaveCount(1);
+      // changed our mind: it never started, so it leaves the queue and the install goes on
+      await doing.getByRole('button', { name: 'Cancel uninstall Uptime Kuma', exact: true }).click();
+      await expect(waiting).toHaveCount(0);
+      await expect(doing.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+    });
 
     await appSettings(page, 'n8n');
     drawer = page.getByRole('dialog');
@@ -368,8 +390,11 @@ test.describe('queue', () => {
     // a reviewed plan for another app is approved at once and waits its turn
     await drawer.getByRole('button', { name: 'Restart n8n', exact: true }).click();
     await approve(page, 'Restart');
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Restart n8n' })).toHaveCount(1);
-    await expect(tray.getByRole('heading', { name: 'Installing Uptime Kuma…', exact: true })).toBeVisible();
+    await expect(card).toContainText('1 more waiting');
+    await expect(card).toContainText('Installing Uptime Kuma…');
+    await inQueue(async () => {
+      await expect(waiting.getByRole('listitem').filter({ hasText: 'Restart n8n' })).toHaveCount(1);
+    });
     await expect(page.locator('.icon-tile[data-instance="n8n"]')).toContainText('Waiting…');
 
     // n8n is busy now (its restart waits): Stop joins the queue without a plan, after one question
@@ -383,8 +408,10 @@ test.describe('queue', () => {
     await expect(ask.getByRole('button', { name: 'Queue stop', exact: true })).toBeEnabled();
     await ask.getByRole('button', { name: 'Queue stop', exact: true }).dblclick(); // one idempotency key per dialog: queued once
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(1);
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toContainText('planned at its turn');
+    await inQueue(async () => {
+      await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(1);
+      await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toContainText('Harbor makes the plan when its turn comes.');
+    });
     // a second Stop says it is already queued (with its Cancel) instead of queueing it twice
     await appSettings(page, 'n8n');
     drawer = page.getByRole('dialog');
@@ -397,38 +424,39 @@ test.describe('queue', () => {
     await expect(ask.getByRole('button', { name: 'Cancel stop n8n', exact: true })).toBeVisible();
     await ask.getByRole('button', { name: 'Keep it', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(1);
+    await inQueue(async () => {
+      await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(1);
+    });
 
     // a second app's install, approved while the first one still downloads
     await page.getByRole('link', { name: 'App Store' }).click();
     await expect(storeTile(page, 'Immich')).toBeEnabled();
     await installFromStore(page, 'Immich');
     await approve(page, 'Install');
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Install Immich' })).toHaveCount(1);
-    await expect(tray.getByRole('heading', { name: 'Queue · 1 running, 3 waiting', exact: true })).toBeVisible();
-    // run order: what was queued first runs first
-    await expect(waiting.getByRole('listitem')).toHaveText([/^Restart n8n/, /^Stop n8n/, /^Install Immich/]);
-
-    // cancel the waiting Stop: it leaves the queue, the rest stays
-    await tray.getByRole('button', { name: 'Cancel stop n8n', exact: true }).click();
-    await expect(waiting.getByRole('listitem').filter({ hasText: 'Stop n8n' })).toHaveCount(0);
-    await expect(waiting.getByRole('listitem')).toHaveText([/^Restart n8n/, /^Install Immich/]);
+    await expect(card).toContainText('3 more waiting');
+    await inQueue(async () => {
+      // run order: what was queued first runs first
+      await expect(waiting.getByRole('listitem')).toHaveText([/^Restart n8n/, /^Stop n8n/, /^Install Immich/]);
+      // cancel the waiting Stop: it leaves the queue, the rest stays
+      await doing.getByRole('button', { name: 'Cancel stop n8n', exact: true }).click();
+      await expect(waiting.getByRole('listitem')).toHaveText([/^Restart n8n/, /^Install Immich/]);
+    });
 
     // release the held download: it finishes, then the rest in order; each result stays in the tray
     releasePulls();
     await expect(tray.getByRole('heading', { name: 'Uptime Kuma is ready', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(tray.getByRole('heading', { name: 'n8n restarted', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(tray.getByRole('heading', { name: 'Immich is ready', exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(tray.getByRole('list', { name: 'Waiting' })).toHaveCount(0);
-    await expect(tray.getByRole('heading', { name: /^Queue · \d+ done$/ })).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await expect(tray.getByRole('heading', { name: /^Finished · \d+$/ })).toBeVisible();
     await expect(tray.getByRole('link', { name: 'Open Uptime Kuma: launch uptime-kuma', exact: true })).toBeVisible();
     // n8n was not stopped (its Stop was cancelled before it started)
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
     await expect(page.locator('.icon-tile[data-instance="n8n"]')).not.toContainText('Stopped');
     // collapse to one line, open again, then Clear finished takes every plain result at once
-    await tray.getByRole('button', { name: /^Queue · / }).click();
+    await tray.getByRole('button', { name: /^Finished · / }).click();
     await expect(tray.getByRole('heading', { name: 'n8n restarted', exact: true })).toHaveCount(0);
-    await tray.getByRole('button', { name: /^Queue · / }).click();
+    await tray.getByRole('button', { name: /^Finished · / }).click();
     await tray.getByRole('button', { name: 'Clear finished', exact: true }).click();
     await expect(tray.getByRole('heading', { name: 'n8n restarted', exact: true })).toHaveCount(0);
     await expect(tray.getByRole('heading', { name: 'Uptime Kuma is ready', exact: true })).toHaveCount(0);
@@ -452,6 +480,14 @@ test('an install that failed says why in plain words; Try again works from the t
     await expect(failed.locator('p.error')).not.toContainText(/OPERATION_FAILED|dial tcp/);
     await failed.getByText('Technical steps').click();
     await expect(failed).toContainText('no such host');
+    // the window keeps it too, with the same next step and the whole log
+    await tray.getByRole('button', { name: 'Show all', exact: true }).click();
+    const doing = page.getByRole('dialog', { name: 'What Harbor is doing', exact: true });
+    await doing.getByRole('region', { name: 'Finished lately' }).getByRole('button', { name: /^Installing Excalidraw.* failed/ }).first().click();
+    await expect(doing).toContainText('Harbor could not reach the internet to download this app.');
+    await expect(doing.getByRole('button', { name: /^Try again: / })).toBeVisible();
+    await expect(doing.locator('.events')).toContainText('no such host');
+    await doing.getByRole('button', { name: 'Close dialog', exact: true }).click();
 
     // from the tray, still offline: it fails again and offers the same
     await failed.getByRole('button', { name: /^Try again: excalidraw/ }).click();
@@ -1195,16 +1231,17 @@ test('Home with many apps: folders first, one button for what needs you, and the
   await expect(work).toHaveCount(0);
   // three apps need the operator: what is wrong in plain words, and the way there
   await page.getByRole('button', { name: '3 apps need you' }).click();
-  const list = page.getByRole('dialog', { name: 'These apps need you', exact: true });
+  const list = page.getByRole('dialog', { name: '3 apps need you', exact: true });
   await expect(list.getByRole('listitem')).toHaveCount(3);
-  await expect(list).toContainText('The domain does not point here');
-  await list.getByRole('button', { name: 'Addresses of many-21', exact: true }).click();
+  await expect(list.getByRole('heading', { name: /does not point here$/ })).toBeVisible();
+  const fix = list.getByRole('listitem').filter({ hasText: 'does not point here' }).getByRole('button', { name: /^Fix / });
+  await fix.click();
   await expect(appWindow(page).getByRole('heading', { name: /^Who can open /, level: 2 })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(appWindow(page).locator('.set-columns')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(list.getByRole('button', { name: 'Addresses of many-21', exact: true })).toBeFocused(); // on to the next one
-  await list.getByRole('button', { name: 'Details of many-7', exact: true }).click();
+  await expect(fix).toBeFocused(); // on to the next one
+  await list.getByRole('button', { name: 'See why: many-7', exact: true }).click();
   await expect(appWindow(page).locator('.set-columns')).toBeVisible();
 });
 

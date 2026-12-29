@@ -1,6 +1,6 @@
 import type { ExposureDto, InstanceSummary, SystemMetricsDto } from '../../../src/contracts/api.js';
 import { fmtBytes, plainStatus } from './format.js';
-import { addressProblem } from './reach-text.js';
+import { addressProblem, shortUrl } from './reach-text.js';
 
 // What Home says and in which order its icons stand. Pure, so unit tests read it directly.
 
@@ -53,6 +53,28 @@ export function needsYou<T extends App>(apps: T[], addresses: Address[], nameOf:
     out.set(a.instanceId, row);
   }
   return [...out.values()];
+}
+
+// ---- the list behind "3 apps need you": one line that says what is wrong, one that says more
+export interface NeedLine {
+  title: string;
+  sub: string;
+  fix: 'restart' | 'drive' | 'why'; // what the first button does
+}
+export function problemLine(i: App & Pick<InstanceSummary, 'recovery'>, name: string): NeedLine {
+  if (i.needsDrive) return { title: `${name} needs its drive`, sub: 'Connect the drive with its data. Harbor starts the app again when it is there.', fix: 'drive' };
+  if (i.installState === 'failed') return { title: `${name} did not finish its last change`, sub: i.recovery?.message ?? 'Its settings say what to do.', fix: 'why' };
+  if (i.installState === 'needs_action') return { title: `${name} needs your attention`, sub: i.recovery?.message ?? 'Its settings say what to do.', fix: 'why' };
+  if (i.links.some((l) => l.state === 'needs_provider' && !l.optional) && i.readiness !== 'unhealthy') return { title: `${name} needs another app`, sub: 'An app that it works with is not here any more.', fix: 'why' };
+  const label = plainStatus(i).label;
+  if (label === 'Running · not answering') return { title: `${name} does not answer`, sub: 'It is running, but its page does not open.', fix: 'restart' };
+  return { title: `${name}: ${tileWord(label)}`, sub: 'Its settings say what to do.', fix: 'why' };
+}
+/** "The domain does not point here" → "photos.example.org does not point here" */
+export function addressLine(a: Need['addresses'][number]): string {
+  const host = shortUrl(a.url);
+  const does = a.what.replace(/^The domain /, '');
+  return /^Its /.test(does) ? `${host}: ${does.charAt(0).toLowerCase()}${does.slice(1)}` : `${host} ${does.charAt(0).toLowerCase()}${does.slice(1)}`;
 }
 
 export const needLabel = (n: number): string => (n === 1 ? '1 app needs you' : `${n} apps need you`);

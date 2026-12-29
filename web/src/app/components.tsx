@@ -203,10 +203,10 @@ export function OpenCopy({ inst, name, onManage, primary = true }: { inst: Insta
   );
 }
 
-export function EventList({ events }: { events: OperationDto['events'] }) {
+export function EventList({ events, max = 8 }: { events: OperationDto['events']; max?: number }) {
   return (
     <ol className="events">
-      {events.slice(-8).map((e) => (
+      {events.slice(-max).map((e) => (
         <li key={e.cursor}>
           <span className="muted small">{fmtTime(e.at)}</span> <code>{e.phase}</code> {e.message}
         </li>
