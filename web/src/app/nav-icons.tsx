@@ -102,9 +102,9 @@ export function IconBox({ children, size = 44 }: { children: ReactNode; size?: 3
     </span>
   );
 }
-export const NoteBox = ({ icon }: { icon: NoteIcon }) => (
-  <IconBox>
-    <svg viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+export const NoteBox = ({ icon, size = 44 }: { icon: NoteIcon; size?: 34 | 44 }) => (
+  <IconBox size={size}>
+    <svg viewBox="0 0 20 20" width={size / 2} height={size / 2} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
       {NOTE_ICON[icon]}
     </svg>
   </IconBox>

@@ -421,6 +421,7 @@ test('the app window on a phone: nothing is cut off or sideways, on any page, wi
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
   const app = appWindow(page);
+  await expect(app.locator('.app-window-panel')).toBeVisible();
   const sideways = () => page.evaluate("(() => { const el = document.querySelector('.app-window-panel'); return el.scrollWidth - el.clientWidth; })()");
   for (const wide of [false, true]) {
     if (wide) await wideFont(page);

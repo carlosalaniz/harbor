@@ -452,8 +452,7 @@
   color: var(--muted);
   font-size: 18px;
 }
-/* the cross of a window, as large as it is drawn */
-.btn.ghost.app-window-close {
+.list-window .app-window-close {
   color: var(--fg);
   font-size: 24px;
 }
@@ -766,4 +765,15 @@
     width: 360px;
     max-height: calc(100vh - 40px);
   }
+}
+
+/* text that stands on the picture itself */
+:root[data-wallpaper='photo'] .notes .rows-title,
+:root[data-wallpaper='photo'] .notes-group .btn,
+:root[data-wallpaper='photo'] .notes-foot,
+:root[data-wallpaper='photo'] .auth-sub,
+:root[data-wallpaper='photo'] .auth-card .form-field > p,
+:root[data-wallpaper='photo'] .auth-help a {
+  color: var(--fg);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
 }

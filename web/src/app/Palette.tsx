@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { CatalogItemDto, InstanceSummary } from '../../../src/contracts/api';
 import { AppIcon, Dialog, InstanceIcon, appLabel, openUrl } from './components';
 import { plainStatus } from './format';
 import type { Route } from './router';
-import { IconBox, NAV_ICON, SearchIcon } from './nav-icons';
+import { IconBox, NAV_ICON, NoteBox, SearchIcon } from './nav-icons';
 import { ACCESS, PAGES, SECTIONS, type MenuId } from './places';
 import { inGroups, match, near, plain, type Findable } from './search';
 import type { Console } from './store';
@@ -69,9 +69,9 @@ export function Palette({ c, from, go, onOpenApp, onAbout, onQueue, onClose }: {
         item: { id: `app-${i.id}`, group: 'apps', title, subtitle: plainStatus(i).label, act: canOpen ? 'Open' : 'Details', picture: <InstanceIcon inst={i} size={34} />, run: () => (canOpen ? void window.open(url!, '_blank', 'noopener') : onOpenApp(i)) },
       });
     }
-    const page = (id: string, icon: MenuId, by: Findable, item: Pick<PaletteItem, 'title' | 'subtitle' | 'under' | 'run'>) => out.push({ by, item: { id, group: 'pages', act: 'Go', picture: <IconBox size={34}>{NAV_ICON[icon](false)}</IconBox>, ...item } });
+    const page = (id: string, icon: MenuId | ReactElement, by: Findable, item: Pick<PaletteItem, 'title' | 'subtitle' | 'under' | 'run'>) => out.push({ by, item: { id, group: 'pages', act: 'Go', picture: typeof icon === 'string' ? <IconBox size={34}>{NAV_ICON[icon](false)}</IconBox> : icon, ...item } });
     for (const p of PAGES) page(`page-${p.id}`, (p.under ?? p.id) as MenuId, { title: p.label, finds: p.finds }, { title: p.label, subtitle: p.blurb, run: () => go({ page: p.id }) });
-    page('queue', 'home', { title: 'What Harbor is doing', finds: ['Queue', 'Progress', 'Waiting', 'Cancel an install', 'Finished lately', 'What failed'] }, { title: 'What Harbor is doing', subtitle: 'What runs now, what waits, what finished', run: onQueue });
+    page('queue', <NoteBox icon="update" size={34} />, { title: 'What Harbor is doing', finds: ['Queue', 'Progress', 'Waiting', 'Cancel an install', 'Finished lately', 'What failed'] }, { title: 'What Harbor is doing', subtitle: 'What runs now, what waits, what finished', run: onQueue });
     const access = PAGES.find((p) => p.id === 'publishing')!.label;
     for (const a of ACCESS) page(`access-${a.id}`, 'publishing', { title: `${access} ${a.label}`, finds: a.finds, text: a.blurb }, { title: a.label, under: access, subtitle: a.blurb, run: () => go({ page: 'publishing', section: a.id }) });
     for (const s of SECTIONS) page(`setting-${s.id}`, 'settings', { title: `Settings ${s.label}`, finds: s.finds, text: s.blurb }, { title: s.label, under: 'Settings', subtitle: s.blurb, run: () => go({ page: 'settings', section: s.id }) });
