@@ -14,7 +14,8 @@ import { launcherOrder, machineFacts, needLabel, needsYou, updateLabel } from '.
 import { RecoveryReminder } from '../RecoveryReminder';
 import { useReorder, type GroupMove } from '../reorder';
 import { useSpaceMove } from '../space-move';
-import { SpaceDialog } from '../Spaces';
+import { NewSpaceDialog } from '../Spaces';
+import { SpaceWindow } from '../SpaceWindow';
 import type { Console } from '../store';
 import { TokenAsks } from '../Tokens';
 
@@ -66,7 +67,8 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
   const [folderId, setFolderId] = useState<string | null>(null);
   const folder = spaces.find((s) => s.id === folderId) ?? null;
   const [list, setList] = useState<'needs' | 'updates' | null>(null);
-  const [spaceEdit, setSpaceEdit] = useState<SpaceDto | 'new' | null>(null);
+  const [making, setMaking] = useState(false); // a new space
+  const [spaceWindow, setSpaceWindow] = useState<'settings' | 'apps' | null>(null); // of the open folder
   const menu = useRef<HTMLDivElement>(null);
 
   // something started: its progress shows in the queue panel, which an open window would cover
@@ -75,6 +77,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
     if (accepted.current === c.acceptedCount) return;
     accepted.current = c.acceptedCount;
     setFolderId(null);
+    setSpaceWindow(null);
     setList(null);
   }, [c.acceptedCount]);
   // a list that became empty is over: it must not open again by itself
@@ -106,7 +109,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
   const actions: IconMenuActions = {
     onSettings: (i) => onOpenApp(i),
     onMove: (id, to) => (setMenuError(null), move(id, to)),
-    onNewSpace: (id) => (setNewFor(id), setSpaceEdit('new')),
+    onNewSpace: (id) => (setNewFor(id), setMaking(true)),
     onError: setMenuError,
   };
   const re = useReorder([{ key: LOOSE, ids: sortedIds }, ...spaces.map((s) => ({ key: s.id, ids: spaceIds(s) }))], commit, onMove, folder && { group: folder.id, outside: LOOSE });
@@ -127,7 +130,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
           <div className="home-menu" ref={menu}>
             <ActionMenu
               label="Home menu"
-              actions={[{ label: 'New space', onPick: () => setSpaceEdit('new') }, ...(shown.length > 1 ? [{ label: re.arranging ? 'Stop arranging' : 'Arrange', onPick: () => re.setArranging(!re.arranging) }] : [])]}
+              actions={[{ label: 'New space', onPick: () => setMaking(true) }, ...(shown.length > 1 ? [{ label: re.arranging ? 'Stop arranging' : 'Arrange', onPick: () => re.setArranging(!re.arranging) }] : [])]}
             />
           </div>
         )}
@@ -261,8 +264,9 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
       <BackupCard apps={active.length} />
       {list === 'needs' && needs.length > 0 && <NeedsDialog c={c} needs={needs} onOpenApp={onOpenApp} onClose={() => setList(null)} />}
       {list === 'updates' && updates.length > 0 && <UpdatesDialog c={c} updates={updates} onClose={() => setList(null)} />}
-      {folder && <FolderWindow c={c} space={folder} apps={tilesOf(folder.id)} error={moveError} onClose={() => setFolderId(null)} onEdit={() => setSpaceEdit(folder)} actions={actions} reorder={re} />}
-      {spaceEdit && <SpaceDialog c={c} space={spaceEdit === 'new' ? null : spaceEdit} {...(newFor ? { startWith: [newFor] } : {})} onClose={() => (setSpaceEdit(null), setNewFor(null))} />}
+      {folder && <FolderWindow c={c} space={folder} apps={tilesOf(folder.id)} error={moveError} onClose={() => setFolderId(null)} onSettings={() => setSpaceWindow('settings')} onAdd={() => setSpaceWindow('apps')} actions={actions} reorder={re} />}
+      {folder && spaceWindow && <SpaceWindow c={c} space={folder} from={folder.name} start={spaceWindow === 'apps' ? 'apps' : null} onBack={() => setSpaceWindow(null)} onClose={() => (setSpaceWindow(null), setFolderId(null))} />}
+      {making && <NewSpaceDialog c={c} {...(newFor ? { startWith: [newFor] } : {})} onClose={() => (setMaking(false), setNewFor(null))} />}
       {question}
       {picture && (
         <p className="wallpaper-credit small">

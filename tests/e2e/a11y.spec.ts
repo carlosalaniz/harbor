@@ -141,6 +141,17 @@ for (const scheme of ['light', 'dark'] as const) {
       await tile.getByRole('button').click();
       await expect(page.getByRole('dialog', { name: `Folder ${scheme}`, exact: true })).toBeVisible();
       await scan(page, 'an open folder');
+      await page.getByRole('button', { name: 'Space settings', exact: true }).click();
+      const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+      await scan(page, 'the settings of a space');
+      for (const row of ['name', 'apps', 'internet', 'tailnet', 'delete'] as const) {
+        await settings.locator(`[data-row="${row}"]`).click();
+        await expect(settings.locator('.window-page')).toBeVisible();
+        await scan(page, `the settings of a space, ${row}`);
+        await page.keyboard.press('Escape');
+        await expect(settings.locator('.window-page')).toHaveCount(0);
+      }
+      await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await page.locator('.home-pills').getByRole('button', { name: /needs? you$/ }).click();
       await expect(page.getByRole('dialog', { name: /needs? you$/ })).toBeVisible();
