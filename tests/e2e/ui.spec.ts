@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures.js';
-import { ADMIN, approve, dismissRecovery, installFromStore, login, passwordAgain, tab, trayDone } from './helpers.js';
+import { ADMIN, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, tab, trayDone } from './helpers.js';
 import { PORT } from './halves.js';
 
 // Half 1 of the console's tests (halves.ts): logging in, Home, the App Store, installing and removing, drives, settings,
@@ -14,12 +14,13 @@ test('login rejects bad credentials without revealing which field is wrong', asy
   await expect(page.getByRole('alert')).toContainText('invalid username or password');
 });
 
-test('home shows the system strip and an empty launcher; store lists real packages with icons; platform is honest about tools', async ({ page }) => {
+test('home shows the machine in one line and an empty launcher; store lists real packages with icons; platform is honest about tools', async ({ page }) => {
   await login(page);
   // the launcher greets the administrator by name (time-of-day + username, capitalized)
   await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening|night), Admin/ })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'System' })).toContainText('Processor');
-  await expect(page.getByRole('region', { name: 'System' })).toContainText('Docker');
+  const facts = page.getByRole('link', { name: /^Processor \d+% · Memory \d+% · .* free$/ });
+  await expect(facts).toHaveAttribute('href', '#/settings/overview');
+  await expect(page.getByRole('button', { name: 'Home menu' })).toHaveCount(0); // nothing to arrange yet
   await expect(page.getByText('No apps yet')).toBeVisible();
   await expect(page.getByRole('button', { name: 'About Nextcloud' })).toBeVisible(); // popular picks
 
@@ -653,7 +654,7 @@ test('storage: a wrong-filesystem drive offers Format first, then Eject once ext
   await expect(page.getByRole('button', { name: 'Format USB20FD as ext4', exact: true })).toBeVisible({ timeout: 15_000 });
 });
 
-test('drives: a desktop-mounted drive shows a Home card (dismissable) and Settings → Storage takes it over (decision 122)', async ({ page }) => {
+test('drives: a desktop-mounted drive shows a line on Home (dismissable) and Settings → Storage takes it over (decision 122)', async ({ page }) => {
   await login(page);
   const card = page.getByRole('region', { name: /drive needs attention|drives need attention/ });
   await expect(card).toBeVisible({ timeout: 15_000 });
@@ -910,12 +911,13 @@ test('arrange the launcher: drag an icon to the front, the order survives a relo
   await login(page);
   await expect.poll(() => tiles.evaluateAll((els) => els.map((e) => e.getAttribute('data-instance')))).toEqual([last, ...before.slice(0, -1)]);
   // keyboard: Arrange → focus the first tile → ArrowRight moves it one slot
-  await page.getByRole('button', { name: 'Arrange' }).click();
+  await homeMenu(page, 'Arrange');
   await expect(page.getByRole('status')).toContainText('Drag icons');
   await page.locator(`.icon-tile[data-instance="${last}"] .icon-btn`).focus();
   await page.keyboard.press('ArrowRight');
   await expect.poll(() => tiles.evaluateAll((els) => els.map((e) => e.getAttribute('data-instance')))).toEqual([before[0], last, ...before.slice(1, -1)]);
   await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: 'Home menu' })).toBeFocused();
 });
 
 test('rotating wallpapers: off until switched on, a picture with credit appears, next picture works; Reddit asks for a key', async ({ page }) => {
@@ -1039,7 +1041,15 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(card2.getByRole('button', { name: 'Update hello-e2e', exact: true })).toBeEnabled();
   await expect(card2.getByRole('link', { name: 'Open Hello E2E', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Home' }).click();
-  await expect(page.getByRole('heading', { name: '1 update available' })).toBeVisible();
+  // one small button on Home; its window says from which version to which, and updates
+  await page.getByRole('button', { name: '1 update', exact: true }).click();
+  const list = page.getByRole('dialog', { name: '1 update available', exact: true });
+  await expect(list).toContainText('Shinier hello');
+  await expect(list).toContainText('v1.1');
+  await expect(list.getByRole('button', { name: 'Update hello-e2e', exact: true })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '1 update', exact: true })).toBeFocused();
   await expect(tile.getByLabel('Update available for hello-e2e')).toBeVisible();
   await page.getByRole('button', { name: 'Details of hello-e2e' }).click();
   const drawer = page.getByRole('dialog');
@@ -1055,7 +1065,7 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(review.getByRole('checkbox', { name: 'Back up first' })).toHaveCount(0);
   await review.getByRole('button', { name: 'Update now' }).click();
   await expect(page.getByRole('heading', { name: /Hello E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('heading', { name: '1 update available' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '1 update', exact: true })).toHaveCount(0);
   await expect(tile.getByRole('link', { name: 'Open hello-e2e' })).toHaveAttribute('href', href!); // same address after the update
 });
 
@@ -1505,8 +1515,9 @@ presentation:
   await upload('2');
 
   await page.getByRole('link', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Update diary-e2e', exact: true }).click({ timeout: 20_000 });
-  const review = page.getByRole('dialog');
+  await page.getByRole('button', { name: /^\d+ updates?$/ }).click({ timeout: 20_000 });
+  await page.getByRole('dialog', { name: /updates? available$/ }).getByRole('button', { name: 'Update diary-e2e', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Review update' });
   await expect(review).toContainText('Last backup: never');
   const first = review.getByRole('checkbox', { name: 'Back up first' });
   await expect(first).toBeChecked();
@@ -1514,7 +1525,7 @@ presentation:
   await expect(review.getByRole('button', { name: 'Update now' })).toBeEnabled();
   await first.check();
   await review.getByRole('button', { name: 'Back up, then update' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0); // the list too: the progress is in the queue panel
   await expect(page.getByRole('heading', { name: /Diary E2E is up to date/ })).toBeVisible({ timeout: 30_000 });
   const runs = (await send<{ runs: { kind: string; state: string }[] }>('GET', `/v1/instances/${inst.id}/backups`)).runs;
   expect(runs[0]).toMatchObject({ kind: 'backup', state: 'succeeded' });

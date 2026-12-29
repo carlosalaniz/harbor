@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { CatalogItemDto, HostStorageDto, InstanceSummary, OperationDto, SystemMetricsDto, WidgetDto } from '../../../../src/contracts/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CatalogItemDto, InstanceSummary, SpaceDto } from '../../../../src/contracts/api';
 import { api } from '../../api';
-import { AppIcon, Dialog, InstanceIcon, Pill, appLabel, copyName, openUrl } from '../components';
-import { ArrowUpIcon, EllipsisIcon } from '../icons';
-import { fmtBytes, fmtUptime, plainStatus, updateLine } from '../format';
-import { useReorder, type GroupMove } from '../reorder';
-import { tileStatus } from '../queue';
-import type { Console } from '../store';
-import { SHARED_WARNING, SpaceDialog } from '../Spaces';
+import { ActionMenu } from '../action-menu';
 import { BackupCard } from '../BackupCard';
+import { AppIcon, appLabel } from '../components';
+import { AppIconTile } from '../home/AppIconTile';
+import { DrivesNotice } from '../home/DrivesNotice';
+import { FolderTile, FolderWindow, SharedMoveDialog } from '../home/Folder';
+import { NeedsDialog, UpdatesDialog } from '../home/HomeLists';
+import { launcherOrder, machineFacts, needLabel, needsYou, updateLabel } from '../home-text';
 import { RecoveryReminder } from '../RecoveryReminder';
+import { useReorder, type GroupMove } from '../reorder';
+import { SpaceDialog } from '../Spaces';
+import type { Console } from '../store';
 import { TokenAsks } from '../Tokens';
-import { UPDATE_NOTE, UpdateWait, updateWaits } from '../update-backup';
-import type { SpaceDto } from '../../../../src/contracts/api';
 
 const LOOSE = 'loose'; // the main grid's group key (space ids are hex)
 const PICKS = ['nextcloud', 'immich', 'jellyfin', 'open-webui', 'vaultwarden', 'n8n'];
@@ -43,46 +44,50 @@ function useGreeting(): string {
   return name ? `${base}, ${name}` : base;
 }
 
-// Home is a launcher, the way a phone's home screen is: one icon per app, tap to open, hold (or Arrange)
-// to move things around. Everything else lives one tap away in the app's drawer.
-export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenApp: (i: InstanceSummary) => void; onGoStore: () => void; onPick: (item: CatalogItemDto) => void }) {
+// Home is a launcher, the way a phone's home screen is: one icon per app, a folder per space, tap to open, hold (or
+// Arrange) to move things around. What needs the operator is one small button under the greeting; everything else lives
+// one tap away in the app's drawer.
+export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenApp: (i: InstanceSummary, tab?: 'overview' | 'access') => void; onGoStore: () => void; onPick: (item: CatalogItemDto) => void }) {
   const { data, loaded } = c;
-  const running = data.instances.filter((i) => i.installState === 'installed' && i.runtime === 'running').length;
-  const attention = data.instances.filter((i) => ['failed', 'needs_action'].includes(i.installState) || i.readiness === 'unhealthy' || i.runtime === 'unavailable' || Boolean(i.needsDrive) || i.links.some((l) => l.state === 'needs_provider' && !l.optional));
-  const degraded = data.exposures.filter((e) => e.state === 'degraded');
   const picks = PICKS.map((id) => data.catalog.find((i) => i.id === id)).filter((i): i is CatalogItemDto => Boolean(i && i.availability === 'available'));
   const active = data.instances.filter((i) => i.installState !== 'retained');
   const retained = data.instances.filter((i) => i.installState === 'retained');
+  const needs = needsYou(data.instances, data.exposures, (i) => appLabel(i, data.instances));
+  const updates = active.filter((i) => i.updateAvailable && i.installState === 'installed');
   // decision 131: helpers the operator hid stay out of the launcher (still in the Store, Platform, lists)
   const shown = active.filter((i) => !i.hiddenFromHome);
   const hidden = active.filter((i) => i.hiddenFromHome);
-  // decision 202: apps in a space show in that space's section; Arrange moves the others
+  // decision 202: the apps of a space stand in its folder, the others in the main grid
   const spaces = data.spaces;
   const inSpace = new Set(spaces.flatMap((s) => s.apps.map((a) => a.instanceId)));
-  const loose = shown.filter((i) => !inSpace.has(i.id));
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const folder = spaces.find((s) => s.id === folderId) ?? null;
+  const [list, setList] = useState<'needs' | 'updates' | null>(null);
   const [spaceEdit, setSpaceEdit] = useState<SpaceDto | 'new' | null>(null);
   // decision 210: a drop into a shared space waits for a confirmation; a failed move says why
   const [pendingMove, setPendingMove] = useState<GroupMove | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => new Date());
+  const menu = useRef<HTMLDivElement>(null);
+
+  // something started: its progress shows in the queue panel, which an open window would cover
+  const accepted = useRef(c.acceptedCount);
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(t);
-  }, []);
+    if (accepted.current === c.acceptedCount) return;
+    accepted.current = c.acceptedCount;
+    setFolderId(null);
+    setList(null);
+  }, [c.acceptedCount]);
+  // a list that became empty is over: it must not open again by itself
+  const listEmpty = list === 'needs' ? needs.length === 0 : list === 'updates' && updates.length === 0;
+  useEffect(() => {
+    if (listEmpty) setList(null);
+  }, [listEmpty]);
 
   // launcher order: the saved order first, then anything new in install order
   const saved = data.appearance?.home.order ?? [];
-  const sortedIds = useMemo(() => {
-    const ids = loose.map((i) => i.id);
-    const rank = new Map(saved.map((id, i) => [id, i]));
-    return ids.slice().sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9) || ids.indexOf(a) - ids.indexOf(b));
-  }, [loose.map((i) => i.id).join('|'), saved.join('|')]);
-  const savedRank = new Map(saved.map((id, i) => [id, i]));
-  const spaceTiles = (s: SpaceDto) =>
-    s.apps
-      .map((a) => shown.find((i) => i.id === a.instanceId))
-      .filter((i): i is InstanceSummary => Boolean(i))
-      .sort((a, b) => (savedRank.get(a.id) ?? 1e9) - (savedRank.get(b.id) ?? 1e9));
+  const sorted = (ids: string[]) => launcherOrder(ids, saved);
+  const sortedIds = sorted(shown.filter((i) => !inSpace.has(i.id)).map((i) => i.id));
+  const spaceIds = (s: SpaceDto) => sorted(s.apps.map((a) => a.instanceId).filter((id) => shown.some((i) => i.id === id)));
   const commit = useCallback(
     (shownOrder: string[]) => {
       // hidden apps keep their saved slot so Show puts them back where they were
@@ -124,117 +129,80 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
     },
     [spaces, applyMove],
   );
-  const re = useReorder([{ key: LOOSE, ids: sortedIds }, ...spaces.map((s) => ({ key: s.id, ids: spaceTiles(s).map((i) => i.id) }))], commit, onMove);
+  const re = useReorder([{ key: LOOSE, ids: sortedIds }, ...spaces.map((s) => ({ key: s.id, ids: spaceIds(s) }))], commit, onMove, folder && { group: folder.id, outside: LOOSE });
   const byId = new Map(active.map((i) => [i.id, i]));
-  const tiles = re.orderOf(LOOSE).map((id) => byId.get(id)).filter((i): i is InstanceSummary => Boolean(i));
+  const tilesOf = (group: string) => re.orderOf(group).flatMap((id) => byId.get(id) ?? []);
   const picture = data.appearance?.wallpaper.kind === 'rotating' ? data.appearance.wallpaper.current : null;
-  const updates = active.filter((i) => i.updateAvailable && i.installState === 'installed');
+  const facts = machineFacts(data.metrics, data.system?.docker.available ?? null);
+  const stopArranging = () => {
+    re.setArranging(false);
+    menu.current?.querySelector('button')?.focus();
+  };
   const hello = useGreeting();
 
   return (
     <>
-      <header className="page-head launcher-head">
-        <div>
-          <p className="clock">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-          <h1>{hello}</h1>
-          <p className="muted">{!loaded ? 'Loading your apps…' : data.instances.length === 0 ? 'Your own cloud, on this machine. Add your first app to get started.' : `${running} of ${active.length} app${active.length === 1 ? '' : 's'} running · ${now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}`}</p>
-        </div>
-        <div className="row wrap head-actions">
-          {active.length > 0 && !re.arranging && (
-            <button className="btn on-wallpaper" onClick={() => setSpaceEdit('new')}>
-              New space
-            </button>
-          )}
-          {shown.length > 1 && (
-            <button className={`btn on-wallpaper ${re.arranging ? 'active' : ''}`} onClick={() => re.setArranging(!re.arranging)} aria-pressed={re.arranging}>
-              {re.arranging ? 'Done' : 'Arrange'}
-            </button>
-          )}
-          <button className="btn primary" onClick={onGoStore}>
-            + Add an app
-          </button>
-        </div>
-      </header>
-      <SystemStrip m={data.metrics} dockerAvailable={data.system?.docker.available ?? null} />
-      <TokenAsks c={c} />
-      <DrivesCard />
-      <RecoveryReminder status={data.system?.recovery} onChanged={() => void c.refresh()} />
-      {updates.length > 0 && (
-        <section className="card updates" aria-labelledby="upd-h">
-          <div className="row between wrap">
-            <div>
-              <h2 id="upd-h">
-                {updates.length} update{updates.length === 1 ? '' : 's'} available
-              </h2>
-              <p className="muted small">{UPDATE_NOTE}</p>
-            </div>
-            {updates.length > 1 && (
-              <button
-                className="btn"
-                onClick={() => {
-                  void api.applyAllUpdates().then(() => c.refresh());
-                }}
-                aria-label="Update all apps"
-              >
-                Update all
+      <header className="home-head">
+        {active.length > 0 && (
+          <div className="home-menu" ref={menu}>
+            <ActionMenu
+              label="Home menu"
+              actions={[{ label: 'New space', onPick: () => setSpaceEdit('new') }, ...(shown.length > 1 ? [{ label: re.arranging ? 'Stop arranging' : 'Arrange', onPick: () => re.setArranging(!re.arranging) }] : [])]}
+            />
+          </div>
+        )}
+        <h1>{hello}</h1>
+        {!loaded ? <p className="muted">Loading your apps…</p> : data.instances.length === 0 && <p className="muted">Your own cloud, on this machine. Add your first app to get started.</p>}
+        {facts.offline ? (
+          <p className="home-facts offline">
+            <a href="#/platform">
+              <span className="dot tone-bad" aria-hidden="true" /> Docker is offline. Apps cannot run until it is back.
+            </a>
+          </p>
+        ) : (
+          <p className="home-facts">
+            {facts.text && (
+              <a href="#/settings/overview" title="See more about this machine">
+                {facts.text}
+              </a>
+            )}
+          </p>
+        )}
+        {(needs.length > 0 || updates.length > 0) && (
+          <div className="home-pills">
+            {needs.length > 0 && (
+              <button className="home-pill warn" aria-haspopup="dialog" onClick={() => setList('needs')}>
+                {needLabel(needs.length)} <span aria-hidden="true">›</span>
+              </button>
+            )}
+            {updates.length > 0 && (
+              <button className="home-pill" aria-haspopup="dialog" onClick={() => setList('updates')}>
+                {updateLabel(updates.length)} <span aria-hidden="true">›</span>
               </button>
             )}
           </div>
-          <ul className="plain">
-            {updates.map((i) => (
-              <li key={i.id} className="row between wrap">
-                <span className="row">
-                  <InstanceIcon inst={i} size={28} />
-                  <span>
-                    <strong>{appLabel(i, data.instances)}</strong> <span className="muted small">{updateLine(i, i.updateAvailable!)}</span>
-                    {i.updateAvailable!.releaseNotes && <span className="muted small"> · {i.updateAvailable!.releaseNotes}</span>}
-                    <UpdateWait inst={i} onChanged={() => void c.refresh()} />
-                  </span>
-                </span>
-                {!updateWaits(i) && (
-                  <button className="btn primary" onClick={() => c.start({ kind: 'update', instance: i })} aria-label={`Update ${i.name}`}>
-                    Update
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {(attention.length > 0 || degraded.length > 0) && (
-        <section className="card attention" aria-labelledby="att-h">
-          <h2 id="att-h">Needs attention</h2>
-          <ul className="plain">
-            {attention.map((i) => (
-              <li key={i.id} className="row between">
-                <span>
-                  <strong>{appLabel(i, data.instances)}</strong> — {plainStatus(i).label}
-                </span>
-                <button className="btn" onClick={() => onOpenApp(i)}>
-                  Details
-                </button>
-              </li>
-            ))}
-            {degraded.map((e) => (
-              <li key={e.id} className="row between">
-                <span>
-                  <strong>{e.instanceName}</strong> — {e.url} not reachable{e.note ? `: ${e.note}` : ''}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <section className={`launcher ${re.arranging ? 'arranging' : ''} ${re.dragging ? 'dragging' : ''}`} aria-labelledby="apps-h">
+        )}
+      </header>
+      <div className="home-notices">
+        <TokenAsks c={c} />
+        <DrivesNotice />
+        <RecoveryReminder status={data.system?.recovery} onChanged={() => void c.refresh()} />
+      </div>
+      <section className={`launcher home-apps ${re.arranging ? 'arranging' : ''} ${re.dragging ? 'dragging' : ''}`} aria-labelledby="apps-h">
         <h2 id="apps-h" className="visually-hidden">
           Your apps
         </h2>
-        {re.arranging && (
-          <p className="muted small arrange-hint" role="status">
-            Drag icons to arrange them{spaces.length ? ', or onto a space to move them there' : ''}. Arrow keys move the focused app. Press Done (or Esc) when you are happy.
-          </p>
+        {re.arranging && !folder && (
+          <div className="arrange-bar">
+            <p className="small" role="status">
+              Drag icons to arrange them. <span className="arrange-more">{spaces.length ? 'Drop one on a space to move it there. ' : ''}Arrow keys move the focused app.</span>
+            </p>
+            <button className="btn primary small" onClick={stopArranging}>
+              Done
+            </button>
+          </div>
         )}
-        {moveError && (
+        {moveError && !folder && (
           <p className="error small" role="alert">
             {moveError}
           </p>
@@ -265,45 +233,22 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
           </div>
         ) : (
           <>
-            <ul className={`icons ${re.dropTarget === LOOSE ? 'drop-target' : ''}`} aria-label="Installed apps" ref={re.groupRef(LOOSE)}>
-              {tiles.map((i) => (
+            <ul className="icons" aria-label="Installed apps" ref={re.groupRef(LOOSE)}>
+              {spaces.map((s) => (
+                <FolderTile key={s.id} space={s} apps={tilesOf(s.id)} onOpen={() => setFolderId(s.id)} reorder={re} />
+              ))}
+              {tilesOf(LOOSE).map((i) => (
                 <AppIconTile key={i.id} inst={i} op={c.activeFor(i.id)} all={data.instances} onDetails={() => onOpenApp(i)} reorder={re} />
               ))}
-              {!re.arranging && (
-                <li className="icon-tile add">
-                  <button className="icon-btn" onClick={onGoStore}>
-                    <span className="appicon large add-glyph" aria-hidden="true">
-                      +
-                    </span>
-                    <span className="icon-label">Add app</span>
-                  </button>
-                </li>
-              )}
+              <li className="icon-tile add">
+                <button className="icon-btn" onClick={onGoStore}>
+                  <span className="appicon large add-glyph" aria-hidden="true">
+                    +
+                  </span>
+                  <span className="icon-label">Add app</span>
+                </button>
+              </li>
             </ul>
-            {spaces.map((s) => {
-              const ts = re.orderOf(s.id).map((id) => byId.get(id)).filter((i): i is InstanceSummary => Boolean(i));
-              return (
-                <section key={s.id} ref={re.groupRef(s.id)} className={`space-group ${re.dropTarget === s.id ? 'drop-target' : ''}`} aria-labelledby={`space-h-${s.id}`}>
-                  <div className="space-head">
-                    <h2 id={`space-h-${s.id}`}>{s.name}</h2>
-                    {s.shared && <Pill tone="warn">Shared network</Pill>}
-                    {re.dropTarget === s.id && <span className="small drop-hint">Drop to move here</span>}
-                    <button className="btn on-wallpaper small" onClick={() => setSpaceEdit(s)} aria-label={`Edit space ${s.name}`}>
-                      Edit
-                    </button>
-                  </div>
-                  {ts.length ? (
-                    <ul className="icons" aria-label={`Apps in ${s.name}`}>
-                      {ts.map((i) => (
-                        <AppIconTile key={i.id} inst={i} op={c.activeFor(i.id)} all={data.instances} onDetails={() => onOpenApp(i)} reorder={re} />
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="muted small space-empty">No apps here yet. Drag one here, or edit the space.</p>
-                  )}
-                </section>
-              );
-            })}
             {hidden.length > 0 && (
               <details className="retained-list">
                 <summary className="muted small">
@@ -333,6 +278,9 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
       </section>
       {/* below the icons: it appears once the server has answered, and must not push them away from the pointer */}
       <BackupCard apps={active.length} />
+      {list === 'needs' && needs.length > 0 && <NeedsDialog c={c} needs={needs} onOpenApp={onOpenApp} onClose={() => setList(null)} />}
+      {list === 'updates' && updates.length > 0 && <UpdatesDialog c={c} updates={updates} onClose={() => setList(null)} />}
+      {folder && <FolderWindow c={c} space={folder} apps={tilesOf(folder.id)} error={moveError} onClose={() => setFolderId(null)} onEdit={() => setSpaceEdit(folder)} onOpenApp={onOpenApp} reorder={re} />}
       {spaceEdit && <SpaceDialog c={c} space={spaceEdit === 'new' ? null : spaceEdit} onClose={() => setSpaceEdit(null)} />}
       {pendingMove && (
         <SharedMoveDialog
@@ -359,259 +307,5 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
         </p>
       )}
     </>
-  );
-}
-
-// Decision 210: dropping an app into a shared space puts it on that network, so the drop asks first, in the same words
-// the space dialog uses when sharing is turned on.
-function SharedMoveDialog({ app, space, onCancel, onConfirm }: { app: string; space: SpaceDto; onCancel: () => void; onConfirm: () => void }) {
-  if (!space) return null;
-  const others = space.apps.filter((a) => a.name !== app).map((a) => a.name);
-  return (
-    <Dialog title={`Move ${app} into ${space.name}?`} onClose={onCancel}>
-      <div className="stack">
-        <p>
-          {space.name} shares a network{others.length ? ` with ${others.join(', ')}` : ''}. {app} joins it now, without a restart.
-        </p>
-        <div className="card warn-box" role="note">
-          <p className="small">
-            <strong>Not isolated.</strong> {SHARED_WARNING}
-          </p>
-        </div>
-        <div className="row end">
-          <button type="button" className="btn" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="btn primary" onClick={onConfirm}>
-            Move into {space.name}
-          </button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
-
-function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: InstanceSummary; op?: OperationDto | null; all?: InstanceSummary[]; onDetails: () => void; reorder?: ReturnType<typeof useReorder> }) {
-  const url = openUrl(inst);
-  const arranging = reorder?.arranging ?? false;
-  const canOpen = inst.installState === 'installed' && inst.runtime === 'running' && url && !arranging;
-  // decision 183: the app's own operation first ("Updating…", "Waiting…"), then its plain state
-  const status = op ? tileStatus(op) : plainStatus(inst);
-  // decision 170: with several copies of one app, each tile names its copy on a line of its own
-  const copy = copyName(inst, all);
-  const label = copy ? inst.packageName : appLabel(inst);
-  const fullLabel = copy ? `${label} · ${copy}` : label;
-  // what a screen reader says starts with what the tile shows (#61)
-  const spoken = (does: string, state = status.label) => `${[label, copy, state].filter(Boolean).join(', ')}: ${does} ${inst.name}`;
-  const usageText = inst.usage ? ` · CPU ${inst.usage.cpuPercent}% · ${fmtBytes(inst.usage.memoryBytes)}` : '';
-  const tp = reorder?.tileProps(inst.id);
-  const guard = (e: React.MouseEvent) => {
-    if (reorder?.suppressClick(inst.id) || arranging) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  return (
-    <li
-      ref={tp?.ref}
-      className={`icon-tile instance ${inst.installState} tone-${status.tone} ${op ? 'busy' : ''} ${reorder?.dragging === inst.id ? 'dragging' : ''}`}
-      aria-busy={inst.installState === 'installing' || Boolean(op)}
-      onPointerDown={tp?.onPointerDown}
-      onKeyDown={tp?.onKeyDown}
-      style={tp?.style}
-      data-instance={inst.name}
-    >
-      {canOpen ? (
-        <a className="icon-btn" href={url} target="_blank" rel="noopener noreferrer" aria-label={spoken('open')} title={`${fullLabel} — ${status.label}${usageText}`} onClick={guard} draggable={false}>
-          <InstanceIcon inst={inst} size={64} />
-          <span className="icon-label">{label}</span>{' '}
-          {copy && <span className="icon-copy">{copy}</span>}
-          <span className="icon-status">
-            <span className={`dot tone-${status.tone}`} aria-hidden="true" />
-            <span className="visually-hidden">{status.label}</span>
-          </span>
-        </a>
-      ) : (
-        <button className="icon-btn" onClick={(e) => (arranging || reorder?.suppressClick(inst.id) ? guard(e) : onDetails())} aria-label={arranging ? spoken('move', 'drag to move') : spoken('manage')} title={`${fullLabel} — ${status.label}${usageText}`}>
-          <InstanceIcon inst={inst} size={64} />
-          <span className="icon-label">{label}</span>{' '}
-          {copy && <span className="icon-copy">{copy}</span>}
-          <span className="icon-status small">
-            <span className={`dot tone-${status.tone}`} aria-hidden="true" /> {arranging ? 'drag to move' : status.label}
-          </span>
-        </button>
-      )}
-      {!arranging && (
-        <button className="btn ghost icon more" onClick={onDetails} aria-label={`Details of ${inst.name}`} title="Details and actions">
-          <EllipsisIcon />
-        </button>
-      )}
-      {!arranging && <WidgetLine inst={inst} />}
-      {inst.updateAvailable && !arranging && (
-        <span className="update-dot" title={`Update available: ${updateLine(inst, inst.updateAvailable)}`} aria-label={`Update available for ${inst.name}`}>
-          <ArrowUpIcon />
-        </span>
-      )}
-    </li>
-  );
-}
-
-// Home widget (decision 81): one line of live data under the icon, only when the app declares
-// a widget and the proxied JSON parses. Malformed data hides the line — never an error.
-function WidgetLine({ inst }: { inst: InstanceSummary }) {
-  const [w, setW] = useState<WidgetDto | null | undefined>(undefined);
-  useEffect(() => {
-    if (inst.installState !== 'installed' || inst.runtime !== 'running') {
-      setW(undefined);
-      return;
-    }
-    let live = true;
-    const load = () => {
-      void api
-        .widget(inst.id)
-        .then((v) => live && setW(v))
-        .catch(() => live && setW(null));
-    };
-    load();
-    const t = setInterval(load, 60_000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [inst.id, inst.installState, inst.runtime]);
-  if (!w) return null;
-  const text = w.kind === 'metrics' ? w.items.map((x) => (x.unit ? `${x.label} ${x.value}${x.unit}` : `${x.label} ${x.value}`)).join(' · ') : w.items.map((x) => x.title).join(' · ');
-  if (!text) return null;
-  return (
-    <span className="icon-widget" title={text}>
-      {text}
-    </span>
-  );
-}
-
-function SystemStrip({ m, dockerAvailable }: { m: SystemMetricsDto | null; dockerAvailable: boolean | null }) {
-  const pct = (used: number, total: number) => (total ? Math.min(100, Math.round((used / total) * 100)) : 0);
-  return (
-    <section className="strip" aria-label="System">
-      <Meter label="Processor" value={m ? `${m.cpu.load1.toFixed(2)} load` : '—'} sub={m ? `${m.cpu.cores} cores · up ${fmtUptime(m.uptimeSeconds)}` : 'loading'} pct={m ? Math.min(100, Math.round((m.cpu.load1 / m.cpu.cores) * 100)) : 0} />
-      <Meter label="Memory" value={m ? `${fmtBytes(m.memory.usedBytes)} / ${fmtBytes(m.memory.totalBytes)}` : '—'} sub={m ? `${pct(m.memory.usedBytes, m.memory.totalBytes)}% used` : 'loading'} pct={m ? pct(m.memory.usedBytes, m.memory.totalBytes) : 0} />
-      <Meter label="Storage" value={m?.disk ? `${fmtBytes(m.disk.totalBytes - m.disk.usedBytes)} free` : '—'} sub={m?.disk ? `${pct(m.disk.usedBytes, m.disk.totalBytes)}% of ${fmtBytes(m.disk.totalBytes)} used` : 'loading'} pct={m?.disk ? pct(m.disk.usedBytes, m.disk.totalBytes) : 0} />
-      <div className={`meter ${dockerAvailable === false ? 'bad' : ''}`}>
-        <div className="meter-label">Apps engine</div>
-        <div className="meter-value">{m ? (m.docker.available ? `${m.docker.containersRunning} container${m.docker.containersRunning === 1 ? '' : 's'} running` : 'Not reachable') : '—'}</div>
-        <div className="row">
-          <Pill tone={m ? (m.docker.available ? 'ok' : 'bad') : 'muted'}>
-            <span className="dot" aria-hidden="true" />
-            {m ? (m.docker.available ? 'Docker online' : 'Docker offline') : 'checking'}
-          </Pill>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export function Meter({ label, value, sub, pct }: { label: string; value: string; sub: string; pct: number }) {
-  const level = pct > 90 ? 'hot' : pct > 75 ? 'warm' : '';
-  return (
-    <div className="meter">
-      <div className="meter-label">{label}</div>
-      <div className="meter-value">{value}</div>
-      <div className="bar" aria-hidden="true">
-        <span className={level} style={{ width: `${pct}%` }} />
-      </div>
-      <div className="muted small">{sub}</div>
-    </div>
-  );
-}
-
-// Decision 122: drives that need the operator — mounted by the desktop where Harbor cannot write, or
-// plugged in but not mounted. One quick fix per drive, a dismiss (until the condition changes) and a
-// link to Settings → Storage. Self-polling: the console store does not carry host storage.
-function DrivesCard() {
-  const [devices, setDevices] = useState<HostStorageDto['devices']>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    api.hostStorage().then(
-      (s) => setDevices(s.devices),
-      () => {},
-    );
-  }, []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 10_000);
-    return () => clearInterval(t);
-  }, [load]);
-  const shown = devices.filter((d) => d.attention && !d.dismissed);
-  if (!shown.length) return null;
-  const fix = (d: HostStorageDto['devices'][number]) => {
-    setBusy(d.name);
-    setError(null);
-    (d.attention === 'foreign' ? api.takeoverDevice(d.name) : api.mountDevice(d.name)).then(
-      () => {
-        let tries = 0;
-        const t = setInterval(() => {
-          tries += 1;
-          api.deviceStatus(d.name).then(
-            (st) => {
-              if (st.state === 'mounted' || st.state === 'failed' || tries >= 20) {
-                clearInterval(t);
-                setBusy(null);
-                if (st.state === 'failed') setError(st.message);
-                load();
-              }
-            },
-            () => {
-              clearInterval(t);
-              setBusy(null);
-            },
-          );
-        }, 1500);
-      },
-      (e: Error) => {
-        setBusy(null);
-        setError(e.message);
-      },
-    );
-  };
-  return (
-    <section className="card attention" aria-labelledby="drives-h">
-      <div className="row between wrap">
-        <h2 id="drives-h">{shown.length === 1 ? 'A drive needs attention' : `${shown.length} drives need attention`}</h2>
-        <a className="small" href="#/settings/storage">
-          Manage drives
-        </a>
-      </div>
-      <ul className="plain">
-        {shown.map((d) => {
-          const label = d.label ?? d.name;
-          return (
-            <li key={d.name} className="row between wrap">
-              <span>
-                <strong>{label}</strong> —{' '}
-                {d.attention === 'foreign' ? `mounted by your desktop at ${d.mountpoint}, where apps cannot use it` : 'plugged in but not mounted'}
-              </span>
-              <span className="row">
-                <button className="btn primary" disabled={busy !== null} onClick={() => fix(d)} aria-busy={busy === d.name} aria-label={d.attention === 'foreign' ? `Let Harbor manage ${label}` : `Mount ${label}`}>
-                  {busy === d.name ? (
-                    <>
-                      <span className="spin" aria-hidden="true" /> {d.attention === 'foreign' ? 'Taking over…' : 'Mounting…'}
-                    </>
-                  ) : d.attention === 'foreign' ? (
-                    `Let Harbor manage ${label}`
-                  ) : (
-                    'Mount'
-                  )}
-                </button>
-                <button className="btn ghost" disabled={busy !== null} onClick={() => void api.dismissDevice(d.name).then(load)} aria-label={`Dismiss the notice about ${label}`} title="Hide until this changes">
-                  ×
-                </button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      {error && <p className="error small">{error}</p>}
-    </section>
   );
 }

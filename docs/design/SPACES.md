@@ -8,10 +8,14 @@ a shared network is an **explicit, insecure opt-in** for operators who know what
 
 ## 1. What the operator sees
 
-- **Home → New space** makes a space in two steps (since 0.59.0): its name, then its apps, with a search box from 7 apps
+- **Home → ⋯ → New space** makes a space in two steps (since 0.59.0): its name, then its apps, with a search box from 7 apps
   on. The name box and the search box are never on screen together: people took the name for a search. *Edit* opens on
   the apps; *Rename* leads to the name. An app is in at most one space.
-  Home shows each space as its own section under the apps that are in none.
+  Home shows each space as a folder before the apps that are in none (since 0.59.0; a section under them before). The
+  folder's tile has up to nine small icons and a red dot when an app inside needs the operator. It opens as a window with
+  the apps, *Edit*, and the *Shared network* mark. Folders stand in the order the spaces were made.
+- **Moving apps**: drag one onto a folder, or open the folder and drag it out of the window; on the keyboard, *Edit*. A
+  shared space asks before it takes an app (decision 210).
 - A space is **grouping only** by default: nothing about the apps' networks changes.
 - **Share a network** (under *Advanced*, off by default) puts every app of the space on one private network.
   Turning it on asks for a confirmation that says what it costs, in these words:
@@ -66,4 +70,5 @@ Harbor's login gate (decision 194) containers do not join: peers reach the servi
 - Endpoint-only sharing (only endpoint services join, databases stay private). The link model already covers one
   app reaching one endpoint; a space-wide version can come later.
 - Per-space backup/start/stop actions, per-space access for other users.
-- Arranging tiles inside a space section (the saved launcher order applies; *Arrange* moves apps outside spaces).
+- Dragging an app from one open folder straight into another (drag it out first, or use *Edit*), and arranging the folders
+  themselves.

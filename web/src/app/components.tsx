@@ -89,7 +89,19 @@ export function Dialog({ title, children, onClose, wide = false, bare = null }: 
   }, [opener]);
   if (bare !== null)
     return (
-      <dialog ref={ref} className={`dialog ${bare}`} aria-label={title} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <dialog
+        ref={ref}
+        className={`dialog ${bare}`}
+        aria-label={title}
+        onMouseDown={(e) => {
+          // outside the panel, and not on the scrollbar of a dialog that scrolls
+          const box = e.currentTarget.getBoundingClientRect();
+          const onScrollbar = e.clientX < box.right && e.clientX >= box.left + e.currentTarget.clientLeft + e.currentTarget.clientWidth;
+          if (e.target !== e.currentTarget || onScrollbar) return;
+          e.preventDefault(); // the browser would take the focus away from where it goes back to
+          onClose();
+        }}
+      >
         {children}
       </dialog>
     );

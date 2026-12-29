@@ -8,9 +8,9 @@ a nicer client of it, not a second engine.
 
 | From | Pattern | Harbor version |
 |---|---|---|
-| umbrelOS | Home is a launcher: app icons in a grid, one tap opens the app; app store cards with icon, name, tagline, category and a gallery; app page with description, developer, website, release notes | **Home** = installed apps as icon tiles with status dots and quick actions; **App Store** = catalog cards from package `presentation` metadata; app **drawer** with details |
+| umbrelOS | Home is a launcher: app icons in a grid, one tap opens the app; app store cards with icon, name, tagline, category and a gallery; app page with description, developer, website, release notes | **Home** = installed apps as icons, spaces as folders; a state under the name only when it is not "Running" (0.59.0); **App Store** = catalog cards from package `presentation` metadata; app **drawer** with details |
 | umbrelOS | Command-K palette, right-click menus, "every click feels considered" | Search field that filters both installed and store; keyboard focus everywhere; context actions in a `…` menu per tile |
-| HexOS Command Deck | System health cards (processor, memory, network, storage) with drill-down; plain vocabulary ("Apps", "Storage", not "VDEV") | **System** strip on Home: CPU, memory, disk, Docker, with a detail sheet; states in plain words with the technical code one tap away |
+| HexOS Command Deck | System health cards (processor, memory, network, storage) with drill-down; plain vocabulary ("Apps", "Storage", not "VDEV") | One line under the greeting on Home (processor, memory, free space, or "Docker is offline") that leads to Settings → Overview; states in plain words with the technical code one tap away |
 | HexOS | Guided wizards, mobile-optimized dialogs | Install and Publish are step dialogs (choose → review plan → progress → done) that work at phone width |
 | Both | Dark, calm palette; large touch targets; wallpaper/tinted background | Dark theme by default, light theme via system preference; soft surfaces, one accent |
 
@@ -21,7 +21,7 @@ a cloud relay for remote access (Harbor's remote path is the tailnet), hidden "e
 
 ```
 Sidebar (desktop) / bottom tabs (phone)
-├── Home        system strip · installed apps grid (tiles) · attention list (needs action / degraded)
+├── Home        greeting · one line about the machine · "3 apps need you" and "2 updates" (windows) · icons: folders, apps, Add app (section 7d)
 ├── App Store   search · category chips · cards (icon, name, tagline) · install page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · sections *Apps / Backup places / Your repositories* (a table, one "⋯" menu per row; cards when it is narrow) · catalog line + refresh icon under the title (decision 164)
 ├── Who can open my apps  three cards (home network, Tailscale, internet) · search by app or address · one table: app, Home, Tailscale, Internet, Asks for, Change/Fix, problems first (`#/publishing`; replaces the groups of decision 189 and Settings → Who can reach my apps)
 ├── Platform    Docker, Cockpit, Portainer, Tailscale, Proxy cards with real state, links and the exact next step
@@ -76,7 +76,7 @@ Rules: files are read only from the package directory (contained paths, bounded 
 nosniff` and, for SVG, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. No
 remote images. The UI never renders package text as HTML.
 
-## 4. System strip
+## 4. The numbers of this machine (Home's line, Settings → Overview)
 
 `GET /v1/system/metrics`: CPU load (1/5/15 min, cores), memory (total/used), root filesystem
 (total/used), Docker (available, version, containers running/total from Harbor's own records), uptime.
@@ -100,7 +100,7 @@ Harbor's sections and what they call: Account (`PUT /v1/account/password`), Remo
 `PUT/DELETE /v1/ui-exposure`), Public addresses (tool state), Storage (`GET /v1/host/storage`,
 `GET/POST /v1/host/folders`, device mount/unmount + status, `PUT /v1/host/storage/policy` for the
 auto-mount/auto-start toggles), Appearance (theme + wallpaper, per browser), Advanced access (SSH line, CLI),
-About. Home is a launcher: icon grid with labels and a status dot, "⋯" for the drawer, retained apps folded.
+About. Home is a launcher: icon grid with labels, "⋯" for the drawer, retained apps folded (section 7d).
 The install page (decision 156) is summaries, not forms: *Storage* (where the whole app lives, free space, "Encrypted") and *Access* (who can reach it) each show the current choice in plain words with a *Change* button; name, own passphrase, own folders and technical details sit under *Advanced*; the footer says what happens after Install. Own folders use a folder picker (places = disks + removable drives + Harbor data folder; navigate; create folder) with a
 "type a path" fallback. An app whose drive left shows "Needs its drive" on Home and a banner with
 "Use this folder instead" (adopt) in its drawer.
@@ -111,7 +111,7 @@ macOS is the visual reference for this pass (Apple HIG: clarity, deference, dept
 wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt spacing, icon corners at
 22.5%, spring-like easing kept under 250 ms, a lock-screen clock over the login card.
 
-- **Launcher**: hold (touch) or drag (mouse) an icon to move it; *Arrange* toggles a jiggle mode with keyboard
+- **Launcher**: hold (touch) or drag (mouse) an icon to move it; *⋯ → Arrange* toggles a jiggle mode with keyboard
   moves (arrow keys) and *Done*. Order is saved on the daemon (`PUT /v1/appearance/home`).
 - **Customize…** in the app drawer: display name and icon (app's own, emoji/letters on a colour, or a
   picture). Saved per installation (`PUT /v1/instances/{id}/appearance`), shown everywhere (tiles, drawer,
@@ -165,6 +165,31 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
   everything went well, and the page always scrolls past it. A failure or a value shown once stays open.
 - **Plain status first**: what a tool is good for now; addresses, modes and commands behind *Technical details*.
 - **Loaded when opened**: Settings and the terminal are separate files (`lazy-page.tsx`).
+
+## 7d. Home with many apps (0.59.0)
+
+With 26 apps and three spaces, the old Home was cards first and icons below the fold. The order now:
+
+| Part | What it is | Where |
+|---|---|---|
+| Header | greeting, one quiet line of facts, small buttons only when there is something | `pages/Home.tsx`, words in `home-text.ts` (pure) |
+| *n apps need you* | broken apps and addresses, each app once, in plain words → *Details* or *Addresses* | `home/HomeLists.tsx` |
+| *n updates* | the old updates card, in a window | `home/HomeLists.tsx` |
+| One line each | a program asks, a drive, the recovery words; more than one of a kind → *Show them* | `HomeNotice.tsx` |
+| Icons | one list: folders (spaces), apps in the saved order, *Add app* | `home/AppIconTile.tsx`, `home/Folder.tsx` |
+| Under the icons | hidden and removed apps, *Nothing is backed up* | |
+
+- **What waits for a decision stays in sight** (a line), what can wait is a button. *Nothing is backed up* stays under the
+  icons: the server answers late, and a line above them would push the icons away from the pointer.
+- **Quiet when all is well**: an app that runs shows its name only. Colour is never alone: a folder's red dot is also in its
+  spoken name (*Work, 6 apps, 1 needs you*).
+- **Docker offline** is one sentence for the machine, not one problem per app.
+- **An open folder** is a `<dialog>` as large as the window, with a panel in it: the dialog scrolls, so an app can be
+  dragged out of the panel without being cut off. Outside the panel means "out of the space" (`OpenPanel` in `reorder.ts`).
+  Esc puts a lifted icon back, then leaves Arrange, then closes the folder.
+- **The windows of Home close when something starts**, because the queue panel shows its progress behind them.
+- **Columns** come from the width: about six on a laptop, eight from 1800 px, four on a phone. Names take two lines.
+- **Icons stand on white** on Home: many are drawn for a light page (a black mark on a dark tile disappears).
 
 ## 8. Advanced access, troubleshoot, security (added 2026-09-15, v0.7.0)
 

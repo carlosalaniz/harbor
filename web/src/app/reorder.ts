@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
 // Drag to arrange, the way a phone's home screen does: press and move (mouse), or hold then move (touch),
 // or use Arrange mode with the keyboard. Tiles glide into place (FLIP) and the final order is committed once.
 // Tiles live in groups (Home: the main grid and one per space, decision 210). Inside its own group a tile moves
 // live; over another group that group lights up as the drop target, and the drop hands the move to `onMove`.
+// A space is a folder: closed, its tile in the main grid is the drop area; open, its apps stand in a window over the
+// page, and a drop outside that window takes the app out.
 export interface ReorderGroup {
   key: string;
   ids: string[];
+}
+
+// The window of an open folder: the group it shows, and the group that everything outside of it stands for.
+export interface OpenPanel {
+  group: string;
+  outside: string;
 }
 
 // A tile dropped on another group: `order` is the whole launcher order with the tile already in its new place.
@@ -24,23 +32,20 @@ export interface Reorder {
   arranging: boolean;
   setArranging: (on: boolean) => void;
   groupRef: (group: string) => (el: HTMLElement | null) => void;
+  panelRef: RefObject<HTMLDivElement | null>; // the open folder's window; the dialog around it is what scrolls
   tileProps: (id: string) => { ref: (el: HTMLElement | null) => void; onPointerDown: (e: ReactPointerEvent) => void; onKeyDown: (e: React.KeyboardEvent) => void; style: React.CSSProperties | undefined; 'data-dragging': boolean | undefined };
   suppressClick: (id: string) => boolean; // true right after a drag, so the tile's click does not open the app
 }
 
 const HOLD_MS = 320;
 const MOVE_PX = 6;
-const GROUP_SLACK_PX = 12; // a group's drop area reaches a little past its edges
 const EDGE_PX = 64; // a drag this close to the top or bottom of the window scrolls the page
 const EDGE_SPEED = 14; // px per frame at the very edge
-
-// Rectangles in page coordinates, so a drag survives the page scrolling under it (a space below the fold).
-const pageRect = (r: DOMRect) => new DOMRect(r.left + window.scrollX, r.top + window.scrollY, r.width, r.height);
 
 type Groups = Record<string, string[]>;
 const toGroups = (gs: ReorderGroup[]): Groups => Object.fromEntries(gs.map((g) => [g.key, g.ids.slice()]));
 
-export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) => void, onMove?: (move: GroupMove) => void): Reorder {
+export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) => void, onMove?: (move: GroupMove) => void, panel: OpenPanel | null = null): Reorder {
   const keys = groups.map((g) => g.key);
   const props = toGroups(groups);
   const propsRef = useRef(props);
@@ -56,6 +61,9 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const els = useRef(new Map<string, HTMLElement>());
   const groupEls = useRef(new Map<string, HTMLElement>());
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const openPanel = useRef(panel);
+  openPanel.current = panel;
   // measured when a drag starts: the slots of the dragged tile's own group (they do not move while its tile count is
   // constant), every other group's tiles (for the insertion point) and every group's area
   const slots = useRef<DOMRect[]>([]);
@@ -79,14 +87,28 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
   const shown = dragging ? local : props;
   const groupOf = (g: Groups, id: string) => Object.keys(g).find((k) => g[k]!.includes(id)) ?? null;
 
+  // What scrolls under a tile: the open folder's dialog, or the page. Rectangles and the pointer are measured in its
+  // own coordinates, so a drag survives a scroll under it.
+  const panelScroller = () => panelRef.current?.closest('dialog') ?? null;
+  const inPanel = (group: string) => openPanel.current?.group === group && panelRef.current !== null;
+  const scrolled = (within: boolean) => {
+    const el = within ? panelScroller() : null;
+    return el ? { x: el.scrollLeft, y: el.scrollTop } : { x: window.scrollX, y: window.scrollY };
+  };
+  const pageRect = (el: HTMLElement): DOMRect => {
+    const r = el.getBoundingClientRect();
+    const s = scrolled(panelRef.current?.contains(el) ?? false);
+    return new DOMRect(r.left + s.x, r.top + s.y, r.width, r.height);
+  };
+
   // Slot rectangles: where each tile sits in the grid, ignoring the lift transform of the dragged one.
   const slotRect = (id: string, el: HTMLElement): DOMRect => {
-    if (id !== (press.current?.active ? press.current.id : null)) return pageRect(el.getBoundingClientRect());
+    if (id !== (press.current?.active ? press.current.id : null)) return pageRect(el);
     const t = el.style.transform;
     el.style.transform = 'none';
-    const r = el.getBoundingClientRect();
+    const r = pageRect(el);
     el.style.transform = t;
-    return pageRect(r);
+    return r;
   };
 
   // FLIP: before the browser paints a new order, move every tile from where it was to where it is now, then release.
@@ -112,15 +134,12 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     prevRects.current = next;
   }, [shownKey, dragging]);
 
-  const rectsOf = (ids: string[]) =>
-    ids.map((id) => {
-      const el = els.current.get(id);
-      return el ? slotRect(id, el) : new DOMRect(0, 0, 0, 0);
-    });
+  // the apps of a closed folder have no tile on the page: a drop there goes to the end
+  const rectsOf = (ids: string[]) => ids.map((id) => els.current.get(id)).flatMap((el, i) => (el ? [slotRect(ids[i]!, el)] : []));
   const measure = (group: string) => {
     slots.current = rectsOf(orderRef.current[group] ?? []);
     otherSlots.current = new Map(Object.entries(orderRef.current).filter(([k]) => k !== group).map(([k, ids]) => [k, rectsOf(ids)]));
-    groupRects.current = new Map([...groupEls.current].map(([k, el]) => [k, pageRect(el.getBoundingClientRect())]));
+    groupRects.current = new Map([...groupEls.current].map(([k, el]) => [k, pageRect(el)]));
   };
   const stopTouchScroll = (e: TouchEvent) => e.preventDefault();
 
@@ -164,11 +183,17 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
   // Which other group is the pointer over, and where in it would the tile land? null: its own group (or none).
   const overOther = (p: { group: string }, x: number, y: number): { group: string; index: number } | null => {
     if (!onMove) return null;
+    if (inPanel(p.group)) {
+      const r = panelRef.current!.getBoundingClientRect();
+      const { x: px, y: py } = pointer.current;
+      const inside = px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
+      return inside ? null : { group: openPanel.current!.outside, index: Infinity };
+    }
+    // a folder's tile stands inside the main grid, so the folders are asked first
     for (const [k, r] of groupRects.current) {
-      if (x < r.left - GROUP_SLACK_PX || x > r.right + GROUP_SLACK_PX || y < r.top - GROUP_SLACK_PX || y > r.bottom + GROUP_SLACK_PX) continue;
-      if (k === p.group) return null;
+      if (k === p.group || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
       const rs = otherSlots.current.get(k) ?? [];
-      let index = rs.length;
+      let index = rs.length || Infinity;
       let bestD = Infinity;
       rs.forEach((s, i) => {
         const d = Math.hypot(x - (s.left + s.width / 2), y - (s.top + s.height / 2));
@@ -187,8 +212,9 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     const update = () => {
       const p = press.current;
       if (!p?.active) return;
-      const x = pointer.current.x + window.scrollX;
-      const y = pointer.current.y + window.scrollY;
+      const s = scrolled(inPanel(p.group));
+      const x = pointer.current.x + s.x;
+      const y = pointer.current.y + s.y;
       setOffset({ x: x - p.x, y: y - p.y });
       const other = overOther(p, x, y);
       if (other) {
@@ -226,7 +252,8 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
       if (!p || e.pointerId !== p.pointerId) return;
       pointer.current = { x: e.clientX, y: e.clientY };
       if (!p.active) {
-        if (Math.hypot(e.clientX + window.scrollX - p.x, e.clientY + window.scrollY - p.y) > MOVE_PX) {
+        const s = scrolled(inPanel(p.group));
+        if (Math.hypot(e.clientX + s.x - p.x, e.clientY + s.y - p.y) > MOVE_PX) {
           p.moved = true;
           if (p.touch && !arranging) {
             // a finger that moves before the hold completes is scrolling, not arranging
@@ -240,7 +267,7 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
       update();
     };
     const onScroll = () => update();
-    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true }); // capture: a dialog's scroll does not bubble
     const onUp = (e: PointerEvent) => {
       if (press.current && e.pointerId === press.current.pointerId) finish(true);
     };
@@ -249,7 +276,7 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     return () => {
-      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll, { capture: true });
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -261,28 +288,36 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     if (dragging && press.current?.active) measure(press.current.group);
   }, [dragging]);
 
-  // while a tile is lifted, near the top or bottom edge the page scrolls itself, faster the closer the pointer is
+  // while a tile is lifted, near the top or bottom edge the page (or the open folder) scrolls itself, faster the closer the pointer is
   // (never past the page's own end: the lifted tile follows the pointer and would otherwise stretch the page forever)
   useEffect(() => {
     if (!dragging) return;
-    const end = document.documentElement.scrollHeight - window.innerHeight;
+    const box = press.current && inPanel(press.current.group) ? panelScroller() : null;
+    const scroller = box ?? document.documentElement;
+    const end = scroller.scrollHeight - scroller.clientHeight;
     let frame = 0;
     const edgeScroll = () => {
       frame = requestAnimationFrame(edgeScroll);
       const y = pointer.current.y;
       const dy = y < EDGE_PX ? -EDGE_SPEED * (1 - y / EDGE_PX) : y > window.innerHeight - EDGE_PX ? EDGE_SPEED * (1 - (window.innerHeight - y) / EDGE_PX) : 0;
-      if (dy < 0 || (dy > 0 && window.scrollY < end)) window.scrollBy(0, Math.round(dy) || Math.sign(dy));
+      if (dy < 0 || (dy > 0 && scroller.scrollTop < end)) scroller.scrollBy(0, Math.round(dy) || Math.sign(dy));
     };
     frame = requestAnimationFrame(edgeScroll);
     return () => cancelAnimationFrame(frame);
   }, [dragging]);
 
   useEffect(() => {
-    if (!arranging) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setArranging(false);
+    if (!arranging && !dragging) return;
+    // Esc puts a lifted tile back, then leaves Arrange; the folder around it closes with the next one
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (press.current?.active) finish(false);
+      else setArranging(false);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [arranging]);
+  }, [arranging, dragging, finish]);
 
   const moveBy = (id: string, delta: number) => {
     const g = groupOf(propsRef.current, id);
@@ -308,7 +343,8 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
       const group = groupOf(propsRef.current, id);
       if (group === null) return;
       const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
-      press.current = { id, group, x: e.clientX + window.scrollX, y: e.clientY + window.scrollY, pointerId: e.pointerId, touch, timer: null, active: false, moved: false };
+      const s = scrolled(inPanel(group));
+      press.current = { id, group, x: e.clientX + s.x, y: e.clientY + s.y, pointerId: e.pointerId, touch, timer: null, active: false, moved: false };
       pointer.current = { x: e.clientX, y: e.clientY };
       if (touch && !arranging) {
         // hold to lift (and enter Arrange mode so the next drags are immediate)
@@ -354,6 +390,7 @@ export function useReorder(groups: ReorderGroup[], onCommit: (order: string[]) =
     arranging,
     setArranging,
     groupRef,
+    panelRef,
     tileProps,
     suppressClick: (id) => justDragged.current === id,
   };

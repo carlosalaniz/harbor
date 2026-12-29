@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
-import { ADMIN, approve, clearTray, dismissRecovery, installFromStore, login, tab, trayDone, withoutPassword } from './helpers.js';
+import { ADMIN, approve, clearTray, dismissRecovery, folderTile, homeMenu, installFromStore, login, openFolder, tab, trayDone, withoutPassword } from './helpers.js';
 import { fakeControl, PORT_2 } from './halves.js';
 
 // Half 2 of the console's tests (halves.ts): permissions and options of an app, the queue, Tailscale and the VPN,
@@ -866,7 +866,7 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   const loose = page.locator('.icons[aria-label="Installed apps"] .icon-tile.instance');
   await expect.poll(() => loose.count()).toBeGreaterThanOrEqual(2);
   const before = await loose.count();
-  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  await homeMenu(page, 'New space');
   const dlg = page.getByRole('dialog', { name: 'New space' });
   await dlg.getByLabel('Name of the space', { exact: true }).fill('Productivity');
   await dlg.getByRole('button', { name: 'Next: choose apps', exact: true }).click();
@@ -883,7 +883,10 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   await pick.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
   await create.click();
   await expect(pick).toBeHidden();
-  const group = page.getByRole('region', { name: 'Productivity' });
+  const tile = folderTile(page, 'Productivity');
+  await expect(tile.getByRole('button')).toHaveAccessibleName('Productivity, 2 apps');
+  await expect(tile.locator('.folder-face .appicon')).toHaveCount(2);
+  const group = await openFolder(page, 'Productivity');
   await expect(group.getByText('Shared network', { exact: true })).toBeVisible();
   const inSpace = page.getByRole('list', { name: 'Apps in Productivity' }).locator('.icon-tile.instance');
   await expect(inSpace).toHaveCount(2);
@@ -895,13 +898,14 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   await expect(card.locator('code').first()).toHaveText(/^http:\/\/[a-z][a-z0-9-]*:\d+$/);
   await expect(card).toContainText('Shared network: not isolated');
   await expect(page.getByRole('tab', { name: 'Network', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape'); // closes the app's window; the folder under it stays
   // delete: the apps stay installed and go back to the main grid
   await group.getByRole('button', { name: 'Edit space Productivity', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Productivity' });
   await edit.getByRole('button', { name: 'Delete space', exact: true }).click();
   await edit.getByRole('button', { name: 'Delete Productivity? Apps stay installed', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Productivity' })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(tile).toHaveCount(0);
   await expect(loose).toHaveCount(before);
 });
 
@@ -916,7 +920,7 @@ test('0.59.0: New space — a name, then the apps with a search box; Back keeps 
     await route.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra.map((displayName, n) => ({ ...like, id: `inst-extra-${n}`, name: `extra-${n}`, displayName }))] } });
   });
   await login(page);
-  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  await homeMenu(page, 'New space');
   const first = page.getByRole('dialog', { name: 'New space' });
   const nameBox = first.getByLabel('Name of the space', { exact: true });
   await expect(nameBox).toBeFocused();
@@ -947,23 +951,24 @@ test('0.59.0: New space — a name, then the apps with a search box; Back keeps 
   await pick.getByRole('button', { name: 'Create space', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // the same name again stops before the apps
-  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  await homeMenu(page, 'New space');
   await nameBox.fill('evenings');
   await expect(first.getByRole('alert')).toContainText('There is already a space called evenings');
   await expect(first.getByRole('button', { name: 'Next: choose apps', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
   // rename, then delete
+  await openFolder(page, 'Evenings');
   await page.getByRole('button', { name: 'Edit space Evenings', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Evenings' });
   await edit.getByRole('button', { name: 'Rename', exact: true }).click();
   await edit.getByLabel('Name of the space', { exact: true }).fill('Weekends');
   await edit.getByRole('button', { name: 'Done', exact: true }).click();
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Weekends' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Weekends', exact: true })).toBeVisible(); // the open folder has its new name
   await page.getByRole('button', { name: 'Edit space Weekends', exact: true }).click();
   await page.getByRole('button', { name: 'Delete space', exact: true }).click();
   await page.getByRole('button', { name: 'Delete Weekends? Apps stay installed', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Weekends' })).toHaveCount(0);
+  await expect(folderTile(page, 'Weekends')).toHaveCount(0);
 });
 
 test('decision 210: drag an app onto a space and back out; a drop into a shared space asks first', async ({ page }) => {
@@ -993,53 +998,147 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
     await page.mouse.up();
   };
-  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  await homeMenu(page, 'New space');
   const dlg = page.getByRole('dialog', { name: 'New space' });
   await dlg.getByLabel('Name of the space', { exact: true }).fill('Dragged');
   await dlg.getByRole('button', { name: 'Next: choose apps', exact: true }).click();
   await page.getByRole('button', { name: 'Create space', exact: true }).click(); // no apps yet is fine
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const group = page.getByRole('region', { name: 'Dragged' });
-  await expect(group.getByText(/No apps here yet/)).toBeVisible();
+  const tileOf = folderTile(page, 'Dragged');
+  const open = await openFolder(page, 'Dragged');
+  await expect(open.getByText(/No apps here yet/)).toBeVisible();
+  await page.mouse.click(5, 5); // a click outside closes it
+  await expect(open).toHaveCount(0);
+  await expect(tileOf.getByRole('button')).toBeFocused();
   const inSpace = page.getByRole('list', { name: 'Apps in Dragged' }).locator('.icon-tile.instance');
   // into the space
   const name = (await loose.first().getAttribute('data-instance'))!;
-  await drag(loose.first(), group);
+  await drag(loose.first(), tileOf);
+  await expect(tileOf.getByRole('button')).toHaveAccessibleName('Dragged, 1 app');
+  await openFolder(page, 'Dragged');
   await expect(inSpace).toHaveCount(1);
   await expect(inSpace.first()).toHaveAttribute('data-instance', name);
   expect(page.context().pages().length).toBe(1);
   // survives a reload (the daemon has it)
   await page.reload();
   await login(page);
+  await openFolder(page, 'Dragged');
   await expect(inSpace).toHaveCount(1);
-  // back out to the main grid
-  await drag(inSpace.first(), page.locator('.icons[aria-label="Installed apps"]'));
-  await expect(page.getByRole('list', { name: 'Apps in Dragged' })).toHaveCount(0);
+  // a lifted app goes back with Esc, and the folder stays open
+  const lifted = (await inSpace.first().boundingBox())!;
+  await page.mouse.move(lifted.x + 60, lifted.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(lifted.x + 60, 20, { steps: 8 });
+  await expect(open.getByRole('status')).toHaveText('Let go to take it out of this space.');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(open.getByRole('status')).toHaveCount(0);
+  await expect(inSpace).toHaveCount(1);
+  // out of the window: back to the main grid
+  await page.mouse.move(lifted.x + 60, lifted.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(lifted.x + 60, 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(open.getByText(/No apps here yet/)).toBeVisible();
   await expect(page.locator(`.icons[aria-label="Installed apps"] .icon-tile[data-instance="${name}"]`)).toHaveCount(1);
   // a shared space: the drop asks, Cancel leaves the app where it was, Move puts it in
-  await group.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
+  await open.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Dragged' });
   await edit.getByText('Advanced: let these apps talk to each other', { exact: true }).click();
   await edit.getByRole('checkbox', { name: /Share a network/ }).check();
   await edit.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(edit).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(open).toHaveCount(0);
   const tile = page.locator(`.icons[aria-label="Installed apps"] .icon-tile[data-instance="${name}"]`);
-  await drag(tile, group);
+  await drag(tile, tileOf);
   const ask = page.getByRole('dialog', { name: `Move ${name} into Dragged?` });
   await expect(ask.getByRole('note')).toContainText('databases included');
   await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(ask).toBeHidden();
   await expect(tile).toHaveCount(1);
-  await expect(page.getByRole('list', { name: 'Apps in Dragged' })).toHaveCount(0);
-  await drag(tile, group);
+  await expect(tileOf.getByRole('button')).toHaveAccessibleName('Dragged, no apps');
+  await drag(tile, tileOf);
   await ask.getByRole('button', { name: 'Move into Dragged', exact: true }).click();
+  await openFolder(page, 'Dragged');
   await expect(inSpace).toHaveCount(1);
   // clean up: the app goes back to the main grid
-  await group.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
+  await open.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
   await edit.getByRole('button', { name: 'Delete space', exact: true }).click();
   await edit.getByRole('button', { name: 'Delete Dragged? Apps stay installed', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Dragged' })).toHaveCount(0);
+  await expect(tileOf).toHaveCount(0);
+});
+
+test('Home with many apps: folders first, one button for what needs you, and the first icons are on the screen', async ({ page }) => {
+  // 26 apps in all: two spaces of six (one app failed), an address that does not answer, an app that does not
+  const names = ['Photo Album', 'Film Shelf', 'Recipe Book', 'Reading List', 'Home Budget', 'Garden Diary', 'Chess Club', 'Weather Station', 'Music Room', 'Tax Papers', 'Team Chat', 'Code Forge', 'Wiki', 'Calendar', 'Shopping List', 'Bookmarks', 'Backups Viewer', 'Speed Test', 'Notes Two', 'Drawings', 'Map Room', 'Radio', 'Podcasts', 'Family Tree', 'Car Log', 'Feeds'];
+  const id = (n: number) => `inst-many-${n}`;
+  await page.route('**/v1/instances', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const like = ((await res.json()) as { items: Record<string, unknown>[] }).items.find((i) => i['installState'] === 'installed' && i['runtime'] === 'running')!;
+    const items = names.map((displayName, n) => ({ ...like, id: id(n), name: `many-${n}`, displayName, updateAvailable: null, hiddenFromHome: false, links: [], readiness: n === 20 ? 'unhealthy' : 'healthy', installState: n === 7 ? 'failed' : 'installed' }));
+    await route.fulfill({ response: res, json: { items } });
+  });
+  await page.route('**/v1/spaces', async (route) => {
+    const space = (sid: string, name: string, from: number) => ({ id: sid, name, shared: false, network: null, conflicts: [], apps: [0, 1, 2, 3, 4, 5].map((k) => ({ instanceId: id(from + k), name: `many-${from + k}`, addresses: [] })) });
+    await route.fulfill({ json: { items: [space('aaaa1111', 'Evenings', 0), space('bbbb2222', 'Work', 6)] } });
+  });
+  await page.route('**/v1/exposures', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    const bad = { id: 'exp-many', instanceId: id(21), instanceName: 'many-21', endpointId: 'web', via: 'public', url: 'https://radio.example.org/', hostname: 'radio.example.org', port: 443, protection: 'none', state: 'degraded', observedAt: new Date().toISOString(), note: 'not reachable: getaddrinfo ENOTFOUND radio.example.org', isPrimary: false };
+    await route.fulfill({ response: res, json: { ...body, items: [bad] } });
+  });
+  await login(page);
+  const grid = page.getByRole('list', { name: 'Installed apps' });
+  await expect(grid.locator('.icon-tile.instance')).toHaveCount(14);
+  await expect(grid.locator('.icon-tile').first()).toHaveAttribute('data-space', 'Evenings'); // folders come first
+  for (const [width, height, perRow] of [[1440, 900, 6], [390, 844, 4]] as const) {
+    await page.setViewportSize({ width, height });
+    const tops = await grid.locator('.icon-tile .icon-label').evaluateAll((els) => els.map((e) => [Math.round(e.closest('.icon-tile')!.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().bottom)]));
+    expect(tops.filter(([top]) => top === tops[0]![0]).length, `icons in a row at ${width}`).toBe(perRow);
+    expect(tops[perRow - 1]![1], `first row at ${width}`).toBeLessThan(height - 80);
+    expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // an app that runs says nothing under its name; one that does not answer does
+  await expect(grid.locator('[data-instance="many-22"] .icon-status')).toHaveCount(0);
+  await expect(grid.locator('[data-instance="many-20"] .icon-status')).toHaveText('Not answering');
+  // the folder with the failed app says so, by a dot and in words
+  await expect(folderTile(page, 'Evenings').locator('.folder-dot')).toHaveCount(0);
+  await expect(folderTile(page, 'Work').locator('.folder-dot')).toBeVisible();
+  await expect(folderTile(page, 'Work').getByRole('button')).toHaveAccessibleName('Work, 6 apps, 1 needs you');
+  // the keyboard: Enter opens the folder on its first app, Esc closes it and the focus is back
+  await folderTile(page, 'Work').getByRole('button').focus();
+  await page.keyboard.press('Enter');
+  const work = page.getByRole('dialog', { name: 'Work', exact: true });
+  await expect(work.locator('.icon-tile .icon-btn').first()).toBeFocused();
+  await expect(work.locator('[data-instance="many-7"] .icon-status')).toHaveText('Failed');
+  await page.keyboard.press('Escape');
+  await expect(work).toHaveCount(0);
+  await expect(folderTile(page, 'Work').getByRole('button')).toBeFocused();
+  // Arrange reaches into a folder; Esc leaves Arrange first, then the folder
+  await homeMenu(page, 'Arrange');
+  await openFolder(page, 'Work');
+  await expect(work.getByRole('status')).toContainText('Drag an app out of this window');
+  await page.keyboard.press('Escape');
+  await expect(work.getByRole('status')).toHaveCount(0);
+  await expect(work).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(work).toHaveCount(0);
+  // three apps need the operator: what is wrong in plain words, and the way there
+  await page.getByRole('button', { name: '3 apps need you' }).click();
+  const list = page.getByRole('dialog', { name: 'These apps need you', exact: true });
+  await expect(list.getByRole('listitem')).toHaveCount(3);
+  await expect(list).toContainText('The domain does not point here');
+  await list.getByRole('button', { name: 'Addresses of many-21', exact: true }).click();
+  await expect(page.getByRole('dialog').last().getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(list.getByRole('button', { name: 'Addresses of many-21', exact: true })).toBeFocused(); // on to the next one
+  await list.getByRole('button', { name: 'Details of many-7', exact: true }).click();
+  await expect(page.getByRole('dialog').last().getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('decision 205: CPU and memory — the app page shows the limits; background priority and a CPU limit apply without a restart', async ({ page }) => {
