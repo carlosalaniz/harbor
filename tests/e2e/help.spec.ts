@@ -123,14 +123,14 @@ test('Harbor stops: the console says so, keeps the page, and recovers by itself'
     await start();
     await login(page, base);
     await page.goto(`${base}/#/store`);
-    await expect(page.locator('.tile.store').first()).toBeVisible();
-    const cards = await page.locator('.tile.store').count();
+    await expect(page.locator('.store-app').first()).toBeVisible();
+    const cards = await page.locator('.store-app').count();
     await stop();
     const says = page.getByRole('status').filter({ hasText: 'Harbor is not answering. Trying again…' });
     await expect(says).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(/Failed to fetch|Cannot load/)).toHaveCount(0);
-    expect(await page.locator('.tile.store').count()).toBe(cards);
-    await expect(page.getByRole('button', { name: 'Install Memos', exact: true })).toBeEnabled();
+    expect(await page.locator('.store-app').count()).toBe(cards);
+    await expect(page.getByRole('button', { name: 'About Memos' })).toBeEnabled();
     // a page that was never opened waits, and opens by itself
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
     await expect(page.getByText('This opens as soon as Harbor answers.')).toBeVisible();
@@ -281,7 +281,7 @@ test('plain status first: the technical facts wait behind a click', async ({ pag
 test('an App Store search with no result shows close apps, a way back, and adding an app', async ({ page }) => {
   await login(page);
   await page.goto('/#/store');
-  const search = page.getByLabel('Search apps');
+  const search = page.getByLabel('Find an app');
   await search.fill('jelyfin');
   await expect(page.getByRole('status').filter({ hasText: 'No app matches “jelyfin”.' })).toBeVisible();
   await page.getByRole('list', { name: 'These are close:' }).getByRole('button', { name: /^Jellyfin/ }).click();
@@ -292,7 +292,7 @@ test('an App Store search with no result shows close apps, a way back, and addin
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog' }).click();
   await page.getByRole('button', { name: 'Clear the search' }).click();
   await expect(search).toHaveValue('');
-  await expect(page.locator('.tile.store').nth(3)).toBeVisible();
+  await expect(page.locator('.store-app').nth(3)).toBeVisible();
 });
 
 test('Settings and the terminal load only when opened, under the same strict content policy', async ({ page }) => {

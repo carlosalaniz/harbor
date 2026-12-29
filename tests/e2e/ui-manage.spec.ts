@@ -1,17 +1,16 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
-import { ADMIN, approve, clearTray, dismissRecovery, folderTile, homeMenu, installFromStore, login, openFolder, tab, trayDone, withoutPassword } from './helpers.js';
+import { ADMIN, aboutInStore, addOwnApp, approve, clearTray, dismissRecovery, folderTile, homeMenu, installFromStore, login, openFolder, storeTile, tab, trayDone, withoutPassword } from './helpers.js';
 import { fakeControl, PORT_2 } from './halves.js';
 
 // Half 2 of the console's tests (halves.ts): permissions and options of an app, the queue, Tailscale and the VPN,
 // passwords, spaces, limits, who may connect, your own repositories. In order, on a daemon of its own that starts empty.
 test.describe.configure({ mode: 'serial' });
 
-// App Store → Your repositories: a row of the table, and what its "⋯" menu does
+// App Store → Your own apps: a row of the table, and what its "⋯" menu does
 const openRepos = async (page: Page) => {
-  await page.goto('/#/store');
-  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
+  await page.goto('/#/own-apps');
 };
 const repoRow = (page: Page, name: string) => page.locator('.repo-table tbody tr').filter({ has: page.getByRole('button', { name, exact: true }) });
 const repoMenu = async (row: Locator, action: string) => {
@@ -65,15 +64,13 @@ ui:
   primaryEndpoint: web
 `;
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'tunnel-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'tunnel-e2e' }) });
   await expect(dlg).toContainText('Tunnel E2E is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Tunnel E2E' }).getByRole('button', { name: 'Install Tunnel E2E', exact: true }).click();
+  await aboutInStore(page, 'Tunnel E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Tunnel E2E now' }).click();
   const review = page.getByRole('dialog');
   await expect(review).toContainText(`UDP ${port} on every network`);
@@ -129,15 +126,13 @@ ui:
   primaryEndpoint: web
 `;
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'gpu-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'gpu-e2e' }) });
   await expect(dlg).toContainText('GPU E2E is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'GPU E2E' }).getByRole('button', { name: 'Install GPU E2E', exact: true }).click();
+  await aboutInStore(page, 'GPU E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install GPU E2E now' }).click();
   const review = page.getByRole('dialog');
   const asks = review.getByRole('group', { name: 'This app asks to' });
@@ -218,15 +213,13 @@ settings:
       - {service: web, environment: OLLAMA_KV_CACHE_TYPE}
 `;
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'tuning-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'tuning-e2e' }) });
   await expect(dlg).toContainText('Tuning E2E is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Tuning E2E' }).getByRole('button', { name: 'Install Tuning E2E', exact: true }).click();
+  await aboutInStore(page, 'Tuning E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Tuning E2E now' }).click();
   // the review: Options is collapsed, with the defaults filled in
   const review = page.getByRole('dialog', { name: 'Review install' });
@@ -284,22 +277,19 @@ settings:
   await drawer.getByRole('button', { name: 'Close dialog', exact: true }).last().click();
 });
 
-test('decision 170: a one-copy app shows only Open once installed, on its card and its page', async ({ page }) => {
+test('decision 170: a one-copy app shows only Open once installed, on its page', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  const card = page.locator('.tile.store').filter({ hasText: 'Tunnel E2E' }); // installed by the VPN test above
-  await expect(card.getByRole('link', { name: 'Open Tunnel E2E', exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Install Tunnel E2E', exact: true })).toHaveCount(0);
-  await expect(card.getByRole('button', { name: 'Add another copy of Tunnel E2E', exact: true })).toHaveCount(0);
-  await card.getByRole('button', { name: /About Tunnel E2E$/ }).click();
+  await page.goto('/#/store');
+  const card = storeTile(page, 'Tunnel E2E'); // installed by the VPN test above
+  await expect(card).toContainText('Installed');
+  await card.click();
   const about = page.getByRole('dialog');
   await expect(about).toContainText('runs as one copy per machine');
   await expect(about.getByRole('link', { name: 'Open Tunnel E2E', exact: true })).toBeVisible();
   await expect(about.getByRole('button', { name: 'Install Tunnel E2E now', exact: true })).toHaveCount(0);
   await expect(about.getByRole('button', { name: 'Add another copy of Tunnel E2E', exact: true })).toHaveCount(0);
   await about.getByRole('button', { name: 'Close', exact: true }).click();
-  // removed with its data kept: the card and the page bring that copy back (Reinstall…), never an Install
+  // removed with its data kept: its page brings that copy back (Reinstall…), never an Install
   // the daemon would refuse
   await page.getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of tunnel-e2e', exact: true }).click();
@@ -308,13 +298,10 @@ test('decision 170: a one-copy app shows only Open once installed, on its card a
   await page.getByRole('dialog', { name: 'Remove tunnel-e2e' }).getByRole('button', { name: 'Review removing tunnel-e2e', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove (keep data)' }).click();
   await trayDone(page, 'Remove');
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  const removed = page.locator('.tile.store').filter({ hasText: 'Tunnel E2E' });
+  await page.goto('/#/store');
+  const removed = storeTile(page, 'Tunnel E2E');
   await expect(removed).toContainText('Removed · data kept');
-  await expect(removed.getByRole('button', { name: 'Reinstall Tunnel E2E', exact: true })).toBeVisible();
-  await expect(removed.getByRole('button', { name: 'Install Tunnel E2E', exact: true })).toHaveCount(0);
-  await removed.getByRole('button', { name: /About Tunnel E2E$/ }).click();
+  await removed.click();
   const page2 = page.getByRole('dialog');
   await expect(page2).toContainText('your removed copy still keeps its data');
   await expect(page2.getByRole('button', { name: 'Install Tunnel E2E now', exact: true })).toHaveCount(0);
@@ -418,7 +405,7 @@ test.describe('queue', () => {
 
     // a second app's install, approved while the first one still downloads
     await page.getByRole('link', { name: 'App Store' }).click();
-    await expect(page.getByRole('button', { name: 'Install Immich', exact: true })).toBeEnabled();
+    await expect(storeTile(page, 'Immich')).toBeEnabled();
     await installFromStore(page, 'Immich');
     await approve(page, 'Install');
     await expect(waiting.getByRole('listitem').filter({ hasText: 'Install Immich' })).toHaveCount(1);
@@ -586,15 +573,13 @@ network:
   await expect(card).toContainText('10.64.0.1');
   await expect(page.locator('body')).not.toContainText('FIXTURE'); // no key on the page
   // an app whose package asks to be offline: the install page and the review say so
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const up = page.getByRole('dialog', { name: 'Your own app' });
   await up.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await up.getByLabel('Package zip file').setInputFiles({ name: 'quiet-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'quiet-e2e' }) });
   await expect(up).toContainText('Quiet E2E is in your App Store');
   await up.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Quiet E2E' }).getByRole('button', { name: 'Install Quiet E2E', exact: true }).click();
+  await aboutInStore(page, 'Quiet E2E');
   const wiz = page.getByRole('dialog');
   await expect(wiz).toContainText('Internet: Offline');
   await expect(wiz).toContainText('what Quiet E2E asks for');
@@ -675,9 +660,12 @@ test('decision 186: Apps on Tailscale — select all, review, apply; select none
   await expect.poll(links, { timeout: 90_000 }).toBe(0);
   await clearTray(page);
   // Also on Tailscale at install: unticked while the policy is off; ticked, the review says so and the app gets one
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Install Excalidraw', exact: true }).or(page.getByRole('button', { name: 'Add another copy of Excalidraw', exact: true })).click();
+  await aboutInStore(page, 'Excalidraw');
   const wiz = page.getByRole('dialog');
+  const another = wiz.getByRole('button', { name: 'Add another copy of Excalidraw', exact: true });
+  const reach = wiz.getByRole('button', { name: 'Change who can reach Excalidraw' });
+  await expect(another.or(reach)).toBeVisible();
+  if (await another.isVisible()) await another.click();
   await wiz.getByRole('button', { name: 'Change who can reach Excalidraw' }).click();
   const also = wiz.getByRole('checkbox', { name: 'Also on Tailscale', exact: true });
   await expect(also).not.toBeChecked();
@@ -747,15 +735,13 @@ ui:
   primaryEndpoint: web
 `;
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const up = page.getByRole('dialog', { name: 'Your own app' });
   await up.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await up.getByLabel('Package zip file').setInputFiles({ name: 'gate-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'gate-e2e' }) });
   await expect(up).toContainText('Gate E2E is in your App Store');
   await up.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Gate E2E' }).getByRole('button', { name: 'Install Gate E2E', exact: true }).click();
+  await aboutInStore(page, 'Gate E2E');
   await withoutPassword(page.getByRole('dialog'), 'Gate E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Gate E2E now' }).click();
   await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
@@ -835,15 +821,13 @@ secrets:
       - {service: web, environment: ADMIN_PASSWORD}
 `;
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const up = page.getByRole('dialog', { name: 'Your own app' });
   await up.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await up.getByLabel('Package zip file').setInputFiles({ name: 'reveal-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }) });
   await expect(up).toContainText('Reveal E2E is in your App Store');
   await up.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Reveal E2E' }).getByRole('button', { name: 'Install Reveal E2E', exact: true }).click();
+  await aboutInStore(page, 'Reveal E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Reveal E2E now' }).click();
   await page.getByRole('dialog', { name: 'Review install' }).getByRole('button', { name: 'Install', exact: true }).click();
   await trayDone(page, 'Install');
@@ -1220,8 +1204,7 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   const repo = 'https://github.com/example/private-notes';
   const token = 'tok-FIXTURE-demo-private-notes';
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await dlg.getByRole('radio', { name: 'Other git host' }).click();
   await dlg.getByLabel('Repository URL', { exact: true }).fill(repo);
@@ -1300,15 +1283,14 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   await win.getByRole('button', { name: 'Stop following', exact: true }).click();
   await expect(row).toHaveCount(0);
   await expect(page.locator('.repos')).toContainText('No app from a repository yet');
-  await expect(page.getByRole('heading', { name: 'Apps from your repositories' })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'From a repository' })).toBeFocused();
 });
 
 // Decision 226: add your own app from GitHub: sign in (GitHub's page through the relay, or a device code), pick repository and branch, Harbor checks the
 // branch for a harbor/ folder, Next imports it and opens the install page.
 test('your own app from GitHub: account, repository, branch, check, then the install page', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await dlg.getByRole('radio', { name: 'GitHub', exact: true }).click();
   // GitHub itself is never contacted: the new tab gets a stand-in page
@@ -1372,7 +1354,7 @@ test('your repositories: a pasted token is switched to the GitHub sign-in, a ref
   await login(page);
   await openRepos(page);
   // the first one can be added from here, and the window opens on GitHub
-  await page.locator('.repos').getByRole('button', { name: '+ Add from GitHub', exact: true }).click();
+  await page.getByRole('button', { name: 'Add an app', exact: true }).click();
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await expect(dlg.getByRole('radio', { name: 'GitHub', exact: true })).toHaveAttribute('aria-checked', 'true');
   await expect(dlg.getByRole('radiogroup', { name: 'How to add the app' }).getByRole('radio')).toHaveText(['GitHub', 'Other git host', 'Package zip']);

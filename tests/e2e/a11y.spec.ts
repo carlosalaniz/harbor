@@ -72,14 +72,14 @@ for (const scheme of ['light', 'dark'] as const) {
       await login(page);
       await expect(page.locator('.icon-tile.instance').first()).toBeVisible();
       await scan(page, 'home');
-      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Who can open my apps'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
+      for (const [route, name] of [['store', 'App Store'], ['own-apps', 'Your own apps'], ['publishing', 'Who can open my apps'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
         await scan(page, route);
       }
       // #62: an empty Store search, and Harbor not answering
       await page.goto('/#/store');
-      await page.getByLabel('Search apps').fill('jelyfin');
+      await page.getByLabel('Find an app').fill('jelyfin');
       await expect(page.getByText('These are close:')).toBeVisible();
       await page.route(/\/(v1\/|healthz)/, (route) => route.abort());
       await expect(page.locator('.down-banner')).toContainText('Trying again…', { timeout: 20_000 });
@@ -267,13 +267,12 @@ test('keyboard: the skip link, search that keeps and returns the focus, arrow ke
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/#\/store$/);
 
-  // Store categories
-  const cats = page.getByRole('tablist', { name: 'Categories' });
-  await cats.getByRole('tab', { name: 'All', exact: true }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(cats.getByRole('tab').nth(1)).toBeFocused();
-  await expect(cats.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true');
-  await expect(cats.locator('[tabindex="0"]')).toHaveCount(1);
+  // the App Store's types are radio buttons: one Tab stop, the arrows choose
+  const types = page.getByRole('group', { name: 'Type', exact: true });
+  await types.getByRole('radio', { name: /^All apps, / }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(types.getByRole('radio').nth(1)).toBeFocused();
+  await expect(types.getByRole('radio').nth(1)).toBeChecked();
 
   // the app page: opened from its tile, arrows move, closing gives the focus back
   await page.goto('/#/home');
@@ -348,17 +347,17 @@ test('a tablet opens Settings as a list, then the section on its own with a way 
 // where it is missing, DejaVu Sans is there): what fits with it fits for everybody.
 const wideFont = (page: Page) => page.evaluate(`document.querySelectorAll('body, body *').forEach((el) => { el.style.fontFamily = 'Verdana, "DejaVu Sans", sans-serif'; })`);
 
-test('App Store cards: no text runs under the buttons of a card, at any width', async ({ page }) => {
+test('App Store: no name or text of an app runs under its state, and nothing is wider than the page', async ({ page }) => {
   await login(page);
   await page.goto('/#/store');
-  await expect(page.locator('.tile.store').first()).toBeVisible();
+  await expect(page.locator('.store-app').first()).toBeVisible();
   const widths = [360, 768, 1100, 1280, 1440, 1920];
   for (const [i, width] of [...widths, ...widths].entries()) {
     if (i === widths.length) await wideFont(page);
     await page.setViewportSize({ width, height: 900 });
-    // every line of text in a card against every button of that card (the first button is the text itself)
-    const under = await page.evaluate(`[...document.querySelectorAll('.tile.store')].flatMap((card) => {
-      const text = card.querySelector('.tile-main');
+    // every line of text in a tile against the picture and the state beside it
+    const under = await page.evaluate(`[...document.querySelectorAll('.store-app')].flatMap((card) => {
+      const text = card.querySelector('.store-app-text');
       const lines = [...text.querySelectorAll('h3, p')].flatMap((el) => {
         const r = document.createRange();
         r.selectNodeContents(el);
@@ -366,11 +365,12 @@ test('App Store cards: no text runs under the buttons of a card, at any width', 
         // what an ellipsis cuts off is not on the screen
         return [...r.getClientRects()].map((c) => ({ left: c.left, right: getComputedStyle(el).overflow === 'hidden' ? Math.min(c.right, box.right) : c.right, top: c.top, bottom: c.bottom }));
       });
-      return [...card.children].filter((el) => el !== text).map((el) => el.getBoundingClientRect())
+      return [...card.children].filter((el) => el !== text && !el.classList.contains('visually-hidden')).map((el) => el.getBoundingClientRect())
         .filter((b) => lines.some((l) => l.right > b.left + 0.5 && l.left < b.right && l.bottom > b.top && l.top < b.bottom))
         .map(() => card.querySelector('h3').textContent);
     })`);
     expect.soft(under, `${width} px${i < widths.length ? '' : ', wide font'}`).toEqual([]);
+    expect.soft(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), `${width} px, page width`).toBe(true);
   }
 });
 

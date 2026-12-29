@@ -22,7 +22,8 @@ a cloud relay for remote access (Harbor's remote path is the tailnet), hidden "e
 ```
 Sidebar (desktop) / bottom tabs (phone)
 ├── Home        greeting · one line about the machine · "3 apps need you" and "2 updates" (windows) · icons: folders, apps, Add app (section 7d)
-├── App Store   search · category chips · cards (icon, name, tagline) · install page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · sections *Apps / Backup places / Your repositories* (a table, one "⋯" menu per row; cards when it is narrow) · catalog line + refresh icon under the title (decision 164)
+├── App Store   one search · types with counts, and the filters Show, Login, Download beside the apps (on a phone: a row of types and *Filter*) · tiles that open the app's page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · catalog line + refresh under the apps (section 7e)
+│   └── Your own apps   (`#/own-apps`) *Add an app* · *From a repository* (a table, one "⋯" menu per row; cards when it is narrow) · *From a zip file*
 ├── Who can open my apps  three cards (home network, Tailscale, internet) · search by app or address · one table: app, Home, Tailscale, Internet, Asks for, Change/Fix, problems first (`#/publishing`; replaces the groups of decision 189 and Settings → Who can reach my apps)
 ├── Platform    Docker, Cockpit, Portainer, Tailscale, Proxy cards with real state, links and the exact next step
 └── Settings    session, version, installation id, access instructions (SSH forward line), theme
@@ -190,6 +191,17 @@ With 26 apps and three spaces, the old Home was cards first and icons below the 
 - **The windows of Home close when something starts**, because the queue panel shows its progress behind them.
 - **Columns** come from the width: about six on a laptop, eight from 1800 px, four on a phone. Names take two lines.
 - **Icons stand on white** on Home: many are drawn for a light page (a black mark on a dark tile disappears).
+
+## 7e. App Store with many apps (0.59.0, decision 356)
+
+- **Types, not categories.** Seventeen types in plain words, each with its number of apps (`src/packages/app-type.ts`). The numbers
+  follow the search and the other filters, so a type that would show nothing says so before the click.
+- **Three more questions:** Show (every app, not installed, installed, with an update, and *Your own apps* when there are any), Login, Download size. Each has one answer.
+- **A tile has no button.** The whole tile opens the app's page, where installing starts. On the right it says only what
+  matters: installed, an update, a problem.
+- **Recommended** shows four apps, and only while nothing is searched or filtered.
+- **A search that finds nothing** says why (a filter is on, or no such app) and offers the way out.
+- **Your own apps** is a page of its own: people who only want an app from the store never meet Git or zip files.
 
 ## 8. Advanced access, troubleshoot, security (added 2026-09-15, v0.7.0)
 

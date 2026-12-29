@@ -75,7 +75,7 @@ export function installUrl(slug: string): string {
 }
 
 export function signedOut(login?: string): HarborError {
-  return new HarborError('SOURCE_REFUSED', `GitHub no longer accepts the sign-in${login ? ` of ${login}` : ''}`, { nextAction: 'Sign in to that GitHub account again (App Store → Your own app → GitHub → Add account); Harbor keeps the repositories that use it.' });
+  return new HarborError('SOURCE_REFUSED', `GitHub no longer accepts the sign-in${login ? ` of ${login}` : ''}`, { nextAction: 'Sign in to that GitHub account again (App Store → Your own apps → Add an app → GitHub → Add account); Harbor keeps the repositories that use it.' });
 }
 
 // ---- answers → values (pure; the real client and the tests share them)

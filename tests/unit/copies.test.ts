@@ -1,29 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogItemDto, InstanceSummary } from '../../src/contracts/api.js';
-import { copyName, defaultCopyName, installView, nameProblem, storeAction } from '../../web/src/app/copies.js';
+import { copyName, defaultCopyName, installView, nameProblem } from '../../web/src/app/copies.js';
 
-// Decision 170: what the Store card and the app page offer once an app is here.
+// Decision 170: what the app page offers once an app is here.
 const app = (id: string, extra: Partial<CatalogItemDto> = {}): CatalogItemDto => ({ id, name: id, availability: 'available', ...extra }) as CatalogItemDto;
 const inst = (name: string, packageId: string, installState: InstanceSummary['installState'] = 'installed', extra: Partial<InstanceSummary> = {}): InstanceSummary =>
   ({ id: `inst-${name}`, name, packageId, packageName: packageId, installState, displayName: null, ...extra }) as unknown as InstanceSummary;
 
 describe('a second copy of an app (decision 170)', () => {
-  it('the Store card: Install, then Open (+ Add another copy… when copies are allowed)', () => {
-    expect(storeAction(app('immich'), [])).toBe('install');
-    expect(storeAction(app('immich'), [inst('immich', 'immich')])).toBe('open-or-copy');
-    expect(storeAction(app('immich', { multiInstance: true }), [inst('immich', 'immich'), inst('immich-2', 'immich')])).toBe('open-or-copy');
-    expect(storeAction(app('vault', { multiInstance: false }), [inst('vault', 'vault')])).toBe('open');
-    expect(storeAction(app('immich', { availability: 'unavailable' }), [inst('immich', 'immich')])).toBe('open');
-    expect(storeAction(app('immich', { availability: 'unavailable' }), [])).toBe('unavailable');
-  });
-
-  it('a one-copy app whose only copy was removed offers Reinstall, on the card and on its page (never a refused Install)', () => {
+  it('a one-copy app whose only copy was removed offers Reinstall on its page (never a refused Install)', () => {
     const removed = [inst('vault', 'vault', 'retained')];
-    expect(storeAction(app('vault', { multiInstance: false }), removed)).toBe('reinstall');
     expect(installView(app('vault', { multiInstance: false }), removed, 'page')).toBe('reinstall');
     expect(installView(app('vault', { multiInstance: false }), removed, 'copy')).toBe('reinstall');
     // a copyable app with a removed copy installs a new one (the page says the old data is still kept)
-    expect(storeAction(app('draw'), [inst('draw', 'draw', 'retained')])).toBe('install');
     expect(installView(app('draw'), [inst('draw', 'draw', 'retained')], 'page')).toBe('install');
   });
 

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { assertNever } from '../../../src/assert-never';
 
-// Tiny hash router: #/home, #/store, #/publishing, #/platform, #/notifications, #/settings, #/store/<packageId>, #/app/<instanceId>
+// Tiny hash router: #/home, #/store, #/publishing, #/platform, #/notifications, #/settings, #/store/<packageId>, #/own-apps, #/app/<instanceId>
 export type Route =
   | { page: 'home' }
   | { page: 'store'; packageId?: string }
+  | { page: 'own-apps' }
   | { page: 'publishing' }
   | { page: 'platform' }
   | { page: 'notifications' }
@@ -16,6 +17,8 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case 'store':
       return parts[1] ? { page: 'store', packageId: parts[1] } : { page: 'store' };
+    case 'own-apps':
+      return { page: 'own-apps' };
     case 'publishing':
       return { page: 'publishing' };
     case 'platform':
@@ -42,6 +45,7 @@ export function routeHref(r: Route): string {
     case 'settings':
       return r.section ? `#/settings/${r.section}` : '#/settings';
     case 'home':
+    case 'own-apps':
     case 'publishing':
     case 'platform':
     case 'notifications':

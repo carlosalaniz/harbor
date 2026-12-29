@@ -4,7 +4,7 @@ import type { CatalogItemDto } from '../../src/contracts/api.js';
 import { validateManifestShape } from '../../src/packages/manifest.js';
 import { parseRestrictedYaml } from '../../src/packages/yaml.js';
 import { MINIMAL_MANIFEST } from './helpers.js';
-import { searchCatalog, splitRecommended } from '../../web/src/app/store-search.js';
+import { searchCatalog } from '../../web/src/app/store-search.js';
 import { nextStepText, openAppText, testedText } from '../../web/src/app/access-text.js';
 
 const item = (id: string, name: string, description: string, p: Partial<CatalogItemDto['presentation']> = {}, over: Partial<CatalogItemDto> = {}): CatalogItemDto =>
@@ -44,12 +44,6 @@ describe('searchCatalog', () => {
     expect(find('zzzz')).toEqual([]);
     expect(find('  ')).toHaveLength(items.length);
   });
-});
-
-it('the Recommended row shows what the catalog marks, only while browsing, and never an app that cannot be installed', () => {
-  expect(splitRecommended(items, true).recommended.map((i) => i.id)).toEqual(['dnsguard']);
-  expect(splitRecommended(items, true).rest).toHaveLength(items.length - 1);
-  expect(splitRecommended(items, false).recommended).toEqual([]);
 });
 
 describe('what the install page says', () => {

@@ -117,12 +117,26 @@ export async function withoutPassword(wiz: Locator, pkgName: string) {
   await expect(wiz.getByRole('alert')).toContainText('anyone who can reach its address can use it');
 }
 
+// decision 356: a tile of the App Store, and its app's page
+export const storeTile = (page: Page, name: string) => page.locator('.store-app').filter({ has: page.getByRole('heading', { name, exact: true }) });
+export async function aboutInStore(page: Page, name: string) {
+  await page.goto('/#/store');
+  await storeTile(page, name).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+}
+// App Store → Your own apps → Add an app
+export async function addOwnApp(page: Page) {
+  await page.goto('/#/own-apps');
+  await page.getByRole('button', { name: 'Add an app', exact: true }).click();
+}
+
 // open: without Harbor's password in front
 export async function installFromStore(page: Page, pkgName: string, opts: { open?: boolean } = {}) {
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
-  // decision 170: once a copy is installed the card offers "Add another copy…" instead of Install
-  await page.getByRole('button', { name: `Install ${pkgName}`, exact: true }).or(page.getByRole('button', { name: `Add another copy of ${pkgName}`, exact: true })).click();
+  await aboutInStore(page, pkgName);
+  // decision 170: once a copy is installed the app's page offers "Add another copy…" instead of the install page
+  const another = page.getByRole('dialog').getByRole('button', { name: `Add another copy of ${pkgName}`, exact: true });
+  await expect(another.or(page.getByRole('dialog').getByRole('region', { name: 'Where it lives' }))).toBeVisible();
+  if (await another.isVisible()) await another.click();
   // Every install goes through the install page (decision 148: one Storage
   // summary, defaults accepted) and continues to plan review.
   const wiz = page.getByRole('dialog');

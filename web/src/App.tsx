@@ -12,6 +12,7 @@ import { Notifications } from './app/pages/Notifications';
 import { NotificationActions } from './app/NotificationActions';
 import { Platform } from './app/pages/Platform';
 import { WhoCanOpen } from './app/pages/WhoCanOpen';
+import { OwnApps } from './app/pages/OwnApps';
 import { Store } from './app/pages/Store';
 import { DownBanner } from './app/DownBanner';
 import { GuideLink } from './app/help';
@@ -500,7 +501,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
         </button>
         <ul>
           {NAV.map((n) => {
-            const active = page === n.route.page;
+            const active = page === n.route.page || (page === 'own-apps' && n.route.page === 'store');
             return (
               <li key={n.route.page}>
                 <a href={`#/${n.route.page}`} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>
@@ -558,15 +559,10 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <Store
             c={c}
             onOpen={(item) => setStoreItem(item)}
-            onInstall={(item) => setStoreItem(item)}
-            onAddCopy={(item) => setStoreItem(item, 'copy')}
-            onManage={(i) => {
-              setStoreItem(null);
-              setDrawer(i);
-            }}
-            onUpload={() => setUploading(true)}
+            onAddOwn={() => setUploading(true)}
           />
         )}
+        {page === 'own-apps' && <OwnApps c={c} onOpen={(item) => setStoreItem(item)} onManage={(i) => setDrawer(i)} onAdd={() => setUploading(true)} />}
         {page === 'publishing' && <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'access')} />}
         {page === 'platform' && <Platform c={c} />}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}

@@ -23,7 +23,7 @@ describe('the table of places', () => {
     expect(SECTIONS.map((s) => s.id).sort()).toEqual(shown.sort());
   });
   it('has exactly the pages the router knows (an app page opens over Home)', () => {
-    const routes = new Set([...router.matchAll(/\| \{ page: '([a-z]+)'/g)].map((m) => m[1]!));
+    const routes = new Set([...router.matchAll(/\| \{ page: '([a-z-]+)'/g)].map((m) => m[1]!));
     routes.delete('app');
     expect(PAGES.map((p) => p.id).sort()).toEqual([...routes].sort());
   });

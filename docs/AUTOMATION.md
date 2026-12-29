@@ -330,5 +330,5 @@ and the column.
 - The JSON Schemas are [manifest.schema.json](schemas/manifest.schema.json) and
   [compose.schema.json](schemas/compose.schema.json). `validate` also checks that the two files fit together.
 - Every field is explained in [DEVELOPER_PACKAGES.md](DEVELOPER_PACKAGES.md).
-- Only a person can add a package to a Harbor: `harbor packages add my-app.zip`, or App Store → *+ Your own app*. After
+- Only a person can add a package to a Harbor: `harbor packages add my-app.zip`, or App Store → *Your own apps* → *Add an app*. After
   that a token can install it like any other app.

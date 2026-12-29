@@ -25,7 +25,7 @@ interface Entry {
 }
 
 // one route per page of the table (a new page without a row does not compile)
-const PAGE_ROUTE: Record<Exclude<Route['page'], 'app'>, Route> = { home: { page: 'home' }, store: { page: 'store' }, publishing: { page: 'publishing' }, platform: { page: 'platform' }, notifications: { page: 'notifications' }, settings: { page: 'settings' } };
+const PAGE_ROUTE: Record<Exclude<Route['page'], 'app'>, Route> = { home: { page: 'home' }, store: { page: 'store' }, 'own-apps': { page: 'own-apps' }, publishing: { page: 'publishing' }, platform: { page: 'platform' }, notifications: { page: 'notifications' }, settings: { page: 'settings' } };
 const LIMIT = 20;
 
 export function usePaletteShortcut(open: () => void) {
