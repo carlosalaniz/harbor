@@ -2,7 +2,7 @@
 
 **Status:** built in 0.48.0 (decisions 207–209). Requirements agreed with Carlos 2026-11-20.
 **Extends:** [EXPOSURE.md](EXPOSURE.md) (public HTTPS through Caddy); reuses the root handoff of [VPN.md](VPN.md).
-**User manual:** OPERATOR_GUIDE.md "Allowed addresses". **Package format:** DEVELOPER_PACKAGES.md
+**User manual:** OPERATOR_GUIDE.md "Who may come in". **Package format:** DEVELOPER_PACKAGES.md
 (`network.requireVpn`, `provides.ipLookup`).
 
 ## 1. Goal
@@ -64,7 +64,7 @@ internet ──► :443 (tcp/udp) ──► nft inet harbor_guard (input, filter
 
 | ID | Requirement | State |
 |---|---|---|
-| G1 | Who can open my apps → Allowed addresses: Everyone / Allowed list only; asks before turning on | built (host setting, like the VPN page, not a plan) |
+| G1 | Who can open my apps → Internet → Who may come in: Everybody / Only the addresses on my list; asks before turning on | built (host setting, like the VPN page, not a plan) |
 | G2 | Entries: IPv4/IPv6 address or CIDR, label, tags, optional expiry | built (/8 and /16 limits) |
 | G3 | Strict default: an empty list lets nobody in | built |
 | G4 | Drop, never reject | built |

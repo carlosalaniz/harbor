@@ -120,7 +120,7 @@ export function PlanDialog({ c }: { c: Console }) {
   const appName = plan ? (item?.name ?? plan.name) : '';
   const displayName = plan ? (plan.name === plan.packageId ? appName : `${appName} (${plan.name})`) : '';
   const title = plan ? (isRetry(pending) ? 'Review: try again' : plan.kind === 'install' && pending.kind === 'restore-app' ? 'Review restore' : plan.kind === 'configure' && internetOnly(plan) ? 'Review internet access' : pending.kind === 'configure' && pending.login ? 'Review login' : plan.kind === 'update' ? `Update ${displayName}` : `Review ${verb(plan.kind)}`) : pending.kind === 'review-plan' ? 'Opening the review…' : `Planning ${pending.kind === 'restore-app' ? 'restore' : verb(pending.kind)}…`;
-  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? 'Update' : plan.kind === 'expose' ? 'Publish' : plan.kind === 'unexpose' ? 'Withdraw' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
+  const approveLabel = !plan ? '…' : isRetry(pending) ? 'Try again' : plan.kind === 'remove' ? 'Remove (keep data)' : plan.kind === 'purge' ? 'Delete everything' : plan.kind === 'install' ? (pending.kind === 'restore-app' ? 'Restore here' : 'Install') : plan.kind === 'restore' ? 'Restore now' : plan.kind === 'update' ? 'Update' : plan.kind === 'expose' ? 'Add the address' : plan.kind === 'unexpose' ? 'Remove the address' : plan.kind === 'reconfigure' ? 'Switch' : plan.kind === 'configure' ? 'Apply' : plan.kind === 'seal' ? 'Encrypt now' : plan.kind === 'move' ? 'Move now' : capitalize(plan.kind);
   const update = plan?.kind === 'update' ? plan.update : null;
   const news = update && item ? newsLink(item.name, item.presentation) : null;
   const autoNow = inst?.autoUpdate ?? false;
@@ -327,9 +327,9 @@ function humanSummary(plan: PlanDto, n: string): string {
     case 'reinstall':
       return `Harbor will reinstall ${n} from the exact same release and reconnect its kept data.`;
     case 'expose':
-      return `Harbor will publish ${n} at a new address. The app keeps running where it is.`;
+      return `Harbor will add an address to ${n}. The app keeps running where it is.`;
     case 'unexpose':
-      return `Harbor will withdraw one address of ${n}. The app itself is untouched.`;
+      return `Harbor will remove one address of ${n}. The app itself is untouched.`;
     case 'reconfigure':
       return `Harbor will switch which address ${n} treats as its own, then restart it with the same data.`;
     case 'purge':
@@ -361,7 +361,7 @@ function internetOnly(plan: PlanDto): boolean {
 }
 
 function verb(kind: PlanDto['kind']): string {
-  return { install: 'install', start: 'start', stop: 'stop', remove: 'removal', reinstall: 'reinstall', purge: 'full uninstall', update: 'update', expose: 'publishing', unexpose: 'withdrawal', reconfigure: 'address switch', restart: 'restart', configure: 'new settings', seal: 'encryption', move: 'move', backup: 'backup', restore: 'restore', relink: 'link check', space: 'space network' }[kind];
+  return { install: 'install', start: 'start', stop: 'stop', remove: 'removal', reinstall: 'reinstall', purge: 'full uninstall', update: 'update', expose: 'new address', unexpose: 'address removal', reconfigure: 'address switch', restart: 'restart', configure: 'new settings', seal: 'encryption', move: 'move', backup: 'backup', restore: 'restore', relink: 'link check', space: 'space network' }[kind];
 }
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto } from '../../src/contracts/api';
 import { ApiError, api, forgetToken, hasToken, restoreRemembered } from './api';
-import { Copy, EventList, RecoveryCard, openUrl as appOpenUrl } from './app/components';
+import { Copy, EventList, RecoveryCard, appLabel, openUrl as appOpenUrl } from './app/components';
 import { EyeIcon, EyeOffIcon, Mark } from './app/icons';
 import { AppWindow } from './app/app-window/AppWindow';
 import type { AppPage } from './app/app-rows';
@@ -594,7 +594,13 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           exposures={c.data.exposures.filter((e) => e.instanceId === livePublishing.id)}
           tools={c.data.tools}
           mode={publishMode}
-          onClose={() => setPublishing(null)}
+          name={appLabel(livePublishing, c.data.instances)}
+          onBack={() => setPublishing(null)}
+          onClose={() => {
+            setPublishing(null);
+            setDrawer(null);
+            if (route.page === 'app') go({ page: 'home' });
+          }}
           onStart={(a) => {
             setPublishing(null);
             setDrawer(null);
@@ -756,7 +762,7 @@ function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: Op
       {op.state === 'succeeded' && typeof op.result?.['outcome'] === 'string' && <p className="small">{op.result['outcome']}</p>}
       {op.state === 'succeeded' && Boolean(op.result?.['url'] && op.result['exposureState']) && (
         <p>
-          Published at{' '}
+          Its new address:{' '}
           <a href={String(op.result?.['url'])} target="_blank" rel="noopener noreferrer">
             {String(op.result?.['url'])}
           </a>{' '}

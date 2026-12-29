@@ -240,12 +240,12 @@ export function EventList({ events }: { events: OperationDto['events'] }) {
   );
 }
 
-// label: what is copied, in words; the button then says "Copy", and a password is not part of its name.
-export function Copy({ text, label }: { text: string; label?: string }) {
+// word: the button says "Copy" instead of the sign. label: what is copied, in words, so a password is not part of its name.
+export function Copy({ text, word = false, label }: { text: string; word?: boolean; label?: string }) {
   return (
     <button
       type="button"
-      className={label ? 'btn small' : 'btn ghost icon'}
+      className={word ? 'btn small' : 'btn ghost icon'}
       aria-label={`Copy ${label ?? text}`}
       title="Copy"
       onClick={() => {
@@ -267,7 +267,7 @@ export function Copy({ text, label }: { text: string; label?: string }) {
         }
       }}
     >
-      {label ? 'Copy' : '⧉'}
+      {word ? 'Copy' : '⧉'}
     </button>
   );
 }

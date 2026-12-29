@@ -355,7 +355,7 @@ network:                         # optional, Harbor ≥ 0.36.0 (declare release.
   requireVpn: true               # optional, Harbor ≥ 0.48.0: ONLY the VPN (or offline); direct is never offered and
                                  # install waits for a VPN (decision 208). Not with internet: direct.
 provides:                        # optional, Harbor ≥ 0.48.0: services this app offers to Harbor itself (decision 209)
-  ipLookup:                      # Who can open my apps → Allowed addresses → Ask online calls it (see §8 "Address lookups")
+  ipLookup:                      # Who can open my apps → Internet → Who may come in → Ask online calls it (see §8 "Address lookups")
     endpoint: web                # a declared endpoint
     path: /v1/lookup             # Harbor sends GET <path>?ip=<address> on 127.0.0.1
   backupPlace:                   # optional, Harbor ≥ 0.54.0: the app holds Harbor's backups (decision 227, see §8 "Backup place apps")
@@ -846,7 +846,7 @@ Declare `release.minHarbor: "0.48.0"`.
 
 ### Address lookups (`provides.ipLookup`, Harbor 0.48.0)
 
-An app may answer Harbor's **Ask online** button in Who can open my apps → Allowed addresses (decision 209). Harbor calls the
+An app may answer Harbor's **Ask online** button in Who can open my apps → Internet → Who may come in (decision 209). Harbor calls the
 named endpoint on loopback, `GET http://127.0.0.1:<its port><path>?ip=<address>` (20 s timeout, no redirects,
 64 KiB at most), and expects:
 

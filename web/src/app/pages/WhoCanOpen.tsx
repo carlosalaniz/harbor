@@ -54,7 +54,7 @@ export function WhoCanOpen({ c, onChange }: { c: Console; onChange: (i: Instance
           {offer > 0 && <a href="#/publishing/tailscale">{offer === 1 ? 'Add your other app…' : `Add your ${offer} other apps…`}</a>}
         </Way>
         <Way title="Internet" href="#/publishing/internet" card={internetCard(rows.reduce((n, r) => n + r.internet.length, 0), allowed)}>
-          <a href="#/publishing/allowed">Allowed addresses</a>
+          <a href="#/publishing/allowed">Who may come in</a>
         </Way>
       </ul>
       {rows.length === 0 ? (
@@ -217,7 +217,7 @@ function Row({ r, inst, onChange }: { r: WhoRow; inst: InstanceSummary; onChange
         {r.asks.text}
       </td>
       <td role="cell" className="who-act">
-        <button className={`btn small ${r.problem ? 'primary' : ''}`} onClick={() => onChange(inst)} aria-label={`${r.problem ? 'Fix' : 'Change'} ${r.name}: open its Access page`}>
+        <button className={`btn small ${r.problem ? 'primary' : ''}`} onClick={() => onChange(inst)} aria-label={`${r.problem ? 'Fix' : 'Change'} ${r.name}: open its page Who can open it`}>
           {r.problem ? 'Fix' : 'Change'}
         </button>
       </td>
