@@ -78,14 +78,15 @@
     margin: 0;
   }
 }
-/* the groups of a page below a list stand closer together than its other blocks */
-.sub-page .rows-title:first-child {
+/* the first group of a page stands close to its name */
+.sub-page > .sub-head + .rows-title,
+.sub-page > .sub-head + section > .rows-title:first-child {
   margin-top: 0;
 }
 
 /* a window with less in it than an app has */
 @media (min-width: 761px) {
-  .dialog.app-window.small {
+  .dialog.app-window.compact {
     width: min(760px, calc(100% - 48px));
     height: min(680px, calc(100dvh - 48px));
   }

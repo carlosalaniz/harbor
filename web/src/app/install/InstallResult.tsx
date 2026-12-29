@@ -170,14 +170,14 @@ function OnceRows({ group }: { group: OnceGroup }) {
       <RowGroup title={group.title}>
         {group.username && (
           <InfoRow label="User name" value={<code>{group.username}</code>}>
-            <Copy word text={group.username} label="user name" />
+            <Copy word text={group.username} what="user name" />
           </InfoRow>
         )}
         <InfoRow label={group.label} value={<code className="once">{shown ? group.value : '••••••••••'}</code>}>
           <button type="button" className="btn small" onClick={() => setShown(!shown)} aria-label={`${shown ? 'Hide' : 'Show'} ${group.what}`}>
             {shown ? 'Hide' : 'Show'}
           </button>
-          <Copy word text={group.value} label={group.what} />
+          <Copy word text={group.value} what={group.what} />
         </InfoRow>
       </RowGroup>
       <p className="muted small install-done-note">

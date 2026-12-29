@@ -64,15 +64,18 @@ test('home shows the machine in one line and an empty launcher; store lists real
 
   await openRow(page, 'Machine and updates');
   await expect(page.getByRole('heading', { name: 'Tools behind Harbor' })).toBeVisible();
-  await expect(page.getByText(/Docker Engine/)).toBeVisible();
+  const behind = page.getByRole('region', { name: 'Tools behind Harbor' });
+  await expect(behind.getByRole('listitem').filter({ hasText: 'Docker' })).toContainText('Works');
   // Tailscale/proxy come from the fake providers (installed) so the publishing flows can be exercised.
-  await expect(page.getByRole('heading', { name: 'Tailscale' })).toBeVisible();
-  // Cockpit/Portainer hide behind the advanced acknowledgement; revealing them shows
+  await expect(behind.getByRole('link', { name: /^Tailscale/ })).toHaveAttribute('href', '#/publishing/tailscale');
+  await expect(behind.getByRole('link', { name: /^Internet addresses/ })).toHaveAttribute('href', '#/publishing/internet');
+  // Cockpit/Portainer have a page of their own and hide behind the advanced acknowledgement; revealing them shows
   // "Not set up" with a one-click install (fake mode refuses with the root command).
-  await expect(page.getByRole('heading', { name: 'Cockpit' })).toHaveCount(0);
+  await behind.getByRole('button', { name: /^Cockpit and Portainer/ }).click();
+  await expect(page.getByRole('button', { name: 'Set up Cockpit' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Show them' }).click();
-  const tools = page.locator('.tool');
-  await expect(tools).toHaveCount(4);
+  const tools = page.locator('.expert-tool');
+  await expect(tools).toHaveCount(2);
   await expect(tools.filter({ hasText: 'Cockpit' })).toContainText('Not set up');
   await expect(tools.filter({ hasText: 'Portainer' })).toContainText('Not set up');
   await expect(page.getByRole('link', { name: /Open Cockpit|Open Portainer/ })).toHaveCount(0);
@@ -83,6 +86,7 @@ test('home shows the machine in one line and an empty launcher; store lists real
   await expect(page.getByRole('heading', { name: 'Set up Cockpit?' })).toBeVisible();
   await expect(page.getByText(/operating-system console/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Close dialog' }).click();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
   await expect(page.getByText('No apps yet.')).toBeVisible();
@@ -616,17 +620,20 @@ test('settings: change password and back, remote access login flow, storage over
   // the machine and its power
   await openRow(page, 'Machine and updates');
   await expect(page.getByRole('heading', { name: 'This machine', exact: true })).toBeVisible();
-  await expect(page.getByText('Running on')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'This machine' }).getByText('System', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Restart…', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Restart this machine?');
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   // account
   await openRow(page, 'Account');
+  await page.getByRole('button', { name: /^Password/ }).click();
   await page.getByLabel('Current password').fill(ADMIN.password);
   await page.getByLabel('New password', { exact: true }).fill('brand-new-FIXTURE-password');
   await page.getByLabel('New password (again)').fill('brand-new-FIXTURE-password');
   await page.getByRole('button', { name: 'Change password' }).click();
   await expect(page.getByRole('status')).toContainText('Password changed');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Password/ }).click();
   await page.getByLabel('Current password').fill('brand-new-FIXTURE-password');
   await page.getByLabel('New password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel('New password (again)').fill(ADMIN.password);
@@ -651,9 +658,9 @@ test('settings: change password and back, remote access login flow, storage over
   await expect(link).toHaveText(/^Connected/);
   // storage
   await openRow(page, 'Disks');
-  await expect(page.getByRole('heading', { name: 'Harbor data folder' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Folders used by apps' })).toBeVisible();
-  await expect(page.getByText('Media e2e')).toBeVisible(); // from the Jellyfin install above
+  const own = page.getByRole('region', { name: 'Folders of your own' });
+  await expect(own.getByRole('button', { name: /^Harbor data folder/ })).toBeVisible();
+  await expect(own.getByRole('button', { name: /Media e2e.*jellyfin (reads and writes|only reads) here/ })).toBeVisible(); // from the Jellyfin install above
 });
 
 test('storage: a wrong-filesystem drive offers Format first, then Eject once ext4', async ({ page }) => {
@@ -668,9 +675,9 @@ test('storage: a wrong-filesystem drive offers Format first, then Eject once ext
     await page.getByRole('button', { name: 'Eject USB20FD', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Format USB20FD as ext4', exact: true })).toBeVisible({ timeout: 15_000 });
   }
-  // the fixture stick is vfat: the Disks row says it needs formatting and
+  // the fixture stick is vfat: the Disks row says it must be formatted and
   // leads with Format (Mount would only dead-end on the wrong filesystem)
-  await expect(page.locator('.disk', { hasText: 'USB20FD' }).getByText(/needs formatting as ext4 before it can hold apps/)).toBeVisible();
+  await expect(page.locator('.disk', { hasText: 'USB20FD' }).getByText(/Harbor must format it before apps can use it/)).toBeVisible();
   const format = page.getByRole('button', { name: 'Format USB20FD as ext4', exact: true });
   await expect(format).toBeVisible();
   await format.click();
@@ -722,8 +729,8 @@ test('storage: a non-ext4 drive offers Format as ext4 with typed confirmation', 
     await page.getByRole('button', { name: 'Eject USB20FD', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Format USB20FD as ext4', exact: true })).toBeVisible({ timeout: 15_000 });
   }
-  // the fixture stick is vfat: the Disks row says it needs formatting
-  await expect(page.locator('.disk', { hasText: 'USB20FD' }).getByText(/needs formatting as ext4 before it can hold apps/)).toBeVisible();
+  // the fixture stick is vfat: the Disks row says it must be formatted
+  await expect(page.locator('.disk', { hasText: 'USB20FD' }).getByText(/Harbor must format it before apps can use it/)).toBeVisible();
   const format = page.getByRole('button', { name: 'Format USB20FD as ext4', exact: true });
   await expect(format).toBeVisible();
   await format.click();
@@ -739,7 +746,7 @@ test('storage: a non-ext4 drive offers Format as ext4 with typed confirmation', 
   await expect(page.getByRole('button', { name: /Formatting/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Eject USB20FD', exact: true })).toBeVisible({ timeout: 15_000 });
   // the formatted drive row no longer warns; the 2s storage poll reloads the list
-  await expect(page.locator('.disk', { hasText: 'USB20FD' }).getByText(/needs formatting as ext4 before it can hold apps/)).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('.disk', { hasText: 'USB20FD' }).getByText(/Harbor must format it before apps can use it/)).toHaveCount(0, { timeout: 15_000 });
   // Eject returns it to unmounted; the row still leads with Format (still vfat-shaped in the fixture)
   await page.getByRole('button', { name: 'Eject USB20FD', exact: true }).click();
   await expect(page.getByRole('button', { name: /Ejecting/ })).toBeVisible();
@@ -846,7 +853,7 @@ test('internet: the public IP, add and check a domain, its window, the address p
   await pal.getByLabel('Search everything').fill('storage');
   await expect(pal.getByRole('option', { name: /Settings · Disks/ })).toBeVisible();
   await pal.getByLabel('Search everything').press('Enter');
-  await expect(page.getByRole('heading', { name: 'Harbor data folder' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Harbor data folder/ })).toBeVisible();
   await page.keyboard.press('/');
   await page.getByLabel('Search everything').fill('memos');
   await expect(page.getByRole('option', { name: /Memos/ }).first()).toBeVisible();
@@ -976,22 +983,33 @@ test('arrange the launcher: drag an icon to the front, the order survives a relo
 test('rotating wallpapers: off until switched on, a picture with credit appears, next picture works; Reddit asks for a key', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/appearance');
-  await expect(page.getByRole('heading', { name: 'Readability over pictures' })).toBeVisible();
-  const slider = page.getByLabel('Surface opacity');
+  const slider = page.getByRole('slider', { name: /^Easier to read over pictures/ });
   await expect(slider).toBeVisible();
   await slider.fill('1');
   expect(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--surfaces-opacity').trim()")).toBe('1');
   expect(await page.evaluate("localStorage.getItem('harbor.surfaces-opacity')")).toBe('1');
   await page.getByRole('button', { name: 'Reset' }).click();
   expect(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--surfaces-opacity').trim()")).toBe('0.94');
-  await expect(page.getByRole('heading', { name: 'Rotating wallpapers' })).toBeVisible();
   // #64: a new Harbor downloads no picture until somebody asks for one, and suggests Wikimedia
-  await expect(page.getByRole('switch', { name: 'Rotating wallpapers' })).not.toBeChecked();
+  const getNew = page.getByRole('checkbox', { name: 'Get new pictures' });
+  const from = page.getByRole('button', { name: /^From / });
+  const close = page.getByRole('button', { name: 'Close dialog' });
+  await expect(getNew).not.toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Plain Harbor' })).toBeChecked();
+  await expect(from).toContainText('Wikimedia Commons');
+  await from.click();
   await expect(page.getByRole('radio', { name: /Wikimedia/ })).toBeChecked();
-  await page.getByRole('switch', { name: 'Rotating wallpapers' }).check();
-  await expect(page.getByRole('status')).toContainText(/Now showing .* \(Wikimedia Commons\)/);
+  await close.click();
+  // the card asks for the first picture of the day
+  await page.getByRole('radio', { name: 'A new one every day' }).check();
+  await expect(getNew).toBeChecked();
+  await expect(page.getByRole('status')).toContainText(/ \(Wikimedia Commons\)/);
+  await from.click();
   await page.getByRole('radio', { name: /Bing/ }).check();
-  await expect(page.getByRole('status')).toContainText(/Now showing .* \(Bing\)/);
+  await expect(page.getByRole('radio', { name: /Bing/ })).toBeEnabled(); // the first picture is in
+  await close.click();
+  await expect(from).toContainText('Bing');
+  await expect(page.getByRole('status')).toContainText(/ \(Bing\)/);
   const first = await page.getByRole('status').textContent();
   await page.getByRole('button', { name: 'Next picture' }).click();
   await expect.poll(() => page.getByRole('status').textContent()).not.toBe(first);
@@ -999,20 +1017,23 @@ test('rotating wallpapers: off until switched on, a picture with credit appears,
   expect(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--wallpaper-url')")).toContain('/v1/appearance/wallpaper?v=');
   expect(await page.evaluate("document.documentElement.dataset.wallpaper")).toBe('photo');
   // Reddit needs credentials: choosing it turns rotation off until a key is saved
+  await from.click();
   await page.getByRole('radio', { name: /Reddit/ }).check();
   await expect(page.getByText('Reddit app key needed')).toBeVisible();
-  await expect(page.getByRole('switch', { name: 'Rotating wallpapers' })).not.toBeChecked();
+  await expect(getNew).not.toBeChecked();
   await page.getByLabel('Reddit client id').fill('demo-id');
   await page.getByLabel('Reddit secret').fill('demo-secret');
   await page.getByRole('button', { name: 'Save and use Reddit' }).click();
-  await expect(page.getByRole('status')).toContainText(/Now showing .* by u\/demo_user \(r\/\w+\)/);
+  await close.click();
+  await expect(page.getByRole('status')).toContainText(/ by u\/demo_user \(r\/\w+\)/);
   // home shows the credit line
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.wallpaper-credit')).toContainText('u/demo_user');
   // off again: presets return
   await page.goto('/#/settings/appearance');
-  await page.getByRole('switch', { name: 'Rotating wallpapers' }).uncheck();
+  await getNew.uncheck();
   await expect(page.getByRole('button', { name: 'Next picture' })).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Plain Harbor' })).toBeChecked();
 });
 
 test('your own app: upload a package zip, it appears under Your own apps, installs; a higher revision offers an Update that keeps the address', async ({ page }) => {
@@ -1231,17 +1252,19 @@ links:
   await expect(drawer.getByRole('button', { name: 'Change api-token' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await page.goto('/#/settings/vpn');
-  await expect(page.getByRole('heading', { name: 'Internal networks' })).toBeVisible();
-  const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Internal networks' }) });
-  await expect(list).toContainText('gateway-e2e');
-  await expect(list).toContainText('docs-e2e');
-  await expect(list).toContainText('_link_docs');
+  await page.getByRole('region', { name: 'Private links between two apps' }).getByRole('button', { name: 'Gateway E2E talks to Docs E2E' }).click();
+  const link = page.getByRole('dialog', { name: 'Gateway E2E talks to Docs E2E' });
+  await expect(link).toContainText('The documents it reads');
+  await expect(link).toContainText('http://docs-link:3010');
+  await expect(link).toContainText('_link_docs');
+  await link.getByRole('link', { name: 'Open its settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Gateway E2E' })).toBeVisible();
 });
 
 test('advanced access: the terminal runs a shell and echoes; troubleshoot shows Harbor and app logs; the machine can be renamed', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/access');
-  await expect(page.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
+  await expect(page.getByText('Terminal in the browser')).toBeVisible();
   await expect(page.locator('pre.code.wrap').first()).toContainText(`-L ${PORT}:127.0.0.1:${PORT}`);
   await page.getByRole('button', { name: 'Open terminal' }).click();
   await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
@@ -1257,14 +1280,16 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await openRow(page, 'Logs');
   await expect(page.getByRole('heading', { name: 'Logs' })).toBeVisible();
   await expect(page.getByLabel('Log output')).toContainText(/"level"/, { timeout: 10_000 });
-  await expect(page.getByText(/Source: daemon memory/)).toBeVisible();
-  await page.getByLabel('Log source').selectOption({ label: 'Hello E2E' });
+  await page.getByText('Technical details').click();
+  await expect(page.getByText(/^daemon memory/)).toBeVisible();
+  await page.getByLabel('How many lines').selectOption({ label: 'Last 100' });
+  await page.getByLabel('From', { exact: true }).selectOption({ label: 'Hello E2E' });
   await expect(page.getByLabel('Log output')).toContainText('== web', { timeout: 10_000 });
   await expect(page.getByLabel('Log output')).toContainText('created from nginx@sha256');
   // rename the machine
   await openRow(page, 'Machine and updates');
-  await page.getByRole('button', { name: 'Rename this machine' }).click();
-  await page.getByLabel('Device name').fill('Test Box');
+  await page.getByRole('region', { name: 'This machine' }).getByRole('button', { name: /^Name / }).click();
+  await page.getByRole('dialog', { name: 'Name of this machine' }).getByLabel(/^Name/).fill('Test Box');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('region', { name: 'This machine' })).toContainText('Test Box');
   await expect(page).toHaveTitle('Machine and updates · Test Box · Harbor');
@@ -1293,6 +1318,7 @@ test('the password again: asked before the terminal opens, wrong and cancelled a
   await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
   // the next protected action does not ask again
   await page.goto('/#/settings/account');
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
   await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
   await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible();
   await expect(dlg).toHaveCount(0);
@@ -1302,12 +1328,13 @@ test('two-factor login: set up with a live code, log in again with password + co
   const { totpCode } = await import('../../src/auth/totp.js');
   await login(page);
   await page.goto('/#/settings/account');
-  await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Two-factor login.*Off$/ })).toBeVisible();
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
   await page.getByRole('button', { name: 'Turn on two-factor login' }).click();
   await expect(page.getByAltText('QR code for your authenticator app')).toBeVisible();
   const secret = (await page.locator('code.secret').textContent())!.trim();
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
-  await page.getByLabel('Authenticator code').fill(totpCode(secret, Date.now()));
+  await page.getByLabel(/Enter the code it shows now/).fill(totpCode(secret, Date.now()));
   await page.getByRole('button', { name: 'Confirm and turn on' }).click();
   await expect(page.getByRole('status')).toContainText('Two-factor login is on');
   // log out, log in: the code field appears only after a correct password
@@ -1323,7 +1350,7 @@ test('two-factor login: set up with a live code, log in again with password + co
   await expect(page.getByRole('alert')).toContainText('invalid two-factor code');
   await page.getByLabel('Two-factor code').fill(totpCode(secret, Date.now() + 30_000)); // next step: never used before
   await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page.getByRole('heading', { name: 'Two-factor login' })).toBeVisible(); // back where we were (settings/account)
+  await expect(page.getByRole('button', { name: /^Two-factor login.*On$/ })).toBeVisible(); // back where we were (settings/account)
   // with two-factor on, typing the password again takes a code too
   await page.removeLocatorHandler(passwordAgain(page));
   await page.goto('/#/settings/access');
@@ -1332,7 +1359,8 @@ test('two-factor login: set up with a live code, log in again with password + co
   await passwordAgain(page).getByRole('button', { name: 'Cancel' }).click();
   await page.goto('/#/settings/account');
   // off again so later tests log in with the password alone
-  await page.getByLabel('Password to turn off two-factor').fill(ADMIN.password);
+  await page.getByRole('button', { name: /^Two-factor login/ }).click();
+  await page.getByLabel('Your password, to turn it off').fill(ADMIN.password);
   await page.getByRole('button', { name: 'Turn off' }).click();
   await expect(page.getByRole('status')).toContainText('Two-factor login is off');
 });
@@ -1340,7 +1368,7 @@ test('two-factor login: set up with a live code, log in again with password + co
 test('Harbor update card: the newest release shows with the machine, Update asks first and reports progress; default login shows for an app that ships one', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/overview');
-  const card = page.locator('.harbor-update');
+  const card = page.getByRole('region', { name: 'Updates' });
   await expect(card).toContainText(/is available/, { timeout: 15_000 });
   await card.getByText(/What is new in/).click();
   await expect(card).toContainText('Demo release');
@@ -1423,30 +1451,46 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(reminder).toBeVisible();
   await reminder.getByRole('link', { name: 'Set up backups' }).click();
   await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add a place' }).click();
+  await page.getByRole('button', { name: 'Add a place…' }).click();
   const add = page.getByRole('dialog');
-  await add.getByRole('button', { name: 'Choose Another disk' }).click();
+  await add.getByRole('button', { name: /^Another disk/ }).click();
   await add.getByLabel('Folder', { exact: false }).fill('/mnt/backup/e2e');
   await add.getByRole('button', { name: 'Test and add' }).click();
   await expect(page.getByRole('status')).toContainText('Another disk is ready');
-  await expect(page.locator('.place').first()).toContainText('Ready');
+  const places = page.getByRole('region', { name: 'Where they go' });
+  await expect(places.getByRole('button', { name: /^Another disk/ })).toContainText('Works');
   // the schedule is there with its defaults, in words (decision 228)
   // the time in the browser's format (en-US here: 12-hour with AM/PM, decision 232)
+  const when = page.getByRole('region', { name: 'When' });
+  await expect(when.getByRole('button', { name: /^How often/ })).toContainText('Every night, 02:00 AM');
+  await when.getByRole('button', { name: /^How often/ }).click();
   await expect(page.getByLabel('Backup window start: hour')).toHaveValue('2');
   await expect(page.getByLabel('Backup window start: minute')).toHaveValue('0');
   await expect(page.getByRole('radio', { name: 'AM', exact: true })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('radio', { name: 'PM', exact: true }).click();
-  await expect(page.getByText('Every night at 2:00 PM, your time.')).toBeVisible();
+  await expect(page.getByText('Every night at 02:00 PM, your time.')).toBeVisible();
   await page.getByRole('radio', { name: 'AM', exact: true }).click();
-  await expect(page.getByRole('radio', { name: 'Every night' })).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByRole('radio', { name: /^6 months/ })).toHaveAttribute('aria-checked', 'true');
-  await page.getByRole('radio', { name: /^1 month/ }).click();
+  await expect(page.getByRole('radio', { name: 'Every night' })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled(); // nothing changed
+  await page.getByRole('button', { name: 'Back to Backups' }).click();
+  await when.getByRole('button', { name: /^How far back you can go/ }).click();
+  await expect(page.getByRole('radio', { name: /^6 months/ })).toBeChecked();
+  await page.getByRole('radio', { name: /^1 month/ }).check();
   await expect(page.getByText('You can restore any of the last 7 backups, one a week for 4 weeks.')).toBeVisible();
-  await page.getByRole('button', { name: 'Save schedule' }).click();
-  await expect(page.getByRole('radio', { name: /^1 month/ })).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByRole('button', { name: 'Save schedule' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(when.getByRole('button', { name: /^How far back you can go/ })).toContainText('1 month');
   // the app list: memos can be backed up, and is off until it is switched on
-  await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).not.toBeChecked();
+  const row = page.getByRole('region', { name: 'Apps' }).getByRole('button', { name: /^memos/ });
+  const showAll = page.getByRole('button', { name: /^Show all \d+/ });
+  if (await showAll.count()) await showAll.click();
+  await expect(row).toContainText('Not backed up');
+  await expect(page.getByRole('checkbox', { name: 'Back up every app' })).not.toBeChecked();
+  // its row opens the app's own window, at its backups; closing it is Backups again
+  await row.click();
+  await expect(page.getByLabel('Back up memos every night')).not.toBeChecked();
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Backups', exact: true, level: 1 })).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await appSettings(page, 'memos');
@@ -1476,10 +1520,38 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await after.getByRole('button', { name: 'Delete it' }).click();
   await expect(after).not.toContainText(/before the last restore/i, { timeout: 15_000 });
   await page.keyboard.press('Escape');
-  // Settings → Backups shows the app switched on, with its own Back up now
+  // Settings → Backups shows when the app was backed up, and Back up now runs again what is on
   await openRow(page, 'Backups');
-  await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Back up now: memos' })).toBeVisible();
+  if (await showAll.count()) await showAll.click();
+  await expect(row).toContainText(/Today, /);
+  await expect(page.locator('.sub-lead')).toContainText(/backed up/);
+  await page.getByRole('button', { name: 'Back up now', exact: true }).click();
+  await expect(page.getByRole('progressbar', { name: 'All backups' })).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'All backups' })).toHaveCount(0, { timeout: 30_000 });
+  // what ran, and the place with everything about it
+  await page.getByRole('button', { name: 'What ran lately' }).click();
+  await expect(page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'memos' }).first()).toContainText('Backed up');
+  await page.getByRole('button', { name: 'Back to Backups' }).click();
+  await places.getByRole('button', { name: /^Another disk/ }).click();
+  const place = page.getByRole('dialog');
+  await expect(place).toContainText('Apps that go there');
+  await place.getByRole('button', { name: /^Test/ }).click();
+  await expect(place.getByRole('status')).toContainText('Another disk tested.');
+  for (const name of [/^Restore an app from here…/, /^Unlock/, /^Change it…/, /^Remove this place…/]) await expect(place.getByRole('button', { name })).toBeVisible();
+  // removing it asks first, and deleting the backups there needs its name typed
+  await place.getByRole('button', { name: /^Remove this place…/ }).click();
+  await place.getByLabel('Also delete every backup this Harbor stored there').check();
+  await expect(place.getByRole('button', { name: /^Remove/ })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(place.getByRole('button', { name: /^Remove this place…/ })).toBeVisible(); // one step back
+  await place.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  // turning every app off asks too
+  const every = page.getByRole('checkbox', { name: 'Back up every app' });
+  if (await every.isChecked()) {
+    await every.click();
+    await page.getByRole('dialog', { name: 'Stop backing up every app?' }).getByRole('button', { name: 'Cancel' }).click();
+    await expect(every).toBeChecked();
+  }
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('button', { name: 'Menu of memos', exact: true })).toBeVisible();
   await page.waitForTimeout(1000); // the card asks the server first
@@ -1500,10 +1572,9 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   }).toPass({ timeout: 30_000 });
   await appWindow(page).getByRole('button', { name: 'Close dialog', exact: true }).click();
   await openRow(page, 'Backups');
-  const row = page.locator('.bk-app', { hasText: 'jellyfin' });
-  await expect(row).toContainText('Up to date, except your own folder');
+  const row = page.getByRole('region', { name: 'Apps' }).getByRole('button', { name: /^jellyfin/ });
   await expect(row).toContainText(/Not in the backup: .*Media e2e/);
-  await expect(page.getByText('Every app is backed up')).toHaveCount(0);
+  await expect(page.locator('.sub-lead')).toContainText('except your own folder');
 });
 
 test('#53: the review of an app update shows the last backup and backs the app up first; the update follows by itself', async ({ page }) => {
@@ -1599,9 +1670,9 @@ test('#54: a backup place on a drive is chosen from a list, without typing a pat
   if (await manage.count()) await manage.click();
   await expect(disk).toContainText('/mnt/sdc1', { timeout: 15_000 });
   await openRow(page, 'Backups');
-  await page.getByRole('button', { name: 'Add a place' }).click();
+  await page.getByRole('button', { name: 'Add a place…' }).click();
   const add = page.getByRole('dialog');
-  await add.getByRole('button', { name: 'Choose Another disk' }).click();
+  await add.getByRole('button', { name: /^Another disk/ }).click();
   const drive = add.getByRole('group', { name: 'Mounted drives' }).getByRole('button', { name: /PHOTOS/ });
   await drive.click();
   await expect(drive).toHaveAttribute('aria-pressed', 'true');
@@ -1616,15 +1687,15 @@ test('#54: a backup place on a drive is chosen from a list, without typing a pat
   await back.getByLabel('Name', { exact: true }).fill('Photos drive'); // "Another disk" is the place of the test above
   await back.getByRole('button', { name: 'Test and add' }).click();
   await expect(page.getByRole('status')).toContainText('Photos drive is ready');
-  await expect(page.locator('.place', { hasText: 'Photos drive' })).toContainText('Ready');
+  await expect(page.getByRole('region', { name: 'Where they go' }).getByRole('button', { name: /^Photos drive/ })).toContainText('Works');
 });
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {
   await login(page);
   await openRow(page, 'Backups');
-  await page.getByRole('button', { name: 'Add a place' }).click();
+  await page.getByRole('button', { name: 'Add a place…' }).click();
   const add = page.getByRole('dialog');
-  await add.getByRole('button', { name: 'Choose SFTP server' }).click();
+  await add.getByRole('button', { name: /^Another computer \(SFTP\)/ }).click();
   await add.locator('label', { hasText: /^Server(?! key)/ }).locator('input').fill('nas.example.test');
   await add.locator('label', { hasText: /^User/ }).locator('input').fill('backup');
   await add.locator('label', { hasText: /^Folder on the server/ }).locator('input').fill('/srv/backup/e2e');
@@ -1634,7 +1705,7 @@ test('decision 169: an SFTP place shows the server key fingerprint and is added 
   await expect(check).toContainText('Check the server key');
   await expect(check).toContainText(/SHA256:[A-Za-z0-9+/]{43}/);
   await check.getByRole('button', { name: 'Trust this key', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('SFTP server is ready');
+  await expect(page.getByRole('status')).toContainText('Another computer (SFTP) is ready');
 });
 
 // Decision 356: 163 apps need more than a search box.

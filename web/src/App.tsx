@@ -531,7 +531,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
         {page === 'own-apps' && <OwnApps c={c} onOpen={(item) => setStoreItem(item)} onManage={(i) => setDrawer(i)} onAdd={() => setUploading(true)} />}
         {page === 'publishing' && (wayIn ? <WaysIn c={c} section={wayIn.id} title={wayIn.label} /> : <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'open')} />)}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}
-        {route.page === 'settings' && <Settings c={c} section={route.section} onSection={(section) => go({ page: 'settings', section })} />}
+        {route.page === 'settings' && <Settings c={c} section={route.section} onApp={setDrawer} />}
       </main>
 
       {uploading && (

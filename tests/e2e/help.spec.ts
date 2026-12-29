@@ -125,7 +125,7 @@ test('search finds every Settings section by its name, and by the words people t
   await expect(palette(page).getByRole('option', { name: /Settings · Backups/ })).toBeVisible();
   await box.fill('zzzzzz');
   await palette(page).getByRole('link', { name: 'Help' }).click();
-  await expect(page.getByRole('heading', { name: 'Ask for help' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Ask a question' })).toBeVisible();
 });
 
 test('a phone has the search too', async ({ page }) => {
@@ -148,9 +148,9 @@ test('help: the guide of this version, the same guide from this machine, and whe
   await expect(about).toContainText(/\d+\.\d+/);
   const version = (await about.innerText()).trim();
   await page.locator('[data-row="help"]').click();
-  await expect(page.getByRole('link', { name: 'Open the guide' })).toHaveAttribute('href', `https://github.com/carlosalaniz/harbor/blob/v${version}/docs/OPERATOR_GUIDE.md`);
+  await expect(page.getByRole('link', { name: 'The whole guide' })).toHaveAttribute('href', `https://github.com/carlosalaniz/harbor/blob/v${version}/docs/OPERATOR_GUIDE.md`);
   await expect(page.getByRole('link', { name: 'Report a problem with Harbor' })).toHaveAttribute('href', /issues\/new\?template=bug\.yml$/);
-  const offline = await page.getByRole('link', { name: 'Read the same guide from this machine' }).getAttribute('href');
+  const offline = await page.getByRole('link', { name: 'The guide on this machine' }).getAttribute('href');
   const text = await request.get(offline!);
   expect(text.headers()['content-type']).toMatch(/^text\/plain/);
   expect(await text.text()).toContain('## 7. Troubleshooting');
@@ -326,12 +326,11 @@ test('who can open my apps: the three ways in, every app in one table, and a sea
 test('plain status first: the technical facts wait behind a click', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/overview');
-  const proxy = page.locator('.tool.proxy');
-  await expect(proxy).toBeVisible();
-  await expect(proxy.locator('details')).not.toHaveAttribute('open');
+  const proxy = page.getByRole('region', { name: 'Tools behind Harbor' }).getByRole('link', { name: /^Internet addresses/ });
+  await expect(proxy).toContainText('Works');
   await expect(page.getByText(/^(managed|observed|Checked)/).first()).toBeHidden();
-  await proxy.getByText('Technical details').click();
-  await expect(proxy.getByText('Checked')).toBeVisible();
+  await page.getByText('Technical details', { exact: true }).click();
+  await expect(page.getByText('Checked', { exact: true }).first()).toBeVisible();
   await page.goto('/#/publishing/home');
   await expect(page.getByText('Other devices in your home cannot open Harbor yet')).toBeVisible();
   await expect(page.getByText(/bootstrap --yes --lan/)).toBeHidden();
@@ -366,7 +365,7 @@ test('Settings and the terminal load only when opened, under the same strict con
   await login(page);
   expect(files.filter((f) => /Settings|WaysIn|Terminal/.test(f))).toEqual([]);
   await page.goto('/#/settings/access');
-  await expect(page.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
+  await expect(page.getByText('Terminal in the browser')).toBeVisible();
   expect(files.some((f) => /Settings/.test(f))).toBe(true);
   expect(files.some((f) => /Terminal/.test(f))).toBe(false);
   await page.getByRole('button', { name: 'Open terminal' }).click();

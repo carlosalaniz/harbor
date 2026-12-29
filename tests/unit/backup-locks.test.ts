@@ -80,7 +80,7 @@ describe('the root step', () => {
   });
   it('a place that is locked names the button that exists', () => {
     const e = failure({ code: 11, stdout: '', stderr: '', deadlineHit: false, gaveUp: null }, 'prune at local', 'prune');
-    expect(e.nextAction).toContain('More about the place → Unlock');
+    expect(e.nextAction).toContain('Settings → Backups → the place → Unlock');
   });
 });
 

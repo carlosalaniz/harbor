@@ -51,7 +51,7 @@ turn LAN mode off.
 2. **Create your account** with the setup code.
 3. **Write down the 12 recovery words** on paper. Without them, nobody can open your backups on another machine.
 4. **Install an app** from the App Store: read the review, press *Install*, then *Open*.
-5. **Add a backup place** in Settings → Backups: another disk, S3-compatible storage, an SFTP server or Proton Drive
+5. **Add a backup place** in Settings → Backups: another disk, cloud storage (S3), another computer (SFTP) or Proton Drive
    ([backups](docs/OPERATOR_GUIDE.md#4g-backups-of-your-apps-encrypted-incremental-to-several-places)).
 
 After a restart of the machine, log in once: encrypted apps start only then

@@ -1239,7 +1239,7 @@ export class ApplicationService {
       this.refuseUntrusted(pkg.manifest, pkg.origin, manifest.displayName);
       const asked = permissionsOf(pkg.manifest);
       if (asked.length && opts?.acceptPermissions !== true) {
-        throw new HarborError('PERMISSION_REQUIRED', `${manifest.displayName} asks for permissions you have not accepted: ${asked.map((p) => `${p.service} ${p.permission}`).join(', ')}`, { nextAction: 'Adopt it with them accepted (console: tick the box under Adopt; CLI: harbor adopt --accept-permissions; API: acceptPermissions: true).' });
+        throw new HarborError('PERMISSION_REQUIRED', `${manifest.displayName} asks for permissions you have not accepted: ${asked.map((p) => `${p.service} ${p.permission}`).join(', ')}`, { nextAction: 'Adopt it with them accepted (console: Settings → Disks → Use it here, and tick the box; CLI: harbor adopt --accept-permissions; API: acceptPermissions: true).' });
       }
       const instances = this.ctx.repo.listInstances();
       const taken = new Set(instances.map((i) => i.name));

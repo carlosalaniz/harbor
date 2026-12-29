@@ -1,12 +1,14 @@
 import { Fragment, useState } from 'react';
 import type { PlatformToolDto } from '../../../../src/contracts/api';
 import { api, ApiError } from '../../api';
-import { Dialog, Pill } from '../components';
+import { Dialog } from '../components';
 import { fmtTime } from '../format';
 import type { Console } from '../store';
 import { Technical } from '../help';
 import { isRunning, opTitle, whoOf } from '../queue';
-import { toolFacts, toolStatus } from '../tool-text';
+import { GoRow, InfoRow, RowGroup } from '../rows';
+import { toolFacts, toolRow, toolStatus } from '../tool-text';
+import { PageWindow } from '../window';
 
 // decision 183: what runs now and how much waits ("Updating Immich… · 2 waiting")
 function queueLine(c: Console): string {
@@ -27,10 +29,7 @@ function readAdvancedAck(): boolean {
   }
 }
 
-const ORDER = ['tailscale', 'proxy', 'cockpit', 'portainer'];
 const BLURB: Record<string, string> = {
-  tailscale: 'Private access from your own devices (tailnet).',
-  proxy: 'Public HTTPS addresses for apps you choose to publish.',
   cockpit: 'Operating-system console (services, logs, updates). Log in with an OS account.',
   portainer: 'Docker console with full Docker authority. Has its own admin account.',
 };
@@ -38,34 +37,22 @@ const BLURB: Record<string, string> = {
 // The tools behind Harbor, part of Settings → Machine and updates (until 0.58 a page of its own, Platform)
 export function Tools({ c }: { c: Console }) {
   const { data } = c;
-  const [advanced, setAdvanced] = useState<boolean>(() => readAdvancedAck());
-  const ack = () => {
-    try {
-      localStorage.setItem(ADVANCED_ACK_KEY, '1');
-    } catch {
-      /* per-browser convenience only; the page still works */
-    }
-    setAdvanced(true);
-  };
-  const tools = [...data.tools].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  const core = tools.filter((t) => t.id === 'tailscale' || t.id === 'proxy');
-  const extra = tools.filter((t) => t.id === 'cockpit' || t.id === 'portainer');
+  const [open, setOpen] = useState(false);
+  const docker = data.system?.docker;
+  const tool = (id: string) => data.tools.find((t) => t.id === id);
+  const [tailscale, proxy] = [tool('tailscale'), tool('proxy')];
+  const extra = [tool('cockpit'), tool('portainer')].filter((t): t is PlatformToolDto => Boolean(t));
+  const set = extra.filter((t) => t.installationState !== 'not_installed');
+  const trouble = extra.map((t) => (t.install?.state === 'failed' ? { value: 'Did not install', warn: true } : toolRow(t))).find((r) => r.warn);
+  const experts = trouble ?? (set.length ? { value: set.length === extra.length ? toolRow(set[0]!).value : `${set[0]!.name.split(' ')[0]}: ${toolRow(set[0]!).value.toLowerCase()}`, warn: false } : { value: 'Not set up', warn: false });
   return (
-    <section className="card" aria-labelledby="tools-h">
-      <h2 id="tools-h">Tools behind Harbor</h2>
-      {data.system ? (
-        <dl className="kv">
-          <dt>Docker Engine</dt>
-          <dd>
-            <Pill tone={data.system.docker.available ? 'ok' : 'bad'}>{data.system.docker.available ? 'Running' : 'Not answering'}</Pill>{' '}
-            <span className="muted small">{data.system.docker.available ? 'It runs your apps.' : 'Your apps cannot start or stop until it answers.'}</span>
-          </dd>
-          <dt>Queue</dt>
-          <dd>{queueLine(c)}</dd>
-        </dl>
-      ) : (
-        <p className="muted">Loading…</p>
-      )}
+    <>
+      <RowGroup level={2} title="Tools behind Harbor">
+        <InfoRow label="Docker" warn={docker?.available === false} sub={docker?.available === false ? 'Your apps cannot start or stop until it answers' : 'Runs your apps'} value={!docker ? '…' : docker.available ? 'Works' : <span className="warn">Not answering</span>} />
+        {tailscale && <GoRow label="Tailscale" id="tailscale" href="#/publishing/tailscale" {...toolRow(tailscale)} />}
+        {proxy && <GoRow label="Internet addresses" id="proxy" href="#/publishing/internet" {...toolRow(proxy)} />}
+        {extra.length > 0 && <GoRow label="Cockpit and Portainer" id="experts" sub="System pages for experts" value={experts.value} warn={experts.warn} onGo={() => setOpen(true)} />}
+      </RowGroup>
       {data.system && (
         <Technical>
           <dl className="kv">
@@ -79,6 +66,8 @@ export function Tools({ c }: { c: Console }) {
             )}
             <dt>Checked</dt>
             <dd>{fmtTime(data.system.docker.observedAt)}</dd>
+            <dt>Queue</dt>
+            <dd>{queueLine(c)}</dd>
             <dt>Profile</dt>
             <dd>{data.system.profile}</dd>
             <dt>Installation</dt>
@@ -86,40 +75,74 @@ export function Tools({ c }: { c: Console }) {
               <code>{data.system.installationId}</code>
             </dd>
           </dl>
+          {[tailscale, proxy].map((t) => t && <ToolFacts key={t.id} t={t} title={t.name} />)}
         </Technical>
       )}
-      <ul className="grid tools">
-        {core.map((t) => (
-          <ToolCard key={t.id} t={t} />
-        ))}
-      </ul>
-      <h3 className="tools-more">System pages for experts</h3>
-      {!advanced ? (
-        <p className="muted small">
-          Cockpit and Portainer show everything on this machine, and can change it.{' '}
-          <button className="btn" onClick={ack}>
-            Show them
-          </button>
-        </p>
-      ) : (
-        <ul className="grid tools">
-          {extra.map((t) => (
-            <ToolCard key={t.id} t={t} />
-          ))}
-        </ul>
-      )}
-    </section>
+      {open && <Experts tools={extra} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
-function ToolCard({ t }: { t: PlatformToolDto }) {
+function ToolFacts({ t, title }: { t: PlatformToolDto; title?: string }) {
+  return (
+    <>
+      {title && <h3 className="minor">{title}</h3>}
+      {t.note && <p className="small note">{t.note}</p>}
+      <dl className="kv">
+        {toolFacts(t.facts).map(([k, v]) => (
+          <Fragment key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </Fragment>
+        ))}
+        {t.mode !== 'absent' && (
+          <>
+            <dt>Set up by</dt>
+            <dd>{t.mode === 'managed' ? 'Harbor' : 'You'}</dd>
+          </>
+        )}
+        <dt>Checked</dt>
+        <dd>{fmtTime(t.observedAt)}</dd>
+      </dl>
+    </>
+  );
+}
+
+function Experts({ tools, onClose }: { tools: PlatformToolDto[]; onClose: () => void }) {
+  const [advanced, setAdvanced] = useState<boolean>(() => readAdvancedAck());
+  const ack = () => {
+    try {
+      localStorage.setItem(ADVANCED_ACK_KEY, '1');
+    } catch {
+      /* per-browser convenience only; the page still works */
+    }
+    setAdvanced(true);
+  };
+  return (
+    <PageWindow title="Machine and updates" small page="experts" onBack={onClose} onClose={onClose} list={null}>
+      <Dialog title="Cockpit and Portainer" onClose={onClose}>
+        <p className="window-lead muted">System pages for experts. They show everything on this machine, and can change it. You do not need them to use Harbor.</p>
+        {advanced ? (
+          tools.map((t) => <Tool key={t.id} t={t} />)
+        ) : (
+          <button className="btn" onClick={ack}>
+            Show them
+          </button>
+        )}
+      </Dialog>
+    </PageWindow>
+  );
+}
+
+function Tool({ t }: { t: PlatformToolDto }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const short = t.name.split(' ')[0]!;
   const installing = t.install && (t.install.state === 'requested' || t.install.state === 'installing');
-  const installable = (t.id === 'cockpit' || t.id === 'portainer') && (t.mode === 'absent' || t.installationState === 'not_installed') && !installing;
+  const installable = (t.mode === 'absent' || t.installationState === 'not_installed') && !installing;
   const st = toolStatus(t);
-  const facts = toolFacts(t.facts);
+  const row = toolRow(t);
   const install = async () => {
     setBusy(true);
     setError(null);
@@ -132,42 +155,40 @@ function ToolCard({ t }: { t: PlatformToolDto }) {
     }
   };
   return (
-    <li className={`tile tool ${t.id}`}>
-      <div className="tile-main static">
-        <div>
-          <h3>{t.name}</h3>
-          <p className="muted small">{BLURB[t.id] ?? ''}</p>
-          <Pill tone={installing ? 'busy' : st.tone}>
-            <span className="dot" aria-hidden="true" />
-            {installing ? 'Installing…' : st.label}
-          </Pill>
-          {!installing && st.text && <p className="small">{st.text}</p>}
-          <Technical>
-            {t.note && <p className="small note">{t.note}</p>}
-            <dl className="kv">
-              {facts.map(([k, v]) => (
-                <Fragment key={k}>
-                  <dt>{k}</dt>
-                  <dd>{v}</dd>
-                </Fragment>
-              ))}
-              {t.mode !== 'absent' && (
-                <>
-                  <dt>Set up by</dt>
-                  <dd>{t.mode === 'managed' ? 'Harbor' : 'You'}</dd>
-                </>
-              )}
-              <dt>Checked</dt>
-              <dd>{fmtTime(t.observedAt)}</dd>
-            </dl>
-          </Technical>
-        </div>
-      </div>
-      {installable && (
-        <button className="btn primary" onClick={() => setConfirm(true)} disabled={busy} aria-label={`Set up ${t.name}`}>
-          {busy ? 'Starting…' : `Set up ${t.name.split(' ')[0]}`}
-        </button>
+    <section className={`expert-tool ${t.id}`} aria-label={t.name}>
+      <h3 className="rows-title">{t.name}</h3>
+      <ul className="rows">
+        <InfoRow label={installing ? 'Installing…' : row.value} dot={installing ? 'off' : st.tone === 'muted' ? 'off' : st.tone} sub={[BLURB[t.id], installing ? '' : st.text].filter(Boolean).join(' ')}>
+          {installable && (
+            <button className="btn small primary" onClick={() => setConfirm(true)} disabled={busy} aria-label={`Set up ${t.name}`}>
+              {busy ? 'Starting…' : `Set up ${short}`}
+            </button>
+          )}
+          {t.browserUrl && t.installationState !== 'not_installed' && (
+            <a className="btn small" href={t.browserUrl} target="_blank" rel="noopener noreferrer">
+              Open {short} ↗
+            </a>
+          )}
+        </InfoRow>
+      </ul>
+      {installing && t.install && (
+        <p className="small" role="status">
+          {t.install.message}
+        </p>
       )}
+      {t.install?.state === 'failed' && (
+        <p className="error small" role="alert">
+          Install failed: {t.install.message}
+        </p>
+      )}
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+      <Technical>
+        <ToolFacts t={t} />
+      </Technical>
       {confirm && (
         <Dialog title={`Set up ${t.name}?`} onClose={() => setConfirm(false)}>
           <p>
@@ -186,27 +207,11 @@ function ToolCard({ t }: { t: PlatformToolDto }) {
                 void install();
               }}
             >
-              I understand — set up
+              I understand, set it up
             </button>
           </div>
         </Dialog>
       )}
-      {installing && t.install && <p className="small" role="status">{t.install.message}</p>}
-      {t.install?.state === 'failed' && (
-        <p className="error small" role="alert">
-          Install failed: {t.install.message}
-        </p>
-      )}
-      {error && (
-        <p className="error small" role="alert">
-          {error}
-        </p>
-      )}
-      {t.browserUrl && t.installationState !== 'not_installed' && (
-        <a className="btn" href={t.browserUrl} target="_blank" rel="noopener noreferrer">
-          Open {t.name.split(' ')[0]}
-        </a>
-      )}
-    </li>
+    </section>
   );
 }

@@ -3,10 +3,12 @@ import type { GuideTopic } from '../guide';
 import { GROUPS, SECTIONS, type SectionId } from '../places';
 import { rowValues, type SettingsFacts } from '../settings-values';
 import { SubPage, listShown } from '../SubPage';
+import type { InstanceSummary } from '../../../../src/contracts/api';
 import { api } from '../../api';
 import { Help } from './Help';
-import { BackupsSettings } from './Backups';
-import { TokensCard } from '../Tokens';
+import { BackupsPage } from './backups/BackupsPage';
+import { Tokens } from '../Tokens';
+import type { AppPage } from '../app-rows';
 import type { Console } from '../store';
 import { readTheme } from '../theme';
 import { Machine } from './settings/Machine';
@@ -20,6 +22,7 @@ import { Access } from './settings/TerminalAndCommands';
 import { DeveloperMode } from './settings/DeveloperMode';
 import { Troubleshoot } from './settings/Logs';
 import { About } from './settings/About';
+import type { PageHead } from './settings/parts';
 
 // One guide link under each page where people get stuck
 const SECTION_GUIDE: Partial<Record<SectionId, [GuideTopic, string]>> = {
@@ -31,29 +34,30 @@ const SECTION_GUIDE: Partial<Record<SectionId, [GuideTopic, string]>> = {
   backups: ['backups', 'Backups and restoring'],
   access: ['access', 'Other ways to open Harbor'],
   troubleshoot: ['troubleshooting', 'What each message means'],
-  about: ['limits', 'What Harbor protects, and what it does not'],
 };
 
 // Settings is one list of rows (decision 357), the same on a phone and on a wide screen; each row opens its own page
 // with a way back. Names, groups and search words: ../places.ts; the grey words at the end: ../settings-values.ts.
-export function Settings({ c, section, onSection }: { c: Console; section?: string; onSection: (s: SectionId) => void }) {
+export function Settings({ c, section, onApp }: { c: Console; section?: string; onApp: (i: InstanceSummary, page: AppPage) => void }) {
   const place = SECTIONS.find((s) => s.id === section);
   if (!place || place.id === 'developer') return <SettingsList c={c} at={place?.id ?? null} />;
+  const head: PageHead = { title: place.label, back: ['#/settings', 'Settings'], guide: SECTION_GUIDE[place.id], version: c.data.system?.version };
+  // these draw their own SubPage: they have a line under the name, or a button beside it
+  if (section === 'backups') return <BackupsPage c={c} onApp={onApp} {...head} />;
+  if (section === 'account') return <Account head={head} />;
+  if (section === 'recovery') return <RecoveryKey head={head} />;
+  if (section === 'notifications') return <Notifications head={head} />;
+  if (section === 'vpn') return <VpnAndLinks c={c} head={head} />;
+  if (section === 'scripts') return <Tokens head={head} />;
+  if (section === 'access') return <Access c={c} head={head} />;
+  if (section === 'troubleshoot') return <Troubleshoot c={c} head={head} />;
+  if (section === 'help') return <Help c={c} head={head} />;
+  if (section === 'about') return <About c={c} head={head} />;
   return (
-    <SubPage key={place.id} title={place.label} back={['#/settings', 'Settings']} guide={SECTION_GUIDE[place.id]} version={c.data.system?.version}>
-      {section === 'account' && <Account />}
-      {section === 'recovery' && <RecoveryKey />}
+    <SubPage key={place.id} {...head}>
       {section === 'appearance' && <Appearance c={c} />}
-      {section === 'backups' && <BackupsSettings c={c} />}
-      {section === 'storage' && <Storage />}
-      {section === 'help' && <Help c={c} />}
-      {section === 'about' && <About c={c} />}
-      {section === 'overview' && <Machine c={c} go={onSection} />}
-      {section === 'notifications' && <Notifications />}
-      {section === 'vpn' && <VpnAndLinks c={c} />}
-      {section === 'scripts' && <TokensCard />}
-      {section === 'access' && <Access c={c} />}
-      {section === 'troubleshoot' && <Troubleshoot c={c} />}
+      {section === 'storage' && <Storage c={c} />}
+      {section === 'overview' && <Machine c={c} />}
     </SubPage>
   );
 }

@@ -17,7 +17,7 @@ export function PageWindow({ title, page, onBack, onClose, onLeave = onClose, sm
     (row ?? panel.current?.querySelector<HTMLElement>('h2'))?.focus();
   }, [page]);
   return (
-    <Dialog title={title} bare={`app-window ${small ? 'small' : ''}`} onClose={onLeave} onOutside={() => onList && onClose()}>
+    <Dialog title={title} bare={`app-window ${small ? 'compact' : ''}`} onClose={onLeave} onOutside={() => onList && onClose()}>
       <div
         className="app-window-panel"
         ref={panel}

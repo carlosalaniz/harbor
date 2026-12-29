@@ -7,7 +7,7 @@ import { Dialog, InstanceIcon, StatusPill, appLabel, openUrl } from '../componen
 import { CustomizeDialog, DefaultLogin, InternetDialog, ResourcesDialog, UnlockForm } from '../dialogs';
 import { updateLine } from '../format';
 import { gpuAppText } from '../gpu-text';
-import { AppBackupsPage } from '../pages/Backups';
+import { AppBackupsPage } from '../pages/backups/AppBackupsPage';
 import { appActionGates, appQueueLine } from '../queue';
 import { shortUrl } from '../reach-text';
 import { RecoveryButtons } from '../Recovery';

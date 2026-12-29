@@ -1,4 +1,4 @@
-# S3-compatible storage
+# Cloud storage (S3)
 
 Any service that speaks the S3 API: Backblaze B2, Cloudflare R2, Wasabi, Amazon S3, a MinIO or SeaweedFS of
 your own. Create a bucket (or let Harbor create it at the first test) and an access key limited to that
