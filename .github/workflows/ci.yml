@@ -1,26 +1,29 @@
 # CI: lint, typecheck, unit (job verify), integration with the fake adapter (job integration, 4 shards), build + UI e2e
-# (job e2e); this commit against the
-# latest published official app catalog (job official-catalog, decision 159). Frozen lockfile.
+# (job e2e, 2 halves); this commit against the
+# latest published official app catalog (job official-catalog, decision 159); advisories (job audit). Frozen lockfile.
 # Never touches a Docker socket and never reboots anything; live VM tests are run separately with pnpm test:vm.
 name: ci
 on:
   push:
   pull_request:
+# No job here needs more than to read the code. Actions are pinned by commit (tests/unit/workflows.test.ts).
+permissions:
+  contents: read
 jobs:
   # The gate is split in parallel jobs (decision 229): the quick checks, the integration suite in 4 shards (each
-  # shard is its own machine, so the files still run one at a time inside it), and build + e2e. Same commands as
+  # shard is its own machine, so the files still run one at a time inside it), and build + e2e in 2 halves. Same commands as
   # before, about a third of the wall time. Release waits for all of them (release.yml, workflow_run).
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.16.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -39,13 +42,13 @@ jobs:
         shard: [1, 2, 3, 4]
     name: integration (${{ matrix.shard }}/4)
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.16.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # state in memory: a freshly booted runner's disk can stall an fsync for seconds (decision 229). A tmpfs under
@@ -54,17 +57,24 @@ jobs:
       - run: pnpm test:integration --shard=${{ matrix.shard }}/4
         env:
           TMPDIR: /tmp/ram
+  # The browser tests in two halves of about the same length, each with its own daemons (tests/e2e/halves.ts): a failure
+  # in one does not hide the other.
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    name: e2e (${{ matrix.half }}/2)
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.16.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
@@ -76,11 +86,23 @@ jobs:
       - run: pnpm test:e2e
         env:
           TMPDIR: /tmp/ram
-      - uses: actions/upload-artifact@v4
+          HARBOR_E2E_HALF: ${{ matrix.half }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.half }}
           path: playwright-report
+  # Known advisories in the packages a release ships: High or Critical fails, and with it the release. The way out is an
+  # update of pnpm-lock.yaml.
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10.16.1
+      - run: pnpm audit --prod --audit-level high
   # Decision 159: does THIS commit still load every app in the latest published official catalog? An engine change
   # that would break published apps fails here, at push/PR time, not first at release (pnpm package). A separate job,
   # so its result never changes the verify job's. Without any catalog release on carlosalaniz/harbor-apps (bootstrap
@@ -89,16 +111,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10.16.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # the fetch checks the zip against catalog.json with the compiled code; catalog:verify then runs this commit's sources
       - run: pnpm build:server
+      # a catalog without a valid signature fails here, before a release would refuse it as its seed
       - run: pnpm catalog:fetch --out "$RUNNER_TEMP/official-catalog"
+        env:
+          HARBOR_REQUIRE_SIGNED_CATALOG: '1'
       - run: pnpm catalog:verify "$RUNNER_TEMP/official-catalog" --quiet

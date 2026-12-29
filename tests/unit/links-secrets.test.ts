@@ -95,8 +95,8 @@ describe('manifest: links (decision 126)', () => {
     rejects(() => full(LINKS + `  - id: docs\n    purpose: Again\n    bindings: [{service: web, environment: OTHER}]\n`), /link id docs is duplicated/);
     rejects(() => full(`links:\n  - {id: docs, purpose: P, bindings: [{service: nope, environment: X}]}\n`), /unknown service nope/);
     rejects(() => full(LINKS + `configuration:\n  - {service: web, environment: DOCS_BASE_URL, endpoint: web}\n`), /both target web.DOCS_BASE_URL/);
-    rejects(() => full(`links:\n  - {id: ${'a'.repeat(31)}, purpose: P, bindings: [{service: web, environment: X}]}\n`), /pattern/);
-    rejects(() => full(`links:\n  - {id: docs, purpose: P, bindings: [{service: web, environment: X, format: origin}]}\n`), /allowed/);
+    rejects(() => full(`links:\n  - {id: ${'a'.repeat(31)}, purpose: P, bindings: [{service: web, environment: X}]}\n`), /links\[0\]\.id has a character or a form/);
+    rejects(() => full(`links:\n  - {id: docs, purpose: P, bindings: [{service: web, environment: X, format: origin}]}\n`), /format must be one of: url, authority, host, port/);
   });
 });
 

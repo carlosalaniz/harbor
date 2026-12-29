@@ -119,6 +119,21 @@ describe("Harbor's app login (decision 194)", () => {
     expect(verifyPassword('gate-FIXTURE-one', after.GATE_PASSWORD_HASH)).toBe(false);
   });
 
+  it('Docker repeats the password, its key and its hash in an error: the operation shows none of them', async () => {
+    const env = runtime(id).services.harbor_gate_web.environment;
+    h.fake.behaviour.failUp = `bad value "gate-FIXTURE-two" or ${env.GATE_COOKIE_KEY} or ${env.GATE_PASSWORD_HASH}`;
+    try {
+      const { op } = await h.api.run({ kind: 'restart', instanceId: id });
+      expect(op.state).not.toBe('succeeded');
+      const said = JSON.stringify(op);
+      expect(said).toContain('[redacted]');
+      for (const secret of ['gate-FIXTURE-two', env.GATE_COOKIE_KEY, env.GATE_PASSWORD_HASH]) expect(said).not.toContain(secret);
+    } finally {
+      h.fake.behaviour.failUp = null;
+    }
+    expect((await h.api.run({ kind: 'restart', instanceId: id })).op.state).toBe('succeeded');
+  });
+
   it('turned off: the app publishes its port again and the password is kept for next time', async () => {
     expect((await configure(id, { on: false })).state).toBe('succeeded');
     const rt = runtime(id);

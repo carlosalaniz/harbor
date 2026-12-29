@@ -12,12 +12,14 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
 import { exec } from './exec.js';
 import { describeAppHome } from '../storage/app-home.js';
+import { assertHomeFolders } from '../storage/home-layout.js';
 import { isAllowedHomePath, sealedDir } from '../storage/fscrypt.js';
 import { dirStatus } from './app-crypto-apply.js';
 import {
@@ -42,6 +44,8 @@ import {
   RESTIC_CACHE_DIR,
   snapshotsArgs,
   unlockArgs,
+  listLocksArgs,
+  catLockArgs,
   pruneArgs,
   withLockWait,
   confirmHostKey,
@@ -49,6 +53,7 @@ import {
   type BackupSummary,
   type RepoAccess,
 } from '../backups/restic.js';
+import { allLocksDead, LOCKED_NEXT, parseLock, parseLockIds, type UnlockResult } from '../backups/locks.js';
 import { openDirUnder, readFileNoFollow, type DirHandle } from './safe-write.js';
 import {
   BACKUP_ROOT_STATE,
@@ -70,6 +75,15 @@ import {
 } from '../backups/step.js';
 
 type Log = (m: string) => void;
+
+// The host a step acts on (issue #16). `root` goes in front of the fixed folders and app homes this step reads and
+// writes ('' = the machine; a temp folder in the unit tests), never into what a command is given.
+export interface BackupHost {
+  exec: typeof exec;
+  spawn: typeof spawn;
+  root: string;
+}
+const BACKUP_HOST: BackupHost = { exec, spawn, root: '' };
 
 function requireRoot(): void {
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', 'backup-step must run as root');
@@ -180,31 +194,59 @@ export function failure(r: RunResult, what: string, action: BackupRequest['actio
   if (r.deadlineHit) return Object.assign(new HarborError('OPERATION_FAILED', `${what}: the place did not answer in time${tail ? ` (${tail})` : ''}`, { nextAction: 'Check the address, the credentials and that the place is online, then test it again.' }), { backupCode: 'unreachable' as const });
   if (kind === 'wrong-password') return Object.assign(new HarborError('INVALID_STATE', `${what}: the backups there do not open with this Harbor's key`, { nextAction: 'They belong to another Harbor: open them with that Harbor\'s recovery key, or pick another folder.' }), { backupCode: 'wrong-password' as const });
   if (kind === 'repo-missing') return Object.assign(new HarborError('DATA_MISSING', `${what}: there are no Harbor backups at this place yet`, { nextAction: 'Test the place again; Harbor sets it up on the first test.' }), { backupCode: 'repo-missing' as const });
-  if (kind === 'locked') return Object.assign(new HarborError('BUSY', `${what}: the backups there are locked by another run`, { nextAction: 'Wait for the other run, or clear a stale lock from Settings → Backups (Unlock).' }), { backupCode: 'locked' as const });
+  if (kind === 'locked') return Object.assign(new HarborError('BUSY', `${what}: the backups there are locked by another run`, { nextAction: LOCKED_NEXT }), { backupCode: 'locked' as const });
   if (UNREACHABLE_RE.test(r.stderr)) return Object.assign(new HarborError('OPERATION_FAILED', `${what}: cannot reach the place (${tail})`, { nextAction: 'Check the address, the credentials and that the place is online, then test it again.' }), { backupCode: 'unreachable' as const });
   return new HarborError('OPERATION_FAILED', `${what} failed (exit ${r.code}): ${tail || 'no output'}`, { nextAction: 'Check the details in Settings → Troubleshoot (journal) and try again.' });
 }
 
-// ---------------------------------------------------------------- validation
+// ---------------------------------------------------------------- locks
 
-function checkHome(home: string, instanceId: string): void {
-  if (!isAllowedHomePath(home)) throw new HarborError('INVALID_REQUEST', `${home} is not an app home Harbor may back up`);
-  const real = realpathSync(home);
-  if (real !== home) throw new HarborError('INVALID_REQUEST', `app home ${home} resolves through a symlink; refusing`);
-  const { manifest } = describeAppHome(home);
-  if (manifest.instanceId !== instanceId) throw new HarborError('INVALID_REQUEST', `app home ${home} belongs to instance ${manifest.instanceId}, not ${instanceId}`);
+// Is this machine's clock set from the network? No answer counts as no.
+async function clockSynced(h: BackupHost): Promise<boolean> {
+  const r = await h.exec('/usr/bin/timedatectl', ['show', '-p', 'NTPSynchronized', '--value'], { timeoutMs: 10_000 }).catch(() => null);
+  return r?.code === 0 && r.stdout.trim() === 'yes';
 }
 
-async function checkSealedOpen(home: string): Promise<void> {
+// Clears what a cut-off run left at a place, and says what is still there. `restic unlock` runs only when
+// src/backups/locks.ts calls every lock there dead; one that may be live leaves them all, also for the Unlock button.
+export async function clearLocks(access: RepoAccess, password: string, o: { clockSynced: () => Promise<boolean>; now?: Date }, fail: (r: RunResult) => Error, spawnFn: typeof spawn = spawn): Promise<UnlockResult> {
+  const run = async (args: string[]) => {
+    const r = await runRestic(args, access, password, { deadlineMs: 2 * 60_000 }, spawnFn);
+    if (r.gaveUp || r.deadlineHit || classifyExit(r.code) !== 'ok') throw fail(r);
+    return r.stdout;
+  };
+  const before = parseLockIds(await run(listLocksArgs()));
+  if (!before.length) return { removed: 0, left: 0 };
+  const locks = [];
+  // a live run replaces its lock every 5 minutes: one that vanished between the two calls is not dead
+  for (const id of before) locks.push(parseLock(await run(catLockArgs(id)).catch(() => '')));
+  if (!allLocksDead(locks, { now: o.now ?? new Date(), hostname: hostname(), clockSynced: await o.clockSynced() })) return { removed: 0, left: before.length };
+  await run(unlockArgs());
+  const left = parseLockIds(await run(listLocksArgs())).length;
+  return { removed: Math.max(0, before.length - left), left };
+}
+
+// ---------------------------------------------------------------- validation
+
+function checkHome(h: BackupHost, home: string, instanceId: string): void {
+  if (!isAllowedHomePath(home)) throw new HarborError('INVALID_REQUEST', `${home} is not an app home Harbor may back up`);
+  const at = h.root + home;
+  if (realpathSync(at) !== at) throw new HarborError('INVALID_REQUEST', `app home ${home} resolves through a symlink; refusing`);
+  const { manifest } = describeAppHome(at);
+  if (manifest.instanceId !== instanceId) throw new HarborError('INVALID_REQUEST', `app home ${home} belongs to instance ${manifest.instanceId}, not ${instanceId}`);
+  assertHomeFolders(at);
+}
+
+async function checkSealedOpen(h: BackupHost, home: string): Promise<void> {
   const dir = sealedDir(home);
-  if (!existsSync(dir)) throw new HarborError('DATA_MISSING', `${dir} does not exist`);
-  const st = await dirStatus(dir);
+  if (!existsSync(h.root + dir)) throw new HarborError('DATA_MISSING', `${dir} does not exist`);
+  const st = await dirStatus(dir, h);
   if (!st.encrypted || !st.unlocked || st.partiallyLocked) throw new HarborError('INVALID_STATE', `${dir} is not sealed and unlocked; refusing to restore plaintext into it`);
 }
 
 // ---------------------------------------------------------------- target access
 
-async function prepareAccess(req: BackupRequest, secrets: BackupSecrets, runDir: string, log: Log): Promise<{ access: RepoAccess; hostKey?: string }> {
+async function prepareAccess(h: BackupHost, req: BackupRequest, secrets: BackupSecrets, runDir: string, log: Log): Promise<{ access: RepoAccess; hostKey?: string }> {
   const t = req.target;
   const conf = rcloneConfFor(t.id);
   let hostKey: string | undefined;
@@ -212,30 +254,32 @@ async function prepareAccess(req: BackupRequest, secrets: BackupSecrets, runDir:
   // fingerprint back (HOST_KEY_UNCONFIRMED); with a confirmed fingerprint it pins the matching key. A pasted
   // key (what older places store) is used as it is.
   const given = (t.config['hostKey'] ?? '').trim();
+  const dirs = { run: runDir, rcloneConf: conf };
+  if (t.transport === 'sftp') repoAccess(t, secrets.target, dirs); // refuses a bad answer before the server is contacted
   if (t.transport === 'sftp' && (!given || isHostKeyFingerprint(given))) {
     const port = t.config['port'] ? Number(t.config['port']) : 22;
-    const r = await exec('/usr/bin/ssh-keyscan', ['-T', '10', '-p', String(port), t.config['host'] ?? ''], { timeoutMs: 30_000 });
+    const r = await h.exec('/usr/bin/ssh-keyscan', ['-T', '10', '-p', String(port), (t.config['host'] ?? '').trim()], { timeoutMs: 30_000 });
     hostKey = confirmHostKey(given, r.stdout, `${t.config['host']}:${port}`);
     t.config['hostKey'] = hostKey;
     log(`pinned the confirmed server key of ${t.config['host']}`);
   }
-  if (t.transport === 'rclone' && (req.action === 'test' || req.action === 'init' || !existsSync(conf))) {
+  if (t.transport === 'rclone' && (req.action === 'test' || req.action === 'init' || !existsSync(h.root + conf))) {
     // (Re)write the remote's config from the operator's answers; rclone adds its session to it later.
     const obscured: Record<string, string> = {};
     for (const f of t.fields) {
       const v = secrets.target[f.id] ?? t.config[f.id];
       if (!f.obscure || !v) continue;
-      const r = await exec(RCLONE_BIN, ['obscure', '-'], { input: v, timeoutMs: 30_000, env: { HOME: '/root' } });
+      const r = await h.exec(RCLONE_BIN, ['obscure', '-'], { input: v, timeoutMs: 30_000, env: { HOME: '/root' } });
       if (r.code !== 0) throw new HarborError('OPERATION_FAILED', `rclone obscure failed: ${r.stderr.trim()}`);
       obscured[f.id] = r.stdout.trim();
     }
-    mkdirSync(path.dirname(conf), { recursive: true, mode: 0o700 });
-    chmodSync(BACKUP_ROOT_STATE, 0o700);
-    writeFileSync(conf, rcloneConfig(t, secrets.target, obscured), { mode: 0o600 });
+    mkdirSync(path.dirname(h.root + conf), { recursive: true, mode: 0o700 });
+    chmodSync(h.root + BACKUP_ROOT_STATE, 0o700);
+    writeFileSync(h.root + conf, rcloneConfig(t, secrets.target, obscured), { mode: 0o600 });
   }
-  const access = repoAccess(t, secrets.target, { run: runDir, rcloneConf: conf });
-  for (const f of access.files) writeFileSync(f.path, f.content, { mode: 0o600 });
-  mkdirSync(RESTIC_CACHE_DIR, { recursive: true, mode: 0o700 });
+  const access = repoAccess(t, secrets.target, dirs);
+  for (const f of access.files) writeFileSync(h.root + f.path, f.content, { mode: 0o600 });
+  mkdirSync(h.root + RESTIC_CACHE_DIR, { recursive: true, mode: 0o700 });
   return { access, ...(hostKey ? { hostKey } : {}) };
 }
 
@@ -286,27 +330,31 @@ async function writeOut(fifo: string, doc: unknown): Promise<void> {
 export async function applyBackupStep(spec: string, log: Log): Promise<void> {
   const requestId = parseBackupSpec(spec);
   requireRoot();
-  const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
-  const owner = statSync(config.stateDir);
+  await runBackupStep(requestId, loadConfig(`${PRODUCT.paths.etc}/harbor.json`).stateDir, log);
+}
+
+// Everything after the root check, against `h` (exported for the unit tests).
+export async function runBackupStep(requestId: string, stateDir: string, log: Log, h: BackupHost = BACKUP_HOST): Promise<void> {
+  const owner = statSync(stateDir);
   const harbor = { uid: owner.uid, gid: owner.gid };
-  const files = backupRequestFiles(config.stateDir, requestId);
+  const files = backupRequestFiles(stateDir, requestId);
   // decision 169: the request folder (and every folder above it up to the state dir) is harbor-owned. Pin it
   // once: every later read and write goes through this fd, so swapping a folder for a link mid-step (a backup
   // can run for minutes) cannot send root's writes anywhere else.
   let dir: DirHandle;
   try {
-    dir = openDirUnder(config.stateDir, files.dir, null);
+    dir = openDirUnder(stateDir, files.dir, null);
   } catch (e) {
     throw new HarborError('INVALID_REQUEST', `${files.dir} is not a request folder of the ${PRODUCT.serviceUser} account (${e instanceof Error ? e.message : String(e)})`);
   }
   try {
-    await runStep(dir, requestId, harbor, log);
+    await runStep(h, dir, requestId, harbor, log);
   } finally {
     dir.close();
   }
 }
 
-async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number; gid: number }, log: Log): Promise<void> {
+async function runStep(h: BackupHost, dir: DirHandle, requestId: string, harbor: { uid: number; gid: number }, log: Log): Promise<void> {
   if (fstatSync(dir.fd).uid !== harbor.uid) throw new HarborError('INVALID_REQUEST', `${dir.path} is not a request folder of the ${PRODUCT.serviceUser} account`);
   const files = { request: dir.child('request.json'), secrets: dir.child('secrets.fifo'), out: dir.child('out.fifo') };
   const now = () => new Date().toISOString();
@@ -321,16 +369,16 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
   const status = (s: Omit<BackupStatus, 'action' | 'at'>) => writeJson(dir, 'status.json', { action: req.action, ...s, at: now() }, harbor);
   status({ state: 'working', message: `${req.action} started` });
   const runDir = `${BACKUP_RUN_DIR}/${requestId}`;
-  mkdirSync(BACKUP_RUN_DIR, { recursive: true, mode: 0o700 });
-  mkdirSync(runDir, { mode: 0o700 });
+  mkdirSync(h.root + BACKUP_RUN_DIR, { recursive: true, mode: 0o700 });
+  mkdirSync(h.root + runDir, { mode: 0o700 });
   let stage: string | null = null;
   try {
     const secrets = await readSecrets(files.secrets);
-    const { access, hostKey } = await prepareAccess(req, secrets, runDir, log);
+    const { access, hostKey } = await prepareAccess(h, req, secrets, runDir, log);
     const what = `${req.action} at ${req.target.transport}`;
     const result: BackupResult = hostKey ? { hostKey } : {};
     const must = async (args: string[], opts: Parameters<typeof runRestic>[3] = {}, password = secrets.password): Promise<RunResult> => {
-      const r = await runRestic(args, access, password, opts);
+      const r = await runRestic(args, access, password, opts, h.spawn);
       const kind = classifyExit(r.code);
       if (r.gaveUp || (kind !== 'ok' && !(kind === 'partial' && req.action === 'backup'))) throw failure(r, what, req.action);
       return r;
@@ -348,7 +396,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
               stop();
             }
           },
-        });
+        }, h.spawn);
         const kind = classifyExit(r.code);
         if (bucketMissing) result.repo = 'missing';
         else if (r.gaveUp) throw failure(r, what, req.action);
@@ -362,7 +410,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
         if (!secrets.newPassword) throw new HarborError('INVALID_REQUEST', 'init needs the recovery card as the second key');
         await must(initArgs(), { deadlineMs: 10 * 60_000 });
         const np = `${runDir}/new-password`;
-        writeFileSync(np, secrets.newPassword, { mode: 0o600 });
+        writeFileSync(h.root + np, secrets.newPassword, { mode: 0o600 });
         await must(keyAddArgs(np, req.keyLabel ?? 'harbor-card'), { deadlineMs: 10 * 60_000 });
         result.repo = 'ours';
         break;
@@ -375,7 +423,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
       case 'add-key': {
         if (!secrets.newPassword) throw new HarborError('INVALID_REQUEST', 'add-key needs the new key');
         const np = `${runDir}/new-password`;
-        writeFileSync(np, secrets.newPassword, { mode: 0o600 });
+        writeFileSync(h.root + np, secrets.newPassword, { mode: 0o600 });
         await must(keyAddArgs(np, req.keyLabel ?? KEY_LABEL_BACKUP), { deadlineMs: 10 * 60_000 });
         break;
       }
@@ -386,9 +434,9 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
       }
       case 'backup': {
         if (!req.instanceId || !req.home || !req.tags?.length) throw new HarborError('INVALID_REQUEST', 'backup needs an app, its home and tags');
-        checkHome(req.home, req.instanceId);
+        checkHome(h, req.home, req.instanceId);
         stage = stageDirFor(req.instanceId, req.target.id);
-        writeStage(stage, secrets.stage ?? []);
+        writeStage(h.root + stage, secrets.stage ?? []);
         let summary: BackupSummary | null = null;
         const errors: string[] = [];
         let lastProgress = 0;
@@ -406,7 +454,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
               writeJson(dir, 'progress.json', { percent: l.percent, bytesDone: l.bytesDone, totalBytes: l.totalBytes, at: now() }, harbor);
             }
           },
-        });
+        }, h.spawn);
         const kind = classifyExit(r.code);
         if (r.deadlineHit || r.gaveUp || (kind !== 'ok' && kind !== 'partial')) throw failure(r, what, req.action);
         const s = summary as BackupSummary | null;
@@ -424,14 +472,14 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
         if (!req.snapshotId || !req.sourceStage || !isStagePath(req.sourceStage)) throw new HarborError('INVALID_REQUEST', 'restore-meta needs a snapshot and its stage path');
         const target = `${runDir}/meta`;
         await must(restoreArgs(req.snapshotId, `${req.sourceStage}/${STAGE_FOLDER}`, target), { deadlineMs: 30 * 60_000 });
-        await writeOut(files.out, readTree(target));
+        await writeOut(files.out, readTree(h.root + target));
         break;
       }
       case 'restore-data': {
         if (!req.snapshotId || !req.sourceHome || !req.destHome || !req.instanceId) throw new HarborError('INVALID_REQUEST', 'restore-data needs a snapshot, the source and the new home');
         if (!isAllowedHomePath(req.sourceHome)) throw new HarborError('INVALID_REQUEST', `${req.sourceHome} is not an app home path`);
-        checkHome(req.destHome, req.instanceId);
-        await checkSealedOpen(req.destHome);
+        checkHome(h, req.destHome, req.instanceId);
+        await checkSealedOpen(h, req.destHome);
         let lastProgress = 0;
         await must([...restoreArgs(req.snapshotId, sealedDir(req.sourceHome), sealedDir(req.destHome)), '--json'], {
           keepStdout: false,
@@ -461,7 +509,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
         break;
       }
       case 'unlock': {
-        await must(unlockArgs(), { deadlineMs: 5 * 60_000 });
+        result.locks = await clearLocks(access, secrets.password, { clockSynced: () => clockSynced(h) }, (r) => failure(r, what, req.action), h.spawn);
         break;
       }
       case 'forget-target': {
@@ -471,7 +519,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
           if (ids.length) await must(forgetArgs({ snapshotIds: ids, prune: true }), { deadlineMs: 6 * 60 * 60_000 });
           result.removed = ids.length;
         }
-        rmSync(path.dirname(rcloneConfFor(req.target.id)), { recursive: true, force: true });
+        rmSync(path.dirname(h.root + rcloneConfFor(req.target.id)), { recursive: true, force: true });
         break;
       }
     }
@@ -482,7 +530,7 @@ async function runStep(dir: DirHandle, requestId: string, harbor: { uid: number;
     status({ state: 'failed', message: msg, ...(e instanceof HarborError && e.nextAction ? { nextAction: e.nextAction } : {}), ...(code ? { code } : {}), ...(e instanceof HarborError && e.details.length ? { details: e.details } : {}) });
     throw e;
   } finally {
-    rmSync(runDir, { recursive: true, force: true });
-    if (stage) rmSync(stage, { recursive: true, force: true });
+    rmSync(h.root + runDir, { recursive: true, force: true });
+    if (stage) rmSync(h.root + stage, { recursive: true, force: true });
   }
 }

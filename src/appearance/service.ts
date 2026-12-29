@@ -45,7 +45,7 @@ interface RotatingState {
   nextAt: string | null;
   lastError: string | null;
 }
-const DEFAULTS: RotationSettings = { enabled: false, source: 'bing', subreddits: ['EarthPorn', 'wallpapers'], everyHours: 24, reddit: null };
+const DEFAULTS: RotationSettings = { enabled: false, source: 'wikimedia', subreddits: ['EarthPorn', 'wallpapers'], everyHours: 24, reddit: null };
 const SOURCES: WallpaperSource[] = ['reddit', 'bing', 'wikimedia'];
 const GLYPH_RE = /^\p{Extended_Pictographic}(️|‍\p{Extended_Pictographic})*$|^[\p{L}\p{N}]{1,2}$/u;
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -195,6 +195,8 @@ export class AppearanceService {
   async tick(): Promise<void> {
     const s = this.settings();
     if (!s.enabled) return;
+    // nobody has chosen anything yet on a Harbor that is not set up (#64), whatever an older version stored
+    if (!this.repo.administrator()) return;
     const rot = this.rotatingState();
     const due = !rot?.contentType || !rot.nextAt || new Date(rot.nextAt).getTime() <= this.clock.now().getTime();
     if (due) await this.refresh();

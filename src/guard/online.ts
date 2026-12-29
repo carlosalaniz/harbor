@@ -1,6 +1,8 @@
 // Asking an app about an address (decision 209): an installed, running app whose package declares
 // `provides.ipLookup` answers GET http://127.0.0.1:<its endpoint's host port><path>?ip=<address>. Harbor trusts the
 // answer as data only: every field is checked, cut to size and dropped when unknown. PURE apart from the fetch.
+import { readCapped } from '../system/app-answer.js';
+
 export const LOOKUP_FLAGS = ['hosting', 'vpn', 'proxy', 'tor', 'relay', 'bogon'] as const;
 export type LookupFlag = (typeof LOOKUP_FLAGS)[number];
 
@@ -26,7 +28,6 @@ export interface OnlineAnswer {
   note: string | null;
 }
 
-const MAX_BYTES = 64 * 1024;
 const str = (v: unknown, max = 200): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
 const num = (v: unknown, lo: number, hi: number): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
 
@@ -67,18 +68,18 @@ export function sanitizeOnlineAnswer(doc: unknown): OnlineAnswer {
   return { results, note: str(d.note, 300) ?? null };
 }
 
-type Fetch = (url: string, init?: { signal?: AbortSignal; redirect?: 'error' }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+type Fetch = (url: string, init?: { signal?: AbortSignal; redirect?: 'error'; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; body?: ReadableStream<Uint8Array> | null; text(): Promise<string> }>;
 
-export async function askLookupApp(hostPort: number, pathPart: string, address: string, fetchImpl: Fetch = (u, i) => fetch(u, i)): Promise<OnlineAnswer> {
+export async function askLookupApp(hostPort: number, pathPart: string, address: string, fetchImpl: Fetch = (u, i) => fetch(u, i), headers: Record<string, string> = {}): Promise<OnlineAnswer> {
   const url = `http://127.0.0.1:${hostPort}${pathPart}?ip=${encodeURIComponent(address)}`;
   let res;
   try {
-    res = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), redirect: 'error' });
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(20_000), redirect: 'error', headers });
   } catch (e) {
     throw new Error((e as Error).name === 'TimeoutError' ? 'the app did not answer within 20 seconds' : `the app could not be reached (${(e as Error).message})`, { cause: e });
   }
-  const text = await res.text();
-  if (text.length > MAX_BYTES) throw new Error('the app answered with more than Harbor reads');
+  const text = await readCapped(res);
+  if (text === null) throw new Error('the app answered with more than Harbor reads');
   if (!res.ok) throw new Error(`the app answered HTTP ${res.status}`);
   let doc: unknown;
   try {

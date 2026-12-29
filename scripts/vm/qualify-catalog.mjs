@@ -110,6 +110,7 @@ async function prepareHost() {
     compose: ssh("docker compose version --short").trim(),
     ubuntu: ssh('lsb_release -ds').trim(),
     arch: ssh('uname -m').trim(),
+    harbor: doctor.system.version,
   };
   ev.record('HOST', 'Host prepared: Harbor bootstrapped from the release archive', 'pass', { versions, installationId: doctor.system.installationId, fresh, rebuilt: FRESH, catalog }, [`Docker ${versions.docker}, Compose ${versions.compose}, Node ${versions.node}, ${versions.ubuntu} ${versions.arch}`, `app catalog pinned to the archive seed (serial ${catalog.serial}, updates off)`]);
   return versions;
@@ -133,7 +134,7 @@ async function qualifyOne(id, variant, storageArgs) {
   const name = `${id}-${SUFFIX}${variant ? 'x' : ''}`;
   const t0 = Date.now();
   // decision 163: qualification accepts the permissions a package lists (it is the reviewer here)
-  const op = cliOk(target, ['--accept-permissions', 'install', id, '--name', name, ...storageArgs, '--yes'], { timeoutMs: 2400_000 });
+  const op = cliOk(target, ['--accept-permissions', 'install', id, '--name', name, '--no-app-password', ...storageArgs, '--yes'], { timeoutMs: 2400_000 });
   if (op.state !== 'succeeded') throw new Error(`install ${op.state}: ${JSON.stringify(op.error)} | ${op.events.slice(-3).map((e) => e.message).join(' | ')}`);
   const inst = await waitHealthy(name, 600_000);
   const url = inst.endpoints[0].browserUrl;
@@ -250,7 +251,7 @@ async function main() {
         hostOs: `${versions.ubuntu} ${versions.arch}`,
         appVersions,
         // release.json notes are bounded (≤ 1000 chars, plain text): keep the first line of the reason, truncated
-        notes: [...(rel.qualification.notes ?? []).filter((n) => !n.startsWith('Live catalog run ')), `Live catalog run ${runId}: ${status}${r ? ` (${String(r.notes[0]).split('\n')[0].slice(0, 400)})` : ''}`],
+        notes: [...(rel.qualification.notes ?? []).filter((n) => !n.startsWith('Live catalog run ') && !n.startsWith('Install tested with Harbor ')), `Live catalog run ${runId}: ${status}${r ? ` (${String(r.notes[0]).split('\n')[0].slice(0, 400)})` : ''}`, `Install tested with Harbor ${versions.harbor}`], // src/packages/qualification.ts reads this form
       };
       writeFileSync(file, JSON.stringify(rel, null, 2) + '\n');
       execFileSync('pnpm', ['tsx', 'scripts/catalog-hash.ts', id], { stdio: 'ignore' });

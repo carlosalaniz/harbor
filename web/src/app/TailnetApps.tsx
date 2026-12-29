@@ -110,7 +110,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
       )}
       <div className="row between wrap">
         <div>
-          <h3 id="ra-all-h">Every app on Tailscale</h3>
+          <h2 id="ra-all-h">Every app on Tailscale</h2>
           <p className="muted small">Give every app its own address on your tailnet, new installs included. Any device on your tailnet can reach them. Keep one off with the On Tailscale switch in its drawer.</p>
         </div>
         <label className="row">
@@ -167,7 +167,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
                   <span className="muted small">not on Tailscale</span>
                 )}
                 {a.state === 'failed' && !a.url && (
-                  <button className="btn small" disabled={busy} onClick={() => void set(() => api.setTailnetAllIncluded(a.instanceId, true))} aria-label={`Try the Tailscale address of ${a.name} again`}>
+                  <button className="btn small" disabled={busy} onClick={() => void set(() => api.setTailnetAllIncluded(a.instanceId, true))} aria-label={`Try again: the Tailscale address of ${a.name}`}>
                     Try again
                   </button>
                 )}

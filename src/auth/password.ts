@@ -1,5 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { reservedUsername } from '../actors.js';
+import { EASY_TO_GUESS, easyToGuess } from './common-passwords.js';
 
 // Bounded memory-hard profile (TDD section 8). Parameters are stored with the hash so
 // they can change later without breaking existing administrators.
@@ -42,9 +43,11 @@ export async function verifyPassword(password: string, stored: { hash: string; s
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-export function validatePasswordPolicy(password: string): string | null {
+// A NEW password (setup, change, enrolment); logging in with an old one never comes through here.
+export function validatePasswordPolicy(password: string, username?: string): string | null {
   if (password.length < 8) return 'password must be at least 8 characters';
   if (password.length > 256) return 'password must be at most 256 characters';
+  if (easyToGuess(password, username)) return EASY_TO_GUESS;
   return null;
 }
 

@@ -1,6 +1,6 @@
-# Live: Harbor's app login on harbor-old (2026-11-01, Harbor 0.41.0 build, decision 194)
+# Live: Harbor's app login on the test machine (2026-11-01, Harbor 0.41.0 build, decision 194)
 
-Host: harbor-old (Kubuntu 24.04, kernel 6.8, Docker 29.8.1, Compose 2.29.2, LAN mode), self-updated as root to the local
+Host: the test machine (Ubuntu 24.04, kernel 6.8, Docker 29.8.1, Compose 2.29.2, LAN mode), self-updated as root to the local
 0.41.0 archive (`--allow-unsigned`). App: `comfyui-gpu` (ComfyUI, no login of its own, WebSocket UI).
 
 | Check | Result |

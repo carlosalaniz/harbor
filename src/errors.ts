@@ -24,6 +24,8 @@ export type ErrorCode =
   | 'MALFORMED_JSON'
   | 'UNAUTHENTICATED'
   | 'TOTP_REQUIRED'
+  | 'CONFIRM_PASSWORD'
+  | 'TOKEN_NOT_ALLOWED'
   | 'FORBIDDEN_ORIGIN'
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
@@ -69,12 +71,17 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   STATE_UNAVAILABLE: 503,
   UNAUTHENTICATED: 401,
   TOTP_REQUIRED: 401,
+  // 403, not 401: the session is fine, this action asks for the password again
+  CONFIRM_PASSWORD: 403,
+  TOKEN_NOT_ALLOWED: 403,
   FORBIDDEN_ORIGIN: 403,
   NOT_FOUND: 404,
   RATE_LIMITED: 429,
   OPERATION_FAILED: 500,
   INTERNAL: 500,
 };
+
+export const ERROR_CODES = Object.keys(HTTP_STATUS) as ErrorCode[];
 
 // CLI exit categories: 0 success, 1 operation failure, 2 invalid request,
 // 3 conflict/action required, 4 dependency unavailable, 5 authentication.
@@ -111,6 +118,8 @@ const EXIT_CODE: Record<ErrorCode, number> = {
   STATE_UNAVAILABLE: 4,
   UNAUTHENTICATED: 5,
   TOTP_REQUIRED: 5,
+  CONFIRM_PASSWORD: 5,
+  TOKEN_NOT_ALLOWED: 5,
   FORBIDDEN_ORIGIN: 5,
   RATE_LIMITED: 5,
   INTERNAL: 1,
@@ -124,6 +133,8 @@ export const ERROR_REASONS = [
   'folder-missing', // a host folder given for an app does not exist
   'checksum-mismatch', // a downloaded catalog archive does not match its catalog.json
   'home-locked', // the app's encrypted home is locked (its passphrase, or a login, opens it)
+  'database-damaged', // harbor.db is broken or gone; `harbor recovery restore-copy` puts a daily copy back
+  'disk-full', // a write failed because the disk is full
 ] as const;
 export type ErrorReason = (typeof ERROR_REASONS)[number];
 export function isErrorReason(v: unknown): v is ErrorReason {
@@ -131,7 +142,7 @@ export function isErrorReason(v: unknown): v is ErrorReason {
 }
 
 export interface ErrorBody {
-  error: { code: ErrorCode; message: string; nextAction: string; operationId?: string; details?: string[]; reason?: ErrorReason };
+  error: { code: ErrorCode; message: string; nextAction: string; operationId?: string; planId?: string; details?: string[]; reason?: ErrorReason };
 }
 
 export class HarborError extends Error {
@@ -139,15 +150,17 @@ export class HarborError extends Error {
   readonly nextAction: string;
   readonly details: string[];
   readonly operationId: string | undefined;
+  readonly planId: string | undefined; // the CLI: a plan of a token that waits for a person
   readonly reason: ErrorReason | undefined;
 
-  constructor(code: ErrorCode, message: string, opts: { nextAction?: string; details?: string[]; operationId?: string; reason?: ErrorReason } = {}) {
+  constructor(code: ErrorCode, message: string, opts: { nextAction?: string; details?: string[]; operationId?: string; planId?: string; reason?: ErrorReason } = {}) {
     super(message);
     this.name = 'HarborError';
     this.code = code;
     this.nextAction = opts.nextAction ?? defaultNextAction(code);
     this.details = opts.details ?? [];
     this.operationId = opts.operationId;
+    this.planId = opts.planId;
     this.reason = opts.reason;
   }
 
@@ -162,6 +175,7 @@ export class HarborError extends Error {
   toBody(): ErrorBody {
     const error: ErrorBody['error'] = { code: this.code, message: this.message, nextAction: this.nextAction };
     if (this.operationId) error.operationId = this.operationId;
+    if (this.planId) error.planId = this.planId;
     if (this.details.length) error.details = this.details;
     if (this.reason) error.reason = this.reason;
     return { error };
@@ -187,15 +201,17 @@ function defaultNextAction(code: ErrorCode): string {
     case 'SECRET_MISSING': return 'A retained secret file is missing; restore it from your own backup. Nothing was regenerated.';
     case 'PERMISSION_REQUIRED': return 'Review the permissions the plan lists and approve with them accepted.';
     case 'UNTRUSTED_SOURCE': return 'Install it from the official app catalog, or turn on developer mode (Settings → Advanced access) if you trust where this package comes from.';
-    case 'SOURCE_REFUSED': return 'Give Harbor an access token that can read this repository (harbor sources token <app> --token-stdin), then check again.';
+    case 'SOURCE_REFUSED': return 'Give Harbor an access token that can read this repository (harbor sources token <app> --token-stdin; API: token), then check again.';
     case 'KERNEL_MODULE_MISSING': return 'Install the kernel module package for the running kernel (sudo apt install linux-modules-extra-$(uname -r)), then try again.';
     case 'SETTING_INVALID': return 'Choose a value the setting allows (the app page and `harbor settings <app>` list each one).';
-    case 'READINESS_TIMEOUT': return 'Inspect the instance; resources were kept. Use remove to clean up.';
+    case 'READINESS_TIMEOUT': return 'The first start can be slow: wait a few minutes. If it keeps failing, its log says why (app page → Logs).';
     case 'DOCKER_UNAVAILABLE': return 'Start Docker Engine and retry.';
-    case 'STATE_UNAVAILABLE': return 'Repair the state directory; Harbor never replaces a corrupt database.';
+    case 'STATE_UNAVAILABLE': return 'See why: sudo journalctl -u harbor -n 50. Harbor never replaces its database on its own.';
     case 'MALFORMED_JSON': return 'Send a valid JSON body.';
     case 'INVALID_REQUEST': return 'Correct the request and retry.';
     case 'TOTP_REQUIRED': return 'Enter the 6-digit code from your authenticator app.';
+    case 'CONFIRM_PASSWORD': return 'Type your password (POST /v1/account/confirm), then try again within ten minutes.';
+    case 'TOKEN_NOT_ALLOWED': return 'Use a token that has this right, or ask a person to do it in Harbor.';
     case 'UNAUTHENTICATED': return 'Log in and retry.';
     case 'FORBIDDEN_ORIGIN': return 'Use the configured local origin.';
     case 'NOT_FOUND': return 'Check the identifier.';

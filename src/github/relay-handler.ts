@@ -1,11 +1,13 @@
-import { isSealPublicKey, seal, type Sealed } from './seal.js';
+import { isSealPublicKey, matchCode, seal, type Sealed } from './seal.js';
+import { privacyHtml, RELAY_OPERATOR } from './relay-privacy.js';
 
 // getharbor.app: Harbor's GitHub sign-in relay (decision 226). GitHub's web sign-in needs a fixed callback address and
 // the app's client secret, and a self-hosted Harbor has neither. So:
 //   1. Harbor opens a session here: a random id and the public half of a key pair made for this one sign-in.
 //   2. Harbor sends the browser to GitHub with state=<id>; GitHub comes back to /github/callback?code&state.
 //   3. This page asks the person to confirm (an already-approved app would otherwise hand a token to whoever made the
-//      link), swaps the code for a token with the client secret, seals it to Harbor's public key and keeps only that.
+//      link) and shows a short code to compare with the one in their Harbor (the address is only what the session
+//      claims; a Harbor before 0.58.0 shows no code, and the page says so), swaps the code for a token with the client secret, seals it to Harbor's public key and keeps only that.
 //   4. Harbor asks for the session, opens the sealed token with its private key, and the session is deleted.
 //   5. The success page sends the browser back to that Harbor (returnTo, an origin only): by itself when the address is
 //      on a local network, with a button when it is public, so this domain is no open redirect.
@@ -15,7 +17,8 @@ export const SESSION_TTL_MS = 15 * 60_000;
 const ID_RE = /^[A-Za-z0-9_-]{22,64}$/;
 
 // returnTo: the address of the Harbor that opened the session, as its browser uses it (http://harbor.local); null = CLI
-export type Session = { publicKey: string; createdAt: number; returnTo?: string | null } & ({ state: 'pending' } | { state: 'done'; sealed: Sealed } | { state: 'failed'; error: string });
+// showsCode: that Harbor shows the matching code (0.58.0 and later)
+export type Session = { publicKey: string; createdAt: number; returnTo?: string | null; showsCode?: boolean } & ({ state: 'pending' } | { state: 'done'; sealed: Sealed } | { state: 'failed'; error: string });
 
 export interface SessionStore {
   get(id: string): Promise<Session | null>;
@@ -32,6 +35,8 @@ export interface RelayEnv {
   now: () => number;
   fetch: typeof fetch;
   store: SessionStore;
+  // may this visitor open one more session now? (the Worker's rate-limit binding; none = no limit)
+  mayOpen?: () => Promise<boolean>;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -42,14 +47,34 @@ const SECURITY_HEADERS: Record<string, string> = {
   'cache-control': 'no-store',
 };
 
+// What a form or a session request may weigh. The rest of a larger one is not read.
+const MAX_BODY_BYTES = 4096;
+async function bodyWithin(req: Request): Promise<string | null> {
+  const reader = (req.body as ReadableStream<Uint8Array> | null)?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for (let r = await reader?.read(); r?.value; r = await reader?.read()) {
+    size += r.value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader?.cancel();
+      return null;
+    }
+    text += decoder.decode(r.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 const json = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status, headers: { ...SECURITY_HEADERS, 'content-type': 'application/json' } });
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function page(title: string, body: string, status = 200, refreshTo?: string): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refreshTo ? `<meta http-equiv="refresh" content="1;url=${esc(refreshTo)}">` : ''}<title>${esc(title)} · Harbor</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 24px;color:#e6e9ef;background:#131820}h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:#9aa4b2;margin:0 0 16px}button,a.btn{display:inline-block;text-decoration:none;font:inherit;font-weight:500;padding:9px 16px;border-radius:10px;border:0;background:#5aa2f7;color:#0b0f14;cursor:pointer}.quiet{font-size:13px}</style></head>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 24px;color:#e6e9ef;background:#131820}h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:#9aa4b2;margin:0 0 16px}button,a.btn{display:inline-block;text-decoration:none;font:inherit;font-weight:500;padding:9px 16px;border-radius:10px;border:0;background:#5aa2f7;color:#0b0f14;cursor:pointer}.quiet{font-size:13px}a:not(.btn){color:#8ab8f5}h2{font-size:16px;font-weight:600;margin:24px 0 8px}ul{color:#9aa4b2;margin:0 0 16px;padding-left:20px}strong{color:#e6e9ef;font-weight:500}.code{font:600 28px/1.2 ui-monospace,monospace;letter-spacing:.08em;color:#e6e9ef}</style></head>
 <body><main>${body}</main></body></html>`;
   return new Response(html, { status, headers: { ...SECURITY_HEADERS, 'content-type': 'text/html; charset=utf-8' } });
 }
+
+const PRIVACY_LINK = '<p class="quiet"><a href="/privacy">Privacy: what this service sees and keeps</a></p>';
 
 /** An http(s) origin and nothing more (no path, no user), or null. */
 export function returnOrigin(v: unknown): string | null {
@@ -94,13 +119,15 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
   const now = env.now();
 
   if (path === '/' && req.method === 'GET')
-    return page('GitHub sign-in relay', `<h1>harbor</h1><p>This address finishes GitHub sign-ins for Harbor, the self-hosted app manager. It keeps nothing it can read.</p><p class="quiet">Source: github.com/carlosalaniz/harbor (relay/, src/github/)</p>`);
+    return page('GitHub sign-in relay', `<h1>harbor</h1><p>This address finishes GitHub sign-ins for Harbor, the self-hosted app manager. It keeps nothing it can read.</p><p class="quiet">Source: github.com/carlosalaniz/harbor (relay/, src/github/)</p>${PRIVACY_LINK}`);
+  if (path === '/privacy' && req.method === 'GET') return page('Privacy', privacyHtml(RELAY_OPERATOR, esc));
 
   // 1. Harbor opens a session
   if (path === '/v1/sessions' && req.method === 'POST') {
-    const text = await req.text();
-    if (text.length > 1024) return json({ error: 'too large' }, 413);
-    let body: { id?: unknown; publicKey?: unknown; returnTo?: unknown };
+    if (env.mayOpen && !(await env.mayOpen())) return json({ error: 'too many sign-ins; try again in a minute' }, 429);
+    const text = await bodyWithin(req);
+    if (text === null || text.length > 1024) return json({ error: 'too large' }, 413);
+    let body: { id?: unknown; publicKey?: unknown; returnTo?: unknown; showsCode?: unknown };
     try {
       body = JSON.parse(text) as typeof body;
     } catch {
@@ -109,8 +136,8 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
     if (typeof body.id !== 'string' || !ID_RE.test(body.id) || !isSealPublicKey(body.publicKey)) return json({ error: 'expected { id, publicKey }' }, 400);
     const returnTo = returnOrigin(body.returnTo);
     if (body.returnTo != null && !returnTo) return json({ error: 'returnTo must be an http(s) origin' }, 400);
-    const ok = await env.store.create(body.id, { publicKey: body.publicKey, createdAt: now, returnTo, state: 'pending' });
-    return ok ? json({ id: body.id, expiresInSeconds: SESSION_TTL_MS / 1000 }, 201) : json({ error: 'id taken' }, 409);
+    const ok = await env.store.create(body.id, { publicKey: body.publicKey, createdAt: now, returnTo, ...(body.showsCode === true ? { showsCode: true } : {}), state: 'pending' });
+    return ok ? json({ id: body.id, expiresInSeconds: SESSION_TTL_MS / 1000, showsCode: true }, 201) : json({ error: 'id taken' }, 409);
   }
 
   // 4. Harbor collects the result (once)
@@ -146,14 +173,20 @@ export async function handle(req: Request, env: RelayEnv): Promise<Response> {
       const s = state && ID_RE.test(state) ? await env.store.get(state) : null;
       if (!state || !live(s, now))
         return page('Sign-in expired', `<h1>This sign-in is over</h1><p>It expired, or it was not started from a Harbor. Start again from Harbor.</p>`, 400);
+      const claims = s.returnTo ? ` It says its address is <strong>${esc(new URL(s.returnTo).host)}</strong>.` : '';
+      const check = s.showsCode
+        ? `<p>Your Harbor shows a code. Continue only if it is this one:</p><p class="code">${await matchCode(state, s.publicKey)}</p><p>A different code, or no code? Close this page: somebody else started this sign-in.${claims}</p>`
+        : `<p>The Harbor that asked is an older version, which shows no code to compare.${claims}</p><p>Continue only if you pressed “Sign in with GitHub” in your own Harbor a moment ago. If somebody sent you a link, close this page.</p>`;
       return page(
         'Connect GitHub',
-        `<h1>Connect GitHub to your Harbor?</h1>${s.returnTo ? `<p>The Harbor at <strong>${esc(new URL(s.returnTo).host)}</strong> asked for this.</p>` : ''}<p>Continue only if that is your own Harbor and you started this a moment ago. Harbor will read the repositories you gave the Harbor App Manager.</p>
-<form method="post" action="/github/callback"><input type="hidden" name="code" value="${esc(code)}"><input type="hidden" name="state" value="${esc(state)}"><button type="submit">Connect</button></form>`,
+        `<h1>Connect GitHub to your Harbor?</h1>${check}<p>That Harbor will be able to read the repositories you gave the Harbor App Manager.</p>
+<form method="post" action="/github/callback"><input type="hidden" name="code" value="${esc(code)}"><input type="hidden" name="state" value="${esc(state)}"><button type="submit">Connect</button></form>${PRIVACY_LINK}`,
       );
     }
     if (req.method === 'POST') {
-      const form = new URLSearchParams(await req.text());
+      const text = await bodyWithin(req);
+      if (text === null) return page('Too much data', `<h1>That was too much data</h1><p>Start the GitHub sign-in again from Harbor.</p>`, 413);
+      const form = new URLSearchParams(text);
       const code = form.get('code') ?? '';
       const state = form.get('state') ?? '';
       const s = ID_RE.test(state) ? await env.store.get(state) : null;

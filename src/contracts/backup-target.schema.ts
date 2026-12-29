@@ -11,7 +11,7 @@ export const BACKUP_TRANSPORTS: readonly BackupTransport[] = ['local', 's3', 'sf
 export interface BackupTargetField {
   id: string;
   label: string;
-  type: 'text' | 'secret' | 'textarea' | 'number';
+  type: 'text' | 'secret' | 'textarea' | 'number' | 'folder'; // folder: a path on this machine (the console offers its drives)
   required?: boolean;
   default?: string;
   hint?: string;
@@ -60,7 +60,7 @@ export const BACKUP_TARGET_SCHEMA = {
         properties: {
           id: { type: 'string', pattern: '^[a-z][A-Za-z0-9]{0,31}$' },
           label: plainText(64),
-          type: { enum: ['text', 'secret', 'textarea', 'number'] },
+          type: { enum: ['text', 'secret', 'textarea', 'number', 'folder'] },
           required: { type: 'boolean' },
           default: { type: 'string', maxLength: 256 },
           hint: plainText(200),

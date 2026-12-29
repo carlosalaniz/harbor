@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import { parse as parseYaml } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -72,9 +73,41 @@ function relocate(dir: string, from: string, to: string): void {
   walk(dir);
 }
 
-// The fixture's app ports are fixed (they are in its state). Say so plainly if something else holds one, instead of
+// The fixture's app ports are fixed (they are in its state), so only one checkout may use them at a time: a lock folder
+// named after them, taken over when the process that made it is gone.
+const LOCK = path.join(tmpdir(), 'harbor-upgrade-jump.lock');
+async function lockPorts(): Promise<void> {
+  for (const until = Date.now() + 100_000; ; await sleep(250)) {
+    try {
+      mkdirSync(LOCK);
+      writeFileSync(path.join(LOCK, 'pid'), String(process.pid));
+      return;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    let pid = 0;
+    try {
+      pid = Number(readFileSync(path.join(LOCK, 'pid'), 'utf8'));
+      if (pid) process.kill(pid, 0);
+    } catch (e) {
+      if (pid && (e as NodeJS.ErrnoException).code === 'ESRCH') rmSync(LOCK, { recursive: true, force: true });
+    }
+    if (Date.now() > until) throw new Error(`another test run has held ${LOCK} for 100 seconds`);
+  }
+}
+const unlockPorts = () => rmSync(LOCK, { recursive: true, force: true });
+
+// Another program may borrow one of them for a moment (Linux hands them out): wait, then say so plainly instead of
 // failing later inside FakeDocker with EADDRINUSE.
-async function assertPortsFree(range: { from: number; to: number }): Promise<void> {
+async function waitPortsFree(range: { from: number; to: number }): Promise<void> {
+  for (let left = 40; ; left--) {
+    const busy = await busyPorts(range);
+    if (!busy.length) return;
+    if (!left) throw new Error(`the upgrade fixture's app ports are taken on 127.0.0.1: ${busy.join(', ')} (range ${range.from}-${range.to} is recorded in its state)`);
+    await sleep(500);
+  }
+}
+async function busyPorts(range: { from: number; to: number }): Promise<number[]> {
   const busy: number[] = [];
   for (let port = range.from; port <= range.to; port++) {
     const ok = await new Promise<boolean>((resolve) => {
@@ -84,7 +117,7 @@ async function assertPortsFree(range: { from: number; to: number }): Promise<voi
     });
     if (!ok) busy.push(port);
   }
-  if (busy.length) throw new Error(`the upgrade fixture's app ports are taken on 127.0.0.1: ${busy.join(', ')} (range ${range.from}-${range.to} is recorded in its state)`);
+  return busy;
 }
 
 const sqlRows = <T>(file: string, sql: string): T[] => {
@@ -139,7 +172,8 @@ describe.each(['v0.35.0', 'v0.22.1', 'v0.19.1'])('upgrade jump from Harbor %s st
   beforeAll(async () => {
     root = mkdtempSync(path.join(tmpdir(), 'harbor-upgrade-'));
     stateDir = path.join(root, 'state');
-    await assertPortsFree(meta.appPortRange);
+    await lockPorts();
+    await waitPortsFree(meta.appPortRange);
     cpSync(path.join(FIXTURES, tag, 'state'), stateDir, { recursive: true, filter: (src) => !/harbor\.db-(wal|shm)$/.test(src) });
     cpSync(path.join(FIXTURES, tag, 'data'), path.join(root, 'data'), { recursive: true });
     for (const d of meta.emptyDirs) mkdirSync(path.join(root, d), { recursive: true, mode: 0o700 });
@@ -214,6 +248,7 @@ describe.each(['v0.35.0', 'v0.22.1', 'v0.19.1'])('upgrade jump from Harbor %s st
 
   afterAll(async () => {
     await daemon?.close();
+    unlockPorts();
     await fake?.shutdown();
     if (root) rmSync(root, { recursive: true, force: true });
   });

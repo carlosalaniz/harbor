@@ -10,9 +10,10 @@ import { initializeState, openState } from './state/db.js';
 import { Repo } from './state/repo.js';
 import { systemClock, systemIds } from './util.js';
 
-// Decision 132: a fresh install starts with Bing's picture of the day (keyless, daily). Existing
-// installations keep whatever they had: this is only seeded when the state is created.
-export const FRESH_INSTALL_SETTINGS: Record<string, unknown> = { 'appearance.rotation': { enabled: true, source: 'bing', everyHours: 24 } };
+// #64 (before: decision 132, Bing's daily picture on by default): a new Harbor uses the flat look and asks nobody for
+// a picture until a person chooses one in the wizard or in Settings. Existing installations keep whatever they had:
+// this is only seeded when the state is created.
+export const FRESH_INSTALL_SETTINGS: Record<string, unknown> = { 'appearance.rotation': { enabled: false, source: 'wikimedia', everyHours: 24 } };
 
 export function initState(config: DaemonConfig): { installationId: string } {
   const result = initializeState(config.stateDir, {
@@ -24,10 +25,10 @@ export function initState(config: DaemonConfig): { installationId: string } {
   return result;
 }
 
-export async function enrollAdministrator(config: DaemonConfig, username: string, password: string, opts: { reset: boolean }): Promise<{ created: boolean; revokedSessions: number; sealedDestroyed: boolean }> {
+export async function enrollAdministrator(config: DaemonConfig, username: string, password: string, opts: { reset: boolean }): Promise<{ created: boolean; revokedSessions: number; revokedTokens: number; sealedDestroyed: boolean }> {
   const u = validateUsernameFormat(username);
   if (u) throw new HarborError('INVALID_REQUEST', u);
-  const p = validatePasswordPolicy(password);
+  const p = validatePasswordPolicy(password, username);
   if (p) throw new HarborError('INVALID_REQUEST', p);
   const lock = acquireLock(config.stateDir, 'enroll');
   try {
@@ -44,13 +45,13 @@ export async function enrollAdministrator(config: DaemonConfig, username: string
       if (reserved) throw new HarborError('INVALID_REQUEST', reserved);
       const hashed = await hashPassword(password);
       let revoked = 0;
+      let revokedTokens = 0;
       let sealedDestroyed = false;
       if (!existing) {
         // Fresh enrollment seals a machine key under the new password (AFU on
         // first login). A --reset without the old password cannot re-seal:
-        // the sealed blob is destroyed instead, and app homes stay recoverable
-        // through their own passphrases. The reset caller is told (created=false
-        // path returns revoked only); the log line below says it out loud.
+        // the sealed blob is destroyed instead; the next login makes a new key
+        // and the 12 recovery words, typed once, open the apps and backups again.
         const { sealed, machineKey } = await createSealedMachineKey(password);
         try {
           repo.transaction(() => {
@@ -65,15 +66,14 @@ export async function enrollAdministrator(config: DaemonConfig, username: string
         repo.transaction(() => {
           repo.setAdministrator({ username, passwordHash: hashed.hash, salt: hashed.salt, params: hashed.params });
           revoked = repo.revokeAllSessions();
+          revokedTokens = repo.deleteAllApiTokens();
           // Password reset without the old password: the sealed machine key
-          // can never be re-sealed, so destroy it. Encrypted apps stay locked
-          // until unlocked with their own passphrases.
+          // can never be re-sealed, so destroy it (lifecycle/recovery-words.ts).
           repo.deleteSetting('security.machineKey');
         });
         sealedDestroyed = hadSealed;
-        if (hadSealed) console.error('[enroll] password reset: the sealed machine key was destroyed. Encrypted apps unlock with their own passphrases.');
       }
-      return { created: !existing, revokedSessions: revoked, sealedDestroyed };
+      return { created: !existing, revokedSessions: revoked, revokedTokens, sealedDestroyed };
     } finally {
       db.close();
     }

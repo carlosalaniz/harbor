@@ -20,6 +20,7 @@ import { initializeState } from '../../src/state/db.js';
 import { enrollAdministrator } from '../../src/maintenance.js';
 import { systemClock, systemIds, type Clock } from '../../src/util.js';
 import type { ApiErrorBody, InstanceSummary, OperationDto, PlanDto } from '../../src/contracts/api.js';
+import { answerProblem } from './api-answers.js';
 
 export const ADMIN = { username: 'admin', password: 'correct-horse-battery-staple' };
 export const REPO_CATALOG = path.resolve(import.meta.dirname, '../fixtures/catalog');
@@ -34,6 +35,12 @@ export async function freePort(): Promise<number> {
     s.on('error', reject);
   });
 }
+
+// Fixed test ports live in one block of 1000 that `pnpm gate --slot` moves (decision 235), so two checkouts can test
+// at the same time: testPort(998) is 18998 by default. App ranges stay low because LAN HTTPS adds 20000 to them.
+const FIXED_BASE = Number(process.env['HARBOR_IT_FIXED_BASE'] ?? 18_000);
+export const testPort = (offset: number): number => FIXED_BASE + offset;
+export const testRange = (from: number, to: number): { from: number; to: number } => ({ from: testPort(from), to: testPort(to) });
 
 export class MutableClock implements Clock {
   offsetMs = 0;
@@ -74,6 +81,11 @@ export interface Harness {
 }
 
 export class Api {
+  // An install that says nothing about its place is encrypted in the data folder (issue #70). Most tests are about
+  // something else and look at Docker volumes, so theirs asks for no encryption unless it names a location.
+  // Set false to send exactly what the test wrote.
+  plainInstalls = true;
+
   constructor(
     public baseUrl: string,
     public token: string | null,
@@ -82,8 +94,15 @@ export class Api {
   async raw(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
     const h: Record<string, string> = { connection: 'close', ...headers };
     if (this.token && !('authorization' in h)) h['authorization'] = `Bearer ${this.token}`;
+    if (this.plainInstalls && method === 'POST' && url === '/v1/plans' && typeof body === 'object' && body !== null && (body as { kind?: unknown }).kind === 'install' && !('location' in body)) body = { ...body, location: null };
     if (body !== undefined && !('content-type' in h)) h['content-type'] = 'application/json';
-    return fetch(`${this.baseUrl}${url}`, { method, headers: h, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+    // 127.0.0.1, not localhost: that tries ::1 first, where nothing listens, and a client port that happens to equal
+    // this one then connects to itself and reads its own request back.
+    const res = await fetch(`${this.baseUrl.replace('//localhost:', '//127.0.0.1:')}${url}`, { method, headers: h, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+    // issue #70: every answer a test gets is what docs/openapi.json says
+    const problem = answerProblem(method, url, res.status, res.headers.get('content-type') ?? '', await res.clone().text());
+    if (problem) throw new Error(problem);
+    return res;
   }
 
   async json<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {
@@ -108,8 +127,12 @@ export class Api {
     return this.expect(201, 'POST', '/v1/sessions', { username, password }, { authorization: '' });
   }
 
+  // The frozen fixture apps say nothing about their own login, so a real install puts Harbor's password in front of them
+  // (0.58.0). Most files test something else and call the app directly: they install without it, like an operator who
+  // unticks the box. login-default.test.ts asks the API itself for what happens when nobody says.
   plan(req: unknown): Promise<PlanDto> {
-    return this.expect(201, 'POST', '/v1/plans', req);
+    const r = req as { kind?: string; login?: boolean };
+    return this.expect(201, 'POST', '/v1/plans', r.kind === 'install' && r.login === undefined ? { ...r, login: false } : req);
   }
 
   submit(planId: string, key = `key-${Math.random().toString(36).slice(2, 12)}`): Promise<{ operationId: string; created: boolean; operation: OperationDto }> {
@@ -140,14 +163,15 @@ export class Api {
 
 // `pnpm gate` runs integration shards side by side (decision 231): each shard gets its own band of app ports
 // (HARBOR_IT_PORT_BAND="20000-21999"), handed out 40 at a time, so two shards never draw overlapping ranges. Without
-// it a range starts after a free port, which is only safe while one process runs the files.
+// it the band is 19000-19999 (no gate slot uses it, scripts/gate.mjs), from a place that depends on the process. Never a
+// range beside freePort(): macOS hands those out in order, so the next server anywhere that asks for "any port" landed
+// in it, and an app that a backup had stopped for a moment could not start again.
 let bandNext = 0;
-function bandRange(): { from: number; to: number } | null {
+function bandRange(): { from: number; to: number } {
   const m = /^(\d+)-(\d+)$/.exec(process.env['HARBOR_IT_PORT_BAND'] ?? '');
-  if (!m) return null;
-  const [lo, hi] = [Number(m[1]), Number(m[2])];
+  const [lo, hi] = m ? [Number(m[1]), Number(m[2])] : [19_000, 19_999];
   const slots = Math.floor((hi - lo + 1) / 40);
-  const from = lo + (bandNext++ % slots) * 40;
+  const from = lo + (((m ? 0 : process.pid * 7) + bandNext++) % slots) * 40;
   return { from, to: from + 39 };
 }
 export async function startHarness(opts: { catalogDir?: string; overrides?: DaemonOverrides; portRange?: { from: number; to: number }; noAdmin?: boolean; config?: Record<string, unknown> } = {}): Promise<Harness> {
@@ -156,25 +180,8 @@ export async function startHarness(opts: { catalogDir?: string; overrides?: Daem
   const catalogDir = opts.catalogDir ?? path.join(root, 'catalog');
   if (!opts.catalogDir) cpSync(REPO_CATALOG, catalogDir, { recursive: true });
   const port = await freePort();
-  const base = await freePort();
   const clock = new MutableClock();
-  // A private port range far from the default so parallel test files do not collide.
-  // The range must stay clear of the management port AND any test LAN port (e.g. 18999
-  // in setup-selfupdate.test.ts): freePort() can hand out any ephemeral port, so if the
-  // random range swallows either one, shift it above both.
-  // …and inside the valid port space: freePort() can hand out anything up to
-  // 65535, and a range running past it fails config validation outright
-  // (flaky "appPortRange/to must be <= 65535" on unlucky draws).
-  let range = opts.portRange ?? bandRange() ?? { from: base + 1, to: base + 40 };
-  if (!opts.portRange && !process.env['HARBOR_IT_PORT_BAND']) {
-    const reserved = [port, 18999];
-    const fits = (r: { from: number; to: number }) => r.to <= 65_000 && !reserved.some((p) => p >= r.from && p <= r.to);
-    let seed = base;
-    while (!fits(range)) {
-      seed = seed > 60_000 ? 20_000 + (seed % 10_000) : seed + 41;
-      range = { from: seed + 1, to: seed + 40 };
-    }
-  }
+  const range = opts.portRange ?? bandRange();
   const config = normalizeConfig(
     { stateDir, catalogDir, userDataDir: path.join(root, 'data'), docker: { mode: 'fake' }, listen: { host: '127.0.0.1', port }, appPortRange: range, planTtlSeconds: 900, sessionTtlSeconds: 3600, logLevel: 'error', catalog: { url: null }, ...(opts.config ?? {}) },
     root,

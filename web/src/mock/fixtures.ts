@@ -297,6 +297,7 @@ export function mockInstances(): InstanceSummary[] {
       packageName: 'n8n',
       category: 'automation',
       installState: 'failed',
+      recovery: { message: 'Harbor could not reach the internet to download this app.', actions: [{ kind: 'reinstall', label: 'Try again' }] },
       runtime: 'stopped',
       readiness: 'unknown',
       endpoints: [endpoint(18084)],
@@ -308,6 +309,7 @@ export function mockInstances(): InstanceSummary[] {
       packageId: 'memos',
       packageName: 'Memos',
       installState: 'needs_action',
+      recovery: { message: 'memos was not encrypted: Harbor stopped before the copy was complete. Its original data was not changed', actions: [{ kind: 'seal', label: 'Clean up and try again' }, { kind: 'restart', label: 'Repair' }] },
       runtime: 'stopped',
       readiness: 'unknown',
       endpoints: [endpoint(18085)],
@@ -412,6 +414,7 @@ export function mockSystem(): SystemDto {
     installationId: 'mock-installation',
     managementOrigin: 'http://localhost:5173',
     unlockNeeded: false,
+    recovery: { key: 'confirmed', setup: false },
     // decision 193: ?devmode=on previews the banner
     developerMode: { enabled: devModeParam() === 'on', since: devModeParam() === 'on' ? t : null, untrustedApps: [] },
   };
@@ -540,7 +543,7 @@ export function mockAppearance(): AppearanceDto {
     wallpaper: { kind: 'none', version: null, current: null },
     rotation: {
       enabled: false,
-      source: 'bing',
+      source: 'wikimedia',
       subreddits: [],
       everyHours: 24,
       nextAt: null,

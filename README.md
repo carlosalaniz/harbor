@@ -1,98 +1,116 @@
-# Harbor — your own cloud, on your own machine
+# Harbor
 
-**Like the cloud, but you own it.** Harbor turns one Ubuntu machine into a private home for
-your apps: photos, files, notes, media, passwords, automations, an AI assistant — installed
-with one click, kept running, reachable from anywhere you choose.
+**Your own apps, on your own machine at home.** Harbor turns one Ubuntu or Debian computer into a home server: photos,
+files, notes, media, passwords and more. You install, open, update and back up apps in the browser. You do not need to
+know Docker.
+
+![Harbor's Home page with eight apps](docs/assets/screenshots/home.png)
+
+Harbor is a **beta** for one administrator. Try it on a machine that you can reinstall, and keep a second copy of
+everything you care about.
+
+## What you need
+
+- **A 64-bit Intel or AMD computer** (x86-64), or a virtual machine on one. A Raspberry Pi or another ARM machine does
+  not work.
+- **Ubuntu 24.04 or 26.04 LTS, or Debian 12 or 13.**
+- **4 GB of memory and 20 GB of free disk** is our advice. Photos, media and AI apps need more.
+- **`sudo` rights** on that machine, and an internet connection.
+
+More: [requirements](docs/OPERATOR_GUIDE.md#1-requirements).
+
+## What it changes on your machine
+
+The installer:
+
+- renames the machine to `harbor`, so that `http://harbor.local` opens it;
+- installs Docker if it is missing, and also Tailscale, Caddy and some smaller tools, with their package sources;
+- adds a system user, `harbor`, that is as powerful as root because it controls Docker;
+- on a home network, opens Harbor and your apps to the devices in that network (*LAN mode*). On a server with a public
+  address it leaves that off.
+
+The [full list](docs/OPERATOR_GUIDE.md#what-the-installer-changes-on-this-machine) has the folders, ports and firewall
+rules. [Uninstall](docs/OPERATOR_GUIDE.md#9-uninstall) says what is removed and what stays.
+
+## Install
+
+In a terminal on that machine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/carlosalaniz/harbor/main/install.sh | sudo bash
 ```
 
-One command. A few minutes. Then open **http://harbor.local**, create your account, and
-install your first app. No Docker knowledge, no YAML, no terminal required after setup.
-The installer takes the newest release. Do not use releases older than 0.17.0: they said
-"installed encrypted" and were not (see [docs/releases/v0.17.0.md](docs/releases/v0.17.0.md)).
+It checks the machine first, takes the newest release and verifies its signature. At the end it prints an address and a
+**setup code**. The [options](docs/OPERATOR_GUIDE.md#2a-the-one-line-installer-recommended) keep the machine's name or
+turn LAN mode off.
 
-![Harbor home screen](docs/assets/screenshots/home.png)
+## First steps
 
-## Why Harbor
+1. **Open the printed address**, usually `http://harbor.local`. If it does not open, use the IP address printed next to
+   it ([why](docs/OPERATOR_GUIDE.md#7-troubleshooting)).
+2. **Create your account** with the setup code.
+3. **Write down the 12 recovery words** on paper. Without them, nobody can open your backups on another machine.
+4. **Install an app** from the App Store: read the review, press *Install*, then *Open*.
+5. **Add a backup place** in Settings → Backups: another disk, S3-compatible storage, an SFTP server or Proton Drive
+   ([backups](docs/OPERATOR_GUIDE.md#4g-backups-of-your-apps-encrypted-incremental-to-several-places)).
 
-- **One click, really.** Pick an app in the App Store, press Install, open it. Harbor handles
-  ports, volumes, secrets, health checks and updates — and rolls back automatically if a new
-  version misbehaves.
-- **Your data stays yours.** Everything runs on your machine, under your roof. No accounts
-  with a vendor, no subscription meter, no telemetry phoning home.
-- **Reach it your way.** Private by default on your machine; opt in to your home network
-  (`http://harbor.local`), your private Tailscale tailnet (HTTPS, anywhere), or the public
-  internet (automatic Let's Encrypt certificates) — per app, your call.
-- **Honest by design.** Every change is previewed as a plan before it runs. Every app shows
-  plain-words status with the technical detail one tap away. Nothing is hidden, nothing is magic.
+After a restart of the machine, log in once: encrypted apps start only then
+([why](docs/OPERATOR_GUIDE.md#4a2-install-a-whole-app-on-a-drive-encrypted-portable)).
 
-![Harbor App Store](docs/assets/screenshots/store.png)
+## What Harbor does
 
-## What's inside
+![The App Store page](docs/assets/screenshots/store.png)
 
-**17 apps, ready to install** — Excalidraw, BentoPDF, n8n, Open WebUI (with local Ollama models),
-AnythingLLM, Jellyfin, Immich, Nextcloud (files + office), Vaultwarden, Uptime Kuma, Forgejo,
-FreshRSS, Actual Budget, Audiobookshelf, Navidrome, Memos, Mealie. Every image pinned by digest
-and qualified on a real machine. The apps live in their own repository,
-[harbor-apps](https://github.com/carlosalaniz/harbor-apps): new apps and app updates reach your
-box as a new catalog every few hours (over HTTPS from GitHub, like Harbor's own updates), without
-waiting for a Harbor release. Each Harbor release
-also ships the latest catalog, so a machine offline keeps working with the apps it came with. Apps with big data (photos, media, files) can live in a folder
-of yours instead of a Docker volume — on a removable drive if you like (Harbor mounts it,
-notices when it leaves, stops the app to protect its data, and starts it again when it returns).
+- **Apps.** The [official catalog](https://github.com/carlosalaniz/harbor-apps) has more than 150. An app's page says if
+  its install was tested; that test checks that the app installs and starts, not its features
+  ([catalog](docs/OPERATOR_GUIDE.md#10-the-catalog)). You can also add
+  [your own app](docs/OPERATOR_GUIDE.md#4d-your-own-apps-and-updates) from a zip or a Git repository.
+- **Updates.** You see what changes before you accept. If the new version does not start, Harbor starts the old one
+  again ([updates](docs/OPERATOR_GUIDE.md#4d-your-own-apps-and-updates)).
+- **Backups.** Every night, encrypted on your machine before they leave it. Your own folders are not included.
+- **Reaching your apps.** On your home network, on your own [Tailscale](https://tailscale.com) network, or on the
+  internet with your domain. An app is on the internet
+  [only when you publish it](docs/OPERATOR_GUIDE.md#6a-publishing-apps-beyond-localhost-exposure).
+- **Internet access of each app.** Direct, through your VPN, or
+  [none](docs/OPERATOR_GUIDE.md#vpn-and-offline-apps-since-0360).
 
-**Backups that cannot be read where they are kept** — turn on backups per app and Harbor copies it
-every night, encrypted on your machine first and sent only as changes, to as many places as you
-pick: another disk, any S3-compatible bucket (Backblaze B2, R2, Wasabi…), an SFTP server, or Proton
-Drive. Each app pauses only for its last few seconds of changes, one at a time. Your 12-word Harbor
-recovery key opens every backup on a new machine. See the [operator guide](docs/OPERATOR_GUIDE.md) §4g.
+![The Backups page in Settings](docs/assets/screenshots/backups.png)
 
-**A VPN for your apps, and apps that stay offline** — paste your VPN provider's WireGuard file
-and choose, per app, *Direct*, *Through the VPN* or *Offline* (or send every app through the VPN).
-An app on the VPN never falls back to direct when the tunnel drops; an offline app opens no
-connection at all, yet you reach both exactly as before. See the [operator guide](docs/OPERATOR_GUIDE.md) §4d.
+The pictures show example data.
 
-**Only the addresses you allow** — publish an app on the internet and still decide who reaches it:
-turn on *Allowed list only* and every connection from an address that is not on your list is dropped
-before it opens, while your home network and tailnet always get in. See which addresses were dropped,
-tag them, look up where they are (on your machine), or ask IP Lookup through your VPN. See the
-[operator guide](docs/OPERATOR_GUIDE.md) "Allowed addresses".
+## Privacy and security
 
-**Spaces** — group apps on Home ("Productivity", "AI tooling"). Isolated by default; tick *Share a
-network* and the apps of a space reach each other by name (`http://erpnext:8080`), for example Open WebUI
-using an ERP's MCP server. Sharing is insecure on purpose (databases included) and Harbor says so before it
-turns it on. See the [operator guide](docs/OPERATOR_GUIDE.md) §4c.
+- **Harbor has no telemetry today.** It checks GitHub for new versions of Harbor and its apps. Tailscale, Docker images
+  and the apps themselves make their own connections. [PRIVACY.md](docs/PRIVACY.md) lists every service Harbor calls and
+  how to turn each one off.
+- **Plain `http://` on your home network is not private.** Turn on *Secure addresses* in Settings → Network
+  ([how](docs/OPERATOR_GUIDE.md#2a-the-one-line-installer-recommended)).
+- **Limits:** [what Harbor protects and what it does not](SECURITY.md). Report a security problem there, never in
+  a public issue.
 
-**Plus your own apps** — upload a zip or point Harbor at a git repo; every push can redeploy
-automatically. Apps can ask you for a value at install (another service's token, an SMTP password)
-and talk privately to another app you pick, over a network only those two join. See
-[Build your own app](docs/DEVELOPER_PACKAGES.md).
+## Get help
 
-![Harbor settings](docs/assets/screenshots/settings.png)
+- **[FAQ](docs/FAQ.md)**, then [troubleshooting](docs/OPERATOR_GUIDE.md#7-troubleshooting) in the
+  [operator guide](docs/OPERATOR_GUIDE.md).
+- **A question or a problem with Harbor:** [open an issue](https://github.com/carlosalaniz/harbor/issues/new/choose).
+- **A problem with one app:** [the apps repository](https://github.com/carlosalaniz/harbor-apps/issues).
+- **What is new:** [CHANGELOG.md](CHANGELOG.md).
+- **What stays the same from 1.0:** [STABILITY.md](docs/STABILITY.md).
 
-**A console that respects you** — a launcher home screen that greets you by name, system health
-at a glance, per-app usage, notifications (console, ntfy, webhook, email), rotating wallpapers,
-a ⌘K palette, a terminal and logs when you want them, and settings a non-technical person can
-actually use (password + two-factor, tailnet, domains, storage picker, appearance).
+## Work on it
 
-## Get started
+[CONTRIBUTING.md](CONTRIBUTING.md) takes you from a clone to a running Harbor, without Docker.
+[DEVELOPER_PACKAGES.md](docs/DEVELOPER_PACKAGES.md) is for making an app, and
+[AUTOMATION.md](docs/AUTOMATION.md) for using Harbor from a script or an AI agent.
+[docs/](docs/README.md) lists everything else, and [FUTURE.md](docs/FUTURE.md) what Harbor leaves out on purpose.
 
-- **Install Harbor:** [Operator guide](docs/OPERATOR_GUIDE.md) — requirements, the one-line
-  installer, access (LAN / tailnet / public), lifecycle, troubleshooting, trust boundary.
-- **Build an app for Harbor:** [Developer guide](docs/DEVELOPER_PACKAGES.md) — package template,
-  the Compose subset, uploads, git sources, updates.
-- **Add or fix an official app:** [harbor-apps](https://github.com/carlosalaniz/harbor-apps) —
-  the official catalog; open a pull request there.
-- **Work on Harbor:** [AGENTS.md](AGENTS.md) — rules of engagement for contributors and agents.
-- **All docs:** [docs/](docs/README.md) — the full map.
+## Licence
 
-## Status
+Harbor is under the GNU Affero General Public License, version 3 or later ([LICENSE](LICENSE)). In plain words:
 
-Harbor is a **beta preview** (v0.28.0): one administrator, one daemon with Docker
-authority. It is not a hardened multi-user service. Encrypted apps are sealed in the kernel
-(fscrypt, one key per app): while locked their data is ciphertext for every reader, root and
-Docker included. After a reboot they stay locked (and down) until the first console login — see
-the [operator guide](docs/OPERATOR_GUIDE.md) §4a2. See [what's deliberately not built](docs/FUTURE.md) and the
-[evidence log](docs/VERIFICATION.md) for what was actually verified, where, and how.
+- You may use, change and share Harbor for free, also in a business.
+- If you give a changed Harbor to others, or let them use it over a network, you must offer them its source under the
+  same licence.
+- The apps in the App Store have their own licences.
+
+This is a summary. The text in `LICENSE` is what counts.

@@ -7,18 +7,22 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Ctx } from '../lifecycle/context.js';
 import { HarborError } from '../errors.js';
-import type { AppBackupsDto, BackupActivityDto, BackupAppDto, BackupAppPolicyDto, BackupPolicyDto, BackupRunDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, RestorePointDto } from '../contracts/api.js';
+import type { AppBackupsDto, BackupActivityDto, BackupAppDto, BackupAppPolicyDto, BackupPolicyDto, RecoveryReconnectDto, BackupRunDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, RestorePointDto } from '../contracts/api.js';
 import type { BackupRunRow, BackupRunTarget, InstanceRow, ResourceRow } from '../state/repo.js';
 import { UUID_RE } from '../contracts/patterns.js';
+import { rfc3339 } from '../util.js';
 import { unwrapMasterKeyForMachine, unwrapSecretForMachine, wrapSecretForMachine, zeroKey, type MachineWrappedKey } from '../storage/app-home.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
+import { readFileNoFollow } from '../bootstrap/safe-write.js';
 import { INSTALLATION_RECOVERY_SETTING } from '../storage/installation-recovery.js';
+import { recoveryWordsNeeded, wordsNeededError } from '../lifecycle/recovery-words.js';
 import { instanceDir, loadReleaseSnapshot, readSecret, readSettingsBytes, SETTINGS_FILE } from '../lifecycle/instance-dir.js';
+import { notEncryptedParts } from '../lifecycle/home-guard.js';
 import type { BackupPlaceSpec } from '../contracts/types.js';
 import { backupErrorCode, type BackupEngine, type TargetCall } from './engine.js';
 import { cardKeyLabel, cardPassword, KEY_LABEL_BACKUP, snapshotTags, tagValue, type SnapshotInfo, type TargetRuntime } from './restic.js';
 import { checkTargetValues, loadTargetPackages, REDACTED, type LoadedTargetPackage } from './targets.js';
-import { checkPolicy, DEFAULT_APP_POLICY, DEFAULT_BACKUP_POLICY, effectiveSchedule, fitsCap, isDue, isStale, MAX_WARM_PASSES, moveWindow, nextWindowStart, WINDOW_RE } from './schedule.js';
+import { checkPolicy, DEFAULT_APP_POLICY, DEFAULT_BACKUP_POLICY, effectiveSchedule, fitsCap, isDue, isStale, MAX_WARM_PASSES, moveWindow, nextWindowStart, notInFuture, periodPassed, WINDOW_RE } from './schedule.js';
 import { isStagePath, type InstanceRecord, type StageFile } from './step.js';
 
 const S = {
@@ -29,6 +33,7 @@ const S = {
   key: 'backups.key',
   snapshots: 'backups.snapshots',
   previous: 'backups.previous',
+  pausedSince: 'backups.pausedSince',
 } as const;
 
 export interface StoredTarget {
@@ -74,8 +79,12 @@ interface RunContext {
   capSeconds: number;
 }
 
+const OLD_WORDS_NOTE = 'The backups here open only with older recovery words. Open them with those 12 words, or pick an empty folder.';
 const PRUNE_EVERY_MS = 7 * 24 * 60 * 60_000;
 const CHECK_EVERY_MS = 30 * 24 * 60 * 60_000;
+// "Only when I ask" is a choice, so it is only mentioned once an app has had no backup for this long.
+const PAUSED_NOTICE_MS = 14 * 24 * 60 * 60_000;
+const errorText = (e: unknown): string => (e instanceof HarborError && e.nextAction ? `${e.message.replace(/\.$/, '')}. ${e.nextAction}` : e instanceof Error ? e.message : String(e));
 
 function readStageTree(root: string, prefix: string): StageFile[] {
   const out: StageFile[] = [];
@@ -111,7 +120,7 @@ export class BackupService {
   // ---------------------------------------------------------------- lifecycle
 
   start(tickMs = 30_000): void {
-    const n = this.ctx.repo.failRunningBackupRuns('the daemon restarted while this run was in flight; it was not resumed');
+    const n = this.ctx.repo.failRunningBackupRuns('cut short: Harbor stopped (a restart or a power cut) before it was complete');
     if (n) this.ctx.log.warn(`marked ${n} interrupted backup run(s) failed`);
     this.timer = setInterval(() => void this.tick().catch((e: Error) => this.ctx.log.warn(`backup scheduler tick failed: ${e.message}`)), tickMs);
     this.timer.unref();
@@ -254,6 +263,16 @@ export class BackupService {
   hasTargets(): boolean {
     return this.targetsStored().length > 0;
   }
+  /** Backup places that are a folder on this machine (transport local): the disk they are on can fill up (REL-24). */
+  localFolders(): { name: string; path: string }[] {
+    return this.targetsStored().flatMap((t) => {
+      try {
+        return this.pkg(t.packageId).manifest.transport === 'local' && t.config['path'] ? [{ name: t.name, path: t.config['path'] }] : [];
+      } catch {
+        return []; // an app that holds backups, or a place type this Harbor no longer has
+      }
+    });
+  }
   private targetsStored(): StoredTarget[] {
     return this.ctx.repo.setting<StoredTarget[]>(S.targets) ?? [];
   }
@@ -314,6 +333,7 @@ export class BackupService {
           zeroKey(k);
         }
       }
+      if (!create && recoveryWordsNeeded(this.ctx.repo)) throw wordsNeededError('Harbor cannot open its backups');
       if (!create) throw new HarborError('INVALID_STATE', 'this Harbor has no backup key yet', { nextAction: 'Add a place in Settings → Backups.' });
       const k = randomBytes(32);
       try {
@@ -328,6 +348,7 @@ export class BackupService {
   }
   private card(): { words: string; minted: boolean; issuedAt: string } {
     const c = this.ctx.service.ensureInstallationRecoveryKey();
+    if (!c && recoveryWordsNeeded(this.ctx.repo)) throw wordsNeededError('Harbor cannot set up a backup place');
     if (!c) throw new HarborError('INVALID_STATE', 'Harbor cannot reach its recovery key right now', { nextAction: 'Log in again, then try again.' });
     const issuedAt = this.ctx.repo.setting<{ createdAt?: string }>(INSTALLATION_RECOVERY_SETTING)?.createdAt ?? this.ctx.repo.now();
     return { ...c, issuedAt };
@@ -336,16 +357,83 @@ export class BackupService {
     return { target: this.runtime(t), password: password ?? this.backupPassword(false), secrets: this.placeSecrets(t) };
   }
 
+  // Before a run: clear the locks a cut-off run left there (only locks that are provably dead). It is a courtesy to
+  // the run that follows, which reports a place that does not answer, or one that is still locked.
+  private async clearDeadLocks(t: StoredTarget, c: TargetCall): Promise<void> {
+    try {
+      const { removed } = await this.engine.unlock(c);
+      if (removed) this.ctx.log.info(`cleared ${removed} lock(s) a cut-off run left at ${t.name}`, { targetId: t.id });
+    } catch (e) {
+      this.ctx.log.warn(`could not look for old locks at ${t.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   // Rotation (decision 150): the place gets the current card as a key and loses the previous one.
   private async rekeyCard(t: StoredTarget, c: TargetCall): Promise<void> {
     const card = this.card();
     if (t.cardIssuedAt === card.issuedAt) return;
     const label = cardKeyLabel(card.issuedAt);
-    const keys = await this.engine.keys(c);
+    const keys = await this.engine.keys(c).catch(async (e: unknown) => {
+      if (backupErrorCode(e) !== 'wrong-password' || !(await this.letInWithCard(t, c.password))) throw e;
+      return this.engine.keys(c);
+    });
     if (!keys.some((k) => k.label === label)) await this.engine.addKey(c, cardPassword(card.words), label);
     for (const k of keys) if (k.label.startsWith('harbor-card-') && k.label !== label && !k.current) await this.engine.removeKey(c, k.id);
     this.saveTarget({ ...this.target(t.id), cardIssuedAt: card.issuedAt });
     this.ctx.log.info(`backup place ${t.name} now opens with the current Harbor recovery key`, { targetId: t.id });
+  }
+
+  // ---- after a password reset the backup key is a new one; the 12 words are a key at every place and let it in
+
+  async wordsOpenAPlace(words: string): Promise<boolean> {
+    for (const t of this.targetsStored()) {
+      try {
+        await this.engine.keys(this.call(t, cardPassword(words)));
+        return true;
+      } catch {
+        /* another key there, or it does not answer now */
+      }
+    }
+    return false;
+  }
+  private async letInWithCard(t: StoredTarget, password: string): Promise<boolean> {
+    const words = this.ctx.service.installationRecoveryKey();
+    if (!words) return false;
+    try {
+      await this.engine.addKey(this.call(t, cardPassword(words)), password, `${KEY_LABEL_BACKUP}-${this.ctx.installationId.slice(0, 8)}`);
+    } catch (e) {
+      if (backupErrorCode(e) === 'wrong-password') return false;
+      throw e;
+    }
+    this.ctx.log.info(`backup place ${t.name} opens with this Harbor's new backup key`, { targetId: t.id });
+    return true;
+  }
+  async reconnectPlaces(): Promise<RecoveryReconnectDto['places']> {
+    const out: RecoveryReconnectDto['places'] = [];
+    const places = this.targetsStored();
+    if (!places.length) return out;
+    const password = this.backupPassword(true);
+    for (const t of places) {
+      let state: RecoveryReconnectDto['places'][number]['state'];
+      try {
+        const { repo } = await this.engine.test(this.call(t, password));
+        const open = repo === 'ours' || (repo === 'foreign' && (await this.letInWithCard(t, password)));
+        state = open ? 'ready' : repo === 'foreign' ? 'other-words' : 'unreachable';
+        if (open) this.saveTarget({ ...this.target(t.id), repo: 'ready', note: null, checkedAt: this.ctx.repo.now() });
+        else if (repo === 'foreign') this.saveTarget({ ...this.target(t.id), repo: 'foreign', note: OLD_WORDS_NOTE, checkedAt: this.ctx.repo.now() });
+      } catch {
+        state = 'unreachable';
+        this.saveTarget({ ...this.target(t.id), cardIssuedAt: null }); // the next backup or test there brings the new key
+      }
+      out.push({ targetId: t.id, name: t.name, state });
+    }
+    return out;
+  }
+  /** New words were made without the old ones: only the old words open what is at these places. */
+  oldWordsLost(): void {
+    if (!this.hasTargets()) return;
+    this.backupPassword(true);
+    for (const t of this.targetsStored()) this.saveTarget({ ...t, repo: 'foreign', note: OLD_WORDS_NOTE });
   }
 
   // ---------------------------------------------------------------- targets
@@ -418,7 +506,9 @@ export class BackupService {
     const t = this.target(id);
     const next = { ...t, checkedAt: this.ctx.repo.now() };
     try {
-      const r = await this.engine.test(this.call(t));
+      const call = this.call(t);
+      const r = await this.engine.test(call);
+      if (r.repo === 'foreign' && (await this.letInWithCard(t, call.password))) r.repo = 'ours';
       next.repo = r.repo === 'ours' ? 'ready' : r.repo === 'foreign' ? 'foreign' : 'unknown';
       next.note = r.repo === 'missing' ? 'The backups that were here are gone (the folder or bucket is empty now). Edit the place to set it up again.' : r.repo === 'foreign' ? t.note : null;
       if (next.repo === 'ready') this.ctx.notifier.resolve(`backup-target:${id}`);
@@ -479,13 +569,15 @@ export class BackupService {
     const cache = this.snapshotCache();
     delete cache[id];
     this.ctx.repo.setSetting(S.snapshots, cache);
-    this.ctx.notifier.resolve(`backup-target:${id}`);
+    for (const k of [`backup-target:${id}`, `backup-cleanup:${id}`, `backup-retention:${id}`]) this.ctx.notifier.resolve(k);
     return { removed };
   }
 
   async unlockTarget(id: string): Promise<BackupTargetDto> {
     const t = this.target(id);
-    await this.engine.unlock(this.call(t));
+    if ([...this.runs.values()].some((r) => r.calls.some((c) => c.stored.id === id))) throw new HarborError('BUSY', `a backup is writing to ${t.name} right now`, { nextAction: 'Try again when it finishes.' });
+    const { left } = await this.engine.unlock(this.call(t));
+    if (left) throw new HarborError('BUSY', `${t.name} is still locked: another run is using it, or a run was cut off less than 30 minutes ago`, { nextAction: 'Wait 30 minutes, then try again. If it stays locked, check that this machine\'s clock is right.' });
     return this.targetDto(t);
   }
 
@@ -603,6 +695,10 @@ export class BackupService {
     if (!this.homeRow(inst.id)) return { message: `${inst.name} keeps its data in plain Docker volumes, which Harbor does not back up`, next: `Encrypt it first (app drawer → Encrypt, or: harbor seal ${inst.name}); its data then lives in a home Harbor can back up.` };
     return null;
   }
+  // Folders of the operator's own that the app uses (bring your own folder). A backup holds the app's home only.
+  private ownFolders(instanceId: string): string[] {
+    return [...new Set(this.ctx.repo.resources(instanceId).filter((r) => r.kind === 'bind').map((r) => r.name))].sort();
+  }
   private instanceOr404(id: string): InstanceRow {
     const i = this.ctx.repo.instance(id);
     if (!i || i.purgedAt) throw new HarborError('NOT_FOUND', `unknown instance ${id}`);
@@ -618,12 +714,14 @@ export class BackupService {
   private appDto(inst: InstanceRow): BackupAppDto {
     const policy = this.appPolicy(inst.id);
     const reason = this.ineligible(inst);
-    const runs = this.ctx.repo.backupRuns({ instanceId: inst.id, kind: 'backup', limit: 20 });
+    const runs = this.ctx.repo.backupRuns({ instanceId: inst.id, kind: 'backup', limit: 20, startedBy: this.startedBy() });
     const last = runs[0] ?? null;
     const success = runs.find((r) => r.state === 'succeeded' || r.state === 'partial');
     const g = this.policy();
+    const folders = this.ownFolders(inst.id);
+    const parts = notEncryptedParts(this.ctx.repo.resources(inst.id));
     const nextAt = policy.enabled && !reason && !g.paused ? nextWindowStart(this.ctx.clock.now(), effectiveSchedule(g, policy)).toISOString() : null;
-    return { instanceId: inst.id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: !reason, reason: reason ? `${reason.message}. ${reason.next}` : null, policy, nextAt, lastRun: last ? this.runDto(last) : null, lastSuccessAt: success?.finishedAt ?? null };
+    return { instanceId: inst.id, name: inst.displayName ?? inst.name, packageId: inst.packageId, eligible: !reason, reason: reason ? `${reason.message}. ${reason.next}` : null, policy, nextAt, lastRun: last ? this.runDto(last) : null, lastSuccessAt: success?.finishedAt ?? null, ...(folders.length ? { notIncluded: folders } : {}), ...(parts.length ? { notEncrypted: parts } : {}) };
   }
   overview(): BackupsOverviewDto {
     const tools = this.tools.available();
@@ -673,8 +771,10 @@ export class BackupService {
   async tick(): Promise<void> {
     if (this.stopping) return;
     const g = this.policy();
-    if (g.paused) return;
     const now = this.ctx.clock.now();
+    this.noticePaused(g, now);
+    if (g.paused) return;
+    const startedBy = this.startedBy();
     const due: InstanceRow[] = [];
     for (const [instanceId, p] of Object.entries(this.appPolicies())) {
       if (!p.enabled || !p.targets.length) continue;
@@ -682,9 +782,9 @@ export class BackupService {
       if (!inst || inst.purgedAt) continue;
       if (this.queue.some((q) => q.instanceId === instanceId) || this.activity.has(instanceId)) continue;
       const s = effectiveSchedule(g, p);
-      const last = this.ctx.repo.backupRuns({ instanceId, kind: 'backup', limit: 10 }).find((r) => r.trigger === 'schedule');
+      const last = this.ctx.repo.backupRuns({ instanceId, kind: 'backup', limit: 10, startedBy }).find((r) => r.trigger === 'schedule');
       if (isDue(now, s, last ? new Date(last.startedAt) : null)) due.push(inst);
-      const success = this.ctx.repo.backupRuns({ instanceId, kind: 'backup', limit: 30 }).find((r) => r.state === 'succeeded' || r.state === 'partial');
+      const success = this.ctx.repo.backupRuns({ instanceId, kind: 'backup', limit: 30, startedBy }).find((r) => r.state === 'succeeded' || r.state === 'partial');
       if (isStale(now, s, success?.finishedAt ? new Date(success.finishedAt) : null, new Date(p.enabledAt ?? now.toISOString()))) {
         this.ctx.notifier.notify({ kind: 'backup-stale', severity: 'warning', title: `${inst.displayName ?? inst.name} has no recent backup`, body: `No restore point since ${success?.finishedAt ?? 'it was turned on'}. Check Settings → Backups.`, instanceId, dedupeKey: `backup-stale:${instanceId}` });
       }
@@ -698,6 +798,34 @@ export class BackupService {
       this.maintenanceQueued = true;
       this.kick();
     }
+  }
+
+  // Runs recorded while the clock was wrong and ahead are left out of every "when was the last one".
+  private startedBy(): string {
+    return rfc3339(notInFuture(this.ctx.clock.now()));
+  }
+
+  // Scheduled backups are off ("Only when I ask") and an app that is on has had none for two weeks: say it once.
+  private noticePaused(g: BackupPolicyDto, now: Date): void {
+    const stored = this.ctx.repo.setting<string>(S.pausedSince);
+    if (!g.paused) {
+      if (stored) this.ctx.repo.deleteSetting(S.pausedSince);
+      this.ctx.notifier.resolve('backup-paused');
+      return;
+    }
+    const since = stored && Date.parse(stored) <= notInFuture(now).getTime() ? stored : rfc3339(now);
+    if (since !== stored) this.ctx.repo.setSetting(S.pausedSince, since);
+    const late: string[] = [];
+    for (const [instanceId, p] of Object.entries(this.appPolicies())) {
+      if (!p.enabled || !p.targets.length) continue;
+      const inst = this.ctx.repo.instance(instanceId);
+      if (!inst || inst.purgedAt || this.ineligible(inst)) continue;
+      const ok = this.ctx.repo.backupRuns({ instanceId, kind: 'backup', limit: 30, startedBy: this.startedBy() }).find((r) => r.state === 'succeeded' || r.state === 'partial');
+      const from = Math.max(Date.parse(since), ok ? Date.parse(ok.startedAt) : 0);
+      if (now.getTime() - from > PAUSED_NOTICE_MS) late.push(inst.displayName ?? inst.name);
+    }
+    if (late.length) this.ctx.notifier.notify({ kind: 'backup-stale', severity: 'warning', title: 'No backup for two weeks', body: `Harbor only backs up when you ask, and nobody asked for: ${late.sort().join(', ')}. In Settings → Backups, press Back up now, or choose Every night.`, dedupeKey: 'backup-paused' });
+    else this.ctx.notifier.resolve('backup-paused');
   }
 
   // "Back up now" and the scheduler both land here; one app at a time.
@@ -767,9 +895,11 @@ export class BackupService {
   private buildStage(inst: InstanceRow, home: string, masterKey: Buffer): StageFile[] {
     const dir = instanceDir(this.ctx.config.stateDir, inst.id);
     const record: InstanceRecord = { format: 1, instanceId: inst.id, name: inst.name, displayName: inst.displayName, packageId: inst.packageId, revision: inst.revision, home, installationId: this.ctx.installationId, harborVersion: this.ctx.version, at: this.ctx.repo.now() };
+    const manifest = readFileNoFollow(path.join(home, 'manifest.json'));
+    if (!manifest) throw new HarborError('DATA_MISSING', `The app's folder ${home} has no manifest.json that Harbor can read`, { nextAction: 'If this app is on a drive, plug the drive in, then back it up again.' });
     const files: StageFile[] = [
       { path: 'instance.json', base64: Buffer.from(JSON.stringify(record, null, 2)).toString('base64') },
-      { path: 'home-manifest.json', base64: readFileSync(path.join(home, 'manifest.json')).toString('base64') },
+      { path: 'home-manifest.json', base64: Buffer.from(manifest).toString('base64') },
       // inside the encrypted repository only: whoever opens it already reads the app's data in clear
       { path: 'app-key', base64: Buffer.from(masterKey.toString('hex')).toString('base64') },
       ...readStageTree(path.join(dir, 'secrets'), 'secrets'),
@@ -789,7 +919,7 @@ export class BackupService {
     const label = inst.displayName ?? inst.name;
     if (state === 'succeeded' || state === 'partial') {
       for (const k of [`backup-failed:${inst.id}`, `backup-stale:${inst.id}`, `backup-skipped:${inst.id}`]) this.ctx.notifier.resolve(k);
-      if (state === 'partial') this.ctx.notifier.notify({ kind: 'backup-failed', severity: 'warning', title: `${label} was backed up to some places only`, body: message, instanceId: inst.id, dedupeKey: `backup-failed:${inst.id}` });
+      if (state === 'partial') this.ctx.notifier.notify({ kind: 'backup-failed', severity: 'warning', title: targets?.some((t) => t.partial) ? `Some files of ${label} are not in its backup` : `${label} was backed up to some places only`, body: message, instanceId: inst.id, dedupeKey: `backup-failed:${inst.id}` });
     } else if (state === 'failed') {
       this.ctx.notifier.notify({ kind: 'backup-failed', severity: 'error', title: `Backup of ${label} failed`, body: message, instanceId: inst.id, dedupeKey: `backup-failed:${inst.id}` });
     } else {
@@ -818,6 +948,10 @@ export class BackupService {
     const instanceId = inst.id;
     const reason = this.ineligible(inst);
     if (reason) return this.finish(runId, inst, 'skipped', `${reason.message}. ${reason.next}`);
+    if (recoveryWordsNeeded(this.ctx.repo)) {
+      const e = wordsNeededError('Backups wait');
+      return this.finish(runId, inst, 'skipped', `${e.message}. ${e.nextAction}`);
+    }
     const homeRow = this.homeRow(inst.id);
     if (!homeRow) return this.finish(runId, inst, 'failed', `${inst.name} has no app home on record; Harbor cannot back it up.`);
     const home = homeRow.name;
@@ -865,6 +999,7 @@ export class BackupService {
       // keys first: a rotated recovery card is added before anything new is written there
       for (const c of [...run.calls]) {
         try {
+          await this.clearDeadLocks(c.stored, c.call);
           await this.rekeyCard(c.stored, c.call);
         } catch (e) {
           run.results.set(c.stored.id, { targetId: c.stored.id, name: c.stored.name, state: 'failed', snapshotId: null, bytesAdded: null, error: e instanceof Error ? e.message : String(e) });
@@ -902,7 +1037,7 @@ export class BackupService {
         const opId = submitted.operationId;
         this.ctx.repo.updateBackupRun(runId, { operationId: opId });
         const op = await this.waitOperation(opId);
-        if (op === 'stopping') return this.finish(runId, inst, 'failed', `Harbor stopped while the cold pass of ${inst.name} was in flight; check that operation in the tray. The next window backs it up again.`, { ctx: run, operationId: opId });
+        if (op === 'stopping') return this.finish(runId, inst, 'failed', `cut short: Harbor stopped while it copied ${inst.name}. The next backup runs at its usual time.`, { ctx: run, operationId: opId });
         if (op === 'timeout') return this.finish(runId, inst, 'failed', `The cold pass of ${inst.name} did not end within ${WAIT_OPERATION_HOURS} hours; check that operation in the tray. The next window backs it up again.`, { ctx: run, operationId: opId });
         // decision 183: a cold pass cancelled before it ran stopped nothing and backed nothing up: the run ends there
         if (op.state === 'cancelled') return this.finish(runId, inst, 'failed', `The cold pass was cancelled before it ran; ${inst.name} was not stopped and not backed up. ${op.error?.message ?? ''}`.trim(), { ctx: run, downtimeMs: 0, operationId: opId });
@@ -912,12 +1047,14 @@ export class BackupService {
         }
         await this.afterCold(run);
         const ok = [...run.results.values()].filter((t) => t.state === 'succeeded');
-        const state = ok.length === stored.length && op.state === 'succeeded' ? 'succeeded' : ok.length ? 'partial' : 'failed';
+        const complete = ok.length === stored.length && !ok.some((t) => t.partial);
+        const state = complete && op.state === 'succeeded' ? 'succeeded' : ok.length ? 'partial' : 'failed';
         return this.finish(runId, inst, state, this.summary(run, op.state === 'succeeded' ? null : op.error?.message ?? null), { ctx: run, downtimeMs, operationId: opId });
       }
       await this.afterCold(run);
       const ok = [...run.results.values()].filter((t) => t.state === 'succeeded');
-      this.finish(runId, inst, ok.length === stored.length ? 'succeeded' : ok.length ? 'partial' : 'failed', this.summary(run, null), { ctx: run, downtimeMs: 0 });
+      const complete = ok.length === stored.length && !ok.some((t) => t.partial);
+      this.finish(runId, inst, complete ? 'succeeded' : ok.length ? 'partial' : 'failed', this.summary(run, null), { ctx: run, downtimeMs: 0 });
     } catch (e) {
       this.finish(runId, inst, 'failed', e instanceof Error ? e.message : String(e), { ctx: run });
     } finally {
@@ -927,7 +1064,7 @@ export class BackupService {
   }
 
   private summary(run: RunContext, extra: string | null): string {
-    const parts = [...run.results.values()].map((t) => (t.state === 'succeeded' ? `${t.name}: ok` : `${t.name}: ${t.error ?? t.state}`));
+    const parts = [...run.results.values()].map((t) => (t.state === 'succeeded' ? `${t.name}: ${t.partial ? t.error : 'ok'}` : `${t.name}: ${t.error ?? t.state}`));
     return [parts.join(' · '), extra].filter(Boolean).join(' — ');
   }
 
@@ -953,7 +1090,7 @@ export class BackupService {
         maxSeconds = Math.max(maxSeconds, seconds);
         run.totalBytes = Math.max(run.totalBytes, r.totalBytes ?? 0);
         if (kind === 'warm' && r.snapshotId) run.warmSnapshots.set(c.stored.id, [...(run.warmSnapshots.get(c.stored.id) ?? []), r.snapshotId]);
-        if (kind === 'cold') run.results.set(c.stored.id, { targetId: c.stored.id, name: c.stored.name, state: 'succeeded', snapshotId: r.snapshotId ?? null, bytesAdded: (run.results.get(c.stored.id)?.bytesAdded ?? 0) + (r.dataAdded ?? 0), error: r.partial ? 'some files could not be read' : null });
+        if (kind === 'cold') run.results.set(c.stored.id, { targetId: c.stored.id, name: c.stored.name, state: 'succeeded', snapshotId: r.snapshotId ?? null, bytesAdded: (run.results.get(c.stored.id)?.bytesAdded ?? 0) + (r.dataAdded ?? 0), error: r.partial ? 'some files could not be read, so they are not in this backup' : null, ...(r.partial ? { partial: true } : {}) });
         else run.results.set(c.stored.id, { targetId: c.stored.id, name: c.stored.name, state: 'skipped', snapshotId: null, bytesAdded: (run.results.get(c.stored.id)?.bytesAdded ?? 0) + (r.dataAdded ?? 0), error: null });
       } else {
         const msg = res.reason instanceof Error ? res.reason.message : String(res.reason);
@@ -1015,42 +1152,56 @@ export class BackupService {
         const warm = run.warmSnapshots.get(c.stored.id) ?? [];
         if (warm.length) await this.engine.forget(c.call, { snapshotIds: warm, prune: false });
         await this.engine.forget(c.call, { instanceId: run.inst.id, retention: g.retention, prune: false });
-        await this.refreshSnapshots(c.stored);
+        this.ctx.notifier.resolve(`backup-retention:${c.stored.id}`);
       } catch (e) {
         this.ctx.log.warn(`retention at ${c.stored.name} failed: ${e instanceof Error ? e.message : String(e)}`);
+        // locked: another run was there tonight; if it stays so, the weekly cleanup fails and says it
+        if (backupErrorCode(e) !== 'locked') this.ctx.notifier.notify({ kind: 'backup-target', severity: 'warning', title: `Old backups at ${c.stored.name} were not removed`, body: `The new backup is there. ${errorText(e)}`, dedupeKey: `backup-retention:${c.stored.id}` });
       }
+      await this.refreshSnapshots(c.stored).catch((e: Error) => this.ctx.log.warn(`could not list restore points at ${c.stored.name}: ${e.message}`));
     }
   }
 
   private maintenanceDue(): boolean {
-    const now = this.ctx.clock.now().getTime();
-    return this.targetsStored().some((t) => t.repo === 'ready' && (!t.lastPruneAt || now - Date.parse(t.lastPruneAt) > PRUNE_EVERY_MS || !t.lastCheckAt || now - Date.parse(t.lastCheckAt) > CHECK_EVERY_MS));
+    const now = this.ctx.clock.now();
+    return this.targetsStored().some((t) => t.repo === 'ready' && (periodPassed(now, t.lastPruneAt, PRUNE_EVERY_MS) || periodPassed(now, t.lastCheckAt, CHECK_EVERY_MS)));
   }
 
   // Weekly prune, monthly integrity check, per place, when nothing else runs (called by the worker only).
   private async maintain(): Promise<void> {
     if (this.stopping) return;
-    const now = this.ctx.clock.now().getTime();
+    const now = this.ctx.clock.now();
     for (const t of this.targetsStored()) {
-      if (t.repo !== 'ready') continue;
+      const pruneDue = periodPassed(now, t.lastPruneAt, PRUNE_EVERY_MS);
+      const checkDue = periodPassed(now, t.lastCheckAt, CHECK_EVERY_MS);
+      if (t.repo !== 'ready' || (!pruneDue && !checkDue)) continue;
+      let call: TargetCall;
+      try {
+        call = this.call(t);
+      } catch {
+        continue; // nobody logged in since the restart, or the app that holds the place is stopped: later, not failed
+      }
+      await this.clearDeadLocks(t, call);
       let next = { ...t };
       try {
-        if (!t.lastPruneAt || now - Date.parse(t.lastPruneAt) > PRUNE_EVERY_MS) {
+        if (pruneDue) {
           const id = this.ctx.ids.uuid();
           this.ctx.repo.insertBackupRun({ id, instanceId: null, kind: 'prune', trigger: 'schedule', message: t.name });
           try {
-            await this.engine.prune(this.call(t));
+            await this.engine.prune(call);
             this.ctx.repo.finishBackupRun(id, { state: 'succeeded', message: `pruned ${t.name}` });
+            this.ctx.notifier.resolve(`backup-cleanup:${t.id}`);
           } catch (e) {
             this.ctx.repo.finishBackupRun(id, { state: 'failed', message: e instanceof Error ? e.message : String(e) });
+            this.ctx.notifier.notify({ kind: 'backup-target', severity: 'warning', title: `The weekly cleanup at ${t.name} failed`, body: `Old backups still use space there. Harbor tries again in a week. ${errorText(e)}`, dedupeKey: `backup-cleanup:${t.id}` });
           }
           next = { ...next, lastPruneAt: this.ctx.repo.now() };
         }
-        if (!t.lastCheckAt || now - Date.parse(t.lastCheckAt) > CHECK_EVERY_MS) {
+        if (checkDue) {
           const id = this.ctx.ids.uuid();
           this.ctx.repo.insertBackupRun({ id, instanceId: null, kind: 'check', trigger: 'schedule', message: t.name });
           try {
-            await this.engine.check(this.call(t), 2);
+            await this.engine.check(call, 2);
             this.ctx.repo.finishBackupRun(id, { state: 'succeeded', message: `checked ${t.name} (2% of the data read back)` });
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);

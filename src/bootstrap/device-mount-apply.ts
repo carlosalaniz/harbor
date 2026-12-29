@@ -8,7 +8,7 @@ import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { loadConfig } from '../config.js';
 import { exec, execOk } from './exec.js';
-import { listDevices, suggestedMountpoint } from '../system/host-storage.js';
+import { listDevices, suggestedMountpoint, type DeviceInfo } from '../system/host-storage.js';
 import { DirHandle, fchownFileNoFollow, writeStatusFile } from './safe-write.js';
 
 export type DeviceMountState = 'requested' | 'mounting' | 'mounted' | 'unmounting' | 'unmounted' | 'failed';
@@ -155,12 +155,27 @@ export function mountedAt(mountpoint: string, procMounts?: string): string | nul
   return null;
 }
 
+// The host the device steps act on (issue #16). `root` goes in front of the files and folders they write themselves
+// ('' = the machine; a temp folder in the unit tests), never into what a command is given.
+export interface DeviceHost {
+  exec: typeof exec;
+  execOk: typeof execOk;
+  listDevices: () => DeviceInfo[];
+  mountedAt: (mountpoint: string) => string | null;
+  sleep: (ms: number) => Promise<void>;
+  root: string;
+}
+export const DEVICE_HOST: DeviceHost = { exec, execOk, listDevices: () => listDevices(), mountedAt: (mp) => mountedAt(mp), sleep, root: '' };
+
 export async function applyDeviceMount(device: string, action: 'mount' | 'unmount' | 'takeover', log: (m: string) => void): Promise<void> {
   if (!validDeviceName(device)) throw new HarborError('INVALID_REQUEST', `not a device name: ${device}`);
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', 'device-mount must run as root (it is started by harbor-device-mount@.service)');
-  const config = loadConfig(`${PRODUCT.paths.etc}/harbor.json`);
-  const stateDir = config.stateDir;
-  const found = listDevices().find((d) => d.name === device);
+  await runDeviceMount(device, action, loadConfig(`${PRODUCT.paths.etc}/harbor.json`).stateDir, log);
+}
+
+// Everything after the root check, against `h` (exported for the unit tests).
+export async function runDeviceMount(device: string, action: 'mount' | 'unmount' | 'takeover', stateDir: string, log: (m: string) => void, h: DeviceHost = DEVICE_HOST): Promise<void> {
+  const found = h.listDevices().find((d) => d.name === device);
   if (!found) throw new HarborError('NOT_FOUND', `device ${device} not found`, { nextAction: 'Re-insert the drive and retry.' });
   if (!found.removable) throw new HarborError('INVALID_REQUEST', `device ${device} is not removable media`, { nextAction: 'Harbor only mounts removable drives; system disks are never touched.' });
   if (action === 'takeover') {
@@ -169,7 +184,7 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
       writeStatus(stateDir, device, 'unmounting', `taking over: unmounting ${found.mountpoint}`, found.mountpoint);
       log(`taking over: unmounting ${found.mountpoint}`);
       try {
-        await execOk('/usr/bin/umount', [found.mountpoint], { timeoutMs: 60_000 });
+        await h.execOk('/usr/bin/umount', [found.mountpoint], { timeoutMs: 60_000 });
       } catch (e) {
         const raw = e instanceof Error ? e.message : String(e);
         writeStatus(stateDir, device, 'failed', isDriveBusyError(raw) ? friendlyBusyMessage('takeover', raw) : raw, found.mountpoint);
@@ -181,8 +196,8 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
     const rule = found.uuid ? desktopIgnoreRule(found.uuid) : null;
     if (rule) {
       try {
-        writeFileSync(rule.file, rule.content, { mode: 0o644 });
-        await exec('/usr/bin/udevadm', ['control', '--reload-rules'], { timeoutMs: 30_000 });
+        writeFileSync(h.root + rule.file, rule.content, { mode: 0o644 });
+        await h.exec('/usr/bin/udevadm', ['control', '--reload-rules'], { timeoutMs: 30_000 });
         log(`the desktop will no longer automount this drive (${rule.file})`);
       } catch (e) {
         log(`could not write the desktop rule (${e instanceof Error ? e.message : String(e)}); the desktop may mount it again next time`);
@@ -195,7 +210,7 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
       return;
     }
     const mp = suggestedMountpoint(found);
-    const holder = mountedAt(mp);
+    const holder = h.mountedAt(mp);
     if (holder) {
       // Decision 165: never stack a drive on top of another one (a stick labelled like the app drive would
       // otherwise take its place under the same path).
@@ -206,12 +221,12 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
     writeStatus(stateDir, device, 'mounting', `mounting ${found.device} at ${mp}`, mp);
     log(`mounting ${found.device} at ${mp}`);
     try {
-      mkdirSync(mp, { recursive: true, mode: 0o755 });
+      mkdirSync(h.root + mp, { recursive: true, mode: 0o755 });
       // vfat/exfat/ntfs have no Unix owners: mount with harbor ownership. Native
       // filesystems are chowned after mount instead.
       const fat = found.fsType === 'vfat' || found.fsType === 'exfat' || found.fsType === 'ntfs' || found.fsType === 'ntfs3' || found.fsType === 'fuseblk';
-      const uid = Number((await exec('/usr/bin/id', ['-u', PRODUCT.serviceUser])).stdout.trim());
-      const gid = Number((await exec('/usr/bin/id', ['-g', PRODUCT.serviceUser])).stdout.trim());
+      const uid = Number((await h.exec('/usr/bin/id', ['-u', PRODUCT.serviceUser])).stdout.trim());
+      const gid = Number((await h.exec('/usr/bin/id', ['-g', PRODUCT.serviceUser])).stdout.trim());
       const mountArgs = mountArgsFor(found.device, mp, fat ? { uid, gid } : null);
       // One self-retry on transient lock contention (see isDriveBusyError):
       // the first attempt often races a just-finished format or a ghost
@@ -219,7 +234,7 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          await execOk('/usr/bin/mount', mountArgs, { timeoutMs: 60_000 });
+          await h.execOk('/usr/bin/mount', mountArgs, { timeoutMs: 60_000 });
           lastErr = null;
           break;
         } catch (e) {
@@ -227,7 +242,7 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
           const msg = e instanceof Error ? e.message : String(e);
           if (attempt === 0 && isDriveBusyError(msg)) {
             log(`drive busy on first mount attempt, waiting 5s and retrying once`);
-            await sleep(5000);
+            await h.sleep(5000);
             continue;
           }
           throw e;
@@ -235,8 +250,8 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
       }
       if (lastErr) throw lastErr;
       if (!fat) {
-        await execOk('/usr/bin/chown', [`${uid}:${gid}`, mp], { timeoutMs: 30_000 });
-        reownMarkers(mp, uid, gid, log); // decision 122: drives moved between machines keep verifying
+        await h.execOk('/usr/bin/chown', [`${uid}:${gid}`, mp], { timeoutMs: 30_000 });
+        reownMarkers(h.root + mp, uid, gid, log); // decision 122: drives moved between machines keep verifying
       }
       writeStatus(stateDir, device, 'mounted', `mounted at ${mp}`, mp);
       log(`mounted at ${mp}`);
@@ -254,7 +269,7 @@ export async function applyDeviceMount(device: string, action: 'mount' | 'unmoun
     writeStatus(stateDir, device, 'unmounting', `unmounting ${found.mountpoint}`, found.mountpoint);
     log(`unmounting ${found.mountpoint}`);
     try {
-      await execOk('/usr/bin/umount', [found.mountpoint], { timeoutMs: 60_000 });
+      await h.execOk('/usr/bin/umount', [found.mountpoint], { timeoutMs: 60_000 });
       writeStatus(stateDir, device, 'unmounted', 'unmounted', null);
       log('unmounted');
     } catch (e) {

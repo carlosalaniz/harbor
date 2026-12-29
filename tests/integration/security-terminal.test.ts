@@ -22,6 +22,8 @@ describe('two-factor login', () => {
     expect(await h.api.expect<{ username: string; displayName: string | null }>(200, 'PUT', '/v1/account/name', { name: '' })).toEqual({ username: ADMIN.username, displayName: null });
     expect((await h.api.expect<SecurityDto>(200, 'GET', '/v1/account/security')).displayName).toBeNull();
     await h.api.expect(200, 'PUT', '/v1/system/name', { name: '  Living room box ' });
+    await h.api.expectError(403, 'CONFIRM_PASSWORD', 'POST', '/v1/account/totp/setup', {});
+    await h.api.expect(200, 'POST', '/v1/account/confirm', { password: ADMIN.password });
     const setup = await h.api.expect<TotpSetupDto>(200, 'POST', '/v1/account/totp/setup', {});
     expect(setup.secret).toMatch(/^[A-Z2-7]{32}$/);
     expect(setup.otpauthUrl).toContain('issuer=Harbor%20(Living%20room%20box)');
@@ -44,7 +46,7 @@ describe('two-factor login', () => {
     // the same code cannot be used twice
     await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/sessions', { username: ADMIN.username, password: ADMIN.password, code }, { authorization: '' });
     // disable needs the password
-    await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/account/totp/disable', { password: 'wrong-password-here' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/account/totp/disable', { password: 'wrong-password-here' });
     await h.api.expect(204, 'POST', '/v1/account/totp/disable', { password: ADMIN.password });
     await h.api.expect(201, 'POST', '/v1/sessions', { username: ADMIN.username, password: ADMIN.password }, { authorization: '' });
     const sys = await h.api.expect<SystemDto>(200, 'GET', '/v1/system');

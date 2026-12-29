@@ -58,7 +58,7 @@ export function parseMounts(procMountsText: string): { mountpoint: string; devic
   return [...byDevice.values()].sort((a, b) => a.mountpoint.localeCompare(b.mountpoint));
 }
 
-function isWritable(p: string): boolean {
+export function isWritable(p: string): boolean {
   try {
     accessSync(p, constants.W_OK | constants.X_OK);
     return true;
@@ -78,7 +78,7 @@ function usage(p: string): { totalBytes: number | null; usedBytes: number | null
   }
 }
 
-function labelFor(mountpoint: string, device: string): string {
+export function labelFor(mountpoint: string, device: string): string {
   if (mountpoint === '/') return 'System disk';
   const base = path.posix.basename(mountpoint);
   if (/^\/media\/|^\/mnt\//.test(mountpoint)) return `Drive "${base}"`;

@@ -8,6 +8,7 @@ import { hashPassword, validatePasswordPolicy } from './password.js';
 import { reservedUsername } from '../actors.js';
 import { createSealedMachineKey, zeroMachineKey } from './machine-key.js';
 import { INSTALLATION_RECOVERY_SETTING, newInstallationRecoveryKey, sealInstallationRecovery } from '../storage/installation-recovery.js';
+import type { SetupResultDto } from '../contracts/api.js';
 import type { SessionService } from './sessions.js';
 import { TAILNET_ALL_SETTING } from '../lifecycle/tailnet-all.js';
 
@@ -46,7 +47,7 @@ export class SetupService {
     return this.repo.administrator() === null;
   }
   // Create the administrator, name the machine, log the browser in. One shot: afterwards the route is gone.
-  async claim(req: { code: string; username: string; password: string; deviceName?: string; displayName?: string; everyAppOnTailscale?: boolean }, client: string): Promise<{ token: string; expiresAt: string; recoveryKey: string }> {
+  async claim(req: { code: string; username: string; password: string; deviceName?: string; displayName?: string; everyAppOnTailscale?: boolean }, client: string): Promise<SetupResultDto> {
     if (!this.needed()) throw new HarborError('INVALID_STATE', 'this Harbor already has an administrator', { nextAction: 'Log in instead.' });
     const now = Date.now();
     if (now < this.blockedUntil) throw new HarborError('RATE_LIMITED', 'too many wrong setup codes', { nextAction: 'Wait a minute and try again with the code shown by the installer.' });
@@ -62,13 +63,13 @@ export class SetupService {
         this.blocks += 1;
         this.failures = 0;
       }
-      throw new HarborError('UNAUTHENTICATED', 'wrong setup code', { nextAction: 'Type the 6-digit code the installer printed (or run `harbor setup-code` on the machine).' });
+      throw new HarborError('UNAUTHENTICATED', 'wrong setup code', { nextAction: 'Type the 6-digit code the installer printed (or run `sudo /opt/harbor/bin/harbor setup-code` on the machine).' });
     }
     const username = req.username.trim();
     if (!/^[a-z][a-z0-9._-]{1,31}$/i.test(username)) throw new HarborError('INVALID_REQUEST', 'the username must be 2-32 letters, digits, dots, dashes or underscores, starting with a letter');
     const reserved = reservedUsername(username); // decision 183: never one of Harbor's own actor names
     if (reserved) throw new HarborError('INVALID_REQUEST', reserved, { nextAction: 'Pick another username.' });
-    const policy = validatePasswordPolicy(req.password);
+    const policy = validatePasswordPolicy(req.password, username);
     if (policy) throw new HarborError('INVALID_REQUEST', policy);
     const deviceName = req.deviceName?.trim().replace(/\s+/g, ' ') ?? '';
     if (deviceName.length > 40) throw new HarborError('INVALID_REQUEST', 'the name can be at most 40 characters');
@@ -84,7 +85,7 @@ export class SetupService {
     // install can stamp its envelope without asking for the card again.
     const recoveryKey = newInstallationRecoveryKey();
     try {
-      const storedRecovery = sealInstallationRecovery(recoveryKey, machineKey, new Date());
+      const storedRecovery = { ...sealInstallationRecovery(recoveryKey, machineKey, new Date()), setup: true };
       this.repo.transaction(() => {
         if (this.repo.administrator()) throw new HarborError('INVALID_STATE', 'this Harbor already has an administrator');
         this.repo.setAdministrator({ username, passwordHash: hashed.hash, salt: hashed.salt, params: hashed.params });

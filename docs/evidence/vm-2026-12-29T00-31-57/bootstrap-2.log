@@ -1,0 +1,48 @@
+[bootstrap] host: Ubuntu 24.04.5 LTS x64, systemd yes
+[bootstrap] Docker Engine 29.10.2, Compose 5.8.1 found; not modified
+
+Apply the Harbor installation steps above?
+  - Replace release files in /opt/harbor (current 0.58.0 -> 0.58.0)
+  - Keep service account harbor
+  - Ensure /etc/harbor (root:harbor 0750), /var/lib/harbor (harbor 0700) and the data folder /srv/harbor (harbor 0755)
+  - Keep /etc/harbor/harbor.json
+  - Keep existing state in /var/lib/harbor (apps, keys, administrator untouched)
+  - Keep the existing administrator
+  - Rewrite systemd unit harbor.service and (re)start it
+  (approved with --yes)
+[bootstrap] stopping running daemon for the release update
+[bootstrap] installed release 0.58.0 to /opt/harbor
+[bootstrap] /usr/local/bin/harbor already points at /opt/harbor/bin/harbor
+[bootstrap] per-app encryption ready on / (ext4, /dev/vda1)
+[bootstrap] existing state found (installation 9adb6cf7-d0ea-4e2b-b2da-054734fd6519); apps, keys and administrator preserved
+[bootstrap] keeping administrator admin
+[bootstrap] daemon healthy at http://localhost:18000
+
+Set up Cockpit?
+  - Cockpit is already installed: keep its current listener and settings, record its address (bind without taking ownership)
+  (approved with --yes)
+[bootstrap] Cockpit already installed (listener port 9090); not reconfigured
+
+Set up Portainer?
+  - docker volume create hb_platform_portainer_data (labelled platform resource, retained)
+  - compose project hb_platform_portainer: portainer/portainer-ce@sha256:0e3c8bc8c50aa69a21d024bf2822b6c49a107e5591573b93951191c3fcffbe02 (2.39.7), HTTPS on 127.0.0.1:9443 only, agent/edge ports not published
+  - mounts /var/run/docker.sock: Portainer gets full Docker (root-equivalent) authority — this is disclosed, not hidden
+  - record https://localhost:9443/ ; create the Portainer admin in its own first-run form within 5 minutes using the setup token from its container log
+  (approved with --yes)
+[bootstrap] created platform volume hb_platform_portainer_data
+[bootstrap] pulling portainer/portainer-ce@sha256:0e3c8bc8c50aa69a21d024bf2822b6c49a107e5591573b93951191c3fcffbe02
+[bootstrap] starting hb_platform_portainer
+[bootstrap] daemon healthy at http://localhost:18000
+Harbor 0.58.0 is ready (node v24.24.0, docker 29.10.2, compose 5.8.1).
+Installation 9adb6cf7-d0ea-4e2b-b2da-054734fd6519; administrator kept.
+cockpit: external installed https://localhost:9090/
+    Existing Cockpit installation bound without changes. Listener on port 9090 as configured by the host. Log in with an OS account.
+portainer: managed setup_required https://localhost:9443/
+    Portainer CE 2.39.7 with Docker socket access (root-equivalent). First run: create the admin in Portainer's own form within 5 minutes of start; it asks for the one-time setup token printed in the container log (sudo docker logs hb_platform_portainer-portainer-1 2>&1 | grep setup_token). If the window expired, run: sudo docker restart hb_platform_portainer-portainer-1 (prints a new token). Self-signed certificate.
+
+Web UI (on this machine): http://localhost:18000/
+From another machine, forward the same port numbers over SSH (management, app ports, tools):
+  ssh -L 18000:127.0.0.1:18000 -L 18080:127.0.0.1:18080 -L 18081:127.0.0.1:18081 -L 18082:127.0.0.1:18082 -L 9090:127.0.0.1:9090 -L 9443:127.0.0.1:9443 <user>@<this-host>
+If a local port is busy on your machine, free it or choose a different local port and open http://localhost:<that-port>/ — the remote ports never change.
+CLI: harbor login   (then: catalog, install <package>, list, tools; full path /opt/harbor/bin/harbor)
+

@@ -13,7 +13,7 @@ const ids: Record<string, string> = {};
 beforeAll(async () => {
   h = await startHarness();
   writePackage(h.catalogDir, 'demo', { manifest: MINIMAL_MANIFEST, compose: `services:\n  web:\n    image: example/demo@${DIGEST_A}\n`, images: { web: `example/demo@${DIGEST_A}` } });
-  const withSetup = MINIMAL_MANIFEST.replace('id: demo', 'id: demo-setup').replace('name: Demo', 'name: Demo Setup') + 'setup:\n  endpoint: web\n  instructions: The first visitor creates the owner account.\n';
+  const withSetup = MINIMAL_MANIFEST.replace('id: demo', 'id: demo-setup').replace('name: Demo', 'name: Demo Setup') + 'access:\n  ownLogin: first-visitor\nsetup:\n  endpoint: web\n  instructions: The first visitor creates the owner account.\n';
   writePackage(h.catalogDir, 'demo-setup', { manifest: withSetup, compose: `services:\n  web:\n    image: example/demo@${DIGEST_A}\n`, images: { web: `example/demo@${DIGEST_A}` } });
 });
 afterAll(async () => {
@@ -120,6 +120,7 @@ describe('every app gets a Tailscale address (decision 177)', () => {
   it('a new install says it gets an address after it starts; one with a first-run page warns that the tailnet reaches it', async () => {
     const plan = await h.api.plan({ kind: 'install', packageId: 'demo', name: 'probe' });
     expect(plan.notes.join(' ')).toMatch(/also gets an address on your tailnet once it runs/);
+    expect(plan.onTailnet).toBe(true); // #60: the review's "who can reach it" counts the tailnet too
     expect(plan.warnings.join(' ')).not.toMatch(/first-run page/);
     const setup = await h.api.plan({ kind: 'install', packageId: 'demo-setup', name: 'probe-setup' });
     expect(setup.warnings.join(' ')).toMatch(/first-run page \(the first visitor creates the account\) is reachable from every device on your tailnet/);
@@ -327,6 +328,8 @@ describe('Also on Tailscale at install (decision 186)', () => {
     await setPolicy(false);
     const asked = await h.api.plan({ kind: 'install', packageId: 'demo', name: 'sigma-probe', tailnet: true });
     expect(asked.notes.join(' ')).toMatch(/It also gets an address on your tailnet once it runs\./);
+    expect(asked.onTailnet).toBe(true);
+    expect((await h.api.plan({ kind: 'install', packageId: 'demo', name: 'sigma-probe' })).onTailnet).toBeUndefined();
     const setup = await h.api.plan({ kind: 'install', packageId: 'demo-setup', name: 'sigma-setup', tailnet: true });
     expect(setup.warnings.join(' ')).toMatch(/Also on Tailscale: Demo Setup's first-run page \(the first visitor creates the account\) is reachable from every device on your tailnet/);
     expect((await h.api.plan({ kind: 'install', packageId: 'demo', name: 'sigma-probe' })).notes.join(' ')).not.toMatch(/tailnet/);
@@ -348,6 +351,7 @@ describe('Also on Tailscale at install (decision 186)', () => {
   it('a tailnet main address already is one: the install records no extra choice', async () => {
     const plan = await h.api.plan({ kind: 'install', packageId: 'demo', name: 'phi-probe', main: { via: 'tailnet' }, tailnet: true });
     expect(plan.exposure).toMatchObject({ via: 'tailnet', makePrimary: true });
+    expect(plan.onTailnet).toBe(true);
     expect(plan.notes.join(' ')).not.toMatch(/also gets an address/);
   });
 
@@ -356,6 +360,7 @@ describe('Also on Tailscale at install (decision 186)', () => {
     await onTailnet('tau'); // the policy covers the app that did not ask
     const plan = await h.api.plan({ kind: 'install', packageId: 'demo', name: 'upsilon-probe', tailnet: false });
     expect(plan.notes.join(' ')).toMatch(/stays off your tailnet/);
+    expect(plan.onTailnet).toBeUndefined();
     expect(plan.warnings.join(' ')).not.toMatch(/tailnet/);
     await installWith('upsilon', false);
     await sleep(1_500);
@@ -373,9 +378,9 @@ describe('Also on Tailscale at install (decision 186)', () => {
 describe('Tailscale by default (decisions 196-197)', () => {
   it('an app address reaches the app through its relay, and an address from before 0.42.0 is moved onto it', async () => {
     const name = 'relayed';
+    await setPolicy(false); // before the install, or Harbor may give the app its address first
     await install(name);
     const row = (await h.api.instances()).find((i) => i.id === ids[name])!;
-    await setPolicy(false);
     expect((await h.api.run({ kind: 'expose', instanceId: row.id, via: 'tailnet' })).op.state).toBe('succeeded');
     const e = (await tailnetOf()).find((x) => x.instanceId === row.id)!;
     const want = tailnetServeTarget(row.endpoints[0]!.hostPort);

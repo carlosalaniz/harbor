@@ -28,14 +28,16 @@ export const INSTALLATION_RECOVERY_SETTING = 'security.recoveryKey';
 export interface StoredInstallationRecovery {
   format: 1;
   createdAt: string; // RFC3339, shown in Settings so the operator knows which card is current
-  wrapped: MachineWrappedKey;
+  wrapped: MachineWrappedKey | null; // null: the password was reset, so Harbor needs the words typed once
+  confirmed?: boolean; // the operator said, or showed, that they have these words
+  setup?: boolean; // issued by the setup wizard: a login shows them again until they are confirmed
 }
 
 export function newInstallationRecoveryKey(): string {
   return generateRecoveryKey();
 }
 
-export function sealInstallationRecovery(words: string, machineKey: Buffer, now: Date): StoredInstallationRecovery {
+export function sealInstallationRecovery(words: string, machineKey: Buffer, now: Date): StoredInstallationRecovery & { wrapped: MachineWrappedKey } {
   if (typeof words !== 'string' || words.trim().split(/\s+/).length !== 12) {
     throw new HarborError('INVALID_REQUEST', 'the Harbor recovery key must be 12 words');
   }

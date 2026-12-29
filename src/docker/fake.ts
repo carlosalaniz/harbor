@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
-import { ComposeError, DockerError, type ComposeInvocation, type ComposeResult, type ComposeRunner, type ContainerInfo, type ContainerResources, type ContainerStats, type DockerAdapter, type DockerDiskUsage, type EngineInfo, type ExecResult, type NetworkInfo, type VolumeInfo } from './adapter.js';
+import { ComposeError, DockerError, type ComposeInvocation, type ComposeResult, type ComposeRunner, type ContainerInfo, type ContainerResources, type ContainerStats, type DockerAdapter, type DockerDiskUsage, type DockerFacts, type EngineInfo, type ExecResult, type NetworkInfo, type VolumeInfo } from './adapter.js';
 import type { Clock } from '../util.js';
 import { rfc3339 } from '../util.js';
 import { subnetsOverlap } from '../planner/subnets.js';
@@ -24,6 +24,15 @@ interface FakeContainer extends ContainerInfo {
   resources?: ContainerResources;
 }
 
+export interface FakeDockerState {
+  containers: FakeContainer[];
+  volumes: VolumeInfo[];
+  networks: NetworkInfo[];
+  internal: string[];
+  builtTags: string[];
+  netSeq: number;
+}
+
 export interface FakeBehaviour {
   // Per-service HTTP responder: return status code for a path. Default 200.
   // Return { status, body } to serve a custom body (e.g. widget JSON in tests).
@@ -31,6 +40,7 @@ export interface FakeBehaviour {
   failPull?: string | null; // error message
   failUp?: string | null;
   failUpImage?: string | null; // fail `up` only when a service image contains this text (update rollback tests)
+  needImages?: boolean; // like Docker with --pull never: `up` fails for an image nobody pulled since this was set
   failBuild?: string | null; // fail docker build (git-source tests)
   failExec?: string | null; // afterStart hook exits 1 with this output
   engineDown?: boolean;
@@ -40,6 +50,7 @@ export interface FakeBehaviour {
   volumeSizes?: Record<string, number>;
   // decision 179: runtimes `docker info` lists (default: runc only, no NVIDIA toolkit)
   runtimes?: string[];
+  logDriver?: string; // issue #50: the machine's default log driver (default json-file)
   // decision 183 (dev/e2e only, set from src/dev.ts): `pull` for a project with these images resolves when this does
   // (a test holds a pull and releases it; unset = instant)
   pullWait?: (images: string[]) => Promise<void>;
@@ -114,9 +125,9 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     if (this.behaviour.engineDown) return { available: false, version: null, apiVersion: null, error: 'fake engine down' };
     return { available: true, version: 'fake-29.0', apiVersion: '1.51', error: null };
   }
-  async info(): Promise<{ runtimes: string[] }> {
+  async info(): Promise<DockerFacts> {
     this.assertUp();
-    return { runtimes: [...(this.behaviour.runtimes ?? ['runc'])] };
+    return { runtimes: [...(this.behaviour.runtimes ?? ['runc'])], logDriver: this.behaviour.logDriver ?? 'json-file' };
   }
   async listContainers(opts: { all: boolean; labels?: Record<string, string> }): Promise<ContainerInfo[]> {
     this.assertUp();
@@ -182,7 +193,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     this.assertUp();
     const existing = this.volumes.get(name);
     if (existing) return existing; // Docker semantics: create is idempotent by name
-    const v: VolumeInfo = { name, labels: { ...labels }, createdAt: rfc3339(this.clock.now()), driver: 'local', mountpoint: opts.driverOpts?.['device'] ?? `/var/lib/docker/volumes/${name}/_data` };
+    const v: VolumeInfo = { name, labels: { ...labels }, createdAt: rfc3339(this.clock.now()), driver: 'local', mountpoint: opts.driverOpts?.['device'] ?? `/var/lib/docker/volumes/${name}/_data`, device: opts.driverOpts?.['device'] ?? null };
     this.volumes.set(name, v);
     // Record the backing path so tests can assert install-location rooting.
     if (opts.driverOpts?.['device']) this.log.push(`volume create ${name} device=${opts.driverOpts['device']}`);
@@ -218,7 +229,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     this.assertUp();
     if ([...this.networks.values()].some((n) => n.name === name)) throw new DockerError('conflict', `network with name ${name} already exists`, { statusCode: 409 });
     const ipam = opts.subnet ? this.chosenSubnet(opts.subnet, name) : this.nextSubnet('172.29');
-    const net: NetworkInfo = { id: this.id('n'), name, labels: { ...labels }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet] };
+    const id = this.id('n');
+    const net: NetworkInfo = { id, name, labels: { ...labels }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet], bridge: `br-${id.slice(1, 13)}` };
     this.networks.set(net.id, net);
     if (opts.internal) this.internal.add(net.id);
     this.log.push(`network create ${name}${opts.internal ? ' --internal' : ''}`);
@@ -321,6 +333,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
       throw new ComposeError(`docker compose pull failed (exit 18): ${msg}`, { command: ['pull'], exitCode: 18, stderrTail: msg, timedOut: false });
     }
     if (this.behaviour.pullWait) await this.behaviour.pullWait(images);
+    for (const image of images) this.pulled.add(image);
     this.log.push(`pull ${inv.projectName}`);
     return { stdout: '', stderr: '' };
   }
@@ -350,6 +363,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     if (this.behaviour.failUpImage && Object.values(doc.services).some((svc) => svc.image.includes(this.behaviour.failUpImage!))) {
       throw new ComposeError(`docker compose up failed: image ${this.behaviour.failUpImage} refuses to start (simulated)`, { command: ['up'], exitCode: 1, stderrTail: 'simulated failure', timedOut: false });
     }
+    const absent = this.behaviour.needImages ? Object.values(doc.services).find((svc) => !this.pulled.has(svc.image) && !this.builtTags.includes(svc.image)) : undefined;
+    if (absent) throw new ComposeError(`docker compose up failed: No such image: ${absent.image}`, { command: ['up'], exitCode: 1, stderrTail: `No such image: ${absent.image}`, timedOut: false });
     const netName = doc.networks?.['default']?.name ?? `${inv.projectName}_default`;
     let net = [...this.networks.values()].find((n) => n.name === netName);
     if (!net) {
@@ -360,7 +375,8 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
       } catch (e) {
         throw new ComposeError(`docker compose up failed: ${(e as Error).message}`, { command: ['up'], exitCode: 1, stderrTail: (e as Error).message, timedOut: false });
       }
-      net = { id: this.id('n'), name: netName, labels: { ...(doc.networks?.['default']?.labels ?? {}), 'com.docker.compose.project': inv.projectName, 'com.docker.compose.network': 'default' }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet] };
+      const netId = this.id('n');
+      net = { id: netId, name: netName, labels: { ...(doc.networks?.['default']?.labels ?? {}), 'com.docker.compose.project': inv.projectName, 'com.docker.compose.network': 'default' }, containerIds: [], gateways: [ipam.gateway], subnets: [ipam.subnet], bridge: `br-${netId.slice(1, 13)}` };
       this.networks.set(net.id, net);
     }
     for (const [service, def] of Object.entries(doc.services)) {
@@ -445,6 +461,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     }
     return { stdout: '', stderr: '' };
   }
+  readonly pulled = new Set<string>();
   // docker build (git sources): records the tag; behaviour.failBuild simulates a broken Dockerfile.
   builtTags: string[] = [];
   async build(opts: { contextDir: string; dockerfile: string; tag: string; timeoutMs: number; onLog?: (line: string) => void }): Promise<void> {
@@ -517,6 +534,23 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   }
   async shutdown(): Promise<void> {
     for (const id of [...this.listeners.keys()]) await this.unlisten(id);
+  }
+
+  // --- `pnpm dev`: a real Docker keeps its containers while Harbor restarts, so the fake one can too (src/dev.ts)
+  snapshot(): FakeDockerState {
+    return structuredClone({ containers: [...this.containers.values()], volumes: [...this.volumes.values()], networks: [...this.networks.values()], internal: [...this.internal], builtTags: this.builtTags, netSeq: this.netSeq });
+  }
+  async restore(s: FakeDockerState): Promise<void> {
+    for (const v of s.volumes) this.volumes.set(v.name, v);
+    for (const n of s.networks) this.networks.set(n.id, n);
+    for (const id of s.internal) this.internal.add(id);
+    this.builtTags = [...s.builtTags];
+    this.netSeq = s.netSeq;
+    for (const c of s.containers) {
+      this.containers.set(c.id, c);
+      // a port something else took meanwhile: listen() leaves that container stopped, and Harbor shows it so
+      if (c.state === 'running') await this.listen(c).catch(() => undefined);
+    }
   }
 }
 

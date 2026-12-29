@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { withLockWait, snapshotsArgs, catConfigArgs, backupArgs, cardPassword, checkArgs, classifyExit, forgetArgs, isAllowedLocalTarget, knownHostsFor, parseBackupLine, parseKeyList, parseSnapshots, rcloneConfig, repoAccess, restoreArgs, snapshotTags, sshCommand, tagValue, type TargetRuntime } from '../../src/backups/restic.js';
 import { checkTargetValues, loadTargetPackages, targetsDirFor, validateTargetManifest } from '../../src/backups/targets.js';
-import { effectiveSchedule, fitsCap, isDue, isStale, isTimeZone, lastWindowStart, moveWindow, nextWindowStart, checkPolicy, DEFAULT_BACKUP_POLICY, machineTimeZone } from '../../src/backups/schedule.js';
+import { effectiveSchedule, fitsCap, isDue, isStale, isTimeZone, lastWindowStart, moveWindow, nextWindowStart, periodPassed, checkPolicy, DEFAULT_BACKUP_POLICY, machineTimeZone } from '../../src/backups/schedule.js';
 import { rcloneBinary } from '../../src/bootstrap/backup-tools.js';
 import { writeZip, readZip } from '../../src/packages/zip.js';
 import { backupUnit, checkRequestShape, isSafeStagePath, isStagePath, parseBackupSpec, stageDirFor } from '../../src/backups/step.js';
@@ -119,6 +119,12 @@ describe('target packages (decision 152)', () => {
     expect(() => validateTargetManifest({ ...base, transport: 'local', fields: [{ id: 'path', label: 'P', type: 'secret', default: 'x' }] })).toThrow(/secret cannot have a default/);
   });
 
+  it('a folder answer is for a place on this machine only', () => {
+    const local = { apiVersion: 'harbor/v1alpha1', kind: 'BackupTarget', metadata: { id: 'disk', name: 'Disk', description: 'x', status: 'stable' }, release: { revision: '1' }, transport: 'local', fields: [{ id: 'path', label: 'Folder', type: 'folder', required: true }] };
+    expect(checkTargetValues(validateTargetManifest(local), { path: ' /mnt/usb/b ' }).config).toEqual({ path: '/mnt/usb/b' });
+    expect(() => validateTargetManifest({ ...local, transport: 'rest', fields: [{ id: 'url', label: 'URL', type: 'folder' }] })).toThrow(/transport local/);
+  });
+
   it('splits answers into config and secrets; the redacted marker keeps a stored secret', () => {
     const s3 = loadTargetPackages(targetsDirFor(REPO_CATALOG)).find((p) => p.manifest.metadata.id === 's3')!.manifest;
     const v = checkTargetValues(s3, { endpoint: ' s3.example.com ', bucket: 'b1', accessKeyId: 'k', secretAccessKey: 's' });
@@ -154,6 +160,16 @@ describe('backup schedule (decision 151)', () => {
     expect(isStale(new Date(2026, 9, 13, 3, 0), daily, new Date(2026, 9, 10, 2, 0), new Date(2026, 0, 1))).toBe(true);
     expect(isStale(new Date(2026, 9, 11, 3, 0), daily, new Date(2026, 9, 10, 2, 0), new Date(2026, 0, 1))).toBe(false);
   });
+  it('a cleanup time in the future (a clock that was wrong) counts as no cleanup', () => {
+    const now = new Date('2026-12-26T12:00:00Z');
+    const week = 7 * 86_400_000;
+    expect(periodPassed(now, null, week)).toBe(true);
+    expect(periodPassed(now, '2026-12-25T12:00:00Z', week)).toBe(false);
+    expect(periodPassed(now, '2026-12-18T12:00:00Z', week)).toBe(true);
+    expect(periodPassed(now, '2031-01-01T00:00:00Z', week)).toBe(true);
+    expect(periodPassed(now, '2026-12-26T12:01:00Z', week)).toBe(false); // the clock was only corrected a little
+  });
+
   it('app overrides win over the global policy; the cap estimate converges on small or quick passes', () => {
     expect(effectiveSchedule(DEFAULT_BACKUP_POLICY, { enabled: true, targets: [], window: '04:00', cadence: null, weekday: null })).toEqual({ window: '04:00', cadence: 'daily', weekday: 0, timeZone: machineTimeZone() });
     expect(fitsCap(10 * 1024 * 1024, 9999, 300)).toBe(true);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { handle, isLocalOrigin, MemoryStore, returnOrigin, SESSION_TTL_MS, type RelayEnv } from '../../src/github/relay-handler.js';
-import { isSealPublicKey, newSealKeys, openSealed, seal } from '../../src/github/seal.js';
+import { visitorKey } from '../../relay/src/worker.js';
+import { isSealPublicKey, matchCode, newSealKeys, openSealed, seal } from '../../src/github/seal.js';
 
 // Decision 226: getharbor.app, the GitHub sign-in relay. A session is opened with a public key, GitHub's callback is
 // confirmed by the person, the token is sealed to Harbor's key, and Harbor collects it once.
@@ -64,6 +65,50 @@ describe('relay', () => {
     expect((await handle(get(`/v1/sessions/${ID}`), e)).status).toBe(404);
   });
 
+  it('the confirm page shows the code Harbor shows, and never vouches for the address a session names', async () => {
+    const e = env();
+    const k = await newSealKeys();
+    const opened = await handle(post('/v1/sessions', JSON.stringify({ id: ID, publicKey: k.publicKey, returnTo: 'http://harbor.local', showsCode: true })), e);
+    expect(await opened.json()).toMatchObject({ showsCode: true });
+    const code = await matchCode(ID, k.publicKey);
+    expect(code).toMatch(/^[A-HJKMNP-TW-Z2-9]{3}-[A-HJKMNP-TW-Z2-9]{3}$/);
+    const html = await (await handle(get(`/github/callback?code=abc123&state=${ID}`), e)).text();
+    expect(html).toContain(`<p class="code">${code}</p>`);
+    expect(html).toContain('It says its address is <strong>harbor.local</strong>');
+    expect(html).not.toContain('asked for this');
+    // another session, another code
+    expect(await matchCode(`${ID}x`, k.publicKey)).not.toBe(code);
+    expect(await matchCode(ID, (await newSealKeys()).publicKey)).not.toBe(code);
+  });
+
+  it('a Harbor from before the code still signs in; the page says there is none to compare', async () => {
+    const e = env();
+    const k = await newSealKeys();
+    expect((await handle(post('/v1/sessions', JSON.stringify({ id: ID, publicKey: k.publicKey, returnTo: 'http://harbor.local' })), e)).status).toBe(201);
+    const html = await (await handle(get(`/github/callback?code=abc123&state=${ID}`), e)).text();
+    expect(html).toContain('an older version, which shows no code to compare');
+    expect(html).toContain('If somebody sent you a link, close this page');
+    expect(html).not.toContain('class="code"');
+    expect((await handle(post('/github/callback', `code=abc123&state=${ID}`, 'application/x-www-form-urlencoded'), e)).status).toBe(200);
+    expect(await (await handle(get(`/v1/sessions/${ID}`), e)).json()).toMatchObject({ state: 'done' });
+  });
+
+  it('opening sessions is limited per visitor; a sign-in already open goes on', async () => {
+    const e = env();
+    const k = await newSealKeys();
+    let left = 1;
+    e.mayOpen = async () => left-- > 0;
+    expect((await handle(post('/v1/sessions', JSON.stringify({ id: ID, publicKey: k.publicKey })), e)).status).toBe(201);
+    expect((await handle(post('/v1/sessions', JSON.stringify({ id: `${ID}2`, publicKey: k.publicKey })), e)).status).toBe(429);
+    expect(e.store.map.size).toBe(1);
+    expect((await handle(get(`/v1/sessions/${ID}`), e)).status).toBe(202);
+    expect(visitorKey('203.0.113.9')).toBe('203.0.113.9');
+    expect(visitorKey('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2');
+    expect(visitorKey('2001:0db8:1:2::9')).toBe('2001:db8:1:2');
+    expect(visitorKey('2001:db8::9')).toBe('2001:db8:0:0');
+    expect(visitorKey(null)).toBe('unknown');
+  });
+
   it('a refused code is reported to Harbor; a second confirm does nothing', async () => {
     const e = env();
     const k = await newSealKeys();
@@ -86,6 +131,25 @@ describe('relay', () => {
     expect((await handle(get(`/github/callback?code=abc&state=${ID}`), e)).status).toBe(400);
     expect((await handle(get(`/v1/sessions/${ID}`), e)).status).toBe(404);
     expect(e.store.map.size).toBe(0);
+  });
+
+  it('stops reading a body that is too large, and says so', async () => {
+    for (const path of ['/github/callback', '/v1/sessions']) {
+      const e = env();
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          sent += 1024;
+          if (sent > 1024 * 1024) c.close();
+          else c.enqueue(new Uint8Array(1024).fill(97));
+        },
+      });
+      const r = await handle(new Request(`${BASE}${path}`, { method: 'POST', body, duplex: 'half' } as RequestInit), e);
+      expect(r.status, path).toBe(413);
+      expect(await r.text()).toMatch(/too (much data|large)/);
+      expect(sent, path).toBeLessThan(10 * 1024);
+      expect(e.exchanged).toEqual([]);
+    }
   });
 
   it('escapes what it echoes, and the install-only return says to go back', async () => {

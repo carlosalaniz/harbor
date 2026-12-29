@@ -2,7 +2,7 @@
 // load). The package default, the operator's choice at install and later, the rules going in before an app starts
 // (fail closed), the VPN routes (the private key never comes back or lands in Harbor's state), every app through the
 // VPN, the kill-switch notification, remove/uninstall and an update that moves the default.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { InstanceSummary, PackageImportResultDto, VpnDto } from '../../src/contracts/api.js';
@@ -118,7 +118,7 @@ describe('VPN and offline apps (decision 184)', () => {
     const project = `hb_${quiet.id.replace(/-/g, '')}`;
     const lines = h.fake.log.slice(mark).filter((l) => l.startsWith(`up ${project}`) || l.startsWith('egress apply'));
     expect(lines).toEqual([`up ${project} --no-start`, `egress apply ${quiet.id}:offline`, `up ${project}`]);
-    expect(egress.state?.apps).toEqual([{ instanceId: quiet.id, mode: 'offline', subnets: [expect.stringMatching(/^10\.20[0-7]\.\d+\.0\/24$/)] }]);
+    expect(egress.state?.apps).toEqual([{ instanceId: quiet.id, mode: 'offline', subnets: [expect.stringMatching(/^10\.20[0-7]\.\d+\.0\/24$/)], interfaces: [expect.stringMatching(/^br-[0-9a-f]{12}$/)] }]);
     expect(op.events.map((e) => e.message)).toContain(`${plan.name} is offline: it can be reached, but it opens no connection to the internet, your network or other apps`);
     expect(quiet.internet).toEqual({ mode: 'offline', choice: null, packageDefault: 'offline', allApps: false });
     expect(settingsDoc(quiet.id)).toBeNull(); // follows the package: nothing stored
@@ -352,6 +352,40 @@ describe('VPN and offline apps (decision 184)', () => {
     const seq = h.fake.log.slice(mark).filter((l) => l.startsWith('egress apply') || l.startsWith(`start ${project}`));
     expect(seq[0]).toMatch(/^egress apply /);
     expect(seq.length).toBeGreaterThan(1);
+  });
+
+  it('files Harbor cannot read: the app keeps the access it had, a notification says so, and choosing again repairs it', async () => {
+    const notes = async () => (await h.api.expect<{ items: { kind: string; instanceId: string | null; title: string }[] }>(200, 'GET', '/v1/notifications')).items.filter((n) => n.kind === 'internet-unreadable');
+    const noted = async (want: string[]) => vi.waitFor(async () => expect((await notes()).map((n) => n.instanceId)).toEqual(want), { timeout: 5000, interval: 100 });
+    const { plan } = await h.api.run({ kind: 'install', packageId: 'plain' });
+    const own = await byName(plan.name);
+    // the operator's choice, damaged while the daemon is down
+    expect((await h.api.run({ kind: 'configure', instanceId: own.id, internet: 'offline' })).op.state).toBe('succeeded');
+    writeFileSync(path.join(h.stateDir, 'instances', own.id, 'settings.json'), '{"format":1,"values":{},"internet":"off');
+    await h.restart();
+    egress.log = h.fake.log;
+    expect(modes()[own.id]).toBe('offline');
+    expect((await byName(own.name)).internet).toMatchObject({ mode: 'offline', choice: 'offline', unreadable: 'choice' });
+    await noted([own.id]);
+    // the same choice again is a real change now: it is written down
+    const again = await h.api.run({ kind: 'configure', instanceId: own.id, internet: 'offline' });
+    expect(again.op.state, JSON.stringify(again.op.error)).toBe('succeeded');
+    expect(settingsDoc(own.id)?.internet).toBe('offline');
+    expect((await byName(own.name)).internet.unreadable).toBeUndefined();
+    await noted([]);
+    expect((await h.api.run({ kind: 'configure', instanceId: own.id, internet: 'default' })).op.state).toBe('succeeded');
+    await h.api.run({ kind: 'purge', instanceId: own.id });
+    // Harbor's copy of the package, which says "offline"
+    const file = path.join(h.stateDir, 'instances', quiet.id, 'release', 'manifest.yaml');
+    const good = readFileSync(file);
+    writeFileSync(file, 'apiVersion: [');
+    await h.restart();
+    egress.log = h.fake.log;
+    expect(modes()).toEqual({ [quiet.id]: 'offline', [tunneled.id]: 'vpn' });
+    await noted([quiet.id]);
+    writeFileSync(file, good);
+    await noted([]);
+    expect(modes()[quiet.id]).toBe('offline');
   });
 
   it('an update that changes the package default moves an app that follows it, not one with a choice', async () => {

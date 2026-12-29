@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 import { PRODUCT } from '../naming.js';
 import { compareVersions } from '../packages/versions.js';
@@ -9,6 +10,8 @@ import { checkSignature, MAX_SIGNATURE_BYTES, signatureProblem } from '../signin
 import { archiveName } from '../system/selfupdate.js';
 import { exec, execOk } from './exec.js';
 import { writeStatusFile } from './safe-write.js';
+import { refuseSchemaDowngrade, releaseSchemaVersion } from './schema-guard.js';
+import { fsyncPath, swapTree, syncFilesystem } from './tree-swap.js';
 
 // The root half of a self-update (run by harbor-self-update@<version>.service). It trusts nothing the
 // unprivileged daemon wrote: it downloads SHA256SUMS, SHA256SUMS.sig and the archive from the GitHub release
@@ -33,7 +36,8 @@ import { writeStatusFile } from './safe-write.js';
 // database as it was before the update (anything done in the minute of the failed update is lost). On
 // success the DB snapshot is deleted. Every step is time-bounded (BUDGET) inside the unit's TimeoutStartSec.
 // The outcome lands in updates/status.json either way; `harbor self-update apply --to <previous>
-// --allow-downgrade` stays the manual downgrade, and across a schema change it fails and rolls back too.
+// --allow-downgrade` stays the manual downgrade; across a schema change it is refused before anything is replaced
+// (schema-guard.ts).
 const WORK = '/root/harbor-updates';
 const PREVIOUS_DIR = '/root/harbor-updates/previous';
 const PREVIOUS_STATE_DIR = '/root/harbor-updates/previous-state';
@@ -47,8 +51,11 @@ type State = 'requested' | 'downloading' | 'installing' | 'succeeded' | 'failed'
 function writeStatus(stateDir: string, version: string, state: State, message: string): void {
   const file = path.join(stateDir, 'updates', 'status.json');
   try {
+    // A run by hand has no unit systemd could be asked about: the daemon looks at this process instead.
+    const run = process.env.HARBOR_SELF_UPDATE_UNIT === '1' ? {} : { pid: process.pid };
+    const { uid, gid } = statSync(stateDir); // the daemon writes the next request into the same file
     // decision 169: /var/lib/harbor is harbor-owned; no symlink is followed on the way to the file
-    writeStatusFile(stateDir, file, JSON.stringify({ version, state, message, at: new Date().toISOString() }), { mode: 0o644, dirMode: 0o755 });
+    writeStatusFile(stateDir, file, JSON.stringify({ version, state, message, at: new Date().toISOString(), ...run }), { mode: 0o644, dirMode: 0o755, owner: { uid, gid } });
   } catch {
     /* status is best effort */
   }
@@ -56,12 +63,12 @@ function writeStatus(stateDir: string, version: string, state: State, message: s
 
 // null: the file is not there (HTTP 404); only --allow-unsigned accepts that, and only for the signature.
 // `signal`: the shared download deadline (BUDGET.downloadMs), so a stalled connection cannot eat the unit's time.
-async function download(url: string, maxBytes: number, signal: AbortSignal): Promise<Buffer | null> {
-  const res = await fetch(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow', signal });
+async function download(get: typeof fetch, url: string, maxBytes: number, signal: AbortSignal): Promise<Buffer | null> {
+  const res = await get(url, { headers: { 'user-agent': 'harbor-self-update' }, redirect: 'follow', signal });
   if (res.status === 404) return null;
   if (!res.ok) throw new HarborError('OPERATION_FAILED', `download of ${url} failed: HTTP ${res.status}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > maxBytes) throw new HarborError('OPERATION_FAILED', `${url} is larger than ${maxBytes} bytes`);
+  const bytes = await readWithin(res.body, maxBytes);
+  if (!bytes) throw new HarborError('OPERATION_FAILED', `${url} is larger than ${maxBytes} bytes`);
   return bytes;
 }
 
@@ -143,13 +150,28 @@ export function readLocalRelease(local: { archive: string; sums: string; sig: st
 export async function applySelfUpdate(version: string, repo: string, log: (m: string) => void, local: { archive: string; sums: string; sig: string } | undefined, opts: ApplyOptions): Promise<void> {
   if (!RELEASE_VERSION.test(version)) throw new HarborError('INVALID_REQUEST', `not a release version: ${version}`);
   if (typeof process.getuid === 'function' && process.getuid() !== 0) throw new HarborError('INVALID_REQUEST', 'self-update apply must run as root (it is started by harbor-self-update@.service)');
+  const stateDir = configuredStateDir();
+  await runSelfUpdate(version, repo, log, local, opts, { work: WORK, stateDir, get: fetch, execOk, install: (dir) => installWithRollback(version, dir, log, defaultSeams(stateDir)) });
+}
+
+// What a self-update reaches outside itself: its work folder, GitHub, tar and the install (tests pass fakes, issue #16).
+export interface UpdateHost {
+  work: string;
+  stateDir: string;
+  get: typeof fetch;
+  execOk: typeof execOk;
+  install: (dir: string) => Promise<'succeeded' | 'rolled-back'>;
+}
+
+// Everything after the root check (exported for the unit tests).
+export async function runSelfUpdate(version: string, repo: string, log: (m: string) => void, local: { archive: string; sums: string; sig: string } | undefined, opts: ApplyOptions, h: UpdateHost): Promise<void> {
   checkTargetVersion(version, opts.running, Boolean(opts.allowDowngrade));
   if (compareVersions(version, opts.running) < 0) log(`--allow-downgrade: installing ${version} over the running ${opts.running}`);
   const name = archiveName(version);
   const base = `https://github.com/${repo}/releases/download/v${version}`;
-  mkdirSync(WORK, { recursive: true, mode: 0o700 });
-  const archive = path.join(WORK, name);
-  const stateDir = configuredStateDir();
+  const { work, stateDir } = h;
+  mkdirSync(work, { recursive: true, mode: 0o700 });
+  const archive = path.join(work, name);
   try {
     let files: { archive: Buffer; sums: Buffer; sig: Buffer | null; local?: boolean };
     if (local) {
@@ -158,11 +180,11 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
     } else {
       writeStatus(stateDir, version, 'downloading', `downloading ${name} from GitHub`);
       const deadline = AbortSignal.timeout(BUDGET.downloadMs);
-      const sums = await download(`${base}/${SUMS_FILE}`, 64 * 1024, deadline);
+      const sums = await download(h.get, `${base}/${SUMS_FILE}`, 64 * 1024, deadline);
       if (!sums) throw new HarborError('OPERATION_FAILED', `release ${version} has no ${SUMS_FILE} (HTTP 404)`);
-      const sig = await download(`${base}/${SUMS_SIG_FILE}`, MAX_SIGNATURE_BYTES, deadline);
+      const sig = await download(h.get, `${base}/${SUMS_SIG_FILE}`, MAX_SIGNATURE_BYTES, deadline);
       log(`downloading ${base}/${name}`);
-      const bytes = await download(`${base}/${name}`, 400 * 1024 * 1024, deadline);
+      const bytes = await download(h.get, `${base}/${name}`, 400 * 1024 * 1024, deadline);
       if (!bytes) throw new HarborError('OPERATION_FAILED', `release ${version} has no ${name} (HTTP 404)`);
       files = { archive: bytes, sums, sig };
     }
@@ -172,11 +194,12 @@ export async function applySelfUpdate(version: string, repo: string, log: (m: st
     // nothing is written before the signature and the checksum both check out
     log(`checksum verified (${checked.sha256.slice(0, 16)}…)`);
     writeFileSync(archive, files.archive, { mode: 0o600 });
-    const dir = path.join(WORK, name.replace(/\.tar\.gz$/, ''));
+    const dir = path.join(work, name.replace(/\.tar\.gz$/, ''));
     rmSync(dir, { recursive: true, force: true });
-    await execOk('/usr/bin/tar', ['-xzf', archive, '-C', WORK], { timeoutMs: BUDGET.tarMs });
+    await h.execOk('/usr/bin/tar', ['-xzf', archive, '-C', work], { timeoutMs: BUDGET.tarMs });
     if (!existsSync(path.join(dir, 'bin', 'harbor'))) throw new HarborError('OPERATION_FAILED', `archive did not extract to ${dir}`);
-    const outcome = await installWithRollback(version, dir, log, defaultSeams(stateDir));
+    refuseSchemaDowngrade(version, releaseSchemaVersion(dir), stateDir);
+    const outcome = await h.install(dir);
     if (outcome === 'rolled-back') return;
     rmSync(archive, { force: true });
     rmSync(dir, { recursive: true, force: true });
@@ -365,26 +388,28 @@ export function restoreState(log: (m: string) => void, s: Pick<InstallSeams, 'st
     copyFileSync(path.join(s.previousStateDir, f), tmp);
     chownSync(tmp, owner.uid, owner.gid);
     chmodSync(tmp, 0o600);
+    fsyncPath(tmp); // on the disk before it replaces the live file
   }
   for (const f of ['harbor.db-wal', 'harbor.db-shm']) rmSync(path.join(s.stateDir, f), { force: true });
   // harbor.db first: killed before its WAL is back, the DB is still consistent as of its last checkpoint
   for (const f of saved) renameSync(path.join(s.stateDir, `${f}.rollback`), path.join(s.stateDir, f));
+  fsyncPath(s.stateDir);
   log(`restored ${path.join(s.stateDir, 'harbor.db')} from before the update`);
 }
 
-// Replace a tree without ever leaving it empty or half-copied: copy into a sibling, then swap with two renames.
-// A kill leaves the old tree or the new one in place; between the two renames both sit beside it, complete, and
-// <to> is absent: harbor.service and the self-update unit put one back before anything runs (systemd.ts
-// treeSwapRecovery; ExecStopPost covers a killed update).
+// Put the previous release back (tree-swap.ts). A disk that is too slow to confirm the copy does not stop a rollback:
+// the console being down is worse than the power cut that copy guards against.
 export function restoreTree(from: string, to: string): void {
-  const incoming = `${to}.rollback`;
-  const outgoing = `${to}.failed`;
-  rmSync(incoming, { recursive: true, force: true });
-  rmSync(outgoing, { recursive: true, force: true });
-  cpSync(from, incoming, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
-  if (existsSync(to)) renameSync(to, outgoing);
-  renameSync(incoming, to);
-  rmSync(outgoing, { recursive: true, force: true });
+  swapTree(from, to, {
+    as: 'rollback',
+    sync: (dir) => {
+      try {
+        syncFilesystem(dir, 60_000);
+      } catch {
+        /* go on with the rollback */
+      }
+    },
+  });
 }
 
 // Restore both snapshots and re-run the previous release's bootstrap, so the unit points at it again and the

@@ -1,6 +1,6 @@
 # Design addendum: the Harbor console
 
-**Status:** approved direction (Carlos, 2026-09-14): "like Umbrel and/or HexOS but better and easier". Implemented 2026-09-14 (web/src/app); Playwright coverage in tests/e2e/ui.spec.ts.
+**Status:** approved direction (Carlos, 2026-09-14): "like Umbrel and/or HexOS but better and easier". Implemented 2026-09-14 (web/src/app); Playwright coverage in tests/e2e/ (ui.spec.ts, ui-manage.spec.ts).
 **Extends:** TDD.md section 8 (minimal UI). The API stays the single source of truth; the console is
 a nicer client of it, not a second engine.
 
@@ -129,7 +129,7 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
   *Picture of the day* (or your own) / flat *Harbor*.
 - Settings ≥ 1025 px: two columns that scroll on their own (the page itself does not); Overview starts with
   the Harbor version card (update button when a release is out).
-- Phones: Settings is a list; a section opens alone with *‹ Settings*. The dock uses short labels (Home,
+- Phones and tablets (up to 1024 px): Settings is a list; a section opens alone with *‹ Settings*. On phones the dock uses short labels (Home,
   Store, Publish, Platform, Alerts, Settings), carries the unread badge, and hides the duplicate bell.
 - Notifications carry their own buttons (`actions[]`, derived from the kind); the first is primary.
 - A locked machine key (daemon restarted) asks for the password inside the review dialog and carries on.
@@ -150,6 +150,21 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
   `web/src/app/copies.ts`, unit-tested).
 - No toggle and no extra confirmation: the install page is the confirmation, the label and button style differ
   (never color alone), and the required name is what keeps the copies apart on Home.
+
+## 7c. Find, help, and a Harbor that does not answer (#62)
+
+- **One table** (`web/src/app/places.ts`) holds every page and Settings section with its common words. The Settings list,
+  search and the tests read it; a new section goes there or a test fails.
+- **Search** (`search.ts`): names first, then common words, then descriptions; near matches only when nothing matches. On a phone
+  a search field sits on top of the main pages. An empty Store search offers near apps, *Clear the search* and *Add an app from GitHub…*.
+- **Help**: one quiet guide link under a section where people get stuck, never two. `guide.ts` names the headings of
+  `OPERATOR_GUIDE.md`; a test checks that they exist. `/guide.txt` is the same guide, built into the console, as plain text.
+- **Harbor not answering**: one line on top, nothing disabled, gone by itself (`DownBanner.tsx`). A restart or update that was asked
+  for here is named instead.
+- **The tray never covers apps**: from 1200 px Home and the Store leave it a column; below that it is one line once
+  everything went well, and the page always scrolls past it. A failure or a value shown once stays open.
+- **Plain status first**: what a tool is good for now; addresses, modes and commands behind *Technical details*.
+- **Loaded when opened**: Settings and the terminal are separate files (`lazy-page.tsx`).
 
 ## 8. Advanced access, troubleshoot, security (added 2026-09-15, v0.7.0)
 

@@ -1,17 +1,30 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { cockpitSocketDropIn, deviceMountUnit, egressBootUnit, egressStepUnit, harborUnit, polkitPowerRule, vpnUnit } from '../../src/bootstrap/systemd.js';
 import { egressUnit, parseEgressAction } from '../../src/egress/provider.js';
 
 describe('systemd unit text', () => {
-  it('runs as the harbor user with docker group, control-group kill, and does not stop when Docker stops', () => {
+  it('nothing a person reads says "preview": not the unit, the package or the doctor', () => {
+    expect(harborUnit()).toContain('Description=Harbor: your apps on this machine\n');
+    expect((JSON.parse(readFileSync('package.json', 'utf8')) as { description: string }).description).not.toMatch(/preview/i);
+    expect(readFileSync('src/cli/commands/system.ts', 'utf8')).not.toContain('system.profile'); // the API keeps it: a fixed value
+  });
+
+  it('runs as the harbor user with docker group, is asked to stop before its helpers are killed, and does not stop when Docker stops', () => {
     const unit = harborUnit();
     expect(unit).toContain('User=harbor');
     expect(unit).toContain('SupplementaryGroups=docker');
-    expect(unit).toContain('KillMode=control-group');
+    expect(unit).toContain('KillMode=mixed');
     expect(unit).toContain('Wants=network-online.target docker.service');
     expect(unit).not.toMatch(/^Requires=.*docker/m); // live A10 found Harbor being stopped along with Docker
     expect(unit).toContain('ReadWritePaths=/var/lib/harbor /srv/harbor /mnt /media'); // the data folder must be writable for the folder picker; /mnt + /media for drive-guard markers
     expect(unit).toContain('# managed-by: harbor-bootstrap');
+  });
+  // issue #83: after an unexpected error Harbor exits; the console must come back however often that happens
+  it('starts Harbor again after an error, with no limit on how often', () => {
+    const unit = harborUnit();
+    expect(unit).toContain('Restart=on-failure');
+    expect(unit.slice(unit.indexOf('[Unit]'), unit.indexOf('[Service]'))).toContain('\nStartLimitIntervalSec=0\n');
   });
   it('restricts the Cockpit socket to loopback', () => {
     expect(cockpitSocketDropIn(9090)).toContain('ListenStream=\nListenStream=127.0.0.1:9090');

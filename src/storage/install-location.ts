@@ -28,7 +28,9 @@ export interface CandidateMount {
   label: string;
 }
 
-export function installCandidates(mounts: CandidateMount[], dataFolder: { path: string; exists: boolean; writable: boolean }): InstallCandidateDto[] {
+// `appsWritable`: may Harbor write in <mount>/harbor-apps? null when that folder does not exist yet. The drive itself
+// may belong to somebody else, then.
+export function installCandidates(mounts: CandidateMount[], dataFolder: { path: string; exists: boolean; writable: boolean }, appsWritable: (dir: string) => boolean | null = () => null): InstallCandidateDto[] {
   const out: InstallCandidateDto[] = [];
   const seen = new Set<string>();
   const push = (dir: string, label: string, fsType: string, totalBytes: number | null, usedBytes: number | null, writable: boolean) => {
@@ -45,7 +47,7 @@ export function installCandidates(mounts: CandidateMount[], dataFolder: { path: 
       usedBytes,
       writable,
       eligible,
-      reason: eligible ? null : !writable ? 'Harbor cannot write here' : `the ${fsType} filesystem cannot hold apps (needs ext4, btrfs, xfs, zfs or apfs)`,
+      reason: eligible ? null : !eligibleFs ? `the ${fsType} filesystem cannot hold apps (needs ext4, btrfs, xfs, zfs or apfs)` : 'Harbor may not write to this drive',
     });
   };
   for (const m of mounts) {
@@ -55,7 +57,8 @@ export function installCandidates(mounts: CandidateMount[], dataFolder: { path: 
     // folder (<dataDir>/harbor-apps below). Emitting /harbor-apps as well
     // only confuses — it is unwritable for the harbor user and pollutes /.
     if (m.mountpoint === '/') continue;
-    push(path.posix.join(m.mountpoint, APP_HOME_DIR_NAME), `${m.label} (${m.mountpoint}/${APP_HOME_DIR_NAME})`, m.fsType, m.totalBytes, m.usedBytes, m.writable);
+    const dir = path.posix.join(m.mountpoint, APP_HOME_DIR_NAME);
+    push(dir, `${m.label} (${dir})`, m.fsType, m.totalBytes, m.usedBytes, appsWritable(dir) ?? m.writable);
   }
   if (dataFolder.exists && dataFolder.writable) {
     // The Harbor data folder lives on the system disk Harbor itself runs on:
@@ -103,4 +106,15 @@ export function defaultInstallLocation(dataFolderPath: string, candidates: Insta
   const dir = normalizeHostPath(path.posix.join(dataFolderPath, APP_HOME_DIR_NAME));
   const c = candidates.find((cd) => cd.dir === dir);
   return c?.eligible ? `${c.dir}/${packageId}` : null;
+}
+
+// What a person types for --location, as the folder the engine wants (<place>/<package>). They may name the place from
+// `harbor storage` (/mnt/usb/harbor-apps), the drive itself (/mnt/usb), or the whole folder.
+export function appFolder(typed: string, packageId: string, candidates: Pick<InstallCandidateDto, 'dir'>[]): string {
+  const dir = normalizeHostPath(typed);
+  const known = (d: string): boolean => candidates.some((c) => c.dir === d);
+  if (known(dir)) return `${dir}/${packageId}`;
+  const onDrive = path.posix.join(dir, APP_HOME_DIR_NAME);
+  if (known(onDrive)) return `${onDrive}/${packageId}`;
+  return dir.endsWith(`/${packageId}`) ? dir : path.posix.join(dir, packageId);
 }

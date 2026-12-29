@@ -1,6 +1,6 @@
-import { LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, legacyLoginKeySecret, legacyLoginPasswordSecret } from '../planner/gate.js';
+import { gatedEndpoints, LOGIN_KEY_SECRET, LOGIN_PASSWORD_SECRET, legacyLoginKeySecret, legacyLoginPasswordSecret } from '../planner/gate.js';
 import { readChoice, type ResourceChoice } from '../planner/resources.js';
-import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import type { InternetMode, LoadedPackage, Manifest, SettingValue } from '../contracts/types.js';
 import { UUID_RE } from '../contracts/patterns.js';
@@ -31,15 +31,22 @@ export function ensureInstanceDirs(stateDir: string, instanceId: string): { root
 }
 
 function writeDurable(file: string, data: Buffer | string, mode: number, exclusive: boolean): void {
-  const tmp = exclusive ? file : `${file}.tmp-${process.pid}`;
-  const fd = openSync(tmp, exclusive ? 'wx' : 'w', mode);
+  // written beside it and put in place whole: a power cut never leaves half a file under the real name
+  const tmp = `${file}.tmp-${process.pid}`;
+  const fd = openSync(tmp, 'w', mode);
   try {
     writeSync(fd, typeof data === "string" ? Buffer.from(data, "utf8") : data);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
-  if (!exclusive) renameSync(tmp, file);
+  if (exclusive) {
+    try {
+      linkSync(tmp, file); // refuses an existing file, unlike a rename
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  } else renameSync(tmp, file);
   const dfd = openSync(path.dirname(file), 'r');
   try {
     fsyncSync(dfd);
@@ -71,7 +78,12 @@ export function writeReleaseSnapshot(releaseDir: string, pkg: LoadedPackage): vo
   // Git-sourced packages: snapshot the build contexts too (decision 80); reinstalls rebuild the same bytes.
   const buildSrc = path.join(pkg.dir, 'build');
   const buildDst = path.join(releaseDir, 'build');
-  if (existsSync(buildSrc) && !existsSync(buildDst)) cpSync(buildSrc, buildDst, { recursive: true });
+  if (existsSync(buildSrc) && !existsSync(buildDst)) {
+    // whole or not there: a cut copy is never taken for the real one
+    rmSync(`${buildDst}.partial`, { recursive: true, force: true });
+    cpSync(buildSrc, `${buildDst}.partial`, { recursive: true });
+    renameSync(`${buildDst}.partial`, buildDst);
+  }
 }
 
 export function loadReleaseSnapshot(releaseDir: string, packageId: string): LoadedPackage {
@@ -129,7 +141,7 @@ export function writeOperatorSecret(secretsDir: string, secretId: string, value:
 export function readOperatorSecret(secretsDir: string, secretId: string): string {
   const file = secretFile(secretsDir, secretId);
   const st = statSync(file, { throwIfNoEntry: false });
-  if (!st?.isFile()) throw new HarborError('SECRET_MISSING', `secret ${secretId} is missing for this instance`, { nextAction: 'Set it again: app page → Settings → Change, or `harbor configure <app> --secret ' + secretId + '=@file`.' });
+  if (!st?.isFile()) throw new HarborError('SECRET_MISSING', `secret ${secretId} is missing for this instance`, { nextAction: 'Set it again: app page → Settings → Change, or `harbor configure <app> --secret ' + secretId + '=@file` (API: secrets in a configure plan, then its value in POST /v1/operations).' });
   const value = readFileSync(file, 'utf8');
   if (!value) throw new HarborError('SECRET_MISSING', `secret ${secretId} is empty for this instance`);
   return value;
@@ -159,12 +171,38 @@ export function adoptLegacyLogin(secretsDir: string, manifest: Manifest): void {
   }
 }
 
+// Harbor's own calls to an app's page (a Home widget, an address lookup) pass its login the way a script does: basic auth
+// with the app's password. Nothing when no login is in front of that endpoint.
+export function gatePassHeader(stateDir: string, instanceId: string, manifest: Manifest, endpointId: string): Record<string, string> {
+  if (!gatedEndpoints(manifest, readLoginChoices(stateDir, instanceId)).includes(endpointId)) return {};
+  const secretsDir = path.join(instanceDir(stateDir, instanceId), 'secrets');
+  const id = loginSecretId(secretsDir, manifest);
+  return id ? { authorization: `Basic ${Buffer.from(`harbor:${readOperatorSecret(secretsDir, id)}`).toString('base64')}` } : {};
+}
+
 export function removeSecret(secretsDir: string, secretId: string): void {
   rmSync(secretFile(secretsDir, secretId), { force: true });
 }
 
 export function secretExists(secretsDir: string, secretId: string): boolean {
   return statSync(secretFile(secretsDir, secretId), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+// Every secret stored for an app, for the list of words an error may not show. A step that reads one more file cannot
+// forget to add it. Never throws and never makes the folder: the app may be gone by now.
+export function everyStoredSecret(stateDir: string, instanceId: string): string[] {
+  const dir = path.join(instanceDir(stateDir, instanceId), 'secrets');
+  const out: string[] = [];
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const value = readFileSync(path.join(dir, e.name), 'utf8').trim();
+      if (value.length >= 4) out.push(value, encodeURIComponent(value)); // hiding every "a" or "no" would only garble the text
+    }
+  } catch {
+    /* no folder, or gone while reading: what was read so far still counts */
+  }
+  return out;
 }
 
 export function writeJsonPrivate(file: string, value: unknown): void {
@@ -204,10 +242,21 @@ export function readSettingOverrides(stateDir: string, instanceId: string): Reco
 }
 
 // Decision 184: the operator's internet choice for this app lives in the same file (`internet`), so backups,
-// restores and update rollbacks carry it with the setting values. null = follow the package's default.
-export function readInternetChoice(stateDir: string, instanceId: string): InternetMode | null {
-  const v = readSettingsDoc(stateDir, instanceId)?.internet;
-  return v === 'direct' || v === 'vpn' || v === 'offline' ? v : null;
+// restores and update rollbacks carry it with the setting values. null = follow the package's default. 'unknown' = the
+// file is there but the choice in it cannot be read; it is stored as such when another setting is written meanwhile, so
+// the app never goes back to its default by accident (only a new choice clears it).
+export type StoredInternetChoice = InternetMode | null | 'unknown';
+export function readInternetChoice(stateDir: string, instanceId: string): StoredInternetChoice {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(settingsFile(stateDir, instanceId), 'utf8'));
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unknown';
+  }
+  if (!doc || typeof doc !== 'object') return 'unknown';
+  const v = (doc as { internet?: unknown }).internet;
+  if (v === undefined) return null;
+  return v === 'direct' || v === 'vpn' || v === 'offline' ? v : 'unknown';
 }
 
 // Decision 194: the operator's app-login switches (endpoint -> on) live here too, so backups and restores carry them.
@@ -244,7 +293,7 @@ function keepUnreadableAside(file: string): void {
   renameSync(file, `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 }
 
-function writeSettingsDoc(stateDir: string, instanceId: string, values: Record<string, SettingValue>, internet: InternetMode | null, login: Record<string, boolean> = readLoginChoices(stateDir, instanceId), resources: ResourceChoice = readResourceChoice(stateDir, instanceId)): void {
+function writeSettingsDoc(stateDir: string, instanceId: string, values: Record<string, SettingValue>, internet: StoredInternetChoice, login: Record<string, boolean> = readLoginChoices(stateDir, instanceId), resources: ResourceChoice = readResourceChoice(stateDir, instanceId)): void {
   const file = settingsFile(stateDir, instanceId);
   keepUnreadableAside(file);
   const logins = Object.fromEntries(Object.entries(login).filter(([, on]) => on).sort(([a], [b]) => a.localeCompare(b)));
@@ -265,7 +314,7 @@ export function writeSettingOverrides(stateDir: string, instanceId: string, valu
   writeSettingsDoc(stateDir, instanceId, values, readInternetChoice(stateDir, instanceId));
 }
 
-export function writeInternetChoice(stateDir: string, instanceId: string, choice: InternetMode | null): void {
+export function writeInternetChoice(stateDir: string, instanceId: string, choice: StoredInternetChoice): void {
   writeSettingsDoc(stateDir, instanceId, readSettingOverrides(stateDir, instanceId), choice);
 }
 

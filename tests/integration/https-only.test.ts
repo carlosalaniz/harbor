@@ -15,7 +15,7 @@ import { writeZip } from '../../src/packages/zip.js';
 import { cookieTag } from '../../src/system/cookie-firewall.js';
 import { lanHttpsPort } from '../../src/system/lan-https.js';
 import { isPrivateIPv4 } from '../../src/system/lan.js';
-import { freePort, startHarness, type Harness } from './harness.js';
+import { freePort, startHarness, testRange, type Harness } from './harness.js';
 
 function hasOpenssl(): boolean {
   try {
@@ -65,7 +65,7 @@ describe('HTTPS only', () => {
   let app: InstanceSummary;
   beforeAll(async () => {
     lanPort = await freePort();
-    h = await startHarness({ portRange: { from: 18300, to: 18330 }, config: { lan: { enabled: true, port: lanPort } } });
+    h = await startHarness({ portRange: testRange(300, 330), config: { lan: { enabled: true, port: lanPort } } });
     const r = await h.api.run({ kind: 'install', packageId: 'excalidraw' });
     expect(r.op.state).toBe('succeeded');
     app = (await h.api.instances()).find((i) => i.packageId === 'excalidraw')!;
@@ -237,7 +237,7 @@ ui:
     });
 
   beforeAll(async () => {
-    h = await startHarness({ portRange: { from: 18340, to: 18370 }, config: { lan: { enabled: true, port: await freePort() } } });
+    h = await startHarness({ portRange: testRange(340, 370), config: { lan: { enabled: true, port: await freePort() } } });
   });
   afterAll(async () => h.close());
 

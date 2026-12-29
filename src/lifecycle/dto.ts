@@ -1,5 +1,5 @@
 import { permissionDto } from '../planner/permissions.js';
-import type { EventDto, InstanceSummary, OperationDto, PlanDto } from '../contracts/api.js';
+import type { EventDto, InstanceSummary, OperationDto, OperationResultDto, PlanDto } from '../contracts/api.js';
 import { browserUrlFor } from '../config.js';
 import type { EventRow, ExposureRow, InstanceRow, OperationRow, PlanRow } from '../state/repo.js';
 import { endpointUrls, exposureUrl, mainPublicExposure } from '../exposure/urls.js';
@@ -10,7 +10,7 @@ export function eventDto(e: EventRow): EventDto {
   return { cursor: String(e.cursor), at: e.at, phase: e.phase, message: e.message };
 }
 
-export function instanceSummary(i: InstanceRow, packageName: string, primaryEndpoint: string, exposures: ExposureRow[] = [], look: { icon: string | null; category: string; login?: InstanceSummary['login']; updateAvailable?: InstanceSummary['updateAvailable']; lanHost?: string | null; lanSecureHost?: string | null; usage?: InstanceSummary['usage']; needsDrive?: InstanceSummary['needsDrive']; home?: InstanceSummary['home']; links?: InstanceSummary['links']; linkedBy?: InstanceSummary['linkedBy']; operatorSecrets?: InstanceSummary['operatorSecrets']; revealableSecrets?: InstanceSummary['revealableSecrets']; settings?: InstanceSummary['settings']; hiddenFromHome?: boolean; apiOnly?: boolean; ports?: InstanceSummary['ports']; version?: string | null; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits'] } = { icon: null, category: 'other' }): InstanceSummary {
+export function instanceSummary(i: InstanceRow, packageName: string, primaryEndpoint: string, exposures: ExposureRow[] = [], look: { icon: string | null; category: string; login?: InstanceSummary['login']; access?: InstanceSummary['access']; updateAvailable?: InstanceSummary['updateAvailable']; lanHost?: string | null; lanSecureHost?: string | null; usage?: InstanceSummary['usage']; needsDrive?: InstanceSummary['needsDrive']; home?: InstanceSummary['home']; links?: InstanceSummary['links']; linkedBy?: InstanceSummary['linkedBy']; operatorSecrets?: InstanceSummary['operatorSecrets']; revealableSecrets?: InstanceSummary['revealableSecrets']; settings?: InstanceSummary['settings']; hiddenFromHome?: boolean; apiOnly?: boolean; ports?: InstanceSummary['ports']; version?: string | null; internet?: InstanceSummary['internet']; announce?: InstanceSummary['announce']; limits?: InstanceSummary['limits']; recovery?: InstanceSummary['recovery']; updateAfterBackup?: InstanceSummary['updateAfterBackup'] } = { icon: null, category: 'other' }): InstanceSummary {
   return {
     id: i.id,
     name: i.name,
@@ -36,6 +36,7 @@ export function instanceSummary(i: InstanceRow, packageName: string, primaryEndp
     usage: look.usage ?? null,
     autoUpdate: i.autoUpdate,
     needsDrive: look.needsDrive ?? null,
+    recovery: look.recovery ?? null,
     home: look.home ?? null,
     links: look.links ?? [],
     linkedBy: look.linkedBy ?? [],
@@ -44,10 +45,12 @@ export function instanceSummary(i: InstanceRow, packageName: string, primaryEndp
     ...(look.settings?.length ? { settings: look.settings } : {}),
     hiddenFromHome: look.hiddenFromHome ?? false,
     ...(look.login ? { login: look.login } : {}),
+    ...(look.access ? { access: look.access } : {}),
     apiOnly: look.apiOnly ?? false,
     internet: look.internet ?? { mode: 'direct', choice: null, packageDefault: 'direct', allApps: false },
     ...(look.announce?.length ? { announce: look.announce } : {}),
     ...(look.limits ? { limits: look.limits } : {}),
+    ...(look.updateAfterBackup ? { updateAfterBackup: look.updateAfterBackup } : {}),
   };
 }
 
@@ -78,6 +81,7 @@ export function planDto(p: PlanRow, storageStates: Record<string, 'new' | 'exist
     warnings: p.proposal.warnings,
     notes: p.proposal.notes ?? [],
     ...(p.proposal.update ? { update: p.proposal.update } : {}),
+    ...(p.proposal.onTailnet ? { onTailnet: true } : {}),
     ...(p.proposal.exposure
       ? { exposure: { endpointId: p.proposal.exposure.endpointId, via: p.proposal.exposure.via, url: exposureUrl(p.proposal.exposure), protection: p.proposal.exposure.protection, makePrimary: p.proposal.exposure.makePrimary } }
       : {}),
@@ -130,7 +134,7 @@ export function operationDto(o: OperationRow, events: EventRow[], instanceName =
     startedAt: o.startedAt,
     finishedAt: o.finishedAt,
     error: o.errorCode ? { code: o.errorCode, message: o.errorMessage ?? '', nextAction: o.nextAction ?? '' } : null,
-    result: o.result,
+    result: o.result as OperationResultDto | null,
     events: events.map(eventDto),
   };
 }

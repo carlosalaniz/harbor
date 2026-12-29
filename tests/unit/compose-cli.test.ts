@@ -157,3 +157,14 @@ describe('ComposeCli outcomes', () => {
     expect(await cli(() => ({ spawnError: 'ENOENT' })).c.version()).toBeNull();
   });
 });
+
+describe('the end of a long error', () => {
+  it('starts at the beginning of a line, never in the middle of a word', async () => {
+    const long = `${'x'.repeat(300)} is not present locally\n${'y'.repeat(200)}\nError response from daemon: something\n`;
+    const { c } = cli(() => ({ code: 1, stderr: long }));
+    const e = await composeError(c.pull(inv, 60_000));
+    expect(e.message).toBe(`docker compose pull failed (exit 1): ${'y'.repeat(200)}\nError response from daemon: something\n`);
+    const { c: one } = cli(() => ({ code: 1, stderr: 'z'.repeat(500) }));
+    expect((await composeError(one.pull(inv, 60_000))).message).toBe(`docker compose pull failed (exit 1): ${'z'.repeat(400)}`);
+  });
+});

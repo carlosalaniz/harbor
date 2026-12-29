@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runGuardStep, type GuardHost } from '../../src/bootstrap/guard-apply.js';
+import { removeGuard, runGuardStep, type GuardHost } from '../../src/bootstrap/guard-apply.js';
 import { GUARD_NFT_MODULES, MODPROBE_BIN } from '../../src/bootstrap/kernel-apply.js';
 
 // decision 224: every firewall load first loads the nftables modules itself (autoload may be off)
@@ -116,5 +116,26 @@ describe('guard-step off', () => {
     await t.run('off');
     expect(t.loaded).toEqual([]);
     expect(t.status()).toMatchObject({ state: 'ok', report: { loaded: false, seen: [] } });
+  });
+});
+
+describe('guard-step status and uninstall', () => {
+  it('status only reads: the table and its two counters', async () => {
+    const t = setup((_f, args) => (args.includes('seen4') ? { stdout: SEEN4 } : args.includes('seen6') ? { code: 1 } : undefined));
+    t.request('status');
+    await t.run('status');
+    expect(t.fake.argv()).toEqual([`${GUARD_NFT_BIN} list table ${GUARD_FAMILY} ${GUARD_TABLE}`, ...['seen4', 'seen6'].map((s) => `${GUARD_NFT_BIN} -j list set ${GUARD_FAMILY} ${GUARD_TABLE} ${s}`)]);
+    expect(t.status()).toMatchObject({ action: 'status', state: 'ok', report: { loaded: true, allowed: 0, seen: [{ address: '172.30.9.30' }, { address: '172.30.9.31' }] } });
+  });
+
+  it('uninstall deletes the table and root\'s folder, also when nft refuses', async () => {
+    for (const code of [0, 1]) {
+      const t = setup((_f, args) => (args[0] === '-f' ? { code } : undefined));
+      mkdirSync(t.host.rootDir, { recursive: true });
+      writeFileSync(path.join(t.host.rootDir, 'state.json'), JSON.stringify(STATE));
+      await removeGuard(() => undefined, t.host);
+      expect(t.loaded).toEqual([guardDeleteScript()]);
+      expect(existsSync(t.host.rootDir)).toBe(false);
+    }
   });
 });

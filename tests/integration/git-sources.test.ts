@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddSourceResult, InstanceSummary, PackageSourceDto } from '../../src/contracts/api.js';
+import { scaffoldFiles } from '../../src/packages/scaffold.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -176,6 +177,19 @@ describe('git app sources: add, build from source, redeploy on commit (decision 
     const refused = await h.api.expectError(409, 'INVALID_STATE', 'POST', '/v1/package-sources', { url, ref: 'main' });
     expect(refused.error.message).toBe('needs Harbor 99.0.0 or newer');
     expect((await h.api.expect<{ items: PackageSourceDto[] }>(200, 'GET', '/v1/package-sources')).items.map((x) => x.url)).not.toContain(url);
+  });
+
+  it('the files of harbor packages init work in a repository: the commit date joins a revision with a comment behind it (#73)', async () => {
+    const url = 'https://github.com/carlos/starter-repo';
+    const start = scaffoldFiles({ id: 'starter-repo', name: 'Starter Repo', harborVersion: '0.58.0' });
+    const files = (manifestYaml: string) => ({ 'harbor/manifest.yaml': manifestYaml, 'harbor/compose.yaml': start['compose.yaml'], 'harbor/icon.svg': start['icon.svg'] });
+    h.git.setRepo(url, 'main', [{ commit: '7'.repeat(40), committerDateUnix: 1_760_005_000, files: files(start['manifest.yaml'].replace('  id: starter-repo\n', '  id: Starter\n')) }]);
+    const refused = await h.api.expectError(422, 'INVALID_PACKAGE', 'POST', '/v1/package-sources', { url, ref: 'main' });
+    expect(refused.error.message).toBe('manifest.yaml, line 6, column 3: metadata.id must be lowercase letters, digits and dashes, starting with a letter (at most 63)');
+    h.git.setRepo(url, 'main', [{ commit: '8'.repeat(40), committerDateUnix: 1_760_005_500, files: files(start['manifest.yaml']) }]);
+    const added = await h.api.expect<AddSourceResult>(201, 'POST', '/v1/package-sources', { url, ref: 'main' });
+    expect(added.import.item.revision).toBe('1.1760005500');
+    await h.api.expect(204, 'DELETE', `/v1/package-sources/${added.source.id}`);
   });
 
   it('an app behind Harbor login installs and updates: the gate image is pulled alone, before the build', async () => {

@@ -11,6 +11,7 @@ import { browserSandboxSecurityOpt } from './seccomp.js';
 import { effectiveSettings, settingBindingValue } from './settings.js';
 import { renderedDns } from '../egress/rules.js';
 import { GATE_DIR, GATE_PORT, gateService, gateServiceDef, type GateRender } from './gate.js';
+import { gateHardening, hardeningOf, renderedHardeningKeys, type ServiceHardening } from './hardening.js';
 import { effectiveResources, renderedResourceKeys, type HostCapacity, type ResourceChoice } from './resources.js';
 
 // Decision 126: an active link where this instance is the consumer: its bound services get the provider's
@@ -66,6 +67,10 @@ export interface RenderInput {
   // and this machine's size (limits at or above it are dropped). No host = no clamp.
   resources?: ResourceChoice;
   host?: HostCapacity;
+  // issue #50: the log driver of this machine's Docker (absent = json-file, its default)
+  logDriver?: string | null;
+  // issue #50: service -> the limits its running container has, for a file rewritten without making containers again
+  keepHardening?: Record<string, ServiceHardening>;
 }
 
 export interface RenderedCompose {
@@ -197,6 +202,9 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     // decision 163: the only privileges a package can ask for, rendered from Harbor's fixed table
     const perms = manifest.permissions?.[service] ?? [];
     if (perms.includes('net-admin')) def['cap_add'] = ['NET_ADMIN'];
+    // A VPN or offline app gets no raw sockets: it has no use for hand-made packets, and the firewall reads their
+    // headers. A service the operator allowed to manage networks keeps Docker's default.
+    if ((input.internet ?? 'direct') !== 'direct' && !perms.includes('net-admin') && !perms.includes('privileged')) def['cap_drop'] = ['NET_RAW'];
     if (perms.includes('tun')) def['devices'] = ['/dev/net/tun:/dev/net/tun'];
     // decision 223: hardware virtualization only, the one device node (added to tun's, never replacing it)
     if (perms.includes('kvm')) def['devices'] = [...((def['devices'] as string[] | undefined) ?? []), '/dev/kvm:/dev/kvm'];
@@ -204,7 +212,9 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     // decision 193: everything at once (all devices, every capability, no seccomp/AppArmor); trusted sources only
     if (perms.includes('privileged')) def['privileged'] = true;
     // decision 201: Docker's default seccomp profile plus namespaces and chroot, from the file Harbor ships (AppArmor untouched)
-    if (perms.includes('browser-sandbox')) def['security_opt'] = browserSandboxSecurityOpt(input.seccompProfile);
+    const securityOpt = perms.includes('browser-sandbox') ? browserSandboxSecurityOpt(input.seccompProfile) : [];
+    // issue #50: log size, process limit and no-new-privileges
+    Object.assign(def, renderedHardeningKeys(input.keepHardening?.[service] ?? hardeningOf(manifest, service, input.logDriver), securityOpt));
     // decision 179: the graphics card, from host facts (none: nothing, the app runs on the CPU)
     if (perms.includes('gpu') && input.gpu?.kind === 'nvidia') {
       def['deploy'] = { resources: { reservations: { devices: [{ ...NVIDIA_DEVICE_REQUEST, capabilities: [...NVIDIA_DEVICE_REQUEST.capabilities] }] } } };
@@ -221,8 +231,9 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     if (src.volumes?.length) {
       def['volumes'] = src.volumes.map((m) => {
         const ext = external[m.source];
-        if (ext) return { type: 'bind', source: ext.hostPath, target: m.target, ...(m.read_only || ext.readOnly ? { read_only: true } : {}), bind: { create_host_path: false } };
-        return { type: 'volume', source: m.source, target: m.target, ...(m.read_only ? { read_only: true } : {}) };
+        const target = escapeCompose(m.target);
+        if (ext) return { type: 'bind', source: escapeCompose(ext.hostPath), target, ...(m.read_only || ext.readOnly ? { read_only: true } : {}), bind: { create_host_path: false } };
+        return { type: 'volume', source: m.source, target, ...(m.read_only ? { read_only: true } : {}) };
       });
     }
     // decision 205: nothing at all for a service with no limits (apps that never use this render as before)
@@ -240,7 +251,8 @@ export function renderCompose(input: RenderInput): RenderedCompose {
       ports: [{ target: GATE_PORT, published: String(ep.hostPort), host_ip: input.bindHost ?? '127.0.0.1', protocol: 'tcp', mode: 'host' }],
       gateDir: input.gateDir ?? GATE_DIR,
     });
-    services[gateService(g.endpointId)] = def;
+    const gate = gateService(g.endpointId);
+    services[gate] = { ...def, ...renderedHardeningKeys(input.keepHardening?.[gate] ?? gateHardening(input.logDriver)) };
   }
 
   const volumes: Record<string, unknown> = {};

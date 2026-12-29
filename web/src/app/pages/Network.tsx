@@ -15,7 +15,9 @@ import type { NetworkHttpsDto } from '../../../../src/contracts/api';
 import { assertNever } from '../../../../src/assert-never';
 import { ApiError, api } from '../../api';
 import { Copy, Dialog, Pill } from '../components';
+import { Technical } from '../help';
 import type { Console } from '../store';
+import { tabKeys } from '../tab-keys';
 
 type Trust = 'checking' | 'trusted' | 'untrusted' | 'unreachable' | 'unknown';
 
@@ -183,7 +185,18 @@ export function Network({ c }: { c: Console }) {
             </div>
           </Dialog>
         )}
-        {!lanOn && !st?.enabled && <p className="warn small">LAN mode is off, so there are no network addresses to secure. Turn on LAN mode first (bootstrap --lan on the machine).</p>}
+        {!lanOn && !st?.enabled && (
+          <>
+            <p className="warn small">Other devices in your home cannot open Harbor yet, so there is nothing to secure. It takes one command on the machine, once.</p>
+            <Technical label="Show the command">
+              <p className="small">LAN mode is off. This turns it on:</p>
+              <div className="cmd">
+                <pre className="code wrap">sudo /opt/harbor/bin/harbor bootstrap --yes --lan</pre>
+                <Copy text="sudo /opt/harbor/bin/harbor bootstrap --yes --lan" />
+              </div>
+            </Technical>
+          </>
+        )}
         {st?.enabled && st.url && (
           <dl className="kv">
             <dt>Secure address</dt>
@@ -303,9 +316,9 @@ function TrustSheet({ state, onClose }: { state: NetworkHttpsDto; onClose: () =>
           Compare this fingerprint on the device before trusting: <code className="secret">{state.fingerprint}</code> <Copy text={state.fingerprint} />
         </p>
       )}
-      <div className="row wrap" role="tablist" aria-label="Device type">
+      <div className="row wrap" role="tablist" aria-label="Device type" onKeyDown={tabKeys}>
         {PLATFORMS.map((p) => (
-          <button key={p} role="tab" aria-selected={platform === p} className={`btn ghost small ${platform === p ? 'active' : ''}`} onClick={() => setPlatform(p)}>
+          <button key={p} role="tab" aria-selected={platform === p} tabIndex={platform === p ? 0 : -1} className={`btn ghost small ${platform === p ? 'active' : ''}`} onClick={() => setPlatform(p)}>
             {p}
           </button>
         ))}

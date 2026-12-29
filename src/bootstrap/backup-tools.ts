@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { readWithin } from '../bounded.js';
 import { HarborError } from '../errors.js';
 import { BACKUP_TOOLS, BACKUP_TOOLS_DIR, RCLONE_BIN, RESTIC_BIN } from '../backups/restic.js';
 import { readZip } from '../packages/zip.js';
@@ -13,17 +14,25 @@ import { aptGet, exec } from './exec.js';
 
 type Log = (m: string) => void;
 
-async function download(url: string, maxBytes: number): Promise<Buffer> {
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) });
+// The host this acts on (issue #16). `root` goes in front of the tools' folder ('' = the machine; a temp folder in the
+// unit tests).
+export interface ToolsDirHost {
+  exec: typeof exec;
+  get: typeof fetch;
+  root: string;
+}
+
+async function download(get: typeof fetch, url: string, maxBytes: number): Promise<Buffer> {
+  const res = await get(url, { redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) });
   if (!res.ok) throw new HarborError('OPERATION_FAILED', `download of ${url} failed: HTTP ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new HarborError('OPERATION_FAILED', `${url} is larger than expected`);
+  const buf = await readWithin(res.body, maxBytes);
+  if (!buf) throw new HarborError('OPERATION_FAILED', `${url} is larger than expected`);
   return buf;
 }
 
-async function installedVersion(bin: string, args: string[]): Promise<string> {
-  if (!existsSync(bin)) return '';
-  const r = await exec(bin, args, { timeoutMs: 20_000, env: { HOME: '/root' } });
+async function installedVersion(h: ToolsDirHost, bin: string, args: string[]): Promise<string> {
+  if (!existsSync(h.root + bin)) return '';
+  const r = await h.exec(bin, args, { timeoutMs: 20_000, env: { HOME: '/root' } });
   return r.code === 0 ? r.stdout : '';
 }
 
@@ -40,21 +49,21 @@ export function rcloneBinary(files: Map<string, Buffer>): Buffer | null {
   return null;
 }
 
-export async function installBackupTools(log: Log): Promise<void> {
-  mkdirSync(BACKUP_TOOLS_DIR, { recursive: true, mode: 0o755 });
+export async function installBackupTools(log: Log, h: ToolsDirHost = { exec, get: fetch, root: '' }): Promise<void> {
+  mkdirSync(h.root + BACKUP_TOOLS_DIR, { recursive: true, mode: 0o755 });
   try {
     const r = BACKUP_TOOLS.restic;
-    if (!(await installedVersion(RESTIC_BIN, ['version'])).includes(`restic ${r.version} `)) {
+    if (!(await installedVersion(h, RESTIC_BIN, ['version'])).includes(`restic ${r.version} `)) {
       log(`installing restic ${r.version} (app backups)`);
-      const q = await exec('/usr/bin/dpkg-query', ['-W', '-f=${Status}', 'bzip2'], { timeoutMs: 10_000 });
-      if (!q.stdout.includes('install ok installed')) await aptGet(log, ['install', '-y', '-q', 'bzip2'], { timeoutMs: 10 * 60_000 });
-      const bz = await download(r.url, 64 * 1024 * 1024);
+      const q = await h.exec('/usr/bin/dpkg-query', ['-W', '-f=${Status}', 'bzip2'], { timeoutMs: 10_000 });
+      if (!q.stdout.includes('install ok installed')) await aptGet(log, ['install', '-y', '-q', 'bzip2'], { timeoutMs: 10 * 60_000, run: h.exec });
+      const bz = await download(h.get, r.url, 64 * 1024 * 1024);
       if (createHash('sha256').update(bz).digest('hex') !== r.sha256) throw new HarborError('OPERATION_FAILED', 'restic download does not match its pinned checksum; nothing installed');
-      const tmp = path.join(BACKUP_TOOLS_DIR, '.restic.bz2');
+      const tmp = path.join(h.root + BACKUP_TOOLS_DIR, '.restic.bz2');
       writeFileSync(tmp, bz, { mode: 0o600 });
       try {
         // decompress straight into the destination file (exec() caps captured output)
-        const fd = openSync(`${RESTIC_BIN}.new`, 'w', 0o755);
+        const fd = openSync(`${h.root}${RESTIC_BIN}.new`, 'w', 0o755);
         let res;
         try {
           res = spawnSync('/usr/bin/bunzip2', ['-c', tmp], { stdio: ['ignore', fd, 'pipe'], timeout: 120_000 });
@@ -62,11 +71,11 @@ export async function installBackupTools(log: Log): Promise<void> {
           closeSync(fd);
         }
         if (res.status !== 0) throw new HarborError('OPERATION_FAILED', `bunzip2 failed: ${res.stderr?.toString().trim() ?? res.error?.message ?? ''}`);
-        chmodSync(`${RESTIC_BIN}.new`, 0o755);
-        renameSync(`${RESTIC_BIN}.new`, RESTIC_BIN);
+        chmodSync(`${h.root}${RESTIC_BIN}.new`, 0o755);
+        renameSync(`${h.root}${RESTIC_BIN}.new`, h.root + RESTIC_BIN);
       } finally {
         rmSync(tmp, { force: true });
-        rmSync(`${RESTIC_BIN}.new`, { force: true });
+        rmSync(`${h.root}${RESTIC_BIN}.new`, { force: true });
       }
       log(`restic ${r.version} installed at ${RESTIC_BIN}`);
     }
@@ -75,14 +84,14 @@ export async function installBackupTools(log: Log): Promise<void> {
   }
   try {
     const c = BACKUP_TOOLS.rclone;
-    if (!(await installedVersion(RCLONE_BIN, ['version'])).includes(`rclone v${c.version}`)) {
+    if (!(await installedVersion(h, RCLONE_BIN, ['version'])).includes(`rclone v${c.version}`)) {
       log(`installing rclone ${c.version} (cloud transport for backups)`);
-      const zip = await download(c.url, 128 * 1024 * 1024);
+      const zip = await download(h.get, c.url, 128 * 1024 * 1024);
       if (createHash('sha256').update(zip).digest('hex') !== c.sha256) throw new HarborError('OPERATION_FAILED', 'rclone download does not match its pinned checksum; nothing installed');
       const files = readZip(zip, { maxEntries: 64, maxFileBytes: 256 * 1024 * 1024, maxTotalBytes: 384 * 1024 * 1024 });
       const bin = rcloneBinary(files);
       if (!bin) throw new HarborError('OPERATION_FAILED', 'the rclone archive has no rclone binary');
-      placeBinary(bin, RCLONE_BIN);
+      placeBinary(bin, h.root + RCLONE_BIN);
       log(`rclone ${c.version} installed at ${RCLONE_BIN}`);
     }
   } catch (e) {

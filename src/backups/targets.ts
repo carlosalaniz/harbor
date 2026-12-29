@@ -28,6 +28,7 @@ export function validateTargetManifest(value: unknown, label = 'manifest.yaml'):
     ids.add(f.id);
     if (f.obscure && m.transport !== 'rclone') problems.push(`field ${f.id}: obscure only applies to rclone targets`);
     if (f.rclone && m.transport !== 'rclone') problems.push(`field ${f.id}: rclone only applies to rclone targets`);
+    if (f.type === 'folder' && m.transport !== 'local') problems.push(`field ${f.id}: a folder on this machine only applies to transport local`);
     if (f.default !== undefined && f.type === 'secret') problems.push(`field ${f.id}: a secret cannot have a default`);
   }
   if (m.transport === 'rclone') {

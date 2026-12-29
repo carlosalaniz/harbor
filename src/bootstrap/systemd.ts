@@ -11,26 +11,31 @@ export { GUARD_BOOT_UNIT, GUARD_UNIT_FILE } from '../guard/provider.js';
 export { APP_CRYPTO_UNIT_FILE } from '../storage/fscrypt.js';
 export { KERNEL_UNIT_FILE } from '../system/kernel.js';
 
-// The self-update rollback swaps /opt/harbor with two renames (selfupdate-apply.ts restoreTree): the old tree to
-// <opt>.failed, then the complete copy <opt>.rollback into place. A kill between them (TimeoutStartSec, power loss)
-// leaves <opt> absent, and nothing under it can run to repair it. This shell step can: when <opt> is missing it puts
-// back the copy the swap was installing, else the tree it moved aside. It runs as root ('+') before the daemon starts
-// and after every self-update run, killed ones included (ExecStopPost). It never touches an <opt> that exists.
+// Harbor's program tree is replaced with two renames (tree-swap.ts, for an install and for a rollback). A cut between
+// them (TimeoutStartSec, power loss) leaves <opt> absent, and nothing under it can run to repair it. This shell step
+// can: when <opt> is missing it puts back the previous release a rollback was installing (<opt>.rollback), else the tree
+// that ran before (<opt>.failed). Both are whole and on the disk before the first rename. It runs as root ('+') before
+// the daemon starts and after every self-update run, killed ones included (ExecStopPost). It never touches an <opt>
+// that exists: the swap never edits that tree, so it is whole.
 export function treeSwapRecovery(opt: string = PRODUCT.paths.opt): string {
   return `/bin/sh -c '[ -e ${opt} ] || { if [ -d ${opt}.rollback ]; then mv ${opt}.rollback ${opt}; elif [ -d ${opt}.failed ]; then mv ${opt}.failed ${opt}; fi; }; exit 0'`;
 }
 
 // The unit restarts the daemon, runs it as the dedicated user with Docker group access, and kills
-// only Harbor's own child processes (KillMode=control-group). App containers belong to Docker's
+// only Harbor's own processes. Mixed: a stop asks the daemon first, which ends or leaves the running operation in order;
+// asked at the same moment, its `docker compose` died under the operation, which then said "failed" with Docker's text.
+// Whatever is left after the daemon ended is killed. App containers belong to Docker's
 // cgroups, so restarting Harbor never stops them. Docker is Wanted, not Required: if Docker stops,
 // Harbor stays up and reports it as unavailable instead of being stopped along with it.
 export function harborUnit(opts: { lan?: boolean } = {}): string {
   return `${UNIT_MARKER}
 [Unit]
-Description=${PRODUCT.displayName} local application manager (preview)
+Description=${PRODUCT.displayName}: your apps on this machine
 Documentation=file://${PRODUCT.paths.opt}/docs/OPERATOR_GUIDE.md
 After=network-online.target docker.service
 Wants=network-online.target docker.service
+# Harbor is the only way to see what is wrong: systemd keeps starting it, however often it ended with an error
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -41,7 +46,7 @@ ExecStartPre=+${treeSwapRecovery()}
 ExecStart=${PRODUCT.paths.opt}/bin/harbor-daemon --config ${PRODUCT.paths.etc}/harbor.json
 Restart=on-failure
 RestartSec=3
-KillMode=control-group
+KillMode=mixed
 TimeoutStopSec=30
 WorkingDirectory=${PRODUCT.paths.var}
 UMask=0077
@@ -191,8 +196,8 @@ export const TOOLS_INSTALL_UNIT = 'harbor-tools-install.service';
 
 // Oneshot unit for one-click platform-tool installs from the console (Cockpit/Portainer).
 // The daemon (harbor user, allowed by the polkit rule) starts it with the tool id; the root
-// step runs `harbor tools-install <id>`, which reuses the bootstrap recipes and records the
-// result in state. Progress goes to <stateDir>/platform/<id>/install-status.json.
+// step runs `harbor tools-install <id>`, which reuses the bootstrap recipes and hands the
+// result to the daemon, which records it. Progress goes to <stateDir>/platform/<id>/install-status.json.
 export function toolsInstallUnit(): string {
   return `${UNIT_MARKER}
 [Unit]
@@ -225,7 +230,7 @@ TimeoutStartSec=600
 # FUSE filesystems (ntfs-3g, exfat) run as a userspace daemon forked from the
 # mount call: the default KillMode=control-group would SIGTERM it the moment
 # this oneshot exits, unmounting the drive a second later (live on
-# home-server: "mounted at /mnt/usb20fd" followed by "Unmounting /dev/sdb1").
+# the test machine: "mounted at /mnt/usb20fd" followed by "Unmounting /dev/sdb1").
 # KillMode=none lets the mount daemon survive; kernel mounts (ext4) are unaffected.
 KillMode=none
 `;

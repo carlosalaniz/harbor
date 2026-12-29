@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AppearanceDto, InstanceSummary, SystemHostDto, SystemMetricsDto } from '../../src/contracts/api.js';
+import { writeSetupCode } from '../../src/auth/setup.js';
+import { FRESH_INSTALL_SETTINGS } from '../../src/maintenance.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -12,12 +14,66 @@ afterAll(async () => h.close());
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==';
 
+// #64: a new Harbor asks nobody for a picture until a person chooses one.
+describe('a new Harbor and the picture of the day', () => {
+  const pictures = (x: Harness) => x.fetcher.requests.map((r) => r.url);
+  it('makes no wallpaper request before setup, after setup, or later, until the picture is chosen; then asks Wikimedia', async () => {
+    const f = await startHarness({ noAdmin: true });
+    try {
+      for (const [k, v] of Object.entries(FRESH_INSTALL_SETTINGS)) f.daemon.ctx.repo.setSetting(k, v);
+      await f.restart({ login: false });
+      await f.daemon.appearance.tick();
+      expect(pictures(f)).toEqual([]);
+      const s = await f.api.expect<{ token: string }>(201, 'POST', '/v1/setup', { code: writeSetupCode(f.stateDir), username: 'carlos', password: 'a-good-password-123' }, { authorization: '' });
+      f.api.token = s.token;
+      expect((await f.api.expect<AppearanceDto>(200, 'GET', '/v1/appearance')).rotation).toMatchObject({ enabled: false, source: 'wikimedia', nextAt: null });
+      // the wizard's "Harbor" choice
+      await f.api.expect(200, 'PUT', '/v1/appearance/rotation', { enabled: false });
+      f.clock.advance(50 * 3600_000);
+      await f.daemon.appearance.tick();
+      expect(pictures(f)).toEqual([]);
+      // the wizard's "Picture of the day" choice
+      f.clock.offsetMs = 0;
+      const on = await f.api.expect<AppearanceDto>(200, 'PUT', '/v1/appearance/rotation', { enabled: true });
+      expect(on.wallpaper.current).toMatchObject({ sourceName: 'Wikimedia Commons' });
+      expect(new Set(pictures(f).map((u) => new URL(u).hostname))).toEqual(new Set(['api.wikimedia.org', 'upload.wikimedia.org']));
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('a Harbor that was installed but never set up makes no request either, even with the old default stored', async () => {
+    const f = await startHarness({ noAdmin: true });
+    try {
+      f.daemon.ctx.repo.setSetting('appearance.rotation', { enabled: true, source: 'bing', everyHours: 24 });
+      await f.daemon.appearance.tick();
+      expect(pictures(f)).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('an existing Harbor keeps its daily picture and its source', async () => {
+    const f = await startHarness();
+    try {
+      f.daemon.ctx.repo.setSetting('appearance.rotation', { enabled: true, source: 'bing', everyHours: 24 });
+      await f.restart();
+      await f.daemon.appearance.tick();
+      const a = await f.api.expect<AppearanceDto>(200, 'GET', '/v1/appearance');
+      expect(a.rotation).toMatchObject({ enabled: true, source: 'bing' });
+      expect(a.wallpaper.current).toMatchObject({ sourceName: 'Bing' });
+    } finally {
+      await f.close();
+    }
+  });
+});
+
 describe('rotating wallpapers', () => {
-  it('is off by default with keyless Bing as the suggested source; turning on fetches a picture at once and serves it openly', async () => {
+  it('is off by default with Wikimedia as the suggested source; turning on fetches a picture at once and serves it openly', async () => {
     const a0 = await h.api.expect<AppearanceDto>(200, 'GET', '/v1/appearance');
-    expect(a0.rotation).toMatchObject({ enabled: false, source: 'bing', everyHours: 24, nextAt: null, reddit: { clientId: null, hasSecret: false } });
+    expect(a0.rotation).toMatchObject({ enabled: false, source: 'wikimedia', everyHours: 24, nextAt: null, reddit: { clientId: null, hasSecret: false } });
     expect(a0.wallpaper.kind).toBe('none');
-    const a1 = await h.api.expect<AppearanceDto>(200, 'PUT', '/v1/appearance/rotation', { enabled: true, everyHours: 6 });
+    const a1 = await h.api.expect<AppearanceDto>(200, 'PUT', '/v1/appearance/rotation', { enabled: true, source: 'bing', everyHours: 6 });
     expect(a1.wallpaper.kind).toBe('rotating');
     expect(a1.wallpaper.current).toMatchObject({ sourceName: 'Bing', author: expect.stringContaining('Demo') as string });
     expect(a1.rotation.lastError).toBeNull();

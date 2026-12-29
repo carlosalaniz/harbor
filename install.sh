@@ -10,11 +10,14 @@
 #
 # Options (environment variables):
 #   HARBOR_VERSION=0.8.0     install a specific release instead of the newest
-#   HARBOR_HOSTNAME=harbor   mDNS name (default harbor -> http://harbor.local); empty keeps the current hostname
-#   HARBOR_LAN=auto|on|off   LAN mode (default auto: on when the machine has a private-network address)
+#   HARBOR_HOSTNAME=harbor   mDNS name (default harbor -> http://harbor.local); empty keeps the current hostname.
+#                            Running the installer again keeps the machine's name unless you set this
+#   HARBOR_LAN=auto|on|off   LAN mode, on the first install only (default auto: on when the machine is clearly on a
+#                            home network behind a router; off on a cloud server and whenever Harbor is not sure)
+#   HARBOR_LAN_PORT=8080     LAN mode on another port than 80, when another program keeps port 80 (first install only)
 #   HARBOR_TOOLS=1           also set up Cockpit and Portainer
-#   HARBOR_FORCE=1           allow a Debian/Ubuntu DERIVATIVE (Linux Mint, Pop!_OS, Raspberry Pi OS, ...):
-#                            not a tested configuration; you keep the pieces
+#   HARBOR_FORCE=1           allow a Debian/Ubuntu DERIVATIVE (Linux Mint, Pop!_OS, ...):
+#                            not a tested configuration; you keep the pieces. Also allows a container (LXC, WSL)
 #   HARBOR_REPO=owner/name   GitHub repository (default carlosalaniz/harbor)
 #   HARBOR_ARCHIVE=/path/harbor-X.Y.Z-linux-x64.tar.gz   install from a local archive (with SHA256SUMS and
 #                            SHA256SUMS.sig next to it) instead of GitHub
@@ -66,7 +69,7 @@ fetch_sig() {
   case "$sig_http" in
     200) ;;
     404) rm -f "$2" ;;
-    *)   rm -f "$2"; die "could not download SHA256SUMS.sig of Harbor $VERSION (HTTP ${sig_http:-000}); nothing was installed" ;;
+    *)   rm -f "$2"; die "could not download SHA256SUMS.sig of Harbor $VERSION (HTTP ${sig_http:-000}); nothing was installed. Run the same command again in a few minutes" ;;
   esac
 }
 
@@ -101,6 +104,81 @@ version_lt() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
 }
 
+# lan_flags <auto|on|off> <config-file> <harbor-cli>: the LAN flags for bootstrap. Bootstrap decides what "auto"
+# means on this machine (src/bootstrap/lan-detect.ts). A machine that already has Harbor keeps its LAN mode.
+lan_flags() {
+  if [ -e "$2" ]; then
+    [ -z "${HARBOR_LAN_PORT:-}" ] || warn "Harbor is already installed, so HARBOR_LAN_PORT changes nothing."
+    case "$1" in
+      on)  warn "Harbor is already installed, so HARBOR_LAN changes nothing. To turn LAN mode on: sudo /opt/harbor/bin/harbor bootstrap --yes --lan --lan-force" ;;
+      off) warn "Harbor is already installed, so HARBOR_LAN changes nothing. To turn LAN mode off: change \"enabled\" to false under \"lan\" in $2, then run: sudo systemctl restart harbor" ;;
+    esac
+    return 0
+  fi
+  case "$1" in
+    on)  echo "--lan --lan-force${HARBOR_LAN_PORT:+ --lan-port $HARBOR_LAN_PORT}" ;;
+    off) ;;
+    *)
+      lan_help=$("$3" bootstrap --help 2>/dev/null </dev/null) || lan_help=""
+      case "$lan_help" in
+        *--lan-auto*) echo "--lan-auto${HARBOR_LAN_PORT:+ --lan-port $HARBOR_LAN_PORT}" ;;
+        *) warn "this Harbor release cannot check if LAN mode is safe here, so it stays off. On a home network, turn it on afterwards: sudo /opt/harbor/bin/harbor bootstrap --yes --lan --lan-force" ;;
+      esac
+      ;;
+  esac
+}
+
+# host_flags <wanted-name> <current-name> <config-file> <state-file>: name the machine on the first install only. A
+# machine that already has Harbor keeps its name, unless HARBOR_HOSTNAME asks for one on this run.
+host_flags() {
+  if [ -z "${HARBOR_HOSTNAME+set}" ] && { [ -e "$3" ] || [ -e "$4" ]; }; then return 0; fi
+  if [ -n "$1" ] && [ "$1" != "$2" ]; then echo "--hostname $1"; fi
+}
+
+AGAIN="Nothing was installed. Check the internet connection of this machine, then run the same command again."
+
+# fetch <url> <out> <what> [curl options]: a download that stops says what to do next.
+fetch() {
+  fetch_url=$1; fetch_out=$2; fetch_what=$3; shift 3
+  fetch_code=0
+  curl -fSL --retry 3 --connect-timeout 20 "$@" -o "$fetch_out" "$fetch_url" || fetch_code=$?
+  case "$fetch_code" in
+    0)  ;;
+    22) die "GitHub did not give $fetch_what. If you set HARBOR_VERSION, check that this version exists: https://github.com/$REPO/releases. If not, wait a few minutes and run the same command again. Nothing was installed." ;;
+    23) die "could not save $fetch_what: is the disk full? Nothing was installed." ;;
+    *)  die "the download of $fetch_what stopped (curl error $fetch_code). $AGAIN" ;;
+  esac
+}
+
+# github_releases <out>: the newest releases as JSON.
+github_releases() {
+  gh_http=$(curl -sSL --connect-timeout 20 --max-time 60 -o "$1" -w '%{http_code}' "https://api.github.com/repos/$REPO/releases?per_page=10") || gh_http=000
+  case "$gh_http" in
+    200)     ;;
+    000)     die "cannot reach GitHub (api.github.com). $AGAIN" ;;
+    403|429) die "GitHub answered, but it limits how many requests your network can make in an hour, and that limit is reached. Nothing was installed. Wait an hour and run the same command again. Or do not wait: pick a version on https://github.com/$REPO/releases and run: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo HARBOR_VERSION=x.y.z bash" ;;
+    404)     die "$REPO was not found on GitHub (or it is not public). Nothing was installed." ;;
+    *)       die "GitHub has a problem right now (HTTP $gh_http). Nothing was installed. Wait a few minutes, then run the same command again." ;;
+  esac
+}
+
+# newest_version <releases.json>: the highest vX.Y.Z tag, or nothing
+newest_version() {
+  { grep -o '"tag_name": *"v[0-9][0-9.]*"' "$1" || true; } | { grep -o 'v[0-9][0-9.]*' || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1
+}
+
+# schema_of <release-dir>: the database version that release reads (empty when it cannot be told)
+schema_of() { sed -n 's/^export const SCHEMA_VERSION = \([0-9][0-9]*\);.*/\1/p' "$1/dist/state/db.js" 2>/dev/null || true; }
+
+# refuse_schema_downgrade <new-release-dir> <installed-release-dir>: an older Harbor cannot open the data of a newer one.
+# Checked here because an older release does not check it itself; nothing has been replaced yet.
+refuse_schema_downgrade() {
+  new_schema=$(schema_of "$1"); have_schema=$(schema_of "$2")
+  if [ -n "$new_schema" ] && [ -n "$have_schema" ] && [ "$new_schema" -lt "$have_schema" ]; then
+    die "Harbor $VERSION is too old for the data on this machine: a newer Harbor is installed. Nothing was changed. Run this command without HARBOR_VERSION to install the newest release."
+  fi
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root:  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo bash"
 command -v curl >/dev/null || die "curl is required (apt-get install -y curl)"
 command -v tar  >/dev/null || die "tar is required"
@@ -129,7 +207,7 @@ if [ "$SUPPORTED" != "1" ]; then
   esac
 fi
 [ "$(uname -m)" = "x86_64" ] || die "Harbor supports x86-64 machines (this is $(uname -m))"
-[ -d /run/systemd/system ] || die "systemd is required"
+[ -d /run/systemd/system ] || die "systemd is required (in a container or in Windows Subsystem for Linux, use a virtual machine instead)"
 FREE_KB=$(df --output=avail -k / | tail -1)
 [ "$FREE_KB" -ge 8000000 ] || die "at least 8 GB of free disk space is needed on / (have $((FREE_KB/1024/1024)) GB)"
 MEM_KB=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
@@ -148,12 +226,12 @@ if [ -n "${HARBOR_ARCHIVE:-}" ]; then
   cp -f "$HARBOR_ARCHIVE" "$WORK/$ARCHIVE"; cp -f "$(dirname "$HARBOR_ARCHIVE")/SHA256SUMS" "$WORK/SHA256SUMS"
   if [ -f "$(dirname "$HARBOR_ARCHIVE")/SHA256SUMS.sig" ]; then cp -f "$(dirname "$HARBOR_ARCHIVE")/SHA256SUMS.sig" "$WORK/SHA256SUMS.sig"; fi
 else
-  curl -fsS --max-time 15 -o /dev/null "https://api.github.com/repos/$REPO/releases" || die "cannot reach GitHub (api.github.com) or the repository is not public"
-  say "Finding the newest Harbor release"
   if [ -n "${HARBOR_VERSION:-}" ]; then
     VERSION="$HARBOR_VERSION"
   else
-    VERSION=$(curl -fsSL --max-time 20 "https://api.github.com/repos/$REPO/releases?per_page=10" | grep -o '"tag_name": *"v[0-9][0-9.]*"' | grep -o 'v[0-9][0-9.]*' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+    say "Finding the newest Harbor release"
+    github_releases "$WORK/releases.json"
+    VERSION=$(newest_version "$WORK/releases.json")
     [ -n "$VERSION" ] || die "no release found in $REPO"
   fi
   ARCHIVE="harbor-${VERSION}-linux-x64.tar.gz"
@@ -161,8 +239,8 @@ else
   echo "    Harbor $VERSION"
   say "Downloading $ARCHIVE"
   cd "$WORK"
-  curl -fSL --progress-bar -o "$ARCHIVE" "$BASE/$ARCHIVE"
-  curl -fsSL -o SHA256SUMS "$BASE/SHA256SUMS"
+  fetch "$BASE/$ARCHIVE" "$ARCHIVE" "Harbor $VERSION" --progress-bar
+  fetch "$BASE/SHA256SUMS" SHA256SUMS "the checksums of Harbor $VERSION" -sS
   fetch_sig "$BASE/SHA256SUMS.sig" SHA256SUMS.sig
 fi
 cd "$WORK"
@@ -173,21 +251,15 @@ grep " $ARCHIVE\$" SHA256SUMS | sha256sum -c - >/dev/null || die "checksum misma
 rm -rf "harbor-${VERSION}-linux-x64"
 tar -xzf "$ARCHIVE"
 echo "    $SIGNED, checksum OK, Harbor $VERSION"
+refuse_schema_downgrade "$WORK/harbor-${VERSION}-linux-x64" /opt/harbor
 
-# LAN mode: on when there is a private-network address (home/office); a cloud server would expose everything
-HAS_PRIVATE=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | grep -Ec '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' || true)
-LAN_FLAGS=""
-case "$LAN" in
-  on)   LAN_FLAGS="--lan --lan-force" ;;
-  off)  LAN_FLAGS="" ;;
-  *)    if [ "$HAS_PRIVATE" -gt 0 ]; then LAN_FLAGS="--lan"; else warn "no private-network address found (cloud server?): LAN mode stays off; use Tailscale or SSH forwarding to reach Harbor"; fi ;;
-esac
-HOST_FLAGS=""
-if [ -n "$WANT_HOSTNAME" ] && [ "$(hostname)" != "$WANT_HOSTNAME" ]; then HOST_FLAGS="--hostname $WANT_HOSTNAME"; fi
+LAN_FLAGS=$(lan_flags "$LAN" /etc/harbor/harbor.json "./harbor-${VERSION}-linux-x64/bin/harbor")
+HOST_FLAGS=$(host_flags "$WANT_HOSTNAME" "$(hostname)" /etc/harbor/harbor.json /var/lib/harbor/harbor.db)
 TOOL_FLAGS="--with-tailscale --with-public-proxy"
 [ "${HARBOR_TOOLS:-0}" = "1" ] && TOOL_FLAGS="$TOOL_FLAGS --with-tools"
 [ "$FORCE" = "1" ] && TOOL_FLAGS="$TOOL_FLAGS --force"
 
 say "Installing Harbor $VERSION (Docker, mDNS, Tailscale, HTTPS proxy; a few minutes)"
+export HARBOR_INSTALLER=1 # next steps then name this script's options
 # shellcheck disable=SC2086
 "./harbor-${VERSION}-linux-x64/bin/harbor" bootstrap --yes --install-docker --setup-in-browser $TOOL_FLAGS $LAN_FLAGS $HOST_FLAGS

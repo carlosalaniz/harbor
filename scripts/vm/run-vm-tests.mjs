@@ -24,15 +24,15 @@ const opt = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
 const FRESH = flag('--fresh');
 const SKIP_REBOOT = flag('--skip-reboot');
 const EXPOSURE = flag('--exposure');
-const PUBLIC_ZONE = process.env.HARBOR_PUBLIC_ZONE ?? 'apein.space';
+const PUBLIC_ZONE = process.env.HARBOR_PUBLIC_ZONE ?? null;
 const TS_AUTHKEY = process.env.HARBOR_TS_AUTHKEY ?? null;
 const ONLY = opt('--only', null)?.split(',').map((s) => s.trim());
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const ARCHIVE = path.resolve(opt('--archive', path.join(ROOT, 'release', `harbor-${pkg.version}-linux-x64.tar.gz`)));
 const ARCHIVE_DIR = path.basename(ARCHIVE).replace(/\.tar\.gz$/, '');
-// Test fixtures only — not real credentials. Override the admin password with
-// HARBOR_VM_ADMIN_PASSWORD when targeting a box enrolled with a different one.
-const ADMIN = { username: 'admin', password: process.env.HARBOR_VM_ADMIN_PASSWORD ?? 'vm-suite-FIXTURE-password' };
+// Test fixtures only — not real credentials. The administrator's password comes from HARBOR_VM_ADMIN_PASSWORD: the
+// machine can be reached from outside, so its password must not be in this public file.
+const ADMIN = { username: 'admin', password: process.env.HARBOR_VM_ADMIN_PASSWORD ?? '' };
 const N8N_OWNER = { email: 'harbor-test@example.invalid', firstName: 'Harbor', lastName: 'Tester', password: 'n8n-owner-FIXTURE-password' };
 const PORTAINER_ADMIN = { username: 'admin', password: 'portainer-FIXTURE-password' };
 const OS_TEST_USER = { name: 'harbor-cockpit-test', password: 'cockpit-FIXTURE-password' };
@@ -40,6 +40,8 @@ const OS_TEST_USER = { name: 'harbor-cockpit-test', password: 'cockpit-FIXTURE-p
 const PORTS = [18000, 9090, 9443, ...Array.from({ length: 20 }, (_, i) => 18080 + i)];
 const UI = 'http://localhost:18000';
 
+if (ADMIN.password.length < 8) fail('set HARBOR_VM_ADMIN_PASSWORD (at least 8 characters) to the password of the administrator on the test machine', 2);
+if (EXPOSURE && !PUBLIC_ZONE) fail('--exposure needs HARBOR_PUBLIC_ZONE: a domain whose DNS the test may change', 2);
 if (!existsSync(ARCHIVE)) fail(`release archive not found: ${ARCHIVE} (run pnpm package)`, 2);
 const target = resolveTarget();
 const runId = `vm-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
@@ -101,6 +103,8 @@ async function uiLogin(page, route = 'home', { ephemeral = false } = {}) {
 }
 
 async function apiToken() {
+  // Often the first request after minutes of work over ssh: a kept connection may just have been closed by the other side.
+  await fetch(`${UI}/healthz`).catch(() => {});
   const r = await fetch(`${UI}/v1/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ADMIN) });
   if (r.status !== 201) throw new Error(`login failed ${r.status}`);
   return (await r.json()).token;
@@ -113,7 +117,7 @@ function step(id, title, fn) {
       const { status = 'pass', details = {}, notes = [] } = (await fn()) ?? {};
       ev.record(id, title, status, details, notes);
     } catch (e) {
-      ev.record(id, title, 'fail', { error: e.message, stack: (e.stack ?? '').split('\n').slice(0, 6) }, [String(e.message)]);
+      ev.record(id, title, 'fail', { error: e.message, ...(e.cause ? { cause: String(e.cause.code ?? e.cause.message ?? e.cause) } : {}), stack: (e.stack ?? '').split('\n').slice(0, 6) }, [String(e.message)]);
       if (id === 'A01') throw e; // nothing else can run without a bootstrapped host
     }
   };
@@ -229,11 +233,11 @@ const A02 = step('A02', 'CLI and UI show the real pinned catalog (incl. the thre
 // ---------------------------------------------------------------- A03 coexistence + browser actions
 let excaBefore;
 const A03 = step('A03', 'Excalidraw + BentoPDF coexist; representative browser actions; installing B does not recreate A', async () => {
-  const opA = cliOk(target, ['install', 'excalidraw', '--yes']);
+  const opA = cliOk(target, ['install', 'excalidraw', '--no-app-password', '--yes']);
   if (opA.state !== 'succeeded') throw new Error(`excalidraw install ${opA.state}: ${JSON.stringify(opA.error)}`);
   const a = byName('excalidraw');
   excaBefore = containersOf(a.id);
-  const opB = cliOk(target, ['install', 'bentopdf', '--yes']);
+  const opB = cliOk(target, ['install', 'bentopdf', '--no-app-password', '--yes']);
   if (opB.state !== 'succeeded') throw new Error(`bentopdf install ${opB.state}: ${JSON.stringify(opB.error)}`);
   const b = byName('bentopdf');
   const excaAfter = containersOf(a.id);
@@ -285,7 +289,7 @@ const A03 = step('A03', 'Excalidraw + BentoPDF coexist; representative browser a
 
 // ---------------------------------------------------------------- A04 second instance + fourth package
 const A04 = step('A04', 'Second Excalidraw has distinct project/network/ports; a fourth supported-profile package needs no engine branch', async () => {
-  const op = cliOk(target, ['install', 'excalidraw', '--yes']);
+  const op = cliOk(target, ['install', 'excalidraw', '--no-app-password', '--yes']);
   if (op.state !== 'succeeded') throw new Error(`second excalidraw ${op.state}`);
   const a = byName('excalidraw');
   const a2 = byName('excalidraw-2');
@@ -300,7 +304,7 @@ const A04 = step('A04', 'Second Excalidraw has distinct project/network/ports; a
     const cat = cliOk(target, ['catalog']);
     fourth = cat.find((c) => c.id === 'demo-whiteboard');
     if (fourth?.availability !== 'available') throw new Error(`fourth package not available: ${JSON.stringify(fourth)}`);
-    const op4 = cliOk(target, ['install', 'demo-whiteboard', '--yes']);
+    const op4 = cliOk(target, ['install', 'demo-whiteboard', '--no-app-password', '--yes']);
     if (op4.state !== 'succeeded') throw new Error(`fourth package install ${op4.state}: ${JSON.stringify(op4.error)}`);
     const inst = byName('demo-whiteboard');
     const r = await fetch(inst.endpoints[0].browserUrl);
@@ -392,7 +396,7 @@ const A08 = step('A08', 'Stop/start/remove acts on one instance only; retains pe
   let pdfB = listInstances().find((i) => i.name === 'pdf-b');
   if (!pdfB || pdfB.installState !== 'installed') {
     if (pdfB) cliOk(target, ['purge', pdfB.id, '--yes'], { timeoutMs: 600_000 });
-    const op = cliOk(target, ['install', 'bentopdf', '--name', 'pdf-b', '--yes'], { timeoutMs: 1800_000 });
+    const op = cliOk(target, ['install', 'bentopdf', '--no-app-password', '--name', 'pdf-b', '--yes'], { timeoutMs: 1800_000 });
     if (op.state !== 'succeeded') throw new Error(`pdf-b reinstall ${op.state}`);
     pdfB = byName('pdf-b');
   }
@@ -430,7 +434,7 @@ const A11 = step('A11', 'n8n/PostgreSQL installs; owner setup and credentialed w
     const ex = listInstances().find((i) => i.name === nm);
     if (ex) cliOk(target, ['purge', ex.id, '--yes'], { timeoutMs: 600_000 });
   }
-  const op = cliOk(target, ['install', 'n8n', '--yes'], { timeoutMs: 1800_000 });
+  const op = cliOk(target, ['install', 'n8n', '--no-app-password', '--yes'], { timeoutMs: 1800_000 });
   if (op.state !== 'succeeded') throw new Error(`n8n install ${op.state}: ${JSON.stringify(op.error)}`);
   const n = byName('n8n');
   const containers = containersOf(n.id);
@@ -454,7 +458,7 @@ const A11 = step('A11', 'n8n/PostgreSQL installs; owner setup and credentialed w
   const result = await n8nWorkflowDemo(page, n8nGateway, true);
   await ctx.close();
   // second instance: different keys/volumes, private database
-  const op2 = cliOk(target, ['install', 'n8n', '--yes'], { timeoutMs: 1800_000 });
+  const op2 = cliOk(target, ['install', 'n8n', '--no-app-password', '--yes'], { timeoutMs: 1800_000 });
   if (op2.state !== 'succeeded') throw new Error(`n8n-2 install ${op2.state}`);
   const n2 = byName('n8n-2');
   const vols = ssh('docker volume ls --format {{.Name}}').trim().split('\n');
@@ -560,29 +564,37 @@ const A12 = step('A12', 'Remove/reinstall the exact n8n instance preserves workf
   await page.screenshot({ path: path.join(ev.dir, 'A12-n8n-after-reinstall.png') });
   await ctx.close();
   if (result.executionStatus !== 'success' || !result.fixtureSawCredentialedCall) throw new Error(`post-reinstall execution ${result.executionStatus}`);
-  // Missing volume must block reinstall of the SECOND instance without creating a replacement (test-owned data).
-  // Reruns (--only A12) may have purged n8n-2 already; reinstall it so the
-  // missing-volume case has a live target.
+  // The SECOND instance (test-owned data): losing only Docker's volume loses nothing, because the data is in the app's
+  // encrypted folder; missing data must block the reinstall without creating an empty replacement.
+  // Reruns (--only A12) may have purged n8n-2 already; reinstall it so this case has a live target.
   let n2 = listInstances().find((i) => i.name === 'n8n-2');
   if (!n2 || n2.installState !== 'installed') {
     if (n2) cliOk(target, ['purge', n2.id, '--yes'], { timeoutMs: 600_000 });
-    const opN2 = cliOk(target, ['install', 'n8n', '--name', 'n8n-2', '--yes'], { timeoutMs: 1800_000 });
+    const opN2 = cliOk(target, ['install', 'n8n', '--no-app-password', '--name', 'n8n-2', '--yes'], { timeoutMs: 1800_000 });
     if (opN2.state !== 'succeeded') throw new Error(`n8n-2 reinstall ${opN2.state}`);
     n2 = byName('n8n-2');
   }
   const rm2 = cliOk(target, ['remove', n2.id, '--yes']);
   if (rm2.state !== 'succeeded') throw new Error('remove n8n-2 failed');
   const vol2 = `hb_${n2.id.replace(/-/g, '')}_database`;
+  const data2 = `${cliOk(target, ['inspect', n2.id]).home.path}/volumes/database`;
+  const cluster = () => ssh(`find ${data2} -name PG_VERSION | sort | head -1 | xargs stat -c '%i %n'`).trim(); // same file, not a new database
+  const clusterBefore = cluster();
+  if (!clusterBefore) throw new Error(`no database found in ${data2}`);
   ssh(`docker volume rm ${vol2}`);
+  const again = cliOk(target, ['reinstall', n2.id, '--yes'], { timeoutMs: 600_000 });
+  if (again.state !== 'succeeded' || cluster() !== clusterBefore) throw new Error(`reinstall after losing only the Docker volume: ${again.state}, database ${clusterBefore} -> ${cluster()}`);
+  cliOk(target, ['remove', n2.id, '--yes']);
+  ssh(`mv ${data2} ${data2}.away`);
   const blockedRun = cli(target, ['reinstall', n2.id, '--yes'], { timeoutMs: 600_000 });
-  const blocked = blockedRun.json; // expected: exit 3 (action required) with the operation document
-  if (!blocked || blockedRun.code !== 3) throw new Error(`expected exit 3 with an operation document, got exit ${blockedRun.code}: ${blockedRun.stdout.slice(-400)}`);
-  const volExistsAfter = ssh(`docker volume ls --format {{.Name}} | grep -c '^${vol2}$' || true`).trim();
-  if (blocked.state !== 'needs_action' || blocked.error?.code !== 'DATA_MISSING' || volExistsAfter !== '0') throw new Error(`expected DATA_MISSING with no replacement, got ${blocked.state} ${blocked.error?.code} volExists=${volExistsAfter}`);
+  const blocked = blockedRun.json; // expected: refused before it starts, or an operation that needs action; never an empty database
+  const replaced = ssh(`[ -e ${data2} ] && find ${data2} -mindepth 1 | wc -l || echo 0`).trim();
+  ssh(`rm -rf ${data2} && mv ${data2}.away ${data2}`);
+  if (blockedRun.code === 0 || blocked?.error?.code !== 'DATA_MISSING' || replaced !== '0') throw new Error(`expected DATA_MISSING with no replacement, got exit ${blockedRun.code} ${blocked?.error?.code} files=${replaced}`);
   const n2After = byName('n8n-2');
   return {
-    details: { instance: n.id, volumeIdentity: volsBefore, encryptionKeySha256Prefix: { before: keyHash, after: keyHashAfter }, postReinstall: result, missingVolumeCase: { instance: n2.id, state: blocked.state, error: blocked.error, replacementCreated: volExistsAfter !== '0', instanceStateAfter: n2After.installState } },
-    notes: ['remove retained the database volume (same creation time/token) and keys; reinstall reused the exact port and key', `same owner login, stored workflow and credential worked after reinstall (execution ${result.executionStatus}, fixture credentialed hit ${result.fixtureSawCredentialedCall})`, 'deleted volume of the second instance -> reinstall needs_action DATA_MISSING, no replacement volume, instance stays retained'],
+    details: { instance: n.id, volumeIdentity: volsBefore, encryptionKeySha256Prefix: { before: keyHash, after: keyHashAfter }, postReinstall: result, lostDockerVolume: { state: again.state, sameDatabase: true }, missingDataCase: { instance: n2.id, exit: blockedRun.code, error: blocked.error, replacementCreated: replaced !== '0', instanceStateAfter: n2After.installState } },
+    notes: ['remove retained the database volume (same creation time/token) and keys; reinstall reused the exact port and key', `same owner login, stored workflow and credential worked after reinstall (execution ${result.executionStatus}, fixture credentialed hit ${result.fixtureSawCredentialedCall})`, 'the Docker volume of the second instance deleted: reinstall made it again on the same database files', 'its data folder taken away: reinstall blocked with DATA_MISSING, nothing empty was created'],
   };
 });
 
@@ -675,7 +687,10 @@ const A13 = step('A13', 'UI login/logout, bearer auth, Host/Origin/content type 
   await ctx.close();
   await fetch(`${UI}/v1/sessions/current`, { method: 'DELETE', headers: h });
   checks.afterLogout = (await fetch(`${UI}/v1/instances`, { headers: h })).status;
-  if (storage !== '{"ls":{},"ss":{}}' || cookies.length !== 0 || checks.afterLogout !== 401) throw new Error(`browser persistence/logout wrong: ${storage} cookies=${cookies.length} afterLogout=${checks.afterLogout}`);
+  // the mark of this browser (decision 251) opens nothing: it only keeps other people's failed logins from locking it out
+  const { ls, ss } = JSON.parse(storage);
+  const kept = [...Object.keys(ls).filter((k) => k !== 'harbor.device'), ...Object.keys(ss)];
+  if (kept.length !== 0 || !/^[\w-]{16,}\.[\w-]{16,}$/.test(ls['harbor.device'] ?? '') || cookies.length !== 0 || checks.afterLogout !== 401) throw new Error(`browser persistence/logout wrong: ${storage} cookies=${cookies.length} afterLogout=${checks.afterLogout}`);
   return { details: { statusChecks: checks, browserStorage: storage, cookies: cookies.length }, notes: ['401/403/422/400 controls verified over the tunnel', 'no secret values or bearer tokens in DTOs or journal', 'browser: no localStorage/sessionStorage/cookies; logout revokes the token', 'login rate limiting (429) is covered by tests/integration/auth.test.ts to avoid locking this run out'] };
 });
 
@@ -765,7 +780,7 @@ const C01 = step('C01', 'Per-app kernel sealing: Local install is fscrypt-sealed
   const relogin = cli(target, ['login', '--username', ADMIN.username, '--password-stdin'], { input: ADMIN.password + '\n' });
   if (relogin.code !== 0) throw new Error(`CLI login before sealing failed: ${relogin.stderr}`);
   const fsBefore = ssh('fscrypt status / 2>&1; tune2fs -l $(findmnt -n -o SOURCE /) | grep -i features').trim();
-  const op = cliOk(target, ['install', 'memos', '--name', 'sealed-demo', '--location', '/srv/harbor/harbor-apps/memos', '--yes'], { timeoutMs: 1800_000 });
+  const op = cliOk(target, ['install', 'memos', '--no-app-password', '--name', 'sealed-demo', '--location', '/srv/harbor/harbor-apps/memos', '--yes'], { timeoutMs: 1800_000 });
   if (op.state !== 'succeeded') throw new Error(`sealed-demo install ${op.state}: ${JSON.stringify(op.error)}`);
   const sealEvents = (op.events ?? []).map((e) => e.message).filter((m) => /seal/i.test(m));
   const inst = byName('sealed-demo');
@@ -1204,6 +1219,6 @@ main().catch(async (e) => {
 });
 
 // ================================================================ B-matrix: exposure (docs/design/EXPOSURE.md §7)
-// Run with --exposure. Public path uses a real hostname in a DigitalOcean-managed zone (HARBOR_PUBLIC_ZONE,
-// default apein.space) and opens 80/443 on the test firewall for the duration. Tailnet path needs a
+// Run with --exposure. Public path uses a real hostname in a DigitalOcean-managed zone (HARBOR_PUBLIC_ZONE)
+// and opens 80/443 on the test firewall for the duration. Tailnet path needs a
 // Tailscale auth key (HARBOR_TS_AUTHKEY) — without it, tailnet steps are recorded as BLOCKED.

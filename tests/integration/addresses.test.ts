@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { AddressOptionsDto, CatalogItemDto, InstanceSummary, NetworkHttpsDto } from '../../src/contracts/api.js';
-import { startHarness, type Harness } from './harness.js';
+import { startHarness, testPort, testRange, type Harness } from './harness.js';
 import { DIGEST_A, MINIMAL_MANIFEST, writePackage } from '../unit/helpers.js';
 
 const HOOK = `hooks:
@@ -35,7 +35,7 @@ describe('app addresses: hook, restart, HTTPS main address', () => {
 
   beforeAll(async () => {
     // LAN mode on; low app ports so hostPort + the secure offset stays below 65535.
-    h = await startHarness({ portRange: { from: 18200, to: 18240 }, config: { lan: { enabled: true, port: 18997 } } });
+    h = await startHarness({ portRange: testRange(200, 240), config: { lan: { enabled: true, port: testPort(997) } } });
     // Like Nextcloud: keeps a host list (hook) and embeds its main address (configuration).
     writePackage(h.catalogDir, 'hostapp', {
       manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: hostapp').replace('browserContext: secure', 'browserContext: ordinary') + 'configuration:\n  - {service: web, environment: PUBLIC_URL, endpoint: web}\n' + HOOK,

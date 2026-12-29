@@ -1,6 +1,6 @@
 import Docker from 'dockerode';
 import { toDockerError } from './adapter.js';
-import type { ContainerInfo, ContainerStats, DockerAdapter, DockerDiskUsage, EngineInfo, ExecResult, NetworkInfo, VolumeInfo } from './adapter.js';
+import type { ContainerInfo, ContainerStats, DockerAdapter, DockerDiskUsage, DockerFacts, EngineInfo, ExecResult, NetworkInfo, VolumeInfo } from './adapter.js';
 import { demuxDockerLogs } from '../system/logs.js';
 
 type InspectInfo = Docker.ContainerInspectInfo;
@@ -122,9 +122,9 @@ export class DockerodeAdapter implements DockerAdapter {
     }
   }
 
-  async info(): Promise<{ runtimes: string[] }> {
-    const i = (await this.docker.info()) as { Runtimes?: Record<string, unknown> };
-    return { runtimes: Object.keys(i.Runtimes ?? {}).sort() };
+  async info(): Promise<DockerFacts> {
+    const i = (await this.docker.info()) as { Runtimes?: Record<string, unknown>; LoggingDriver?: string };
+    return { runtimes: Object.keys(i.Runtimes ?? {}).sort(), logDriver: i.LoggingDriver || null };
   }
 
   async listContainers(opts: { all: boolean; labels?: Record<string, string> }): Promise<ContainerInfo[]> {
@@ -196,7 +196,7 @@ export class DockerodeAdapter implements DockerAdapter {
   async inspectVolume(name: string): Promise<VolumeInfo | null> {
     try {
       const v = await this.docker.getVolume(name).inspect();
-      return { name: v.Name, labels: v.Labels ?? {}, createdAt: (v as { CreatedAt?: string }).CreatedAt ?? null, driver: v.Driver, mountpoint: (v as { Mountpoint?: string }).Mountpoint ?? null };
+      return { name: v.Name, labels: v.Labels ?? {}, createdAt: (v as { CreatedAt?: string }).CreatedAt ?? null, driver: v.Driver, mountpoint: (v as { Mountpoint?: string }).Mountpoint ?? null, device: (v as { Options?: Record<string, string> | null }).Options?.['device'] ?? null };
     } catch (e) {
       if (isNotFound(e)) return null;
       throw e;
@@ -207,9 +207,12 @@ export class DockerodeAdapter implements DockerAdapter {
     // driverOpts root a named volume at an arbitrary path (local driver bind):
     // { type: 'none', o: 'bind', device: '/mnt/drive/harbor-apps/<app>/volumes/<claim>' }.
     // Used for install-location apps whose whole home lives on a drive.
-    const v = await this.docker.createVolume({ Name: name, Driver: 'local', Labels: labels, ...(opts.driverOpts ? { DriverOpts: opts.driverOpts } : {}) });
-    const info = v as unknown as { Name: string; Labels?: Record<string, string>; CreatedAt?: string; Driver: string };
-    return { name: info.Name, labels: info.Labels ?? {}, createdAt: info.CreatedAt ?? null, driver: info.Driver };
+    await this.docker.createVolume({ Name: name, Driver: 'local', Labels: labels, ...(opts.driverOpts ? { DriverOpts: opts.driverOpts } : {}) });
+    // dockerode answers with a handle, not the volume: read it back, its labels prove whose it is
+    const info = await this.inspectVolume(name);
+    if (!info) throw new Error(`volume ${name} vanished right after it was created`);
+    // createdAt stays unrecorded, as before: a recorded one is compared on every start
+    return { ...info, createdAt: null };
   }
 
   async removeVolume(name: string): Promise<void> {
@@ -219,7 +222,7 @@ export class DockerodeAdapter implements DockerAdapter {
   async inspectNetwork(idOrName: string): Promise<NetworkInfo | null> {
     try {
       const n = await this.docker.getNetwork(idOrName).inspect();
-      return { id: n.Id, name: n.Name, labels: n.Labels ?? {}, containerIds: Object.keys(n.Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n) };
+      return { id: n.Id, name: n.Name, labels: n.Labels ?? {}, containerIds: Object.keys(n.Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n), ...bridgeOf(n) };
     } catch (e) {
       if (isNotFound(e)) return null;
       throw e;
@@ -230,7 +233,7 @@ export class DockerodeAdapter implements DockerAdapter {
     const filters: Record<string, string[]> = {};
     if (labels) filters['label'] = Object.entries(labels).map(([k, v]) => `${k}=${v}`);
     const list = await this.docker.listNetworks({ filters: JSON.stringify(filters) });
-    return list.map((n) => ({ id: n.Id, name: n.Name, labels: (n.Labels ?? {}) as Record<string, string>, containerIds: Object.keys((n as { Containers?: Record<string, unknown> }).Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n) }));
+    return list.map((n) => ({ id: n.Id, name: n.Name, labels: (n.Labels ?? {}) as Record<string, string>, containerIds: Object.keys((n as { Containers?: Record<string, unknown> }).Containers ?? {}), gateways: gatewaysOf(n), subnets: subnetsOf(n), ...bridgeOf(n) }));
   }
 
   async removeNetwork(id: string): Promise<void> {
@@ -356,6 +359,13 @@ export class DockerodeAdapter implements DockerAdapter {
 function subnetsOf(n: unknown): string[] {
   const cfg = (n as { IPAM?: { Config?: { Subnet?: string }[] } }).IPAM?.Config ?? [];
   return cfg.map((c) => c.Subnet).filter((g): g is string => typeof g === 'string' && g.length > 0);
+}
+
+// Docker names a bridge network's interface after its id, unless the network was made with another name.
+function bridgeOf(n: unknown): { bridge?: string } {
+  const net = n as { Id?: string; Driver?: string; Options?: Record<string, string> | null };
+  if (net.Driver !== 'bridge' || !net.Id) return {};
+  return { bridge: net.Options?.['com.docker.network.bridge.name'] ?? `br-${net.Id.slice(0, 12)}` };
 }
 
 function gatewaysOf(n: unknown): string[] {

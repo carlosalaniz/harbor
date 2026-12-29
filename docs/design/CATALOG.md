@@ -155,7 +155,8 @@ API at upload (decision 61). The console shows them with a *Your app* badge and 
 Updates (decision 62): a `PackageStore` revision higher than an instance's revision is an available
 update, offered on Home, in the drawer and by `harbor list`/`harbor update`. The `update` plan keeps the
 instance identity and swaps the release; the runner keeps `release-previous/` and rolls back automatically
-when the new release does not start or answer. Developer guide: docs/DEVELOPER_PACKAGES.md.
+when the new release does not start or answer (the release, not the app's data: hence *Back up first*, #53).
+Developer guide: docs/DEVELOPER_PACKAGES.md.
 
 ## 8. Operator-provided secrets and app links (added 2026-10-05, v0.21.0, decisions 125–126)
 
@@ -202,7 +203,8 @@ Harbor keeps only frozen copies of 9 apps in `tests/fixtures/catalog` for its ow
 | File | Content |
 |---|---|
 | `catalog.zip` | `index.json` at the root + per app only `manifest.yaml`, `compose.yaml`, `README.md`, `release.json` and the assets its manifest names; sorted, deterministic; ≤ 96 MiB, ≤ 4096 entries |
-| `catalog.json` | `{schemaVersion: 1, serial, commit, createdAt, zip: {sha256, bytes}, packages}`, ≤ 64 KiB — an integrity check of the zip, not a trust anchor |
+| `catalog.json` | `{schemaVersion: 1, serial, commit, createdAt, zip: {sha256, bytes}, packages}`, ≤ 64 KiB — pins the zip; trusted only through its signature (below) |
+| `catalog.json.sig` | the Ed25519 signature of the exact `catalog.json` bytes (since 0.32.0, decision 168) |
 
 `serial` = the commit's committer time (unix seconds). The workflow refuses a committer time more than
 5 minutes in the future, skips a re-run of a commit that is already released, fails a different commit
@@ -390,15 +392,22 @@ replaced, same count), numerically newer, never a version→date switch; level =
 further for 0.x (0.11 → 0.12 is major) and 0.0.x always major. Infrastructure services and known databases stay
 within their major. Lockstep groups = same registry owner + same current tag; a group takes the newest tag every
 member has. A candidate must resolve for linux/amd64, be at least `minAgeDays` (2) old and newer than the pinned
-image (that check removed old date tags like heimdall's 2021.11.28 in the first full run).
+image (that check removed old date tags like heimdall's 2021.11.28 in the first full run). Since 0.58.0 patch and minor
+moves go first for the whole app and a major is offered only when none is left; an app with `permissions` waits
+`minAgeDaysWithPermissions` (7) and takes no image without a build date. `check` also returns `skipped` (every newer
+major not taken, with the reason; `newestMajor` sees one written another way, 10.11.11 → 12.4) and `--report` writes it as
+an issue text.
 
 **Proving it** (`scripts/catalog-smoke.ts`): the daemon in-process with the real Dockerode adapter and `docker
 compose`, a throwaway state dir, one-app catalogs. With `--base`: install the current revision, close the daemon
 (the app keeps running), start it on the new catalog, update; the update must succeed without a rollback. Then purge
 and install the new revision fresh. Each phase ends with a settle window (60 s in CI): every container running with
-no restart, Harbor's readiness not unhealthy. Only resources labelled with the run's installation id are removed.
+no restart, Harbor's readiness not unhealthy. Then the new revision's page is opened (`scripts/smoke-page.ts`, a real
+browser when there is one): an HTTP error, an error page, a missing script or stylesheet, a 5xx behind it, a call to
+the visitor's own localhost or a data-loss warning fails the phase. Only resources labelled with the run's installation id are removed.
 A pass with `--record` writes `qualification: passed` (host = the runner: Ubuntu 24.04 x86-64, its Docker and
-Compose versions) and refreshes the hashes. GitHub's runners are disposable x86-64 Ubuntu machines; the droplet's
+Compose versions, and `Install tested with Harbor x.y.z` as a note: older Harbors refuse new keys in release.json) and
+refreshes the hashes. GitHub's runners are disposable x86-64 Ubuntu machines; the droplet's
 `qualify-catalog.mjs` stays the deeper check (systemd bootstrap, browser, sealed homes).
 
 **Not covered yet.** A floating tag (`postgres:16`, `redis:7`) whose digest moved is not refreshed (same tag, no

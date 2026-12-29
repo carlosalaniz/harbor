@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { InstanceSummary, NetworkHttpsDto, SetupStatusDto, SystemDto } from '../../src/contracts/api.js';
-import { startHarness, type Harness } from './harness.js';
+import { startHarness, testPort, testRange, type Harness } from './harness.js';
 import { DIGEST_A, MINIMAL_MANIFEST, writePackage } from '../unit/helpers.js';
 
 function hasOpenssl(): boolean {
@@ -25,7 +25,7 @@ describe('LAN HTTPS (local CA + secure addresses)', () => {
     // LAN on (port 80 would need root; the harness config takes any port).
     // App ports stay low so hostPort + the 20000 secure offset never
     // overflows 65535 (the harness otherwise picks random ephemeral ports).
-    h = await startHarness({ portRange: { from: 18100, to: 18140 }, config: { lan: { enabled: true, port: 18998 } } });
+    h = await startHarness({ portRange: testRange(100, 140), config: { lan: { enabled: true, port: testPort(998) } } });
     // A package that embeds its own address (like Nextcloud's OVERWRITEHOST).
     writePackage(h.catalogDir, 'urlapp', {
       manifest: MINIMAL_MANIFEST.replace('id: demo', 'id: urlapp') + 'configuration:\n  - {service: web, environment: PUBLIC_URL, endpoint: web}\n',

@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { InstanceDetail, InstanceSummary } from '../../src/contracts/api.js';
 import { DIGEST_B, MINIMAL_MANIFEST, writePackage } from '../unit/helpers.js';
+import { Cli } from './cli-run.js';
 import { startHarness, type Harness } from './harness.js';
 
 // "Bring your own folder": a package marks storage claims as external; the operator may bind them to
@@ -74,6 +75,14 @@ describe('external storage', () => {
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { config: { hostPath: root } } });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: path.join(root, 'missing') } } });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: '/etc' } } });
+    // Harbor's own data folder holds every other app's files (a folder inside it is fine)
+    const data = h.daemon.ctx.config.userDataDir;
+    mkdirSync(path.join(data, 'media'), { recursive: true });
+    for (const hostPath of [data, path.dirname(data)]) {
+      const own = await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath } } });
+      expect(own.error.message).toMatch(/cannot be given to one app/);
+    }
+    await h.api.plan({ kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: path.join(data, 'media') } } });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: 'relative/path' } } });
     // Decision 121: a folder Harbor cannot write its identity marker into is refused up front (the drive
     // guard would otherwise stop the app seconds after install — live-found on the fresh droplet).
@@ -83,7 +92,7 @@ describe('external storage', () => {
     try {
       const nw = await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: locked } } });
       expect(nw.error.message).toMatch(/cannot write/);
-      expect(nw.error.nextAction).toMatch(/\/srv\/harbor, \/mnt or \/media/);
+      expect(nw.error.nextAction).toContain(`sudo chgrp harbor ${locked} && sudo chmod g+rwx ${locked}`);
     } finally {
       chmodSync(locked, 0o755);
     }
@@ -201,7 +210,9 @@ describe('external storage', () => {
     }
     renameSync(path.join(root, 'photos'), path.join(root, 'photos-repl'));
     renameSync(path.join(root, 'photos-orig'), path.join(root, 'photos'));
-    await h.api.expect<InstanceSummary>(200, 'POST', `/v1/instances/${inst.id}/adopt-drive`, { storageId: 'library' });
+    const cli = new Cli(h.baseUrl, h.api.token); // the same from the terminal (issue #72)
+    expect(await cli.ok(['storage', 'accept-folder', inst.name, 'library'])).toContain(`${inst.name} uses ${path.join(root, 'photos')} as it is now.`);
+    cli.close();
     renameSync(path.join(root, 'photos-repl'), path.join(root, 'photos-tmp'));
     const { rmSync } = await import('node:fs');
     rmSync(path.join(root, 'photos-tmp'), { recursive: true, force: true });
@@ -222,13 +233,14 @@ describe('external storage', () => {
     const stopDeadline = Date.now() + 15_000;
     for (;;) {
       const s = (await h.api.instances()).find((i) => i.id === inst.id);
-      if (s?.needsDrive && s.desired === 'running') break;
+      if (s?.needsDrive && s.desired === 'running' && s.runtime === 'stopped') break;
       if (Date.now() > stopDeadline) break;
       await new Promise((r) => setTimeout(r, 500));
     }
     const stopped = (await h.api.instances()).find((i) => i.id === inst.id)!;
     expect(stopped.needsDrive?.path).toBe(path.join(root, 'photos'));
     expect(stopped.desired).toBe('running');
+    expect(stopped.runtime).toBe('stopped');
     // restore the folder (marker included): the observer auto-starts, no manual start needed
     renameSync(path.join(root, 'photos-gone'), path.join(root, 'photos'));
     // poll until the auto-start operation finishes and the lock clears
@@ -236,7 +248,7 @@ describe('external storage', () => {
     let back: InstanceSummary | undefined;
     for (;;) {
       const s = (await h.api.instances()).find((i) => i.id === inst.id)!;
-      if (!s.needsDrive && !s.operationId) {
+      if (!s.needsDrive && s.runtime === 'running') {
         back = s;
         break;
       }
@@ -247,6 +259,7 @@ describe('external storage', () => {
       await new Promise((r) => setTimeout(r, 500));
     }
     expect(back?.needsDrive).toBeNull();
+    expect(back?.runtime).toBe('running');
   });
 
   it('storage policy toggles persist (auto-mount and auto-start)', async () => {

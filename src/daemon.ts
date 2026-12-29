@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApi } from './api/server.js';
 import { SessionService } from './auth/sessions.js';
+import { TokenService } from './auth/tokens.js';
 import { loadConfig, type DaemonConfig } from './config.js';
 import type { ComposeRunner, DockerAdapter } from './docker/adapter.js';
 import { ComposeCli } from './docker/compose-cli.js';
@@ -12,20 +13,26 @@ import { FakeDocker } from './docker/fake.js';
 import { realPortObserver, type PortObserver } from './docker/ports.js';
 import { FakeGpu, HostGpuObserver, type GpuObserver } from './system/gpu.js';
 import { HarborError } from './errors.js';
+import { onUnexpectedError } from './unexpected-error.js';
 import { jsonLogger, LOG_ORDER, type Ctx, type Logger, type LogLevel } from './lifecycle/context.js';
 import { Observer } from './lifecycle/observer.js';
 import { OperationRunner } from './lifecycle/runner.js';
 import { ApplicationService } from './lifecycle/service.js';
 import { acquireLock, type ProcessLock } from './state/lock.js';
 import { openState } from './state/db.js';
+import { asNoSpaceError } from './state/no-space.js';
+import { DiskReserve } from './state/reserve.js';
+import { startStateUpkeep } from './state/upkeep.js';
+import { explainsItself, serveNotStarted } from './not-started.js';
 import { Repo } from './state/repo.js';
 import { PlatformToolsService } from './tools/service.js';
 import { systemClock, systemIds, type Clock, type Ids } from './util.js';
 import { FakeTailscale, TailscaleCli, type TailscaleProvider } from './exposure/tailscale.js';
 import { FakeNet, RealNet, type NetProvider } from './system/net.js';
-import { CaddyAdminClient, FakeCaddyAdmin, type CaddyAdmin } from './exposure/caddy.js';
+import { CaddyAdminClient, FakeCaddyAdmin, harborOwnsCaddy, type CaddyAdmin } from './exposure/caddy.js';
 import { FakeVerifier, httpsVerifier } from './exposure/verify.js';
 import type { UrlVerifier } from './lifecycle/context.js';
+import { startHistoryCleaning } from './lifecycle/history.js';
 import { AppearanceService } from './appearance/service.js';
 import { FakeFetcher, RealFetcher, json as fakeJson, type Fetcher } from './appearance/fetcher.js';
 import { FakePower, SystemdPower, type PowerControl } from './system/power.js';
@@ -103,6 +110,9 @@ export interface DaemonOverrides {
   kernel?: KernelProvider;
   backupEngine?: BackupEngine;
   backupTickMs?: number;
+  // REL-15/REL-16: the file that keeps room for a login on a full disk, and how often the daily copy is looked at
+  diskReserve?: DiskReserve;
+  upkeepMs?: number;
   // decision 168: the keys a downloaded catalog.json.sig must verify with (tests: throwaway keys)
   releaseKeys?: readonly ReleaseKey[];
 }
@@ -119,7 +129,8 @@ export interface Daemon {
   selfUpdate: SelfUpdateService;
   catalogUpdates: CatalogUpdateService;
   url: string;
-  close(): Promise<void>;
+  // cut: after an unexpected error. No more requests from the first moment, and a running operation gets 5 s, not 20
+  close(opts?: { cut?: boolean }): Promise<void>;
 }
 
 export function findDockerBinary(): string | null {
@@ -138,11 +149,14 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
   for (const n of config.notices) log.warn(n);
   const clock = overrides.clock ?? systemClock;
   const ids = overrides.ids ?? systemIds;
+  const reserve = overrides.diskReserve ?? new DiskReserve(config.stateDir);
+  if (reserve.releaseIfFull()) log.warn('the disk is full: Harbor freed its reserve so that it can start');
   let lock: ProcessLock | null = null;
   lock = acquireLock(config.stateDir, 'daemon');
   try {
     const db = openState(config.stateDir);
     const repo = new Repo(db, clock);
+    repo.makeRoom = () => reserve.release();
     const installation = repo.installation();
 
     let docker: DockerAdapter;
@@ -166,7 +180,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     // Exposure providers: real host CLIs/APIs in socket mode, in-memory fakes in fake mode (tests, pnpm dev).
     const fakeMode = config.docker.mode === 'fake';
     const tailscale = overrides.tailscale ?? (fakeMode ? new FakeTailscale() : new TailscaleCli());
-    const caddy = overrides.caddy ?? (fakeMode ? new FakeCaddyAdmin() : new CaddyAdminClient());
+    const caddy = overrides.caddy ?? (fakeMode ? new FakeCaddyAdmin() : new CaddyAdminClient(undefined, undefined, harborOwnsCaddy));
     const verify = overrides.verify ?? (fakeMode ? new FakeVerifier().fn : httpsVerifier);
     const net = overrides.net ?? (fakeMode ? new FakeNet() : new RealNet());
     const registry = overrides.registry ?? (fakeMode ? demoRegistry() : new RegistryResolver());
@@ -197,6 +211,10 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     ctx.service = service;
     const runner = new OperationRunner(ctx);
     const sessions = new SessionService(repo, clock, ids, config.sessionTtlSeconds, machineKey);
+    const tokens = new TokenService(repo, clock, ids);
+    // what a revoked token left waiting ends with it (a new password revokes every token)
+    tokens.onEnded(() => service.tokenPlans.sweep());
+    sessions.onRevoke(() => service.tokenPlans.sweep());
     // One-click tool installs: the harbor user may start harbor-tools-install@<id>.service
     // (polkit rule from bootstrap); in fake mode there is no systemd, so the endpoint refuses
     // with the exact root command instead.
@@ -285,6 +303,8 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     const recovered = runner.recoverOnStartup();
     if (recovered) log.warn(`recovered ${recovered} operation(s) left by the previous run: never-run ones cancelled, interrupted ones needs_action`);
     repo.purgeExpiredSessions();
+    const stopHistoryCleaning = startHistoryCleaning(repo, clock, log);
+    const upkeep = startStateUpkeep({ db, stateDir: config.stateDir, clock, reserve, log, notifier, ...(overrides.upkeepMs ? { everyMs: overrides.upkeepMs } : {}) });
 
     const setup = new SetupService(repo, sessions, config.stateDir);
     const tailscaleFacts = async () => {
@@ -296,7 +316,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
         return { installed: false, loggedIn: false };
       }
     };
-    const app = await buildApi({ config, service, sessions, tools, devices, appearance, power, terminals, setup, tailscaleFacts, log, version: ctx.version, backups: ctx.backups, egress: ctx.egress, guard: ctx.guard, spaces: new SpacesService(ctx) });
+    const app = await buildApi({ config, service, sessions, tokens, tools, devices, appearance, power, terminals, setup, tailscaleFacts, log, version: ctx.version, backups: ctx.backups, egress: ctx.egress, guard: ctx.guard, spaces: new SpacesService(ctx), makeRoom: repo.makeRoom });
     await app.listen({ host: config.listen.host, port: config.listen.port });
     // The HTTPS console listener serves these same routes (same Host/Origin
     // guards, same bearer auth) — stashed before the LAN listeners start.
@@ -356,15 +376,17 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     const url = `http://localhost:${config.listen.port}`;
     log.info(`daemon listening`, { url, stateDir: config.stateDir, docker: docker.description, installationId: installation.id });
 
-    let closed = false;
-    const close = async () => {
-      if (closed) return;
-      closed = true;
+    let closing: Promise<void> | null = null; // one close; whoever asks again waits for the same one
+    const close = (opts: { cut?: boolean } = {}) => (closing ??= closeAll(opts.cut === true));
+    const closeAll = async (cut: boolean) => {
+      const http = cut ? app.close().catch((e: Error) => log.warn(`closing the console: ${e.message}`)) : null;
       machineKey.clear(); // AFU -> BFU: the unsealed key never outlives the process
       observer.stop();
       ctx.guard?.stop();
       await ctx.backups?.stop();
       appearance.stop();
+      stopHistoryCleaning();
+      await upkeep.stop();
       selfUpdate.stop();
       catalogUpdates.stop();
       terminals.closeAll();
@@ -373,8 +395,8 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
       await ctx.tailnetRelays?.closeAll().catch(() => undefined);
       if (lanServer) await new Promise<void>((r) => lanServer!.close(() => r()));
       const graceful = runner.shutdown();
-      await Promise.race([graceful, new Promise((r) => setTimeout(r, 20_000))]);
-      await app.close();
+      await Promise.race([graceful, new Promise((r) => setTimeout(r, cut ? 5_000 : 20_000))]);
+      await (http ?? app.close());
       if (ownedFake) await ownedFake.shutdown();
       db.close();
       lock?.release();
@@ -383,7 +405,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     return { app, ctx, service, runner, observer, sessions, tools, appearance, selfUpdate, catalogUpdates, url, close };
   } catch (e) {
     lock?.release();
-    throw e;
+    throw asNoSpaceError(e) ?? e;
   }
 }
 
@@ -469,7 +491,23 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const config = loadConfig(file);
-  const daemon = await startDaemon(config);
+  let daemon: Daemon;
+  let up: Daemon | null = null; // an error while Harbor still starts is said the same way
+  onUnexpectedError({
+    log: { error: (m, d) => (up?.ctx.log ?? jsonLogger('info')).error(m, d) },
+    context: () => (up ? { version: up.ctx.version, running: up.service.queue(0).active.filter((o) => o.state !== 'queued').map((o) => `${o.kind} ${o.id}`) } : { version: productVersion(), starting: true }),
+    close: async () => up?.close({ cut: true }),
+  });
+  try {
+    daemon = up = await startDaemon(config);
+  } catch (e) {
+    const page = HarborError.is(e) && explainsItself(e) ? await serveNotStarted(config, e) : null;
+    if (!page) throw e;
+    console.error(`${(e as HarborError).code}: ${(e as HarborError).message}\n${(e as HarborError).nextAction}`);
+    await page.over;
+    console.error('That looks repaired: Harbor starts again.');
+    process.exit(1); // systemd starts it again
+  }
   const stop = (signal: string) => {
     daemon.ctx.log.info(`received ${signal}, shutting down`);
     void daemon.close().then(() => process.exit(0));

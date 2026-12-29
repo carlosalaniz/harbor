@@ -1,22 +1,54 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import QRCode from 'qrcode';
-import { Terminal } from '../Terminal';
-import type { LinkDto } from '../../../../src/contracts/api';
+import { expectRestart } from '../connection';
+import type { GuideTopic } from '../guide';
+import { takeHarborUpdateRequest } from '../harbor-update';
+import { GuideLink, Technical } from '../help';
+import { lazyPage } from '../lazy-page';
+import { SECTIONS, type SectionId } from '../places';
+import { toolFacts, toolStatus } from '../tool-text';
+import type { InstanceSummary, LinkDto } from '../../../../src/contracts/api';
 import type { AppearanceDto, DomainsDto, FoundAppDto, HostStorageDto, InstanceLogsDto, LogsDto, NotificationChannelDto, PlatformToolDto, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, StorageUsageDto, SystemHostDto, WallpaperSource } from '../../../../src/contracts/api';
-import { ApiError, api } from '../../api';
+import { ApiError, api, isNoAnswer } from '../../api';
+import { FormatDriveDialog } from '../FormatDriveDialog';
 import { Copy, Dialog, FolderPicker, InstanceIcon, Pill, RecoveryCard, appLabel } from '../components';
 import { Network } from './Network';
 import { Vpn } from './Vpn';
 import { Guard } from './Guard';
+import { Help } from './Help';
+import { Reach } from './Reach';
 import { BackupsSettings } from './Backups';
 import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
+import { RecoveryReconnect } from '../RecoveryReconnect';
+import { ShowRecoveryKey } from '../RecoveryReminder';
+import { TokensCard } from '../Tokens';
 import { recoveryCheckLines, type RecoveryCheckLine } from '../../../../src/recovery-check-text';
 import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
 import { DEFAULT_SURFACES_OPACITY, WALLPAPERS, applySurfacesOpacity, applyTheme, applyWallpaper, hasExplicitWallpaper, readSurfacesOpacity, readTheme, readWallpaper, syncWallpaperPicture, type Theme, type Wallpaper } from '../theme';
+import { updateLine } from '../self-update-text.js';
 
-type Section = 'overview' | 'account' | 'network' | 'vpn' | 'links' | 'remote' | 'public' | 'guard' | 'storage' | 'backups' | 'appearance' | 'notifications' | 'access' | 'troubleshoot' | 'about';
+type Section = SectionId; // names, blurbs and search words: ../places.ts (#62)
+// One guide link under each section where people get stuck
+const SECTION_GUIDE: Partial<Record<Section, [GuideTopic, string]>> = {
+  overview: ['update', 'How updates work'],
+  account: ['password', 'If you forgot your password'],
+  reach: ['publishing', 'All the ways to reach an app'],
+  network: ['settings', 'Secure addresses and certificates'],
+  vpn: ['vpn', 'VPN and offline apps'],
+  links: ['links', 'How apps talk to each other'],
+  remote: ['tailscale', 'Your apps on Tailscale'],
+  public: ['domains', 'Publishing on the internet, step by step'],
+  guard: ['guard', 'How the list works'],
+  storage: ['drives', 'Removable drives'],
+  backups: ['backups', 'Backups and restoring'],
+  access: ['access', 'Other ways to open Harbor'],
+  troubleshoot: ['troubleshooting', 'What each message means'],
+  about: ['limits', 'What Harbor protects, and what it does not'],
+};
+// xterm.js is a third of the console: it loads with the first terminal
+const Terminal = lazyPage(() => import('../Terminal').then((m) => m.Terminal));
 // One 16px stroke set for the settings rail: same weight, same box, no emoji.
 const SECTION_ICON: Record<Section, ReactNode> = {
   overview: (
@@ -111,6 +143,19 @@ const SECTION_ICON: Record<Section, ReactNode> = {
       <path d="M4.5 10.5h7" />
     </svg>
   ),
+  reach: (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4Z" />
+      <circle cx="8" cy="8" r="1.8" />
+    </svg>
+  ),
+  help: (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M6.4 6.6A1.7 1.7 0 1 1 8.6 8c-.4.2-.6.5-.6.9" />
+      <circle cx="8" cy="11" r=".9" fill="currentColor" stroke="none" />
+    </svg>
+  ),
   about: (
     <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
       <circle cx="8" cy="8" r="5.5" />
@@ -119,28 +164,11 @@ const SECTION_ICON: Record<Section, ReactNode> = {
     </svg>
   ),
 };
-const SECTIONS: { id: Section; label: string; blurb: string }[] = [
-  { id: 'overview', label: 'Overview', blurb: 'This machine at a glance' },
-  { id: 'account', label: 'Account', blurb: 'Password, recovery key and sessions' },
-  { id: 'network', label: 'Network', blurb: 'Secure addresses on your home network' },
-  { id: 'vpn', label: 'VPN', blurb: 'Send your apps\' internet traffic through a VPN' },
-  { id: 'links', label: 'Internal networks', blurb: 'Which apps talk to each other privately' },
-  { id: 'remote', label: 'Remote access', blurb: 'Reach Harbor from your other devices' },
-  { id: 'public', label: 'Public addresses', blurb: 'Publishing apps on the internet' },
-  { id: 'guard', label: 'Allowed addresses', blurb: 'Who can reach the apps you publish' },
-  { id: 'storage', label: 'Storage', blurb: 'Disks and folders your apps use' },
-  { id: 'backups', label: 'Backups', blurb: 'Encrypted copies of your apps, elsewhere' },
-  { id: 'appearance', label: 'Appearance', blurb: 'Theme and wallpapers' },
-  { id: 'notifications', label: 'Notifications', blurb: 'Reach you when something needs attention' },
-  { id: 'access', label: 'Advanced access', blurb: 'Developer mode, terminal, SSH forwarding, CLI' },
-  { id: 'troubleshoot', label: 'Troubleshoot', blurb: 'Harbor and app logs' },
-  { id: 'about', label: 'About', blurb: 'Version and trust boundary' },
-];
 
-// Phones (decision 164) get a list first and one section at a time with a way back; wider screens keep
-// the two columns, each scrolling on its own.
+// Phones (decision 164) and tablets (#61) get a list first and one section at a time with a way back; wider
+// screens keep the two columns, each scrolling on its own.
 function usePhone(): boolean {
-  const q = '(max-width: 760px)';
+  const q = '(max-width: 1024px)';
   const [phone, setPhone] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(q).matches);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -152,7 +180,7 @@ function usePhone(): boolean {
   return phone;
 }
 
-export function Settings({ c, initialSection, onSection }: { c: Console; initialSection?: string; onSection?: (s: string | null) => void }) {
+export function Settings({ c, initialSection, onSection, onOpenApp }: { c: Console; initialSection?: string; onSection?: (s: string | null) => void; onOpenApp: (i: InstanceSummary) => void }) {
   const phone = usePhone();
   const known = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
   const section: Section | null = known(initialSection) ? initialSection : phone ? null : 'overview';
@@ -165,9 +193,10 @@ export function Settings({ c, initialSection, onSection }: { c: Console; initial
   const current = SECTIONS.find((x) => x.id === section);
   return (
     <div className={`settings ${phone ? (section ? 'phone-detail' : 'phone-list') : ''}`}>
+      {(!phone || section) && <h1 className="visually-hidden">Settings</h1>}
       {(!phone || !section) && (
         <nav className="settings-nav" aria-label="Settings sections">
-          {phone && <h2 className="settings-title">Settings</h2>}
+          {phone && <h1 className="settings-title">Settings</h1>}
           <ul className="plain">
             {SECTIONS.map((s) => (
               <li key={s.id}>
@@ -202,6 +231,7 @@ export function Settings({ c, initialSection, onSection }: { c: Console; initial
           )}
           {section === 'overview' && <Overview c={c} go={setSection} />}
           {section === 'account' && <Account />}
+          {section === 'reach' && <Reach c={c} onOpenApp={onOpenApp} />}
           {section === 'network' && <Network c={c} />}
           {section === 'vpn' && <Vpn c={c} />}
           {section === 'links' && <InternalNetworks />}
@@ -214,22 +244,26 @@ export function Settings({ c, initialSection, onSection }: { c: Console; initial
           {section === 'notifications' && <Notifications />}
           {section === 'access' && <Access c={c} />}
           {section === 'troubleshoot' && <Troubleshoot c={c} />}
+          {section === 'help' && <Help c={c} />}
           {section === 'about' && <About c={c} />}
+          {SECTION_GUIDE[section] && (
+            <p className="section-guide">
+              <GuideLink topic={SECTION_GUIDE[section][0]} version={c.data.system?.version}>
+                {SECTION_GUIDE[section][1]}
+              </GuideLink>
+            </p>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-// A notification's "Install now" (decision 164) lands on Overview with the update's confirm dialog open.
-let updateRequested = false;
-export function requestHarborUpdate(): void {
-  updateRequested = true;
-  window.dispatchEvent(new Event('harbor:update-now'));
-}
-
 // Harbor updating itself: newest GitHub release, one button, progress that survives the daemon's restart.
 // Decision 164: it leads Overview, so the version and an available update are the first thing you see.
+/** Harbor refused because an app is in the middle of a change (REL-8): the person may still go ahead. */
+const cutsAnApp = (e: unknown): boolean => e instanceof ApiError && e.code === 'BUSY' && !!e.operationId;
+
 function HarborUpdate({ c }: { c: Console }) {
   const initial = c.data.system?.update ?? null;
   const [st, setSt] = useState<SelfUpdateStatusDto | null>(initial);
@@ -237,9 +271,7 @@ function HarborUpdate({ c }: { c: Console }) {
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     const take = () => {
-      if (!updateRequested) return;
-      updateRequested = false;
-      setConfirm(true);
+      if (takeHarborUpdateRequest()) setConfirm(true);
     };
     take();
     window.addEventListener('harbor:update-now', take);
@@ -258,7 +290,7 @@ function HarborUpdate({ c }: { c: Console }) {
         .selfUpdate()
         .then((s) => {
           setSt(s);
-          if (s.applying && (s.applying.state === 'succeeded' || s.applying.state === 'failed')) {
+          if (s.applying && !updateLine(s.applying, s.current).running) {
             setWatching(false);
             void c.refresh();
           }
@@ -278,21 +310,26 @@ function HarborUpdate({ c }: { c: Console }) {
       setBusy(false);
     }
   };
-  const apply = async () => {
+  const [cuts, setCuts] = useState(false); // refused because an app is being changed: offer to go ahead
+  const apply = async (anyway = false) => {
     setConfirm(false);
     setBusy(true);
     setMsg(null);
+    setCuts(false);
     try {
-      setSt(await api.selfUpdateApply());
+      setSt(await api.selfUpdateApply(anyway));
+      expectRestart('update');
       setWatching(true);
     } catch (e) {
+      setCuts(cutsAnApp(e));
       setMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     } finally {
       setBusy(false);
     }
   };
   if (!st) return null;
-  const running = st.applying && ['requested', 'downloading', 'installing'].includes(st.applying.state);
+  const line = st.applying ? updateLine(st.applying, st.current) : null;
+  const running = line?.running ?? false;
   return (
     <section className={`card harbor-update ${st.available ? 'attention-soft' : ''}`} aria-labelledby="hu-h">
       <div className="row between wrap">
@@ -315,8 +352,8 @@ function HarborUpdate({ c }: { c: Console }) {
             Check now
           </button>
           {st.available && !running && (
-            <button className="btn primary" onClick={() => setConfirm(true)} disabled={busy} aria-label={`Update Harbor to ${st.latest?.version}`}>
-              Update to {st.latest?.version}
+            <button className="btn primary" onClick={() => setConfirm(true)} disabled={busy}>
+              Update Harbor to {st.latest?.version}
             </button>
           )}
         </div>
@@ -332,16 +369,27 @@ function HarborUpdate({ c }: { c: Console }) {
           )}
         </details>
       )}
-      {st.applying && (
-        <p className={`small ${st.applying.state === 'failed' ? 'error' : st.applying.state === 'succeeded' ? 'notice' : ''}`} role="status">
-          {running ? <progress aria-label="update progress" /> : null}
-          {st.applying.state === 'succeeded' ? `Updated to ${st.applying.version}.` : st.applying.state === 'failed' ? `Update to ${st.applying.version} failed: ${st.applying.message}` : `Updating to ${st.applying.version}: ${st.applying.message}. Harbor restarts for a minute, then reconnects.`}
-        </p>
+      {line && (
+        <div className={`small ${line.tone}`} role="status">
+          {line.running ? <progress aria-label="update progress" /> : null}
+          {line.text}
+          {line.details ? (
+            <details>
+              <summary>What the machine said</summary>
+              <p className="muted">{line.details}</p>
+            </details>
+          ) : null}
+        </div>
       )}
       {msg && (
         <p className="error small" role="alert">
           {msg}
         </p>
+      )}
+      {cuts && (
+        <button className="btn danger" disabled={busy} onClick={() => void apply(true)}>
+          Update anyway
+        </button>
       )}
       {confirm && st.latest && (
         <Dialog title={`Update Harbor to ${st.latest.version}?`} onClose={() => setConfirm(false)}>
@@ -376,9 +424,8 @@ function AutoUpdateDefault() {
           setOn(e.target.checked);
           void api.setUpdatesPolicy(e.target.checked).catch(() => setOn(!e.target.checked));
         }}
-        aria-label="Automatic app updates for new installs"
       />
-      <span className="muted small">Turn on automatic updates for newly installed apps (each app can be changed in its drawer; failed updates roll back)</span>
+      <span className="muted small">Turn on automatic updates for newly installed apps (each app can be changed on its page; if a new version fails, Harbor starts the old one again)</span>
     </label>
   );
 }
@@ -389,7 +436,13 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
   const [host, setHost] = useState<SystemHostDto | null>(null);
   const [confirm, setConfirm] = useState<'reboot' | 'poweroff' | null>(null);
   const [powerMsg, setPowerMsg] = useState<string | null>(null);
+  const [powerCuts, setPowerCuts] = useState<'reboot' | 'poweroff' | null>(null); // refused because an app is being changed
   const [live, setLive] = useState(false);
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (wasDown.current && !c.down) setPowerMsg(null); // it is back
+    wasDown.current = c.down;
+  }, [c.down]);
   useEffect(() => {
     api.systemHost().then(setHost, () => setHost(null));
   }, []);
@@ -405,12 +458,17 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
   };
   const temp = m?.temperatureC ?? null;
   const tempTone = temp === null ? 'muted' : temp < 70 ? 'ok' : temp < 85 ? 'warn' : 'bad';
-  const doPower = async (a: 'reboot' | 'poweroff') => {
+  const doPower = async (a: 'reboot' | 'poweroff', anyway = false) => {
     setConfirm(null);
+    setPowerCuts(null);
     try {
-      await api.power(a);
+      expectRestart(a); // before the answer: the machine can be gone first
+      await api.power(a, anyway);
       setPowerMsg(a === 'reboot' ? 'Restarting… this page will reconnect when Harbor is back (usually under a minute).' : 'Shutting down. Turn the machine back on to use Harbor again.');
     } catch (e) {
+      if (isNoAnswer(e)) return; // it went down: the line at the top says so
+      expectRestart(null);
+      setPowerCuts(cutsAnApp(e) ? a : null);
       setPowerMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     }
   };
@@ -447,6 +505,11 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
           <p className="notice small" role="status">
             {powerMsg}
           </p>
+        )}
+        {powerCuts && (
+          <button className="btn danger" onClick={() => void doPower(powerCuts, true)}>
+            {powerCuts === 'reboot' ? 'Restart anyway' : 'Shut down anyway'}
+          </button>
         )}
         {editing ? (
           <form
@@ -506,8 +569,8 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
         </dl>
       </section>
       <div className="vitals">
-        <button className="card vital" onClick={() => go('storage')} aria-label="Storage details">
-          <span className="meter-label">Storage</span>
+        <button className="card vital" onClick={() => go('storage')}>
+          <span className="meter-label">Storage</span>{' '}
           <span className="meter-value">
             {m?.disk ? fmtBytes(m.disk.usedBytes) : '—'} <span className="muted">/ {m?.disk ? fmtBytes(m.disk.totalBytes) : '—'}</span>
           </span>
@@ -569,7 +632,7 @@ function Overview({ c, go }: { c: Console; go: (s: Section) => void }) {
       </section>
       {confirm && (
         <Dialog title={confirm === 'reboot' ? 'Restart this machine?' : 'Shut down this machine?'} onClose={() => setConfirm(null)}>
-          <p>{confirm === 'reboot' ? 'Apps stop for a moment and come back on their own after the restart. Harbor reconnects when it is up again.' : 'Everything stops. You will need to turn the machine on again yourself (its power button, or your provider’s console) before Harbor and your apps are back.'}</p>
+          <p>{confirm === 'reboot' ? 'Apps stop while the machine restarts. Your encrypted apps stay locked until you log in to Harbor again. This page reconnects when Harbor is up.' : 'Everything stops. You will need to turn the machine on again yourself (its power button, or your provider’s console) before Harbor is back. Your encrypted apps stay locked until you log in to Harbor again.'}</p>
           <div className="row end">
             <button className="btn" onClick={() => setConfirm(null)}>
               Cancel
@@ -596,6 +659,8 @@ function RecoveryKey() {
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<{ words: string; restamped: string[]; unreachable: string[] } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const needed = sec?.recoveryKey?.state === 'words-needed';
+  const [showing, setShowing] = useState(false);
   const load = useCallback(() => api.security().then(setSec, () => setSec(null)), []);
   useEffect(() => void load(), [load]);
   const rotate = async (e: FormEvent) => {
@@ -618,22 +683,34 @@ function RecoveryKey() {
     <section className="card" aria-labelledby="rec-h">
       <h2 id="rec-h">Recovery key</h2>
       <p className="muted small">
-        Twelve words that open every app this Harbor encrypts, on any machine, even if this one is lost. Harbor showed them once when you set it up and keeps
-        them only behind your password, so it cannot show them again. Replace them if the paper is lost or someone else has seen it.
+        Twelve words that open every app this Harbor encrypts, and every backup it makes, on any machine. They are not a backup themselves. Once you
+        confirm that you wrote them down, Harbor does not show them again. Replace them if the paper is lost or someone else has seen it.
       </p>
       {sec && !sec.recoveryKey && (
         <p className="muted small">
           No recovery key yet on this Harbor. The next app you install encrypted issues one and shows it once.
         </p>
       )}
+      {sec?.recoveryKey?.state === 'unconfirmed' && !fresh && (
+        <div className="row between wrap">
+          <p className="warn small">You did not confirm yet that you wrote them down.</p>
+          <button className="btn" onClick={() => setShowing(true)}>
+            Show my words
+          </button>
+        </div>
+      )}
+      {showing && <ShowRecoveryKey onClose={() => setShowing(false)} onConfirmed={() => void load()} />}
+      {needed && <RecoveryReconnect onDone={() => void load()} />}
       {sec?.recoveryKey && <p className="muted small">Issued {new Date(sec.recoveryKey.createdAt).toLocaleDateString()}.</p>}
       {fresh && (
         <>
           <RecoveryCard
+            harbor
             words={fresh.words}
             title="Your new Harbor recovery key."
             note={`It replaces the previous one${fresh.restamped.length ? ` for ${fresh.restamped.join(', ')}` : ''}.`}
             onDismiss={() => setFresh(null)}
+            onConfirmed={() => void load()}
           />
           {fresh.unreachable.length > 0 && (
             <p className="warn" role="alert">
@@ -650,6 +727,7 @@ function RecoveryKey() {
       )}
       {asking ? (
         <form className="stack" onSubmit={rotate}>
+          {needed && <p className="warn small">Only if the paper is lost. Apps encrypted with the old words stay locked, except those with their own passphrase, and your old backups open only with the old words.</p>}
           <label>
             Your Harbor password
             <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required aria-label="Password to replace the recovery key" />
@@ -665,12 +743,12 @@ function RecoveryKey() {
         </form>
       ) : (
         <div className="row">
-          <button className="btn" onClick={() => setAsking(true)} aria-label="Replace the recovery key">
-            Replace it…
+          <button className="btn" onClick={() => setAsking(true)} aria-label={needed ? 'I lost them: make new words. Replace the recovery key' : 'Replace the recovery key'}>
+            {needed ? 'I lost them: make new words…' : 'Replace…'}
           </button>
         </div>
       )}
-      <RecoveryCheck />
+      {!needed && <RecoveryCheck />}
     </section>
   );
 }
@@ -699,7 +777,7 @@ function RecoveryCheck() {
     return (
       <div className="row">
         <button className="btn ghost" onClick={() => setOpen(true)} aria-label="Check a recovery key">
-          Check it…
+          Check…
         </button>
       </div>
     );
@@ -737,6 +815,7 @@ function Account() {
   const [again, setAgain] = useState('');
   const [msg, setMsg] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tokensEnded, setTokensEnded] = useState(0);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
@@ -747,7 +826,8 @@ function Account() {
       setCurrent('');
       setNext('');
       setAgain('');
-      setMsg({ tone: 'ok', text: `Password changed. ${r.revokedSessions} other session${r.revokedSessions === 1 ? '' : 's'} logged out; this one stays.` });
+      setMsg({ tone: 'ok', text: `Password changed. ${r.revokedSessions} other session${r.revokedSessions === 1 ? '' : 's'} logged out; this one stays.${r.revokedTokens ? ` ${r.revokedTokens === 1 ? 'The token' : `The ${r.revokedTokens} tokens`} of your scripts and AI agents ended too.` : ''}` });
+      setTokensEnded((x) => x + 1);
     } catch (err) {
       setMsg({ tone: 'bad', text: err instanceof ApiError ? `${err.message}. ${err.nextAction}` : String(err) });
     } finally {
@@ -761,7 +841,7 @@ function Account() {
       <DisplayName />
       <section className="card" aria-labelledby="pw-h">
         <h2 id="pw-h">Change password</h2>
-        <p className="muted small">Use at least 8 characters. Every other logged-in browser or CLI is signed out when you change it.</p>
+        <p className="muted small">Use at least 8 characters. Every other logged-in browser or CLI is signed out when you change it, and every token of a script or AI agent ends.</p>
         <form className="stack" onSubmit={submit}>
           <label>
             Current password
@@ -800,6 +880,7 @@ function Account() {
           </button>
         </div>
       </section>
+      <TokensCard key={tokensEnded} />
     </>
   );
 }
@@ -1067,8 +1148,10 @@ function RemoteAccess({ c }: { c: Console }) {
         <StatusRow tool={ts} />
         {ts?.installationState === 'not_installed' || !ts ? (
           <div className="stack">
-            <p>Tailscale is not installed on this machine yet. Run this once on the machine (as root), then come back here:</p>
-            <pre className="code">sudo /opt/harbor/bin/harbor bootstrap --yes --with-tailscale</pre>
+            <p>Tailscale is not installed on this machine yet. It takes one command on the machine, once. Then come back here.</p>
+            <Technical label="Show the command">
+              <Command text="sudo /opt/harbor/bin/harbor bootstrap --yes --with-tailscale" />
+            </Technical>
           </div>
         ) : !loggedIn ? (
           <div className="stack">
@@ -1101,6 +1184,7 @@ function RemoteAccess({ c }: { c: Console }) {
               This machine is <strong>{String(facts['dnsName'] ?? 'connected')}</strong>
               {facts['tailnet'] ? ` on tailnet ${String(facts['tailnet'])}` : ''}.
             </p>
+            <Technical>
             <dl className="kv">
               <dt>Tailnet addresses</dt>
               <dd>{String(facts['tailscaleIps'] ?? '—')}</dd>
@@ -1115,6 +1199,7 @@ function RemoteAccess({ c }: { c: Console }) {
                 </a>
               </dd>
             </dl>
+            </Technical>
             {facts['httpsEnabled'] === false && (
               <p className="warn">
                 One more step in the Tailscale admin console: under <strong>DNS</strong>, turn on <strong>MagicDNS</strong> and click <strong>Enable HTTPS</strong>. Harbor needs it for the padlock on tailnet addresses.
@@ -1193,8 +1278,10 @@ function PublicAddresses({ c }: { c: Console }) {
         <StatusRow tool={px} />
         {!installed && (
           <div className="stack">
-            <p>The public proxy (Caddy) is not installed. Run this once on the machine (as root), then come back:</p>
-            <pre className="code">sudo /opt/harbor/bin/harbor bootstrap --yes --with-public-proxy</pre>
+            <p>The part that answers on the internet is not installed yet. It takes one command on the machine, once. Then come back here.</p>
+            <Technical label="Show the command">
+              <Command text="sudo /opt/harbor/bin/harbor bootstrap --yes --with-public-proxy" />
+            </Technical>
           </div>
         )}
       </section>
@@ -1285,18 +1372,34 @@ function PublicAddresses({ c }: { c: Console }) {
   );
 }
 
+// Plain status first; what the machine reported waits behind a click (#62).
 function StatusRow({ tool }: { tool: PlatformToolDto | undefined }) {
   if (!tool) return null;
-  const tone = tool.installationState === 'installed' ? (tool.availability === 'reachable' ? 'ok' : 'warn') : tool.installationState === 'setup_required' ? 'warn' : 'muted';
-  const label = tool.installationState === 'installed' ? 'Connected' : tool.installationState === 'setup_required' ? 'Needs one more step' : tool.installationState === 'not_installed' ? 'Not installed' : 'Unknown';
+  const st = toolStatus(tool);
+  const facts = toolFacts(tool.facts);
   return (
-    <p className="row wrap status-row">
-      <Pill tone={tone}>
-        <span className="dot" aria-hidden="true" />
-        {label}
-      </Pill>
-      {tool.note && <span className="muted small">{tool.note}</span>}
-    </p>
+    <>
+      <p className="row wrap status-row">
+        <Pill tone={st.tone}>
+          <span className="dot" aria-hidden="true" />
+          {st.label}
+        </Pill>
+        <span className="muted small">{st.text}</span>
+      </p>
+      {tool.id === 'proxy' && (tool.note || facts.length > 0) && (
+        <Technical>
+          <p className="muted small">{[tool.note, ...facts.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' ')}</p>
+        </Technical>
+      )}
+    </>
+  );
+}
+function Command({ text }: { text: string }) {
+  return (
+    <div className="cmd">
+      <pre className="code wrap">{text}</pre>
+      <Copy text={text} />
+    </div>
   );
 }
 
@@ -1543,7 +1646,6 @@ function FoundApps() {
   if (error) return <p className="error">{error}</p>;
   if (apps === null) return <p className="muted small">Looking for apps on your drives…</p>;
   const fresh = apps.filter((a) => !a.adopted);
-  const needsFormat = (fsType: string | null): boolean => !!fsType && !['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'zfs', 'f2fs', 'apfs', 'hfs'].includes(fsType.toLowerCase());
   const unmounted = (storage?.devices ?? []).filter((d) => !d.mounted || !d.mountpoint);
   if (fresh.length === 0 && unmounted.length === 0) return <p className="muted small">No apps waiting. Plug in a drive that holds an encrypted app and it appears here.</p>;
   return (
@@ -1558,7 +1660,7 @@ function FoundApps() {
             className="btn small"
             disabled={busyDevice !== null}
             onClick={() => mount(d.name)}
-            aria-label={busyDevice === d.name ? `Mounting ${d.label ?? d.name}` : `Mount ${d.label ?? d.name} to see its apps`}
+            aria-label={busyDevice === d.name ? `Mounting ${d.label ?? d.name}` : `Mount to see its apps: ${d.label ?? d.name}`}
             aria-busy={busyDevice === d.name}
           >
             {busyDevice === d.name ? (
@@ -1633,54 +1735,53 @@ function FoundApps() {
   );
 }
 
+const needsFormat = (fsType: string | null): boolean => !!fsType && !['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'zfs', 'f2fs', 'apfs', 'hfs'].includes(fsType.toLowerCase());
+
 // Format a removable drive as ext4 so it can hold encrypted apps. Two-step:
 // "Format…" opens the confirm dialog (names the drive, states the wipe, asks
-// for the typed drive name); the dialog's Format button runs the root oneshot.
+// for the drive's label); the dialog's Format button runs the root oneshot.
 function FormatDriveButton({ d, busy, formatting, onFormat }: { d: HostStorageDto['devices'][number]; busy: boolean; formatting: boolean; onFormat: () => void }) {
   const [confirm, setConfirm] = useState(false);
-  const [typed, setTyped] = useState('');
+  const [more, setMore] = useState(false);
   const name = d.label ?? d.name;
-  const expected = d.name;
+  // A drive that already holds apps has no reason to be erased: Format moves behind More (#60).
+  const usable = Boolean(d.fsType) && !needsFormat(d.fsType);
+  const button = (
+    <button className="btn small danger" disabled={busy} onClick={() => (setMore(false), setConfirm(true))} aria-label={formatting ? `Formatting ${name}` : `Format ${name} as ext4`} aria-busy={formatting}>
+      {formatting ? (
+        <>
+          <span className="spin" aria-hidden="true" /> Formatting…
+        </>
+      ) : (
+        'Format…'
+      )}
+    </button>
+  );
   return (
     <>
-      <button className="btn small danger" disabled={busy} onClick={() => (setTyped(''), setConfirm(true))} aria-label={formatting ? `Formatting ${name}` : `Format ${name} as ext4`} aria-busy={formatting}>
-        {formatting ? (
-          <>
-            <span className="spin" aria-hidden="true" /> Formatting…
-          </>
-        ) : (
-          'Format as ext4…'
-        )}
-      </button>
+      {usable && !formatting ? (
+        <div className="menu-wrap">
+          <button className="btn small ghost" disabled={busy} aria-expanded={more} onClick={() => setMore(!more)} aria-label={`More for ${name}`}>
+            More…
+          </button>
+          {more && (
+            <div className="menu-pop from-left" role="group" aria-label={`More for ${name}`}>
+              {button}
+            </div>
+          )}
+        </div>
+      ) : (
+        button
+      )}
       {confirm && (
-        <Dialog title={`Format ${name} as ext4?`} onClose={() => setConfirm(false)}>
-          <p>
-            This <strong>erases everything</strong> on {d.device} ({d.size}
-            {d.fsType ? `, currently ${d.fsType}` : ''}) and formats it as ext4 so Harbor can install encrypted apps on it. The drive is remounted at its usual place afterwards.
-          </p>
-          <p className="muted small">Harbor only formats removable drives — never the system disk. Formatting is refused while an app uses the drive.</p>
-          <label className="small">
-            <span>
-              Type <code>{expected}</code> to confirm
-            </span>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={`Type ${expected} to confirm`} autoComplete="off" />
-          </label>
-          <div className="row end">
-            <button className="btn" onClick={() => setConfirm(false)}>
-              Cancel
-            </button>
-            <button
-              className="btn danger"
-              disabled={typed.trim() !== expected}
-              onClick={() => {
-                setConfirm(false);
-                onFormat();
-              }}
-            >
-              Format (erase everything)
-            </button>
-          </div>
-        </Dialog>
+        <FormatDriveDialog
+          d={d}
+          onClose={() => setConfirm(false)}
+          onFormat={() => {
+            setConfirm(false);
+            onFormat();
+          }}
+        />
       )}
     </>
   );
@@ -1894,7 +1995,7 @@ function Storage() {
                         <span className="spin" aria-hidden="true" /> Taking over…
                       </>
                     ) : (
-                      'Let Harbor manage it'
+                      `Let Harbor manage ${d.label ?? d.name}`
                     )}
                   </button>
                 )}
@@ -2090,7 +2191,7 @@ function WallpaperPicker({ c, compact = false, onMore }: { c: Console; compact?:
       </div>
       <ul className="wallpapers" role="listbox" aria-label="Wallpaper">
         {WALLPAPERS.map((w) => (
-          <li key={w}>
+          <li key={w} role="none">
             <button role="option" aria-selected={active === w} className={`swatch wp-${w} ${active === w ? 'active' : ''}`} onClick={() => void choose(w)} aria-label={`Wallpaper ${w === 'photo' ? pictureName : 'Harbor'}`}>
               <span className="swatch-name">{w === 'photo' ? pictureName : 'Harbor'}</span>
             </button>
@@ -2158,7 +2259,7 @@ function Rotation({ c }: { c: Console }) {
       </div>
       <div className="stack rotation-body">
         <div role="radiogroup" aria-label="Picture source" className="sources">
-          {(['bing', 'wikimedia', 'reddit'] as WallpaperSource[]).map((src) => (
+          {(['wikimedia', 'bing', 'reddit'] as WallpaperSource[]).map((src) => (
             <label key={src} className={`source ${(optSource ?? r.source) === src ? 'active' : ''}`}>
               <input
                 type="radio"
@@ -2332,12 +2433,12 @@ function Access({ c }: { c: Console }) {
       <section className="card" aria-labelledby="access-h">
         <h2 id="access-h">SSH port forwarding</h2>
         <p className="muted small">Without Tailscale, Harbor and its apps answer only on this machine. From another computer, forward the same port numbers over SSH and open <code>http://localhost:{port}</code>. Keep the port numbers identical on both sides: Harbor rejects other addresses.</p>
-        <h4>Just the console</h4>
+        <h3 className="minor">Just the console</h3>
         <div className="cmd">
           <pre className="code wrap">{consoleLine}</pre>
           <Copy text={consoleLine} />
         </div>
-        <h4>Console, every app, Cockpit and Portainer</h4>
+        <h3 className="minor">Console, every app, Cockpit and Portainer</h3>
         <div className="cmd">
           <pre className="code wrap">{everything}</pre>
           <Copy text={everything} />
@@ -2366,7 +2467,7 @@ function Access({ c }: { c: Console }) {
             ['harbor update <app>', 'update to the newest package revision'],
             ['harbor expose <app> --via tailnet', 'publish on your tailnet'],
             ['harbor packages add my-app.zip', 'upload your own app'],
-            ['harbor wallpaper set --on --source bing', 'rotating wallpapers'],
+            ['harbor wallpaper set --on --source wikimedia', 'rotating wallpapers'],
             ['harbor logs <app>', 'container logs'],
           ].map(([cmd, what]) => (
             <li key={cmd}>
@@ -2525,7 +2626,7 @@ function Troubleshoot({ c }: { c: Console }) {
             {error}
           </p>
         )}
-        <pre className="code logbox" aria-label="Log output">
+        <pre className="code logbox" role="region" aria-label="Log output" tabIndex={0}>
           {text || (busy ? '' : '(nothing yet)')}
         </pre>
         <p className="muted small">Source: {source || '—'}</p>
@@ -2567,6 +2668,14 @@ function About({ c }: { c: Console }) {
           <a href="https://github.com/carlosalaniz/harbor" target="_blank" rel="noopener noreferrer">
             github.com/carlosalaniz/harbor
           </a>
+        </dd>
+        <dt>Licence</dt>
+        <dd>
+          Free software under the{' '}
+          <a href="https://github.com/carlosalaniz/harbor/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">
+            AGPL-3.0-or-later
+          </a>
+          . Each app has its own licence.
         </dd>
       </dl>
     </section>

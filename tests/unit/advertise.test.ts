@@ -38,13 +38,13 @@ describe('advertise: package format', () => {
   });
 
   it('refuses unknown keys, a long or multi-line name, and too many or bad TXT records', () => {
-    refused('type: _desk._tcp\nport: 9', /additional/);
+    refused('type: _desk._tcp\nport: 9', /advertise\.port is not a field Harbor knows/);
     refused(`type: _desk._tcp\nname: ${'é'.repeat(40)}`, /63 bytes/);
-    refused('type: _desk._tcp\nname: "two\\nlines"', /pattern/);
-    refused(`type: _desk._tcp\ntxt:\n${Array.from({ length: 9 }, (_, i) => `  k${i}: v`).join('\n')}`, /more than 8|maxProperties|must NOT have more/);
-    refused('type: _desk._tcp\ntxt:\n  Path: /x', /property name|propertyNames|pattern/);
-    refused('type: _desk._tcp\ntxt:\n  toolongkey: x', /property name|propertyNames|pattern/);
-    refused('type: _desk._tcp\ntxt:\n  path: "$HOME"', /pattern/);
+    refused('type: _desk._tcp\nname: "two\\nlines"', /character/);
+    refused(`type: _desk._tcp\ntxt:\n${Array.from({ length: 9 }, (_, i) => `  k${i}: v`).join('\n')}`, /txt can have at most 8 entries/);
+    refused('type: _desk._tcp\ntxt:\n  Path: /x', /the name "\w+" under \S+ must be/);
+    refused('type: _desk._tcp\ntxt:\n  toolongkey: x', /the name "\w+" under \S+ must be/);
+    refused('type: _desk._tcp\ntxt:\n  path: "$HOME"', /character/);
     refused(`type: _desk._tcp\ntxt:\n  path: ${'é'.repeat(150)}`, /200 bytes/);
   });
 

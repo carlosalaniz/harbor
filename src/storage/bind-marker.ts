@@ -5,10 +5,12 @@
 // copies the folder, marker included); a replacement or stranger's drive at the
 // same path fails the check, so Harbor refuses to start the app against the
 // wrong data instead of writing into a stranger's disk.
-import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HarborError } from '../errors.js';
+import { readFileNoFollow } from '../bootstrap/safe-write.js';
+import { letHarborWriteToo } from './let-harbor-write.js';
 
 export const BIND_MARKER = '.harbor-bind.json';
 
@@ -38,8 +40,14 @@ export function writeBindMarker(dir: string, instanceId: string, storageId: stri
     // 0644: ids only, no secrets — any machine's harbor user (different uid) can read it (decision 122). The explicit
     // chmod matters: harbor.service's UMask=0077 turns a create mode of 0644 into 0600, and an app that chowns its
     // folder (metube, PUID images) then hides the marker from Harbor and the drive guard stops the app.
-    writeFileSync(bindMarkerFile(dir), JSON.stringify({ instanceId, storageId, driveId, writtenAt: new Date().toISOString() }), { mode: 0o644 });
-    chmodSync(bindMarkerFile(dir), 0o644);
+    // The folder's content is not Harbor's: a link at the marker's name is refused, never written through.
+    const fd = openSync(bindMarkerFile(dir), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644);
+    try {
+      writeFileSync(fd, JSON.stringify({ instanceId, storageId, driveId, writtenAt: new Date().toISOString() }));
+      fchmodSync(fd, 0o644);
+    } finally {
+      closeSync(fd);
+    }
   } catch (e) {
     if (opts.required) throw unwritableFolder(dir, e);
   }
@@ -61,7 +69,7 @@ export function assertMarkerWritable(dir: string): void {
 function unwritableFolder(dir: string, e: unknown): HarborError {
   const code = (e as NodeJS.ErrnoException)?.code ?? 'EACCES';
   return new HarborError('INVALID_REQUEST', `Harbor cannot write in ${dir} (${code}): it keeps a small identity file there so a swapped or missing drive is never mistaken for this app's data`, {
-    nextAction: 'Choose a folder under /srv/harbor, /mnt or /media (where Harbor may write), or make this one writable for the harbor service user.',
+    nextAction: code === 'EACCES' || code === 'EPERM' ? `Run this on the machine, then try again (it changes only this folder, not what is in it): ${letHarborWriteToo(dir)}` : 'Choose a folder under /srv/harbor, /mnt or /media, where Harbor may write.',
   });
 }
 
@@ -75,13 +83,13 @@ export function readDriveId(dir: string, instanceId: string, storageId: string):
 }
 
 function readMarker(dir: string): BindMarker | null {
-  let raw: string;
+  let raw: string | null;
   try {
-    if (!existsSync(bindMarkerFile(dir))) return null;
-    raw = readFileSync(bindMarkerFile(dir), 'utf8');
+    raw = readFileNoFollow(bindMarkerFile(dir)); // a plain file of at most 64 KiB; anything else is no marker
   } catch {
     return null;
   }
+  if (raw === null) return null;
   try {
     const marker = JSON.parse(raw) as BindMarker;
     if (typeof marker.instanceId !== 'string' || typeof marker.storageId !== 'string') return null;

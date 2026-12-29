@@ -8,10 +8,12 @@ import { closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, r
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { UUID_RE } from '../contracts/patterns.js';
 import { HarborError } from '../errors.js';
-import { systemctlStartBlocking, type UnitStarter } from '../storage/crypto-provider.js';
+import { systemctlControl, systemctlStartBlocking, UNIT_SETTLE_MS, UNIT_STOP_TIMEOUT_MS, unitIsSettled, type UnitControl, type UnitStarter } from '../storage/crypto-provider.js';
 import { sealedDir } from '../storage/fscrypt.js';
 import { confirmHostKey, isHostKeyFingerprint, tagValue, type Retention, type RepoKey, type SnapshotInfo, type TargetRuntime } from './restic.js';
+import { allLocksDead, LOCKED_NEXT, type ResticLock, type UnlockResult } from './locks.js';
 import { backupRequestFiles, backupUnit, parseBackupProgress, parseBackupStatus, stageDirFor, type BackupAction, type BackupProgress, type BackupRequest, type BackupResult, type BackupSecrets, type BackupStatus, type StageFile } from './step.js';
 
 export interface TargetCall {
@@ -47,10 +49,14 @@ export interface BackupEngine {
   snapshots(c: TargetCall, filterTags?: string): Promise<SnapshotInfo[]>;
   restoreMeta(c: TargetCall, snapshotId: string, sourceStage: string): Promise<StageFile[]>;
   restoreData(c: TargetCall, o: { instanceId: string; snapshotId: string; sourceHome: string; destHome: string }, onProgress?: (p: BackupProgress) => void): Promise<void>;
+  // A daemon that stopped leaves the root step it was waiting for running. Before an app's data is put back (#48) no
+  // restore of that app may still write there: stops them, and throws when one cannot be confirmed stopped.
+  stopRestores(instanceId: string): Promise<void>;
   forget(c: TargetCall, o: { instanceId?: string; snapshotIds?: string[]; retention?: Retention; prune: boolean }): Promise<number>;
   prune(c: TargetCall): Promise<void>;
   check(c: TargetCall, subsetPercent: number): Promise<void>;
-  unlock(c: TargetCall): Promise<void>;
+  // leaves everything alone unless every lock there is provably dead (src/backups/locks.ts)
+  unlock(c: TargetCall): Promise<UnlockResult>;
   forgetTarget(c: TargetCall, o: { deleteBackups: boolean; filterTags?: string }): Promise<number>;
 }
 
@@ -75,7 +81,31 @@ export class RootBackupEngine implements BackupEngine {
   constructor(
     private readonly stateDir: string,
     private readonly startUnit: UnitStarter = systemctlStartBlocking,
+    private readonly units: Pick<UnitControl, 'stop' | 'activeState'> = systemctlControl,
+    private readonly settleMs = UNIT_SETTLE_MS,
   ) {}
+
+  async stopRestores(instanceId: string): Promise<void> {
+    const requests = path.dirname(backupRequestFiles(this.stateDir, randomUUID()).dir);
+    for (const id of existsSync(requests) ? readdirSync(requests).filter((d) => UUID_RE.test(d)) : []) {
+      const files = backupRequestFiles(this.stateDir, id);
+      let req: Partial<BackupRequest>;
+      try {
+        req = JSON.parse(readFileSync(files.request, 'utf8')) as Partial<BackupRequest>;
+      } catch {
+        continue; // written whole before its step is started
+      }
+      if (req.action !== 'restore-data' || req.instanceId !== instanceId) continue;
+      const unit = backupUnit(id);
+      await this.units.stop(unit, UNIT_STOP_TIMEOUT_MS).catch(() => undefined); // its state below decides
+      const deadline = Date.now() + this.settleMs;
+      while (!unitIsSettled((await this.units.activeState(unit).catch(() => 'unknown')).trim())) {
+        if (Date.now() >= deadline) throw new HarborError('BUSY', 'the restore that was cut short is still writing its files', { nextAction: 'Wait a few minutes, then try again. Nothing was changed.' });
+        await sleep(500);
+      }
+      rmSync(files.dir, { recursive: true, force: true });
+    }
+  }
 
   private async step(req: Omit<BackupRequest, 'requestedAt'>, secrets: BackupSecrets, opts: { out?: boolean; onProgress?: (p: BackupProgress) => void } = {}): Promise<{ result: BackupResult; out: StageFile[] | null }> {
     const id = randomUUID();
@@ -221,7 +251,7 @@ export class RootBackupEngine implements BackupEngine {
     await this.step({ action: 'check', target: c.target, checkSubset: subsetPercent }, this.base(c));
   }
   async unlock(c: TargetCall) {
-    await this.step({ action: 'unlock', target: c.target }, this.base(c));
+    return (await this.step({ action: 'unlock', target: c.target }, this.base(c))).result.locks ?? { removed: 0, left: 0 };
   }
   async forgetTarget(c: TargetCall, o: { deleteBackups: boolean; filterTags?: string }) {
     return (await this.step({ action: 'forget-target', target: c.target, prune: o.deleteBackups, ...(o.filterTags ? { filterTags: o.filterTags } : {}) }, this.base(c))).result.removed ?? 0;
@@ -232,12 +262,18 @@ export class RootBackupEngine implements BackupEngine {
 
 interface FakeSnapshot extends SnapshotInfo {
   data: Map<string, Buffer>; // <home>/volumes relative path → bytes
+  dirs: string[]; // its folders, the empty ones too (restic keeps them)
   stage: StageFile[];
 }
 interface FakeRepo {
   passwords: Map<string, string>; // key id → password
   labels: Map<string, string>;
   snapshots: FakeSnapshot[];
+  locks: FakeLock[]; // tests put here what a cut-off run (or another Harbor's live one) left
+}
+export interface FakeLock extends ResticLock {
+  exclusive: boolean; // a cleanup's lock stops everything; a backup's only stops a cleanup
+  alive: boolean;
 }
 
 function readTree(root: string, base = ''): Map<string, Buffer> {
@@ -253,10 +289,18 @@ function readTree(root: string, base = ''): Map<string, Buffer> {
   return out;
 }
 
+function readDirs(root: string): string[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true, recursive: true }).filter((e) => e.isDirectory()).map((e) => path.relative(root, path.join(e.parentPath, e.name))).sort();
+}
+
 // Remote repositories keyed by a stable string from the target's config, so two daemons in one test
 // (two "machines") that install the same place see the same backups.
 // What every fake SFTP server shows as its key (tests confirm its fingerprint).
 export const FAKE_SFTP_HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFIXTUREfixturefixturefixturefixturefixture';
+
+const EXCLUSIVE = new Set(['forget', 'prune', 'check', 'remove-key', 'forget-target']);
+const LOCKING = new Set([...EXCLUSIVE, 'backup', 'add-key', 'restore-meta', 'restore-data']);
 
 export class FakeBackupEngine implements BackupEngine {
   readonly kind = 'fake' as const;
@@ -269,6 +313,8 @@ export class FakeBackupEngine implements BackupEngine {
   churnBytes: number[] = [];
   // a pass whose duration exceeds its deadline fails like the root step does
   passSeconds = 0;
+  // restic exit 3: the snapshot is made, some files could not be read
+  partial = false;
 
   private key(t: TargetRuntime): string {
     return `${t.transport}:${JSON.stringify(Object.entries(t.config).filter(([k]) => k !== 'hostKey').sort())}`;
@@ -284,6 +330,8 @@ export class FakeBackupEngine implements BackupEngine {
     const r = this.repos.get(k);
     if (!r) throw withCode(new HarborError('DATA_MISSING', `${op}: there are no Harbor backups at this place yet`), 'repo-missing');
     if (![...r.passwords.values()].includes(c.password)) throw withCode(new HarborError('INVALID_STATE', `${op}: the backups there do not open with this Harbor's key`), 'wrong-password');
+    // restic exit 11
+    if (r.locks.some((l) => l.exclusive ? LOCKING.has(op) : EXCLUSIVE.has(op))) throw withCode(new HarborError('BUSY', `${op}: the backups there are locked by another run`, { nextAction: LOCKED_NEXT }), 'locked');
     return r;
   }
   remoteFor(t: TargetRuntime): FakeRepo | undefined {
@@ -312,7 +360,7 @@ export class FakeBackupEngine implements BackupEngine {
     this.calls.push({ op: 'init', target: c.target.id });
     const k = this.key(c.target);
     if (this.repos.has(k)) throw new HarborError('OPERATION_FAILED', 'a repository already exists there');
-    const r: FakeRepo = { passwords: new Map(), labels: new Map(), snapshots: [] };
+    const r: FakeRepo = { passwords: new Map(), labels: new Map(), snapshots: [], locks: [] };
     const a = randomUUID().replace(/-/g, '');
     const b = randomUUID().replace(/-/g, '');
     r.passwords.set(a, c.password);
@@ -352,13 +400,13 @@ export class FakeBackupEngine implements BackupEngine {
     onProgress?.({ percent: 1, bytesDone: total, totalBytes: total, at: new Date().toISOString() });
     const id = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
     const stagePath = stageDirFor(pass.instanceId, c.target.id);
-    r.snapshots.push({ id, shortId: id.slice(0, 8), time: new Date().toISOString(), paths: [pass.home, stagePath], tags: [...pass.tags], hostname: 'harbor', totalBytes: total, dataAdded: added, data, stage: pass.stage.map((f) => ({ ...f })) });
-    return { snapshotId: id, dataAdded: added, totalBytes: total, filesNew: data.size, filesChanged: 0, durationSeconds: this.passSeconds, partial: false };
+    r.snapshots.push({ id, shortId: id.slice(0, 8), time: new Date().toISOString(), paths: [pass.home, stagePath], tags: [...pass.tags], hostname: 'harbor', totalBytes: total, dataAdded: added, data, dirs: readDirs(sealedDir(pass.home)), stage: pass.stage.map((f) => ({ ...f })) });
+    return { snapshotId: id, dataAdded: added, totalBytes: total, filesNew: data.size, filesChanged: 0, durationSeconds: this.passSeconds, partial: this.partial };
   }
   async snapshots(c: TargetCall, filterTags?: string) {
     const r = this.repo(c, 'snapshots');
     const want = filterTags ? filterTags.split(',') : [];
-    return r.snapshots.filter((s) => want.every((t) => s.tags.includes(t))).map(({ data: _d, stage: _s, ...info }) => ({ ...info }));
+    return r.snapshots.filter((s) => want.every((t) => s.tags.includes(t))).map(({ data: _d, dirs: _f, stage: _s, ...info }) => ({ ...info }));
   }
   async restoreMeta(c: TargetCall, snapshotId: string, sourceStage: string) {
     const r = this.repo(c, 'restore-meta');
@@ -372,12 +420,16 @@ export class FakeBackupEngine implements BackupEngine {
     if (!s || !s.paths.includes(o.sourceHome)) throw new HarborError('NOT_FOUND', `no snapshot ${o.snapshotId} of ${o.sourceHome}`);
     const dest = sealedDir(o.destHome);
     if (!existsSync(dest) || !statSync(dest).isDirectory()) throw new HarborError('DATA_MISSING', `${dest} does not exist`);
+    for (const rel of s.dirs) mkdirSync(path.join(dest, rel), { recursive: true });
     for (const [rel, bytes] of s.data) {
       const p = path.join(dest, rel);
       mkdirSync(path.dirname(p), { recursive: true });
       writeFileSync(p, bytes);
     }
     onProgress?.({ percent: 1, bytesDone: s.totalBytes ?? 0, totalBytes: s.totalBytes ?? 0, at: new Date().toISOString() });
+  }
+  async stopRestores(_instanceId: string) {
+    this.calls.push({ op: 'stop-restores', target: '' });
   }
   async forget(c: TargetCall, o: { instanceId?: string; snapshotIds?: string[]; retention?: Retention; prune: boolean }) {
     const r = this.repo(c, 'forget');
@@ -398,7 +450,10 @@ export class FakeBackupEngine implements BackupEngine {
     this.repo(c, 'check');
   }
   async unlock(c: TargetCall) {
-    this.repo(c, 'unlock');
+    const r = this.repo(c, 'unlock');
+    const before = r.locks.length;
+    if (allLocksDead(r.locks, { now: new Date(), hostname: 'harbor', clockSynced: true })) r.locks = [];
+    return { removed: before - r.locks.length, left: r.locks.length };
   }
   async forgetTarget(c: TargetCall, o: { deleteBackups: boolean; filterTags?: string }) {
     this.calls.push({ op: 'forget-target', target: c.target.id });

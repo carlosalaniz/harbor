@@ -8,15 +8,15 @@
       "status": "pass",
       "at": "2026-09-14T23:37:02.166Z",
       "details": {
-        "host": "harbor-n8n-mu1vtjer.apein.space",
+        "host": "harbor-n8n-mu1vtjer.example.net",
         "exposure": {
           "id": "d1dfae0e-d16c-4be0-8dae-335518b9ca99",
           "instanceId": "2ebfc7c8-21c1-4973-9170-6fc33b4b9e8b",
           "instanceName": "n8n",
           "endpointId": "web",
           "via": "public",
-          "url": "https://harbor-n8n-mu1vtjer.apein.space/",
-          "hostname": "harbor-n8n-mu1vtjer.apein.space",
+          "url": "https://harbor-n8n-mu1vtjer.example.net/",
+          "hostname": "harbor-n8n-mu1vtjer.example.net",
           "port": 443,
           "protection": "none",
           "state": "active",
@@ -25,8 +25,8 @@
           "isPrimary": true
         },
         "baseUrlEnv": [
-          "N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1vtjer.apein.space/\"",
-          "      WEBHOOK_URL: \"https://harbor-n8n-mu1vtjer.apein.space/\""
+          "N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1vtjer.example.net/\"",
+          "      WEBHOOK_URL: \"https://harbor-n8n-mu1vtjer.example.net/\""
         ],
         "workflow": {
           "workflowId": "v2n2cePxdXzzYSVS",
@@ -45,19 +45,19 @@
         "cookies": [
           {
             "secure": true,
-            "domain": "harbor-n8n-mu1vtjer.apein.space"
+            "domain": "harbor-n8n-mu1vtjer.example.net"
           }
         ],
         "certificate": [
           "issuer=C = US, O = Let's Encrypt, CN = YE2",
-          "subject=CN = harbor-n8n-mu1vtjer.apein.space",
+          "subject=CN = harbor-n8n-mu1vtjer.example.net",
           "notBefore=Sep 14 22:38:07 2026 GMT",
           "notAfter=Dec 13 22:38:06 2026 GMT"
         ]
       },
       "notes": [
-        "n8n published at https://harbor-n8n-mu1vtjer.apein.space/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE2",
-        "primary switched to public: N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1vtjer.apein.space/\" |       WEBHOOK_URL: \"https://harbor-n8n-mu1vtjer.apein.space/\"",
+        "n8n published at https://harbor-n8n-mu1vtjer.example.net/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE2",
+        "primary switched to public: N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mu1vtjer.example.net/\" |       WEBHOOK_URL: \"https://harbor-n8n-mu1vtjer.example.net/\"",
         "owner login + credentialed workflow through the public URL: success"
       ]
     },
@@ -67,13 +67,13 @@
       "status": "pass",
       "at": "2026-09-14T23:37:20.882Z",
       "details": {
-        "host": "harbor-pdf-mu1vu790.apein.space",
+        "host": "harbor-pdf-mu1vu790.example.net",
         "anonStatus": 401,
         "authedStatus": 200,
         "mergedPages": 2
       },
       "notes": [
-        "https://harbor-pdf-mu1vu790.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
+        "https://harbor-pdf-mu1vu790.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
         "credentials appeared once in the operation result and not in later DTOs"
       ]
     },
@@ -85,23 +85,23 @@
       "details": {
         "degraded": [
           [
-            "harbor-n8n-mu1vtjer.apein.space",
+            "harbor-n8n-mu1vtjer.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ],
           [
-            "harbor-pdf-mu1vu790.apein.space",
+            "harbor-pdf-mu1vu790.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ]
         ],
         "recovered": [
           [
-            "harbor-n8n-mu1vtjer.apein.space",
+            "harbor-n8n-mu1vtjer.example.net",
             "active"
           ],
           [
-            "harbor-pdf-mu1vu790.apein.space",
+            "harbor-pdf-mu1vu790.example.net",
             "active"
           ]
         ],
@@ -117,9 +117,9 @@
       "status": "fail",
       "at": "2026-09-14T23:37:46.798Z",
       "details": {
-        "error": "harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.apein.space --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"bentopdf/web is already exposed via public\",\n    \"nextAction\": \"Unexpose it first to change hostname or protection.\"\n  }\n}\n",
+        "error": "harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.example.net --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"bentopdf/web is already exposed via public\",\n    \"nextAction\": \"Unexpose it first to change hostname or protection.\"\n  }\n}\n",
         "stack": [
-          "Error: harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.apein.space --protect none --yes exited 3:  {",
+          "Error: harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.example.net --protect none --yes exited 3:  {",
           "  \"error\": {",
           "    \"code\": \"INVALID_STATE\",",
           "    \"message\": \"bentopdf/web is already exposed via public\",",
@@ -128,7 +128,7 @@
         ]
       },
       "notes": [
-        "harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.apein.space --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"bentopdf/web is already exposed via public\",\n    \"nextAction\": \"Unexpose it first to change hostname or protection.\"\n  }\n}\n"
+        "harbor expose 546ed117-61b5-47fc-8d22-d6d517e042d5 --via public --host harbor-dup-mu1vv2c4.example.net --protect none --yes exited 3:  {\n  \"error\": {\n    \"code\": \"INVALID_STATE\",\n    \"message\": \"bentopdf/web is already exposed via public\",\n    \"nextAction\": \"Unexpose it first to change hostname or protection.\"\n  }\n}\n"
       ]
     },
     {

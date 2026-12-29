@@ -40,7 +40,7 @@ export function checkSubmittedSecrets(planned: PlannedSecret[], values: Record<s
   const given = values ?? {};
   const store: Record<string, string> = {};
   const clear: string[] = [];
-  const how = (id: string) => `Type it in the review dialog, or pass --secret ${id}=@file (or --secret ${id}=- to read it from stdin).`;
+  const how = (id: string) => `Type it in the review dialog, or pass --secret ${id}=@file (or --secret ${id}=- to read it from stdin). API: secrets["${id}"] in POST /v1/operations.`;
   for (const id of Object.keys(given)) {
     if (!asked.some((s) => s.id === id)) throw new HarborError('INVALID_REQUEST', `this plan does not ask for a value for secret ${id}`, { nextAction: asked.length ? `It asks for: ${asked.map((s) => s.id).join(', ')}.` : 'Submit without secrets.' });
   }

@@ -2,6 +2,8 @@
 
 Read this before writing code, packages, or docs. It tells you **what** Harbor is,
 **where** things live, **why** the rules exist, and **how** to ship without breaking CI.
+New here? Start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the dev loops, which tests to run.
+**[Maintainer]** marks what a contributor does not do: explain it in the pull request instead.
 
 ## 1. What Harbor is
 
@@ -10,31 +12,41 @@ one Ubuntu 24.04 x86-64 machine, one administrator, apps installed from a catalo
 packages** (manifest + Compose subset pinned by image digest), a React console (launcher home screen,
 App Store, Publishing, Platform, Settings), and a `harbor` CLI against the same local API.
 The official apps live in their own repo, **carlosalaniz/harbor-apps** (decision 158): its CI publishes
-a catalog bundle as a GitHub release; the daemon downloads it over HTTPS (no signature: the same trust as
-Harbor's self-update), checks its integrity and swaps it in at runtime, and every Harbor release tarball
+a catalog bundle as a GitHub release; the daemon downloads it over HTTPS, checks its signature (`catalog.json.sig`,
+Harbor's release key, decision 168) and its integrity, and swaps it in at runtime, and every Harbor release tarball
 ships the latest one as an offline seed.
 
 - Trust model: the `harbor` service user is in the `docker` group and is therefore
   **root-equivalent**. The API is not a sandbox against root/Docker admins. Loopback by default;
-  LAN mode, tailnet (Tailscale) and public HTTPS (Caddy + Let's Encrypt) are opt-in providers.
+  LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
+  public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **235**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
-- Session map: `docs/AI_CONTEXT.md` (where things are, versions, gotchas, live droplets).
+  next number is **351**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+- Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
 
 ```
-src/            daemon (TypeScript strict ESM, Node 24.22, pnpm 10.16)
+src/            daemon (TypeScript strict ESM, Node 24.24, pnpm 10.16)
   contracts/    JSON Schemas + DTO types — the API's source of truth
   packages/     restricted YAML parser, manifest/compose validators, catalog loader, zip import,
                 min-harbor.ts (an app's declared `release.minHarbor` gate, decision 161)
   planner/      identity, port allocation, Compose rendering, gpu facts → Docker keys, app settings (PURE functions, no I/O)
-  state/        SQLite (better-sqlite3, SCHEMA_VERSION 13, migrations v1→v13; v9 = `links`, v10 = several public names per endpoint, v11 = `backup_runs`, v12 = recovery words stripped from operation results, v13 = the operation queue: `cancelled`, nullable `plan_id`, `request_json`, `seq`), repositories
+  state/        SQLite (better-sqlite3, SCHEMA_VERSION 14, migrations v1→v14; v9 = `links`, v10 = several public names per endpoint, v11 = `backup_runs`, v12 = recovery words stripped from operation results, v13 = the operation queue: `cancelled`, nullable `plan_id`, `request_json`, `seq`, v14 = `api_tokens`), repositories
   docker/       adapter interface, Dockerode adapter, Compose CLI runner, FAKE adapter, port probe
+  lifecycle/operations/  what an operation does (issue #79): install, update, start-stop, remove, configure, addresses,
+              app-home, seal-move, restore, backup, swap-repair, and the steps they share (volumes, secrets, render,
+              containers, ready). Functions on `OpRun` (lifecycle/op-run.ts); beside them link-networks.ts,
+              link-changes.ts, space-networks.ts. runner.ts keeps the queue, the watchdog, the fence and `execute`
   lifecycle/    plans/operations service, serial runner, readiness, observer (drive-guard stop,
               auto-mount on insert, auto-start on return, lock-guard start once a sealed app's
-              key is back), DTO mapping
-  auth/ api/    scrypt + bearer sessions (+TOTP), Fastify routes with Host/Origin/JSON guards
+              key is back), DTO mapping; service.ts hands over to package-sources.ts (git sources),
+              app-keys.ts (keys of encrypted apps, unlock and lock), recovery-key.ts (the 12 words and their checks)
+              and plans/ (issue #79): one file per plan kind (`installPlan`, `updatePlan`, …; basic.ts = start, stop,
+              restart, remove, purge, reinstall), and what several kinds need (ports, links, location, storage,
+              login, address); `createPlan` only checks and dispatches
+  auth/ api/    scrypt + bearer sessions (+TOTP) + API tokens (`tokens.ts`, decision 327), Fastify routes with Host/Origin/JSON guards
+                (api/routes/<resource>.ts = the routes; api/guards.ts = who may call them; api/server.ts puts them together)
   exposure/     Tailscale + Caddy providers, URL rendering
   appearance/   wallpapers + rotation fetcher        system/  metrics, storage (lsblk devices,
               mounts, folders), device-mount service, power, terminal, logs, LAN, self-update
@@ -59,9 +71,13 @@ src/            daemon (TypeScript strict ESM, Node 24.22, pnpm 10.16)
               bootstrap/guard-apply.ts loads nft) + FAKE provider; geo.ts = DB-IP Lite; service.ts = list, counters, tags
   github/       GitHub accounts (decision 226): client.ts = GitHub's API + FAKE; accounts.ts = sign-in, repositories, check;
               seal.ts + relay-handler.ts are PURE (the getharbor.app Worker in relay/ runs relay-handler.ts)
-  cli/          commander CLI (mirrors every console action)
+  try/          `harbor packages try` on an author's own Docker: plan.ts is PURE (what it refuses, renderCompose with its own
+                labels); run.ts = the steps; docker.ts = the `docker` program; cleanup.ts + alive.ts = remove it all, crashed tries too
+  cli/          commander CLI (mirrors every console action): main.ts builds the program, commands/<group>.ts = one file
+                per command group, flow.ts = plan → approve → operation, args.ts + text.ts = shared options and wording
   notify/       notifications engine + channels (ntfy/webhook/email; resolved rows delete fully)
 web/src/        React 19 + Vite, plain CSS tokens, strict CSP; App.tsx, app/pages/*, app/icons.tsx,
+                app/install/ (the install page: InstallWizard.tsx = its state and the order of its parts, one file per part),
                 mock/ fixtures for `pnpm dev:ui`
                 (the app catalog is NOT here: carlosalaniz/harbor-apps, checked out beside this repo as
                 ../harbor-apps; apps/<id>/ = manifest.yaml + compose.yaml + README.md + release.json (+ icon))
@@ -74,17 +90,19 @@ tests/          unit/ integration/ (fake adapter) e2e/ (Playwright) vm/ (live su
 scripts/        catalog-pin/hash/verify/bundle (take --catalog <dir> or HARBOR_CATALOG_DIR, default
                 ../harbor-apps/apps), catalog-upstream.ts + upstream-tags.ts (the harbor-apps update bot: newer
                 upstream tags, apply them; decision 175), catalog-smoke.ts (one app on a real Docker engine:
-                install old → update → fresh install), catalog-fetch.mjs (downloads the latest catalog over HTTPS + checks
-                the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed), vm/ controllers
+                install old → update → fresh install), catalog-fetch.mjs (downloads the latest catalog over HTTPS, checks its signature +
+                the zip against its catalog.json), openapi.ts, package.mjs (ships that catalog as the seed),
+                author-package.mjs (`pnpm package:author`: the npm package `harbor-app`, bundled from src/cli/author-commands.ts;
+                publishing it is by hand), vm/ controllers
 docs/           OPERATOR_GUIDE.md (user manual), DEVELOPER_PACKAGES.md (package authoring),
                 VERIFICATION.md (evidence log), FUTURE.md (deliberately not built), TODO.md (wanted, not built yet),
-                design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json (GENERATED — never hand-edit)
+                design/ (UI, CATALOG, EXPOSURE, ROUND9, APP_HOMES, BACKUPS, VPN), openapi.json + schemas/ (GENERATED — never hand-edit)
 ```
 
 Key separations (do not blur them):
 
 - `src/planner/*` and `src/packages/*` are **pure**: no Docker, no DB, no network. I/O lives in
-  `src/docker/*`, `src/lifecycle/runner.ts`, providers, and `src/state/*`. Enforced by `pnpm lint`
+  `src/docker/*`, `src/lifecycle/runner.ts` and the steps it runs (`src/lifecycle/operations/*`), providers, and `src/state/*`. Enforced by `pnpm lint`
   (`eslint.config.js`, direct imports only; type-only imports are allowed): these folders may not import
   `node:fs`, `child_process`, `net`, `http(s)`, `http2`, `dgram`, `dns`, `tls`, `worker_threads`, `better-sqlite3`,
   `dockerode` or a value from `src/docker|state|lifecycle|system|bootstrap`, nor call `fetch`. Five
@@ -93,6 +111,8 @@ Key separations (do not blur them):
   A new exception is a decision, not a lint suppression.
 - Routes never touch Docker: `src/api/**` may not import a value from `src/docker/**` (lint-enforced);
   they go through plan → operation.
+- Programs are started through a function the unit tests replace (`exec`/`RootExec`, a `spawnFn`): a new import of
+  `node:child_process` in `src/` is a lint error; the files that have one are listed in `eslint.config.js` (#16).
 - A `switch` over a union lists every member and ends with `default: assertNever(x, '…')`
   (`src/assert-never.ts`, imported by `web/` too); `switch-exhaustiveness-check` (typed lint) does not
   count a catch-all `default` as handling the union.
@@ -107,8 +127,8 @@ Key separations (do not blur them):
    in-memory Docker with real loopback HTTP listeners. Real evidence comes only from
    `HARBOR_LIVE_DOCKER_SOCKET=… pnpm test:integration` (opt-in) and `pnpm test:vm` on a disposable
    droplet. Never claim a live result you did not run.
-2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e`,
-   `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
+2. **CI is the release gate.** Push to `main` runs `ci` (jobs `verify`, `integration` in 4 shards, `e2e` in 2 halves,
+   `audit` (no High advisory in what ships), `official-catalog`); once all pass, `release` packages and publishes the GitHub Release automatically
    (decision 229; a push that did not bump the version releases nothing). A red `main` blocks releases. Keep it green.
 3. **Secrets never touch the repo.** Tokens/keys live in git-ignored `.env.vm.local` (0600).
    Test fixtures must look scanner-safe (`*-FIXTURE-*`, `tskey-fixture-*`) — a past incident
@@ -139,9 +159,16 @@ Key separations (do not blur them):
    - New engine behavior → `tests/unit/` (pure) + `tests/integration/` (daemon in-process, fake
      adapter). Integration files run **serially** (`fileParallelism: false`) — never rely on
      parallel ports/state.
-   - New route → extend `src/contracts/api.ts` schemas AND `tests/unit/openapi.test.ts` (it pins
-     the exact route list), then run `pnpm openapi` to regenerate `docs/openapi.json`.
-   - New console flow → extend `tests/e2e/ui.spec.ts` (or `setup.spec.ts` for first-run).
+   - New route → its answer type in `src/contracts/api.ts` and one line in `src/contracts/api-routes.ts` (name,
+     tag, summary, status, `route<AnswerDto>()`), then `pnpm openapi`: it generates the answer schemas from the
+     types (`src/contracts/api-schemas.generated.ts`) and `docs/openapi.json`. Never write a `response:` schema.
+   - What an API token may do with the new route → its line in `ROUTE_ACCESS` (same file); typecheck asks for it.
+   - Any change to a DTO, an answer or an operation result → `pnpm openapi`. The integration harness checks every
+     answer against these schemas and refuses a field its type does not name.
+   - New console flow → extend `tests/e2e/ui.spec.ts` (Home, Store, installs, drives, settings, backups),
+     `ui-manage.spec.ts` (permissions, options, queue, Tailscale, VPN, passwords, spaces, limits, your repositories)
+     or `setup.spec.ts` (first run). Each half has its own daemons; a new spec file needs a line in `tests/e2e/halves.ts`
+     and takes `test` from `./fixtures.js`, never from Playwright (it removes `page.route` handlers when a test ends).
      Playwright selectors: prefer `{ exact: true }` on labels/buttons — the eye-toggle
      `aria-label="Show password"` and "Log out of other sessions" both caused strict-mode
      violations before. Buttons must stay **visible and clickable** (a clipped 1px submit broke
@@ -157,28 +184,39 @@ Key separations (do not blur them):
    `pnpm dev:web` is the proxying Vite server.
 4. **Gate before commit** (ALL must pass — this is exactly what CI runs):
    ```sh
-   pnpm gate    # ~4.5 min: the CI commands in parallel groups, like CI's jobs (decision 231)
+   pnpm gate    # 5 to 9 min: the CI commands in parallel groups, like CI's jobs (decision 231)
    ```
-   It runs, side by side: lint, typecheck, unit (920 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
-   `tests/fixtures/catalog`, `openapi -- --check`; integration (507 + 4 live-Docker skipped) in 4 shards, files
-   serial inside each; `build` + e2e (54 Playwright, ports 18500/18700; HARBOR_E2E_PORT moves them). Each group
-   logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine. A single step still
-   runs alone (`pnpm test:integration tests/integration/x.test.ts`).
+   It runs, side by side: lint, typecheck, unit (1,826 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
+   `tests/fixtures/catalog`, `openapi -- --check`; integration (757 + 4 live-Docker skipped) in 4 shards, files
+   serial inside each; `build`, then e2e (96 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
+   ports 18500 to 18959). Each group
+   logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine; `--slot 1` or `2` moves every
+   port, so gates in other checkouts can run together (decision 235). A single step still
+   runs alone (`pnpm test:integration tests/integration/x.test.ts`);
+   run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - Non-obvious choice → new row in `docs/DECISIONS.md` (next number **235**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **351**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
-   - Package format change → `docs/DEVELOPER_PACKAGES.md` (+ template) and the relevant
+   - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes
+     `docs/schemas/`); `docs/DEVELOPER_PACKAGES.md` (its §1 template = `src/packages/scaffold.ts`) and the relevant
      `docs/design/*.md`.
-   - New version behavior → `docs/VERIFICATION.md` section + `docs/dev/PROGRESS.md` phase row + counts.
+   - **[Maintainer]** New version behavior → `docs/VERIFICATION.md` section + `docs/dev/PROGRESS.md` phase row + counts.
      Live-run folders (`docs/evidence/vm-<ts>/`) are git-ignored by default (most are iteration
      scratch): commit ONLY the run VERIFICATION cites, with `git add -f docs/evidence/vm-<ts>`
      and a README.md inside saying what it proves.
+   - What a script does (tokens, plans, operations, errors, `--json`) → `docs/AUTOMATION.md`; its shell blocks run as printed in
+     `tests/integration/automation-doc.test.ts`. A new page for users → `llms.txt` too.
    - New routes → `docs/openapi.json` via `pnpm openapi` (never hand-edit).
-6. **Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`
+   - `tests/unit/stability.test.ts` fails → the change breaks a promise of `docs/STABILITY.md` (API for tokens, commands, exit
+     codes, error codes, files): keep the old form too. **[Maintainer]** Before a release, `UPDATE_STABLE=1` on that test takes in what is new.
+   - A new address Harbor calls → `docs/PRIVACY.md` (a unit test compares it with the code).
+6. **Contributors**: a branch and a pull request, with the reasons in its text. Leave the version and the logs alone.
+   **[Maintainer] Commit + ship**: commit on `main`, push — CI publishes the release, signed with the `HARBOR_SIGNING_KEY`
    Actions secret (decision 168, `docs/design/SIGNING.md`; the release job fails without it). Bump `package.json`
-   `version` when the change deserves a release (CI tags `v<version>` from it). Never run
+   `version` when the change deserves a release (CI tags `v<version>` from it) and run `pnpm openapi` (the document
+   carries the version). Never run
    `gh release create` manually; never push with a red local suite.
 
 ### 4.2 Writing apps for Harbor (package authoring)
@@ -243,7 +281,8 @@ The non-negotiable subset:
 - Every action has an accessible name; dialogs are `<dialog>`; focus visible; color never the
   only signal. Phone width must work (bottom tabs, two-column tiles, full-screen dialogs).
 - Auth: bearer token in memory; `localStorage` holds ONLY the 30-day remember token (when the
-  user ticks the box), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
+  user ticks the box), the device mark of the last login (opens nothing; keeps others' failed logins from locking
+  this browser out), theme/wallpaper prefs, and UI state. No secrets in DTOs, logs, or URLs.
 - Logout lives in Settings → Account (with the session list + log-out-others). Do not add
   logout buttons elsewhere.
 
@@ -270,6 +309,7 @@ The non-negotiable subset:
 - [ ] Drive-guard semantics kept: guard stops leave `desired` running (operator stops flip it);
       `adopt-drive` refuses only while containers run (`runtime`), not on `desired`;
       `needsDrive` stays a read-time model (no migration); resolved notifications delete fully
-- [ ] `docs/DECISIONS.md` row (if non-obvious), operator/dev docs updated, READMEs updated
+- [ ] The reason is written down: in the pull request (contributors), as a `docs/DECISIONS.md` row (maintainer)
+- [ ] Operator/dev docs updated, READMEs updated
       (package README for catalog changes), `docs/openapi.json` regenerated (if routes changed)
-- [ ] Committed on `main` + pushed (CI releases); version bumped if release-worthy
+- [ ] **[Maintainer]** Committed on `main` + pushed (CI releases); version bumped if release-worthy

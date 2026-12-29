@@ -6174,15 +6174,15 @@
       "status": "pass",
       "at": "2026-10-13T04:35:37.468Z",
       "details": {
-        "host": "harbor-n8n-mv66te8u.apein.space",
+        "host": "harbor-n8n-mv66te8u.example.net",
         "exposure": {
           "id": "627b37ec-b31c-4620-a5ae-4f42f5daed31",
           "instanceId": "a0859835-d294-4bd7-b317-b49ec7c612f8",
           "instanceName": "n8n",
           "endpointId": "web",
           "via": "public",
-          "url": "https://harbor-n8n-mv66te8u.apein.space/",
-          "hostname": "harbor-n8n-mv66te8u.apein.space",
+          "url": "https://harbor-n8n-mv66te8u.example.net/",
+          "hostname": "harbor-n8n-mv66te8u.example.net",
           "port": 443,
           "protection": "none",
           "state": "active",
@@ -6191,8 +6191,8 @@
           "isPrimary": true
         },
         "baseUrlEnv": [
-          "N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mv66te8u.apein.space/\"",
-          "      WEBHOOK_URL: \"https://harbor-n8n-mv66te8u.apein.space/\""
+          "N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mv66te8u.example.net/\"",
+          "      WEBHOOK_URL: \"https://harbor-n8n-mv66te8u.example.net/\""
         ],
         "workflow": {
           "workflowId": "KTL6UX8FAhbtSjm7",
@@ -6211,19 +6211,19 @@
         "cookies": [
           {
             "secure": true,
-            "domain": "harbor-n8n-mv66te8u.apein.space"
+            "domain": "harbor-n8n-mv66te8u.example.net"
           }
         ],
         "certificate": [
           "issuer=C = US, O = Let's Encrypt, CN = YE2",
-          "subject=CN = harbor-n8n-mv66te8u.apein.space",
+          "subject=CN = harbor-n8n-mv66te8u.example.net",
           "notBefore=Oct 13 03:36:43 2026 GMT",
           "notAfter=Jan 11 03:36:42 2027 GMT"
         ]
       },
       "notes": [
-        "n8n published at https://harbor-n8n-mv66te8u.apein.space/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE2",
-        "primary switched to public: N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mv66te8u.apein.space/\" |       WEBHOOK_URL: \"https://harbor-n8n-mv66te8u.apein.space/\"",
+        "n8n published at https://harbor-n8n-mv66te8u.example.net/ (active); certificate: issuer=C = US, O = Let's Encrypt, CN = YE2",
+        "primary switched to public: N8N_EDITOR_BASE_URL: \"https://harbor-n8n-mv66te8u.example.net/\" |       WEBHOOK_URL: \"https://harbor-n8n-mv66te8u.example.net/\"",
         "owner login + credentialed workflow through the public URL: success"
       ]
     },
@@ -6233,13 +6233,13 @@
       "status": "pass",
       "at": "2026-10-13T04:35:56.486Z",
       "details": {
-        "host": "harbor-pdf-mv66u2o9.apein.space",
+        "host": "harbor-pdf-mv66u2o9.example.net",
         "anonStatus": 401,
         "authedStatus": 200,
         "mergedPages": 2
       },
       "notes": [
-        "https://harbor-pdf-mv66u2o9.apein.space/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
+        "https://harbor-pdf-mv66u2o9.example.net/: 401 without credentials, 200 with; merge in the browser produced a 2-page PDF",
         "credentials appeared once in the operation result and not in later DTOs"
       ]
     },
@@ -6251,23 +6251,23 @@
       "details": {
         "degraded": [
           [
-            "harbor-n8n-mv66te8u.apein.space",
+            "harbor-n8n-mv66te8u.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ],
           [
-            "harbor-pdf-mv66u2o9.apein.space",
+            "harbor-pdf-mv66u2o9.example.net",
             "degraded",
             "not reachable: connect ECONNREFUSED <vm-ip>:443"
           ]
         ],
         "recovered": [
           [
-            "harbor-n8n-mv66te8u.apein.space",
+            "harbor-n8n-mv66te8u.example.net",
             "active"
           ],
           [
-            "harbor-pdf-mv66u2o9.apein.space",
+            "harbor-pdf-mv66u2o9.example.net",
             "active"
           ]
         ],
@@ -6283,18 +6283,18 @@
       "status": "fail",
       "at": "2026-10-13T04:38:46.263Z",
       "details": {
-        "error": "harbor unexpose 5dd38b32-6475-4b0d-b028-ed15cc8139bb --via public --yes exited 2:  {\n  \"error\": {\n    \"code\": \"INVALID_REQUEST\",\n    \"message\": \"excalidraw/web is published under 2 public hostnames (harbor-dup-mv66v1w8.apein.space, x-harbor-dup-mv66v1w8.apein.space)\",\n    \"nextAction\": \"Name the one to withdraw: harbor unexpose excalidraw --via public --host <hostname>\"\n  }\n}\n",
+        "error": "harbor unexpose 5dd38b32-6475-4b0d-b028-ed15cc8139bb --via public --yes exited 2:  {\n  \"error\": {\n    \"code\": \"INVALID_REQUEST\",\n    \"message\": \"excalidraw/web is published under 2 public hostnames (harbor-dup-mv66v1w8.example.net, x-harbor-dup-mv66v1w8.example.net)\",\n    \"nextAction\": \"Name the one to withdraw: harbor unexpose excalidraw --via public --host <hostname>\"\n  }\n}\n",
         "stack": [
           "Error: harbor unexpose 5dd38b32-6475-4b0d-b028-ed15cc8139bb --via public --yes exited 2:  {",
           "  \"error\": {",
           "    \"code\": \"INVALID_REQUEST\",",
-          "    \"message\": \"excalidraw/web is published under 2 public hostnames (harbor-dup-mv66v1w8.apein.space, x-harbor-dup-mv66v1w8.apein.space)\",",
+          "    \"message\": \"excalidraw/web is published under 2 public hostnames (harbor-dup-mv66v1w8.example.net, x-harbor-dup-mv66v1w8.example.net)\",",
           "    \"nextAction\": \"Name the one to withdraw: harbor unexpose excalidraw --via public --host <hostname>\"",
           "  }"
         ]
       },
       "notes": [
-        "harbor unexpose 5dd38b32-6475-4b0d-b028-ed15cc8139bb --via public --yes exited 2:  {\n  \"error\": {\n    \"code\": \"INVALID_REQUEST\",\n    \"message\": \"excalidraw/web is published under 2 public hostnames (harbor-dup-mv66v1w8.apein.space, x-harbor-dup-mv66v1w8.apein.space)\",\n    \"nextAction\": \"Name the one to withdraw: harbor unexpose excalidraw --via public --host <hostname>\"\n  }\n}\n"
+        "harbor unexpose 5dd38b32-6475-4b0d-b028-ed15cc8139bb --via public --yes exited 2:  {\n  \"error\": {\n    \"code\": \"INVALID_REQUEST\",\n    \"message\": \"excalidraw/web is published under 2 public hostnames (harbor-dup-mv66v1w8.example.net, x-harbor-dup-mv66v1w8.example.net)\",\n    \"nextAction\": \"Name the one to withdraw: harbor unexpose excalidraw --via public --host <hostname>\"\n  }\n}\n"
       ]
     },
     {
@@ -6582,7 +6582,7 @@
           "fe80::/10",
           "10.124.0.0/20",
           "10.48.0.0/16",
-          "165.232.144.0/20",
+          "<ip>/20",
           "172.18.0.0/16",
           "172.19.0.0/16",
           "172.20.0.0/16",

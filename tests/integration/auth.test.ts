@@ -133,6 +133,18 @@ describe('authentication and request controls', () => {
     const big = JSON.stringify({ kind: 'install', packageId: 'excalidraw', name: 'x'.repeat(300 * 1024) });
     const r2 = await h.api.raw('POST', '/v1/plans', big);
     expect(r2.status).toBe(413);
+    expect(((await r2.json()) as { error: { message: string } }).error.message).toBe('the request is larger than 256 KB, the most Harbor reads here');
+    // only the announced size: Harbor answers and closes before the rest is sent
+    const look = await new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+      const r = httpRequest(`${h.baseUrl}/v1/instances/11111111-1111-4111-8111-111111111111/appearance`, { method: 'PUT', headers: { authorization: `Bearer ${h.api.token}`, 'content-type': 'application/json', 'content-length': 2 * 1024 * 1024 + 1 } }, (res) => {
+        let body = '';
+        res.on('data', (d) => (body += String(d))).on('end', () => (resolve({ status: res.statusCode, body }), r.destroy()));
+      });
+      r.on('error', reject);
+      r.write('{');
+    });
+    expect(look.status).toBe(413);
+    expect(look.body).toContain('the request is larger than 2 MB, the most Harbor reads here');
     expect(await h.api.instances()).toEqual([]);
   });
 

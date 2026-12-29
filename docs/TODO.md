@@ -1,6 +1,6 @@
 # TODO — found on a real host, not built yet
 
-Work items found while moving a set of existing Compose apps onto Harbor on one home server
+Work items found while moving a set of existing Compose apps onto Harbor on one machine
 (2026-10-06, Harbor 0.22.1). Unlike `FUTURE.md` (deliberately out of scope), these are wanted.
 Each needs the normal round: tests first, decision row, docs, release (AGENTS.md §4).
 
@@ -81,10 +81,6 @@ plaintext on disk.
       `cache`, Ollama `data`) are tens of GB that can be downloaded again, and every app backup copies them. An
       optional `storage[].backup: skip` (or `cache: true`) would leave them out of restic runs, with the restore saying
       which volumes come back empty. Format grows: optional field + minHarbor.
-- [ ] **`setup:` without an account** (found with ComfyUI, decision 182): Harbor reads `setup` as "the app has its
-      own login" (the install note "you'll create your … account", no default basic-auth on a public domain), so an
-      app with first steps but no login (ComfyUI) cannot show them in the console. An optional `setup.account: false`
-      would keep the instructions without the login claims.
 - [ ] **Update bot: a version for tag-only images** (decision 182): `yanwk/comfyui-boot` tags are builds
       (`cu130-slim-v2-20261021`), not ComfyUI versions, so `catalog:upstream apply` writes the tag as
       `release.version`. A per-app `version` source in updates.json (an image label, or "keep") would keep the
@@ -172,13 +168,13 @@ another machine with the recovery key, console + CLI. Next:
 
 ## Official catalog (decision 158): what 0.28.0 left
 
-Built in 0.28.0: the catalog lives in carlosalaniz/harbor-apps, published as GitHub releases (HTTPS, no
-signature: signing was built and removed before release, decision 158); boxes
+Built in 0.28.0: the catalog lives in carlosalaniz/harbor-apps, published as GitHub releases (HTTPS only then;
+signed since 0.32.0, decision 168); boxes
 check every 6 hours (or on *Check for new apps* / `harbor catalog refresh`) and swap in a newer one
 without a restart; each Harbor release ships the latest as the seed. Next:
 
 - [x] **First publish + live run.** First catalog release `c1791783123`; 0.28.0 upgrade and a real catalog
-      download verified on harbor-old (VERIFICATION §3q).
+      download verified on the test machine (VERIFICATION §3q).
 - [ ] **Declared minHarbor, end to end (decision 161).** Once 0.28.2 is released: harbor-apps CI runs
       `pnpm -s catalog:plan` with the latest release and each declared version's own `catalog:verify`;
       then publish an app declaring `release.minHarbor: "0.28.2"` and check that a 0.28.0 (or 0.28.1) box lists it as
@@ -245,12 +241,22 @@ The audit of 2026-10-12 fixed every high and medium finding in 0.31.0. Still ope
 
 ## 0.32.0 leftovers (decisions 167–172)
 
-- [ ] Cookie firewall on the tailnet path (decision 167 left it out: a loopback filter listener per endpoint needs a
-      port scheme, makes tailnet apps depend on the daemon, and moves existing serve targets).
-- [ ] Rollout of signing: `HARBOR_SIGNING_KEY` secret in both repos, merge harbor-apps `signing`, then release; later
+- [x] Cookie firewall on the tailnet path (decision 167 left it out; built in 0.42.0, decision 196).
+- [x] Rollout of signing: `HARBOR_SIGNING_KEY` secret in both repos, merge harbor-apps `signing`, then release; then
       `HARBOR_REQUIRE_SIGNED_CATALOG=1` in Harbor CI (docs/design/SIGNING.md).
 - [ ] Live: cookie firewall with real browsers (Nextcloud, Vaultwarden, Immich over https), HTTPS only with Caddy's
       redirect route, SFTP host-key confirmation against a real server, SMTP STARTTLS on 587 and implicit TLS on 465,
       O_NOFOLLOW root writes on Linux, an old link switching over on its first restart, install.sh on Ubuntu 24.04.
 - [ ] Small: `harbor catalog` does not list `multiInstance`; the restore path keeps "Remove the existing one first." for
       one-copy apps; root opens harbor.db through SQLite, which follows a link at that name (follow-up to decision 169).
+
+## 0.58.0 leftovers
+
+- [ ] A failed operation says over the API which error it was (`error.code`), but not the finer `reason` that a refused
+      request has.
+- [ ] `harbor backup now` and an action without a wait leave you to look again by hand: a command that follows a waiting
+      or running change until it ends.
+- [ ] Tests that are missing: the button *Encrypt the rest…* in a browser; root's half of the backup steps `snapshots`,
+      `add-key` and `unlock`; *Redeploy on commit* leaves a stopped app alone.
+- [ ] The operator guide tells about disaster recovery (4f, 4g) before the everyday sections of 4: a better order.
+- [ ] Move the old evidence folders out of the repository, so that a clone is small.

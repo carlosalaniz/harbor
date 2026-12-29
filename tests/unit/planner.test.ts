@@ -91,6 +91,15 @@ describe('render', () => {
     expect(r.yaml).toContain('5$$ each');
     expect(parseYaml(r.yaml).services.web.environment.PRICE).toBe('5$$ each');
   });
+  it('escapes dollars in the container path of a volume and in a folder of the operator\'s own', () => {
+    const m = validateManifestShape(y(MINIMAL_MANIFEST + `storage:\n  - {id: data, composeVolume: data, purpose: Data, retention: retain}\n  - {id: media, composeVolume: media, purpose: Media, retention: retain, external: {hint: A folder}}\n`));
+    const c = validateComposeSource(y(`services:\n  web:\n    image: example/demo@${DIGEST_B}\n    volumes:\n      - {type: volume, source: data, target: "/data/\${HOME}"}\n      - {type: volume, source: media, target: /media/$x}\nvolumes:\n  data: {}\n  media: {}\n`));
+    const doc = parseYaml(renderCompose({ manifest: m, compose: c, identity, endpoints, secretValues: null, externalStorage: { media: { hostPath: '/mnt/pay$ro', readOnly: false } } }).yaml);
+    expect(doc.services.web.volumes).toEqual([
+      { type: 'volume', source: 'data', target: '/data/$${HOME}' },
+      { type: 'bind', source: '/mnt/pay$$ro', target: '/media/$$x', bind: { create_host_path: false } },
+    ]);
+  });
   it('renders a package command as given, with dollars escaped so only the container shell expands them', () => {
     const c = validateComposeSource(y(MINIMAL_COMPOSE + '    command: [sh, -c, \'echo "$HOME" $$\']\n'));
     const doc = parseYaml(renderCompose({ manifest, compose: c, identity, endpoints, secretValues: null }).yaml);

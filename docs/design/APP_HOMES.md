@@ -2,7 +2,7 @@
 
 **Status:** stages 1–3 built (2026-09-20, decisions 91–92): the full
 install-to-drive → adopt-on-any-machine flow works end to end (engine, console,
-CLI, tests). Stage 4 (fscrypt) stays future work.
+CLI, tests). Stage 4 (kernel sealing with fscrypt) is built too (0.17.0-beta.2, decision 103).
 
 ## 1. Problem
 
@@ -14,7 +14,7 @@ there is no way to move an app to another disk or another Harbor machine.
 
 ## 2. Answer: one folder per app, self-describing, kernel-sealed
 
-An app home is a single folder — `<drive>/harbor-apps/<name>/` — that carries
+An app home is a single folder — `<drive>/harbor-apps/<package>/<name>/` — that carries
 everything needed to adopt the app on any Harbor machine:
 
 ```
@@ -91,8 +91,9 @@ and memory lifetime.
   restart returns to BFU.
 - **Password change** re-seals the live key under the new password (the change
   flow already requires the current password). A password *reset* without the
-  old password destroys the sealed blob — app homes stay recoverable through
-  their own passphrases, which is the honest recovery story.
+  old password destroys the sealed blob. The next login makes a new key, and
+  the 12 words of the Harbor recovery key, typed once, wrap the app keys and
+  the backup key under it again (`src/lifecycle/recovery-words.ts`).
 - Stealing the disk gets ciphertext twice over (sealed machine key + sealed
   app vaults). Stealing a live machine gets what root always gets — consistent
   with the trust model.

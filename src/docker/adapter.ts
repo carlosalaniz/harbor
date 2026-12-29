@@ -40,6 +40,8 @@ export interface VolumeInfo {
   driver: string;
   // where the engine keeps the data (root-only on a real host); `harbor seal` hands it to the root step
   mountpoint?: string | null;
+  // the folder a volume points at (type none, o bind), such as one inside an encrypted app home
+  device?: string | null;
 }
 
 export interface NetworkInfo {
@@ -52,6 +54,8 @@ export interface NetworkInfo {
   gateways: string[];
   // IPAM subnets (decision 184: the firewall marks what an app opens from its own network's subnet)
   subnets: string[];
+  // the bridge interface on this machine that carries the network (absent when Docker does not say)
+  bridge?: string;
 }
 
 // One command run inside a running container (package `afterStart` hooks, decision 116).
@@ -81,11 +85,16 @@ export interface DockerDiskUsage {
   volumes: { name: string; sizeBytes: number }[];
 }
 
+export interface DockerFacts {
+  runtimes: string[];
+  logDriver: string | null; // json-file unless daemon.json names another; null = Docker did not say
+}
+
 export interface DockerAdapter {
   readonly description: string;
   ping(): Promise<EngineInfo>;
-  // decision 179: `docker info` facts the GPU probe needs (registered runtimes, e.g. runc, nvidia)
-  info(): Promise<{ runtimes: string[] }>;
+  // `docker info` facts: the registered runtimes (decision 179: runc, nvidia) and the default log driver (issue #50)
+  info(): Promise<DockerFacts>;
   listContainers(opts: { all: boolean; labels?: Record<string, string> }): Promise<ContainerInfo[]>;
   inspectContainer(id: string): Promise<ContainerInfo | null>;
   startContainer(id: string): Promise<void>;

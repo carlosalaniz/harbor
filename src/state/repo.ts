@@ -1,6 +1,7 @@
 import type { Db } from './db.js';
+import { isNoSpace } from './no-space.js';
 import { rfc3339, type Clock } from '../util.js';
-import type { GpuDto, PlanInternetDto, PlanSettingDto, ResourceLimitsDto, SettingValue } from '../contracts/api.js';
+import type { GpuDto, PlanInternetDto, PlanRequest, PlanSettingDto, ResourceLimitsDto, SettingValue, TokenScope } from '../contracts/api.js';
 import type { ResourceChoice } from '../planner/resources.js';
 
 // Thin typed data access. JSON columns hold small immutable nested records.
@@ -111,6 +112,16 @@ export interface ExposureRow {
   note: string | null;
   createdAt: string;
   proxyFrom: string | null; // via 'proxy': the address the operator's proxy connects from (decision 118)
+}
+
+export interface ApiTokenRow {
+  id: string;
+  name: string;
+  tokenHash: string;
+  scopes: TokenScope[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface PlanRow {
@@ -226,8 +237,16 @@ export interface PlanProposal {
   // decision 194: configure: the app-login switches after this plan, and the endpoints that get a new password
   // decision 195: one login per app; generate = Harbor makes the password and shows it once (install, Add a domain)
   login?: { choices: Record<string, boolean>; newPassword: boolean; generate?: boolean };
+  // update: the new release puts Harbor's password up or takes it away; refused when nobody read the plan
+  loginReview?: boolean;
   // decision 186: install: Also on Tailscale, recorded by the install operation (absent = the policy decides)
   tailnet?: boolean;
+  // issue #71: an install without the password Harbor would put up by default (a token may not ask for that)
+  withoutLogin?: boolean;
+  // issue #71: a token made this plan and only a person may approve it
+  // request: to plan it again when the app changed while it waited; ask: the first plan, whose notification they share
+  approval?: { why: string; request: PlanRequest; ask: string; state?: 'approved' | 'declined' | 'replaced'; replacedBy?: string };
+  onTailnet?: boolean; // install: it will get a tailnet address, by that choice, the policy or its main address
   changes: string[];
   warnings: string[];
   notes?: string[]; // decision 157: informational lines (absent on plans made before 0.27.1)
@@ -467,6 +486,18 @@ export class Repo {
     readonly clock: Clock,
   ) {}
 
+  // REL-16: frees Harbor's disk reserve (state/reserve.ts); true when that gave room. Set by the daemon.
+  makeRoom: () => boolean = () => false;
+  /** One write a full disk must not stop (a login): when there is no room, free the reserve and try once more. */
+  withRoom<T>(write: () => T): T {
+    try {
+      return write();
+    } catch (e) {
+      if (!isNoSpace(e) || !this.makeRoom()) throw e;
+      return write();
+    }
+  }
+
   now(): string {
     return rfc3339(this.clock.now());
   }
@@ -530,9 +561,66 @@ export class Repo {
     this.db.prepare('DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL').run(this.now());
   }
 
+  // REL-30: the observer looks at every app and address all the time, and mostly finds what it found before. The
+  // database is written only when a value changes, so a quiet machine's disk can sleep; when Harbor last looked is kept
+  // here in memory, and every row read through this class carries it (`observedAt` never looks older than it is).
+  private readonly lastSeen = new Map<string, string>();
+  private seen<T extends { id: string; observedAt: string | null }>(row: T): T {
+    const at = this.lastSeen.get(row.id);
+    return at !== undefined && (row.observedAt === null || at > row.observedAt) ? { ...row, observedAt: at } : row;
+  }
+  observeInstance(id: string, seen: Pick<InstanceRow, 'runtime' | 'readiness'>, at: string): void {
+    this.lastSeen.set(id, at);
+    const r = this.db.prepare('SELECT runtime, readiness FROM instances WHERE id = ?').get(id) as Raw | undefined;
+    if (r && (r['runtime'] !== seen.runtime || r['readiness'] !== seen.readiness)) this.updateInstance(id, { ...seen, observedAt: at });
+  }
+  observeExposure(id: string, seen: { state: ExposureRow['state']; note?: string }, at: string): void {
+    this.lastSeen.set(id, at);
+    const r = this.db.prepare('SELECT state, note FROM exposures WHERE id = ?').get(id) as Raw | undefined;
+    if (r && (r['state'] !== seen.state || (seen.note !== undefined && r['note'] !== seen.note))) this.updateExposure(id, { ...seen, observedAt: at });
+  }
+
+  // API tokens (issue #71): the hash only. Revoking deletes the row.
+  insertApiToken(t: Omit<ApiTokenRow, 'createdAt' | 'lastUsedAt'>): void {
+    this.db.prepare('INSERT INTO api_tokens (id, name, token_hash, scopes_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)').run(t.id, t.name, t.tokenHash, j(t.scopes), this.now(), t.expiresAt);
+  }
+  apiTokens(): ApiTokenRow[] {
+    return (this.db.prepare('SELECT * FROM api_tokens ORDER BY created_at DESC, rowid DESC').all() as Raw[]).map((r) => ({
+      id: r['id'] as string,
+      name: r['name'] as string,
+      tokenHash: r['token_hash'] as string,
+      scopes: JSON.parse(r['scopes_json'] as string) as TokenScope[],
+      createdAt: r['created_at'] as string,
+      expiresAt: r['expires_at'] as string,
+      lastUsedAt: (r['last_used_at'] as string | null) ?? null,
+    }));
+  }
+  touchApiToken(id: string): void {
+    this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(this.now(), id);
+  }
+  deleteApiToken(id: string): boolean {
+    return this.db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id).changes === 1;
+  }
+  deleteAllApiTokens(): number {
+    return this.db.prepare('DELETE FROM api_tokens').run().changes;
+  }
+
   // instances
   listInstances(): InstanceRow[] {
-    return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map(instanceFrom);
+    return (this.db.prepare('SELECT * FROM instances WHERE purged_at IS NULL ORDER BY created_at, name').all() as Raw[]).map((r) => this.seen(instanceFrom(r)));
+  }
+  // #65: every app name this Harbor remembers, removed apps too (their rows keep `<name>~purged~<id>`), so that
+  // `harbor diagnostics` can mask it.
+  everyAppName(): { name: string; displayName: string | null; packageId: string }[] {
+    return this.db
+      .prepare(
+        `SELECT CASE WHEN instr(name, '~') > 0 THEN substr(name, 1, instr(name, '~') - 1) ELSE name END AS name, display_name AS displayName, package_id AS packageId FROM instances
+         UNION SELECT json_extract(proposal_json, '$.name'), NULL, json_extract(proposal_json, '$.packageId') FROM plans WHERE json_extract(proposal_json, '$.name') IS NOT NULL AND json_extract(proposal_json, '$.packageId') IS NOT NULL`,
+      )
+      .all() as { name: string; displayName: string | null; packageId: string }[];
+  }
+  everyActor(): string[] {
+    return (this.db.prepare('SELECT actor FROM operations UNION SELECT actor FROM sessions UNION SELECT actor FROM plans UNION SELECT \'token:\' || name FROM api_tokens').all() as { actor: string }[]).map((r) => r.actor);
   }
   // Full uninstall: the row stays for audit (operations/events reference it) but leaves every namespace.
   purgeInstance(id: string, archivedName: string): void {
@@ -549,11 +637,11 @@ export class Repo {
   }
   instance(id: string): InstanceRow | null {
     const r = this.db.prepare('SELECT * FROM instances WHERE id = ?').get(id) as Raw | undefined;
-    return r ? instanceFrom(r) : null;
+    return r ? this.seen(instanceFrom(r)) : null;
   }
   instanceByName(name: string): InstanceRow | null {
     const r = this.db.prepare('SELECT * FROM instances WHERE name = ? AND purged_at IS NULL').get(name) as Raw | undefined;
-    return r ? instanceFrom(r) : null;
+    return r ? this.seen(instanceFrom(r)) : null;
   }
   insertInstance(i: Omit<InstanceRow, 'createdAt' | 'updatedAt' | 'observedAt' | 'lastOperationId' | 'primaryExposure' | 'primaryHost' | 'purgedAt' | 'displayName' | 'icon' | 'autoUpdate'> & { autoUpdate?: boolean }): void {
     const now = this.now();
@@ -568,9 +656,9 @@ export class Repo {
         i.everInstalled ? 1 : 0, i.releaseDir, j(i.releaseHashes), j(i.endpoints), j(i.secrets), i.activeOperationId, now, now, i.autoUpdate ? 1 : 0,
       );
   }
-  // Decision 183: an adopt cancelled before it ran leaves its row freed (purged; its operations still point at it). The
-  // id comes from the drive, so adopting the same app again brings that row back as a fresh one (as insertInstance
-  // would write it). Only a row that never ran: a full uninstall of an app that did run keeps its history.
+  // Decision 183: an adopt cancelled before it ran leaves its row freed (purged; its operations still point at it), and
+  // so does a full uninstall whose data was not there to delete (an unplugged drive, an older copy of the database). The
+  // id comes from the folder, so adopting that app brings the row back as a fresh one (as insertInstance would write it).
   reviveInstance(i: Parameters<Repo['insertInstance']>[0]): boolean {
     const now = this.now();
     return (
@@ -579,7 +667,7 @@ export class Repo {
           `UPDATE instances SET name = ?, project = ?, package_id = ?, revision = ?, generation = ?, desired = ?, install_state = ?, runtime = ?, readiness = ?, observed_at = NULL,
             ever_installed = ?, release_dir = ?, release_hashes_json = ?, endpoints_json = ?, secrets_json = ?, active_operation_id = ?, last_operation_id = NULL,
             created_at = ?, updated_at = ?, auto_update = ?, purged_at = NULL, display_name = NULL, icon_json = NULL, primary_exposure = 'loopback', primary_host = NULL
-           WHERE id = ? AND purged_at IS NOT NULL AND ever_installed = 0`,
+           WHERE id = ? AND purged_at IS NOT NULL`,
         )
         .run(
           i.name, i.project, i.packageId, i.revision, i.generation, i.desired, i.installState, i.runtime, i.readiness,
@@ -630,6 +718,8 @@ export class Repo {
   upsertNotification(n: { id: string; kind: string; severity: NotificationRow['severity']; title: string; body: string; instanceId?: string | null; dedupeKey: string }): { created: boolean; row: NotificationRow } {
     const existing = this.db.prepare('SELECT * FROM notifications WHERE dedupe_key = ?').get(n.dedupeKey) as Raw | undefined;
     if (existing) {
+      // REL-30: a condition that lasts is notified every tick; only a new text is written
+      if (existing['title'] === n.title && existing['body'] === n.body && existing['severity'] === n.severity) return { created: false, row: notificationFrom(existing) };
       this.db.prepare('UPDATE notifications SET title = ?, body = ?, severity = ? WHERE dedupe_key = ?').run(n.title, n.body, n.severity, n.dedupeKey);
       return { created: false, row: notificationFrom(this.db.prepare('SELECT * FROM notifications WHERE dedupe_key = ?').get(n.dedupeKey) as Raw) };
     }
@@ -761,6 +851,14 @@ export class Repo {
   openPlans(nowIso: string): PlanRow[] {
     return (this.db.prepare('SELECT * FROM plans WHERE consumed_operation_id IS NULL AND expires_at > ? ORDER BY created_at').all(nowIso) as Raw[]).map(planFrom);
   }
+  // Issue #71: a token's plan waits longer for a person, and remembers why and how that ended.
+  setPlanApproval(id: string, approval: PlanProposal['approval'], expiresAt?: string): void {
+    this.db.prepare("UPDATE plans SET proposal_json = json_set(proposal_json, '$.approval', json(?)), expires_at = COALESCE(?, expires_at) WHERE id = ?").run(j(approval), expiresAt ?? null, id);
+  }
+  expirePlan(id: string): void {
+    const now = this.now();
+    this.db.prepare('UPDATE plans SET expires_at = ? WHERE id = ? AND expires_at > ?').run(now, id, now);
+  }
   consumePlan(id: string, operationId: string): void {
     this.db.prepare('UPDATE plans SET consumed_operation_id = ? WHERE id = ?').run(operationId, id);
   }
@@ -792,6 +890,9 @@ export class Repo {
   // The queued action now has its plan (consumed by it in the same transaction).
   attachPlan(operationId: string, planId: string): void {
     this.db.prepare('UPDATE operations SET plan_id = ? WHERE id = ? AND plan_id IS NULL').run(planId, operationId);
+  }
+  setOperationActor(id: string, actor: string): void {
+    this.db.prepare('UPDATE operations SET actor = ? WHERE id = ?').run(actor, id);
   }
   // Run order (decision 183): seq, the insertion order (created_at is the wall clock, which can step back, and has
   // second precision; id is random).
@@ -839,6 +940,10 @@ export class Repo {
   }
   listOperations(limit = 100): OperationRow[] {
     return (this.db.prepare('SELECT * FROM operations ORDER BY seq DESC LIMIT ?').all(limit) as Raw[]).map(operationFrom);
+  }
+  // Every operation of one app, newest first.
+  operationsOf(instanceId: string): OperationRow[] {
+    return (this.db.prepare('SELECT * FROM operations WHERE instance_id = ? ORDER BY seq DESC').all(instanceId) as Raw[]).map(operationFrom);
   }
   setOperationPhase(id: string, state: OperationState, phase: string): void {
     // started_at is set when the runner claims the operation (claimHead); kept for an operation that never was
@@ -912,27 +1017,45 @@ export class Repo {
     return (this.db.prepare('SELECT * FROM (SELECT * FROM events WHERE instance_id = ? ORDER BY cursor DESC LIMIT ?) ORDER BY cursor').all(instanceId, limit) as Raw[]).map(eventFrom);
   }
 
+  // #64: finished operations that ended before `before`, with their events and plans. Kept: an operation an app or a
+  // backup run still points at. Also removed: old events of no operation, and old plans nobody submitted.
+  deleteHistoryBefore(before: string): number {
+    return this.transaction(() => {
+      const removed = this.db
+        .prepare(
+          `DELETE FROM operations WHERE state NOT IN ('queued','applying','verifying') AND COALESCE(finished_at, created_at) < ?
+           AND id NOT IN (SELECT last_operation_id FROM instances WHERE last_operation_id IS NOT NULL)
+           AND id NOT IN (SELECT active_operation_id FROM instances WHERE active_operation_id IS NOT NULL)
+           AND id NOT IN (SELECT operation_id FROM backup_runs WHERE operation_id IS NOT NULL)`,
+        )
+        .run(before).changes;
+      this.db.prepare('DELETE FROM events WHERE at < ? AND (operation_id IS NULL OR operation_id NOT IN (SELECT id FROM operations))').run(before);
+      this.db.prepare('DELETE FROM plans WHERE expires_at < ? AND id NOT IN (SELECT plan_id FROM operations WHERE plan_id IS NOT NULL)').run(before);
+      return removed;
+    });
+  }
+
   // exposures
   exposures(instanceId?: string): ExposureRow[] {
     const rows = instanceId
       ? (this.db.prepare('SELECT * FROM exposures WHERE instance_id = ? ORDER BY via, endpoint_id, created_at, rowid').all(instanceId) as Raw[])
       : (this.db.prepare('SELECT * FROM exposures ORDER BY created_at, rowid').all() as Raw[]);
-    return rows.map(exposureFrom);
+    return rows.map((r) => this.seen(exposureFrom(r)));
   }
   exposure(id: string): ExposureRow | null {
     const r = this.db.prepare('SELECT * FROM exposures WHERE id = ?').get(id) as Raw | undefined;
-    return r ? exposureFrom(r) : null;
+    return r ? this.seen(exposureFrom(r)) : null;
   }
   // Several public hostnames may share an endpoint (decision 127): pass the hostname to pick one.
   exposureFor(instanceId: string, endpointId: string, via: ExposureVia, hostname?: string): ExposureRow | null {
     const r = (hostname === undefined
       ? this.db.prepare('SELECT * FROM exposures WHERE instance_id = ? AND endpoint_id = ? AND via = ? ORDER BY created_at, rowid').get(instanceId, endpointId, via)
       : this.db.prepare('SELECT * FROM exposures WHERE instance_id = ? AND endpoint_id = ? AND via = ? AND hostname = ?').get(instanceId, endpointId, via, hostname)) as Raw | undefined;
-    return r ? exposureFrom(r) : null;
+    return r ? this.seen(exposureFrom(r)) : null;
   }
   exposureByAddress(via: ExposureVia, hostname: string, port: number): ExposureRow | null {
     const r = this.db.prepare('SELECT * FROM exposures WHERE via = ? AND hostname = ? AND port = ?').get(via, hostname, port) as Raw | undefined;
-    return r ? exposureFrom(r) : null;
+    return r ? this.seen(exposureFrom(r)) : null;
   }
   insertExposure(e: Omit<ExposureRow, 'createdAt' | 'observedAt' | 'proxyFrom'> & { proxyFrom?: string | null }): void {
     this.db
@@ -1011,7 +1134,7 @@ export class Repo {
     const r = this.db.prepare('SELECT * FROM backup_runs WHERE id = ?').get(id) as Raw | undefined;
     return r ? backupRunFrom(r) : null;
   }
-  backupRuns(o: { instanceId?: string; kind?: BackupRunRow['kind']; limit?: number } = {}): BackupRunRow[] {
+  backupRuns(o: { instanceId?: string; kind?: BackupRunRow['kind']; limit?: number; startedBy?: string } = {}): BackupRunRow[] {
     const where: string[] = [];
     const args: unknown[] = [];
     if (o.instanceId) {
@@ -1021,6 +1144,10 @@ export class Repo {
     if (o.kind) {
       where.push('kind = ?');
       args.push(o.kind);
+    }
+    if (o.startedBy) {
+      where.push('started_at <= ?');
+      args.push(o.startedBy);
     }
     const rows = this.db.prepare(`SELECT * FROM backup_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(...args, o.limit ?? 50) as Raw[];
     return rows.map(backupRunFrom);
@@ -1038,6 +1165,7 @@ export interface BackupRunTarget {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // restic exit 3: the snapshot is there, without the files it could not read
 }
 export interface BackupRunRow {
   id: string;

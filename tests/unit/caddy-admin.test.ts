@@ -1,9 +1,13 @@
 // CaddyAdminClient against a loopback HTTP server standing in for Caddy's admin API (issue #16): the request it
 // sends for /load and /config/, and how answers, refusals and a dead socket become results or HarborErrors.
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CaddyAdminClient } from '../../src/exposure/caddy.js';
+import { CaddyAdminClient, harborOwnsCaddy } from '../../src/exposure/caddy.js';
 import { HarborError } from '../../src/errors.js';
 
 interface Seen {
@@ -120,7 +124,38 @@ describe('CaddyAdminClient reads', () => {
     expect(await new CaddyAdminClient('127.0.0.1', await deadPort()).available()).toBe(false);
   });
 
+  it('gives /load 15 s and the liveness question 3 s; a request over its time is destroyed', async () => {
+    const asked: string[] = [];
+    // a Caddy that accepts the connection and never answers: node fires 'timeout' and leaves the request to the caller
+    const silent = ((o: { method: string; path: string; timeout: number }) => {
+      asked.push(`${o.method} ${o.path} ${o.timeout}`);
+      const req = Object.assign(new EventEmitter(), { write: () => true, destroy: (e: Error) => req.emit('error', e), end: () => setImmediate(() => req.emit('timeout')) });
+      return req;
+    }) as unknown as typeof httpRequest;
+    const client = new CaddyAdminClient('127.0.0.1', 2019, () => true, silent);
+    expect(await client.available()).toBe(false);
+    expect((await harborError(client.load({}))).message).toBe('Caddy admin API not reachable: timeout');
+    expect(asked).toEqual(['GET /config/ 3000', 'POST /load 15000']);
+  });
+
   it('describes itself by its address', () => {
     expect(new CaddyAdminClient('127.0.0.1', 2019).description).toBe('caddy admin http://127.0.0.1:2019');
+  });
+});
+
+describe('a Caddy Harbor did not set up', () => {
+  it('is never asked and never changed', async () => {
+    const { seen } = await caddy(() => ({ status: 200 }));
+    const client = new CaddyAdminClient('127.0.0.1', (servers.at(-1)!.address() as AddressInfo).port, () => false);
+    expect(await client.available()).toBe(false);
+    expect((await harborError(client.load({ apps: {} }))).code).toBe('OWNERSHIP_CONFLICT');
+    expect(seen).toEqual([]);
+  });
+  it('is told apart by the config file bootstrap writes', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'harbor-caddy-'));
+    const file = path.join(dir, 'harbor.json');
+    expect(harborOwnsCaddy(file)).toBe(false);
+    writeFileSync(file, '{}');
+    expect(harborOwnsCaddy(file)).toBe(true);
   });
 });

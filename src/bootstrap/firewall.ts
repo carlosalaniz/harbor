@@ -3,7 +3,7 @@
 // machine. Ubuntu ships ufw; with it active (default deny incoming) the console
 // on 80 answered only because an operator had allowed 80, and every LAN HTTPS
 // app proxy (hostPort + 20000, served by the daemon) timed out from the
-// network. Seen live on the home server: `https://harbor.local:38085` dropped
+// network. Seen live on a real machine: `https://harbor.local:38085` dropped
 // while `http://harbor.local:18085` worked — Docker-published ports skip ufw's
 // INPUT chain, the daemon's own listeners do not.
 //

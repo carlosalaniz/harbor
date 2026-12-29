@@ -3,12 +3,11 @@
 Proves decisions 179 (gpu permission) and 180 (app settings) on real hardware. The fake engine
 cannot prove these.
 
-**Host:** harbor-old, the physical test box.
+**Host:** the physical test machine.
 
 | | |
 |---|---|
 | OS | Ubuntu 24.04.3, kernel 6.8.0-146 |
-| CPU / memory | AMD Ryzen 9 5900X, 94 GiB |
 | GPU | **NVIDIA GeForce RTX 3090** (24 GiB) |
 | Driver | **595.99.02 open**, updated from 550 before this run with `apt install nvidia-driver-595-open` + reboot |
 | Docker | 29.8.1 |
@@ -134,9 +133,9 @@ The configure kept the GPU and the link alias.
 
 - **Console screens:** the review's Options section, the app page Settings form and the Graphics card line were
   checked by e2e against the fake engine, not on this box.
-- **Intel/AMD (dri) path:** harbor-old has no such graphics.
+- **Intel/AMD (dri) path:** the test machine has no such graphics.
 - **The bundled `open-webui` revision 4 with gpu.**
 - **AnythingLLM / Vane / Langflow links.**
 
-The test apps `ollama-gpu` and `open-webui-gpu` were left installed on harbor-old, together with the llama3.2:3b
+The test apps `ollama-gpu` and `open-webui-gpu` were left installed on the test machine, together with the llama3.2:3b
 model (2 GB).

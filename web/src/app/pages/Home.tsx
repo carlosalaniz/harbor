@@ -8,6 +8,10 @@ import { useReorder, type GroupMove } from '../reorder';
 import { tileStatus } from '../queue';
 import type { Console } from '../store';
 import { SHARED_WARNING, SpaceDialog } from '../Spaces';
+import { BackupCard } from '../BackupCard';
+import { RecoveryReminder } from '../RecoveryReminder';
+import { TokenAsks } from '../Tokens';
+import { UPDATE_NOTE, UpdateWait, updateWaits } from '../update-backup';
 import type { SpaceDto } from '../../../../src/contracts/api';
 
 const LOOSE = 'loose'; // the main grid's group key (space ids are hex)
@@ -152,7 +156,9 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
         </div>
       </header>
       <SystemStrip m={data.metrics} dockerAvailable={data.system?.docker.available ?? null} />
+      <TokenAsks c={c} />
       <DrivesCard />
+      <RecoveryReminder status={data.system?.recovery} onChanged={() => void c.refresh()} />
       {updates.length > 0 && (
         <section className="card updates" aria-labelledby="upd-h">
           <div className="row between wrap">
@@ -160,7 +166,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
               <h2 id="upd-h">
                 {updates.length} update{updates.length === 1 ? '' : 's'} available
               </h2>
-              <p className="muted small">Your data, addresses and ports stay. If a new version does not start, Harbor puts the current one back.</p>
+              <p className="muted small">{UPDATE_NOTE}</p>
             </div>
             {updates.length > 1 && (
               <button
@@ -182,11 +188,14 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
                   <span>
                     <strong>{appLabel(i, data.instances)}</strong> <span className="muted small">{updateLine(i, i.updateAvailable!)}</span>
                     {i.updateAvailable!.releaseNotes && <span className="muted small"> · {i.updateAvailable!.releaseNotes}</span>}
+                    <UpdateWait inst={i} onChanged={() => void c.refresh()} />
                   </span>
                 </span>
-                <button className="btn primary" onClick={() => c.start({ kind: 'update', instance: i })} aria-label={`Update ${i.name}`}>
-                  Update
-                </button>
+                {!updateWaits(i) && (
+                  <button className="btn primary" onClick={() => c.start({ kind: 'update', instance: i })} aria-label={`Update ${i.name}`}>
+                    Update
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -235,15 +244,16 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
         ) : data.instances.length === 0 ? (
           <div className="card welcome">
             <p className="empty-title">No apps yet</p>
-            <p className="muted">Popular picks to start with. One click installs; nothing leaves this machine until you publish it.</p>
+            <p className="muted">Popular picks to start with. Harbor shows you where an app is kept and who can reach it before it installs anything.</p>
             <ul className="grid picks">
               {picks.map((item) => (
                 <li key={item.id} className="tile pick">
-                  <button className="tile-main" onClick={() => onPick(item)} aria-label={`About ${item.name}`}>
+                  <button className="tile-main" onClick={() => onPick(item)}>
                     <AppIcon packageId={item.id} icon={item.presentation.icon} name={item.name} size={56} />
                     <div>
                       <h3>{item.name}</h3>
                       <p className="muted small">{item.presentation.tagline ?? item.description}</p>
+                      <span className="visually-hidden"> About {item.name}</span>
                     </div>
                   </button>
                 </li>
@@ -261,7 +271,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
               ))}
               {!re.arranging && (
                 <li className="icon-tile add">
-                  <button className="icon-btn" onClick={onGoStore} aria-label="Add an app">
+                  <button className="icon-btn" onClick={onGoStore}>
                     <span className="appicon large add-glyph" aria-hidden="true">
                       +
                     </span>
@@ -321,6 +331,8 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
           </>
         )}
       </section>
+      {/* below the icons: it appears once the server has answered, and must not push them away from the pointer */}
+      <BackupCard apps={active.length} />
       {spaceEdit && <SpaceDialog c={c} space={spaceEdit === 'new' ? null : spaceEdit} onClose={() => setSpaceEdit(null)} />}
       {pendingMove && (
         <SharedMoveDialog
@@ -389,6 +401,8 @@ function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: 
   const copy = copyName(inst, all);
   const label = copy ? inst.packageName : appLabel(inst);
   const fullLabel = copy ? `${label} · ${copy}` : label;
+  // what a screen reader says starts with what the tile shows (#61)
+  const spoken = (does: string, state = status.label) => `${[label, copy, state].filter(Boolean).join(', ')}: ${does} ${inst.name}`;
   const usageText = inst.usage ? ` · CPU ${inst.usage.cpuPercent}% · ${fmtBytes(inst.usage.memoryBytes)}` : '';
   const tp = reorder?.tileProps(inst.id);
   const guard = (e: React.MouseEvent) => {
@@ -408,9 +422,9 @@ function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: 
       data-instance={inst.name}
     >
       {canOpen ? (
-        <a className="icon-btn" href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${inst.name}`} title={`${fullLabel} — ${status.label}${usageText}`} onClick={guard} draggable={false}>
+        <a className="icon-btn" href={url} target="_blank" rel="noopener noreferrer" aria-label={spoken('open')} title={`${fullLabel} — ${status.label}${usageText}`} onClick={guard} draggable={false}>
           <InstanceIcon inst={inst} size={64} />
-          <span className="icon-label">{label}</span>
+          <span className="icon-label">{label}</span>{' '}
           {copy && <span className="icon-copy">{copy}</span>}
           <span className="icon-status">
             <span className={`dot tone-${status.tone}`} aria-hidden="true" />
@@ -418,9 +432,9 @@ function AppIconTile({ inst, op = null, all = [], onDetails, reorder }: { inst: 
           </span>
         </a>
       ) : (
-        <button className="icon-btn" onClick={(e) => (arranging || reorder?.suppressClick(inst.id) ? guard(e) : onDetails())} aria-label={arranging ? `Move ${inst.name}` : `Manage ${inst.name}`} title={`${fullLabel} — ${status.label}${usageText}`}>
+        <button className="icon-btn" onClick={(e) => (arranging || reorder?.suppressClick(inst.id) ? guard(e) : onDetails())} aria-label={arranging ? spoken('move', 'drag to move') : spoken('manage')} title={`${fullLabel} — ${status.label}${usageText}`}>
           <InstanceIcon inst={inst} size={64} />
-          <span className="icon-label">{label}</span>
+          <span className="icon-label">{label}</span>{' '}
           {copy && <span className="icon-copy">{copy}</span>}
           <span className="icon-status small">
             <span className={`dot tone-${status.tone}`} aria-hidden="true" /> {arranging ? 'drag to move' : status.label}
@@ -584,9 +598,9 @@ function DrivesCard() {
                       <span className="spin" aria-hidden="true" /> {d.attention === 'foreign' ? 'Taking over…' : 'Mounting…'}
                     </>
                   ) : d.attention === 'foreign' ? (
-                    'Let Harbor manage it'
+                    `Let Harbor manage ${label}`
                   ) : (
-                    'Mount it'
+                    'Mount'
                   )}
                 </button>
                 <button className="btn ghost" disabled={busy !== null} onClick={() => void api.dismissDevice(d.name).then(load)} aria-label={`Dismiss the notice about ${label}`} title="Hide until this changes">

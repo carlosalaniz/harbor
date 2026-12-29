@@ -21,7 +21,9 @@ describe('the Harbor recovery key (one card per installation)', () => {
     const stored = sealInstallationRecovery(words, key, NOW);
     expect(stored.createdAt).toBe('2026-09-22T04:05:06Z');
     expect(JSON.stringify(stored)).not.toContain(words);
-    for (const w of words.split(' ')) expect(JSON.stringify(stored)).not.toContain(`"${w}"`);
+    // the values only: "tag" is both a field name and a possible word
+    const values = [...Object.values(stored), ...Object.values(stored.wrapped)].map(String);
+    for (const w of words.split(' ')) expect(values).not.toContain(w);
     expect(openInstallationRecovery(stored, key)).toBe(words);
   });
 

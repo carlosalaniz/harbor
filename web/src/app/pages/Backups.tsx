@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AppBackupsDto, BackupAppDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, BackupTargetPackageDto, FoundBackupAppDto, HostStorageDto, InstanceSummary } from '../../../../src/contracts/api';
 import { ApiError, api } from '../../api';
 import { Dialog, Pill, RecoveryCard, TimePicker } from '../components';
-import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, plural, type KeepPreset } from '../backup-text';
+import { BACKUP_PHASES, KEEP_PRESETS, appShare, browserTimeZone, failingHeadline, runLabel, policyIn, runTotal, windowIn, keepPresetOf, keepSentence, notIncludedText, plural, upToDateText, type KeepPreset } from '../backup-text';
+import { BackupFolderPicker, FolderField } from '../backup-folder';
 import { fmtAgo, fmtBytes, fmtWhen as fmtTime } from '../format';
 import type { Action, Console } from '../store';
 
@@ -24,7 +25,6 @@ function runTone(state: string): 'ok' | 'warn' | 'bad' | 'muted' | 'busy' {
 // Decision 227: an app that holds backups is offered once; after that it is a place like any other.
 const offered = (o: BackupsOverviewDto) => o.packages.filter((p) => !p.app || !o.targets.some((t) => t.packageId === p.id));
 const RELAY_NOTE = (name: string) => `Backups land in ${name} on this machine first, and are off this machine once ${name} has sent them on.`;
-const RUN_LABEL: Record<string, string> = { succeeded: 'Backed up', partial: 'Some places', skipped: 'Skipped', failed: 'Failed', running: 'Running' };
 
 // ---------------------------------------------------------------- add / edit a place
 
@@ -33,6 +33,7 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
   const pkg = packages.find((p) => p.id === type) ?? null;
   const [name, setName] = useState(existing?.name ?? '');
   const [values, setValues] = useState<Record<string, string>>(existing?.values ?? {});
+  const [picking, setPicking] = useState<string | null>(null); // the folder field being browsed for
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Decision 169: an SFTP server Harbor has not seen before answers with its key fingerprint; the operator
@@ -82,7 +83,9 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
           <label>
             Name <input value={name} onChange={(e) => setName(e.target.value)} placeholder={pkg.name} maxLength={64} />
           </label>
-          {pkg.fields.map((f) => (
+          {pkg.fields.map((f) => f.type === 'folder' ? (
+            <FolderField key={f.id} field={f} value={values[f.id] ?? ''} onChange={(v) => setValues((cur) => ({ ...cur, [f.id]: v }))} onBrowse={() => setPicking(f.id)} />
+          ) : (
             <label key={f.id}>
               {f.label}
               {f.required ? '' : ' (optional)'}
@@ -137,6 +140,7 @@ export function AddPlaceDialog({ packages, initialType, existing, onClose, onDon
           </div>
         </form>
       )}
+      {picking && <BackupFolderPicker value={values[picking] ?? ''} onClose={() => setPicking(null)} onPick={(v) => (setValues((cur) => ({ ...cur, [picking]: v })), setPicking(null))} />}
     </Dialog>
   );
 }
@@ -206,7 +210,7 @@ export function BackupsSettings({ c }: { c: Console }) {
   const never = on.filter((a) => !a.lastSuccessAt);
   const lastAt = on.map((a) => a.lastSuccessAt).filter((x): x is string => Boolean(x)).sort().at(-1) ?? null;
   const nextAt = on.map((a) => a.nextAt).filter((x): x is string => Boolean(x)).sort()[0] ?? null;
-  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length ? 'ok' : 'warn';
+  const tone: 'ok' | 'busy' | 'warn' = running ? 'busy' : on.length && !failing.length && !never.length && !on.some(notIncludedText) ? 'ok' : 'warn';
   const headline = running
     ? `Backing up ${current?.name ?? '…'}`
     : !o.targets.length
@@ -214,10 +218,10 @@ export function BackupsSettings({ c }: { c: Console }) {
       : !on.length
         ? 'No app is backed up yet'
         : failing.length
-          ? `${plural(failing.length, 'app')} did not back up`
+          ? failingHeadline(failing.map((a) => a.lastRun!.state))
           : never.length
             ? 'Not backed up yet'
-            : 'Up to date';
+            : upToDateText(on);
   const subline = running
     ? 'apps keep running until their last pass'
     : !o.targets.length
@@ -244,7 +248,7 @@ export function BackupsSettings({ c }: { c: Console }) {
 
   return (
     <>
-      {card && <RecoveryCard words={card} title="Your Harbor recovery key" note="Write these 12 words down and keep them away from this machine. They open every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
+      {card && <RecoveryCard harbor words={card} title="Your Harbor recovery key" note="Write these 12 words down and keep them away from this machine. They open every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
       <section className="card bk-status" aria-labelledby="bk-places-h">
         <h2 id="bk-places-h">Backups</h2>
         <div className="bk-head">
@@ -313,6 +317,14 @@ export function BackupsSettings({ c }: { c: Console }) {
                   {t.checkedAt ? ` · tested ${fmtTime(t.checkedAt)}` : ''}
                   {t.lastCheckAt ? ` · verified ${fmtTime(t.lastCheckAt)}` : ''}
                 </p>
+                {t.repo === 'ready' && (
+                  <p className="muted small">
+                    A run that was cut off leaves this place locked. Harbor clears such a lock before its next run, once it is 30 minutes old. Unlock does it now, unless a backup may still be running there.{' '}
+                    <button className="btn ghost small" disabled={busy === t.id} onClick={() => void act(t.id, () => api.unlockBackupTarget(t.id), `${t.name} is not locked.`)} aria-label={`Unlock ${t.name}`}>
+                      Unlock
+                    </button>
+                  </p>
+                )}
                 {t.repo === 'ready' && <FoundApps target={t} instances={c.data.instances} onAction={(a) => void c.start(a)} />}
                 <RemovePlace target={t} onRemoved={(n) => (setMsg(n), void load())} />
               </details>
@@ -373,12 +385,12 @@ export function BackupsSettings({ c }: { c: Console }) {
                   ) : !enabled ? (
                     <span className="muted">Not backed up</span>
                   ) : last && last.state === 'succeeded' ? (
-                    <span className="ok-text">
-                      <CheckIcon /> Up to date <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
+                    <span className={notIncludedText(a) ? 'warn-text' : 'ok-text'}>
+                      {!notIncludedText(a) && <CheckIcon />} {upToDateText([a])} <span className="muted">· {fmtTime(last.finishedAt ?? last.startedAt)}</span>
                     </span>
                   ) : last && last.state !== 'running' ? (
                     <span title={last.message ?? undefined}>
-                      <Pill tone={runTone(last.state)}>{RUN_LABEL[last.state] ?? last.state}</Pill> <span className="muted">{fmtTime(last.finishedAt ?? last.startedAt)}</span>
+                      <Pill tone={runTone(last.state)}>{runLabel(last)}</Pill> <span className="muted">{fmtTime(last.finishedAt ?? last.startedAt)}</span>
                     </span>
                   ) : (
                     <span className="warn-text">{o.policy.paused ? 'On · first backup when you press Back up now' : `On · first backup ${fmtTime(a.nextAt)}`}</span>
@@ -386,11 +398,13 @@ export function BackupsSettings({ c }: { c: Console }) {
                 </span>
                 <span className="bk-act">
                   {enabled && !l && (
-                    <button className="btn small" disabled={busy === a.instanceId} onClick={() => void act(a.instanceId, () => api.backupNow(a.instanceId), `${a.name} queued.`)} aria-label={`Back up ${a.name} now`}>
+                    <button className="btn small" disabled={busy === a.instanceId} onClick={() => void act(a.instanceId, () => api.backupNow(a.instanceId), `${a.name} queued.`)} aria-label={`Back up now: ${a.name}`}>
                       Back up now
                     </button>
                   )}
                 </span>
+                {enabled && !l && last && ['partial', 'failed'].includes(last.state) && last.message && <p className="small muted bk-note">{last.message}</p>}
+                {enabled && notIncludedText(a) && <p className="small warn-text bk-note">{notIncludedText(a)}</p>}
               </li>
             );
           })}
@@ -401,7 +415,7 @@ export function BackupsSettings({ c }: { c: Console }) {
             <ul className="plain small">
               {o.recent.map((r) => (
                 <li key={r.id}>
-                  <Pill tone={runTone(r.state)}>{RUN_LABEL[r.state] ?? r.state}</Pill> {fmtTime(r.startedAt)} · {r.kind === 'backup' ? (r.instanceName ?? 'app') : r.kind === 'prune' ? 'cleanup' : 'check'}
+                  <Pill tone={runTone(r.state)}>{runLabel(r)}</Pill> {fmtTime(r.startedAt)} · {r.kind === 'backup' ? (r.instanceName ?? 'app') : r.kind === 'prune' ? 'cleanup' : 'check'}
                   {r.downtimeSeconds !== null && r.downtimeSeconds > 0 ? ` · down ${r.downtimeSeconds}s` : ''}
                   {r.bytesAdded ? ` · ${fmtBytes(r.bytesAdded)} sent` : ''}
                   {r.message ? <span className="muted"> · {r.message}</span> : null}
@@ -707,12 +721,13 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
   const enabled = draft?.enabled ?? b.policy.enabled;
   return (
     <section className="backups-panel" aria-label="Backups">
-      <h4>
+      <h3 className="minor">
         Backups{' '}
         <span className="muted small">
           {!b.eligible ? '· not encrypted' : b.policy.enabled ? `· ${b.lastSuccessAt ? `last ${fmtTime(b.lastSuccessAt)}` : 'none yet'} · next ${fmtTime(b.nextAt)}` : '· off'}
         </span>
-      </h4>
+      </h3>
+      {notIncludedText(b) && <p className="small warn-text">{notIncludedText(b)}</p>}
       {!b.eligible ? (
         <p className="small muted">{b.reason}</p>
       ) : places.length === 0 ? (
@@ -758,7 +773,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
                 Use the global time
               </button>
             )}
-            <button className="btn small" disabled={working || chosen.size === 0} onClick={() => void api.backupNow(inst.id).then((x) => (setB(x), setMsg('Queued. It runs as soon as no other app is being backed up.')), (e) => setError(errText(e)))} aria-label={`Back up ${inst.name} now`}>
+            <button className="btn small" disabled={working || chosen.size === 0} onClick={() => void api.backupNow(inst.id).then((x) => (setB(x), setMsg('Queued. It runs as soon as no other app is being backed up.')), (e) => setError(errText(e)))} aria-label={`Back up now: ${inst.name}`}>
               Back up now
             </button>
           </div>
@@ -781,7 +796,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
       {(b.eligible || b.points.length > 0) && (
       <>
       <div className="row between wrap">
-        <h4>Restore points</h4>
+        <h3 className="minor">Restore points</h3>
         <button className="btn ghost small" onClick={() => void load(true)}>
           Refresh
         </button>
@@ -808,7 +823,7 @@ export function AppBackupsPanel({ inst, onAction }: { inst: InstanceSummary; onA
         <ul className="plain small">
           {b.runs.slice(0, 5).map((r) => (
             <li key={r.id}>
-              <Pill tone={runTone(r.state)}>{RUN_LABEL[r.state] ?? r.state}</Pill> {fmtTime(r.startedAt)}
+              <Pill tone={runTone(r.state)}>{runLabel(r)}</Pill> {fmtTime(r.startedAt)}
               {r.downtimeSeconds !== null && r.downtimeSeconds > 0 ? ` · paused ${r.downtimeSeconds}s` : ''}
               {r.message && r.state !== 'succeeded' ? <span className="muted"> · {r.message}</span> : null}
             </li>
@@ -833,9 +848,9 @@ export function BackupPlaces({ onAdded }: { onAdded?: () => void }) {
   const installed = (id: string) => o.targets.filter((t) => t.packageId === id).length;
   return (
     <section aria-labelledby="store-backup-h" className="git-sources">
-      <h3 id="store-backup-h">Backup places</h3>
+      <h2 id="store-backup-h">Backup places</h2>
       <p className="muted small">Where your apps' backups go. Add as many as you like; each app picks its own.</p>
-      {card && <RecoveryCard words={card} title="Your Harbor recovery key" note="It opens every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
+      {card && <RecoveryCard harbor words={card} title="Your Harbor recovery key" note="It opens every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
       {msg && (
         <p className="notice small" role="status">
           {msg}

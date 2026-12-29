@@ -12,7 +12,9 @@ export type RelayAnswer = { state: 'pending' } | { state: 'done'; sealed: Sealed
 
 export interface GithubRelay {
   readonly base: string;
-  open(id: string, publicKey: string, returnTo: string | null): Promise<void>;
+  // showsCode: this Harbor shows the matching code. The answer says whether the relay's page shows it too (a relay from
+  // before the code does not).
+  open(id: string, publicKey: string, returnTo: string | null, showsCode: boolean): Promise<{ showsCode: boolean }>;
   collect(id: string): Promise<RelayAnswer>;
 }
 
@@ -30,19 +32,29 @@ export function parseRelayAnswer(status: number, body: unknown): RelayAnswer {
   throw relayUnreachable(`answer ${status}`);
 }
 
+function openAnswer(status: number, body: string): { showsCode: boolean } {
+  if (status === 429) throw new HarborError('RATE_LIMITED', 'too many GitHub sign-ins were started from your network', { nextAction: 'Wait a minute and try again, or sign in with a code instead.' });
+  if (status !== 201) throw relayUnreachable(`answer ${status}`);
+  try {
+    return { showsCode: (JSON.parse(body) as { showsCode?: unknown }).showsCode === true };
+  } catch {
+    return { showsCode: false };
+  }
+}
+
 export class HttpRelay implements GithubRelay {
   constructor(
     private readonly fetcher: Fetcher,
     readonly base: string,
   ) {}
-  async open(id: string, publicKey: string, returnTo: string | null): Promise<void> {
+  async open(id: string, publicKey: string, returnTo: string | null, showsCode: boolean): Promise<{ showsCode: boolean }> {
     let r;
     try {
-      r = await this.fetcher.fetch(`${this.base}/v1/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ id, publicKey, returnTo }), maxBytes: 16 * 1024, timeoutMs: 15_000 });
+      r = await this.fetcher.fetch(`${this.base}/v1/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ id, publicKey, returnTo, ...(showsCode ? { showsCode } : {}) }), maxBytes: 16 * 1024, timeoutMs: 15_000 });
     } catch (e) {
       throw relayUnreachable((e as Error).message);
     }
-    if (r.status !== 201) throw relayUnreachable(`answer ${r.status}`);
+    return openAnswer(r.status, r.body.toString('utf8'));
   }
   async collect(id: string): Promise<RelayAnswer> {
     let r;
@@ -73,11 +85,12 @@ export class FakeRelay implements GithubRelay {
   private env() {
     return { clientId: 'fake', clientSecret: 'fake', callbackUrl: `${this.base}/github/callback`, now: () => Date.now(), fetch: (async () => new Response('{}')) as typeof fetch, store: this.store };
   }
-  async open(id: string, publicKey: string, returnTo: string | null): Promise<void> {
+  async open(id: string, publicKey: string, returnTo: string | null, showsCode: boolean): Promise<{ showsCode: boolean }> {
     if (this.down) throw relayUnreachable('fake relay is down');
-    const r = await handle(new Request(`${this.base}/v1/sessions`, { method: 'POST', body: JSON.stringify({ id, publicKey, returnTo }) }), this.env());
-    if (r.status !== 201) throw relayUnreachable(`answer ${r.status}`);
+    const r = await handle(new Request(`${this.base}/v1/sessions`, { method: 'POST', body: JSON.stringify({ id, publicKey, returnTo, ...(showsCode ? { showsCode } : {}) }) }), this.env());
+    const answer = openAnswer(r.status, await r.text());
     this.opened.push(id);
+    return answer;
   }
   async approve(id: string, token: string): Promise<void> {
     const s = await this.store.get(id);

@@ -7,11 +7,12 @@ import type { Repo } from '../state/repo.js';
 import type { Clock, Ids } from '../util.js';
 import { rfc3339 } from '../util.js';
 import { zeroMachineKey } from '../auth/machine-key.js';
+import { credentialLost } from '../packages/git.js';
 import { unwrapSecretForMachine, wrapSecretForMachine, type MachineWrappedKey } from '../storage/app-home.js';
 import { parseRestrictedYaml } from '../packages/yaml.js';
 import { validateManifestShape } from '../packages/manifest.js';
 import { randomBytes } from 'node:crypto';
-import { b64url, newSealKeys, openSealed } from './seal.js';
+import { b64url, matchCode, newSealKeys, openSealed } from './seal.js';
 import type { GithubRelay } from './relay-client.js';
 import { GITHUB_WEB, UNREACHABLE, harborFolders, installUrl, repoCloneUrl, signedOut, validateRepoFullName, type GithubApi } from './client.js';
 
@@ -36,6 +37,7 @@ interface Flow {
   userCode: string | null;
   verificationUri: string | null;
   authorizeUrl: string | null;
+  matchCode: string | null;
   expiresAt: number; // ms
   intervalSeconds: number;
   nextPollAt: number; // ms
@@ -105,7 +107,12 @@ export class GithubAccounts {
     const mk = this.deps.machineKey.take();
     if (!mk) throw this.locked();
     try {
-      const b = unwrapSecretForMachine(a.token, mk);
+      let b: Buffer;
+      try {
+        b = unwrapSecretForMachine(a.token, mk);
+      } catch {
+        throw credentialLost(`the GitHub sign-in of ${a.login}`, `Sign in to ${a.login} again: App Store → Your own app → GitHub → Add account.`);
+      }
       try {
         return b.toString('utf8');
       } finally {
@@ -162,12 +169,12 @@ export class GithubAccounts {
       if (!app.relayUrl || !this.deps.relay) throw new HarborError('INVALID_STATE', 'this Harbor has no GitHub sign-in relay', { nextAction: 'Sign in with a code instead.' });
       const relayId = b64url(randomBytes(24));
       const keys = await newSealKeys();
-      await this.deps.relay.open(relayId, keys.publicKey, returnTo);
+      const { showsCode } = await this.deps.relay.open(relayId, keys.publicKey, returnTo, true);
       const authorizeUrl = `${GITHUB_WEB}/login/oauth/authorize?${new URLSearchParams({ client_id: app.clientId, redirect_uri: `${app.relayUrl}/github/callback`, state: relayId }).toString()}`;
-      flow = { id: this.deps.ids.uuid(), via: { method: 'relay', relayId, privateKey: keys.privateKey }, userCode: null, verificationUri: null, authorizeUrl, expiresAt: now + 15 * 60_000, intervalSeconds: 2, nextPollAt: now + 2000, state: 'pending', accountId: null, error: null, polling: null };
+      flow = { id: this.deps.ids.uuid(), via: { method: 'relay', relayId, privateKey: keys.privateKey }, userCode: null, verificationUri: null, authorizeUrl, matchCode: showsCode ? await matchCode(relayId, keys.publicKey) : null, expiresAt: now + 15 * 60_000, intervalSeconds: 2, nextPollAt: now + 2000, state: 'pending', accountId: null, error: null, polling: null };
     } else {
       const d = await this.deps.api.startDevice(app.clientId);
-      flow = { id: this.deps.ids.uuid(), via: { method: 'device', deviceCode: d.deviceCode }, userCode: d.userCode, verificationUri: d.verificationUri, authorizeUrl: null, expiresAt: now + d.expiresInSeconds * 1000, intervalSeconds: d.intervalSeconds, nextPollAt: now + d.intervalSeconds * 1000, state: 'pending', accountId: null, error: null, polling: null };
+      flow = { id: this.deps.ids.uuid(), via: { method: 'device', deviceCode: d.deviceCode }, userCode: d.userCode, verificationUri: d.verificationUri, authorizeUrl: null, matchCode: null, expiresAt: now + d.expiresInSeconds * 1000, intervalSeconds: d.intervalSeconds, nextPollAt: now + d.intervalSeconds * 1000, state: 'pending', accountId: null, error: null, polling: null };
     }
     this.flows.set(flow.id, flow);
     return this.flowDto(flow);
@@ -181,7 +188,7 @@ export class GithubAccounts {
     if (!returnTo || !app.relayUrl || !this.deps.relay) return { url: plain };
     const id = b64url(randomBytes(24));
     try {
-      await this.deps.relay.open(id, (await newSealKeys()).publicKey, returnTo);
+      await this.deps.relay.open(id, (await newSealKeys()).publicKey, returnTo, false);
     } catch (e) {
       this.deps.log.warn(`github install link: ${(e as Error).message}; using the plain one`);
       return { url: plain };
@@ -305,7 +312,7 @@ export class GithubAccounts {
 
   private flowDto(f: Flow): GithubSignInDto {
     const a = f.accountId ? this.stored().find((x) => x.id === f.accountId) : undefined;
-    return { id: f.id, method: f.via.method, state: f.state, userCode: f.userCode, verificationUri: f.verificationUri, authorizeUrl: f.authorizeUrl, expiresAt: rfc3339(new Date(f.expiresAt)), intervalSeconds: f.intervalSeconds, account: a ? this.dto(a) : null, error: f.error };
+    return { id: f.id, method: f.via.method, state: f.state, userCode: f.userCode, verificationUri: f.verificationUri, authorizeUrl: f.authorizeUrl, matchCode: f.matchCode, expiresAt: rfc3339(new Date(f.expiresAt)), intervalSeconds: f.intervalSeconds, account: a ? this.dto(a) : null, error: f.error };
   }
   private prune(): void {
     const now = this.deps.clock.now().getTime();

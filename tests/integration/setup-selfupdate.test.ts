@@ -17,12 +17,12 @@ function rawGet(base: string, pathname: string, headers: Record<string, string>)
     req.end();
   });
 }
-import { startHarness, type Harness } from './harness.js';
+import { startHarness, testPort, type Harness } from './harness.js';
 
 describe('first-run setup in the browser (no administrator yet)', () => {
   let h: Harness;
   beforeAll(async () => {
-    h = await startHarness({ noAdmin: true, config: { lan: { enabled: true, port: 18999 } } });
+    h = await startHarness({ noAdmin: true, config: { lan: { enabled: true, port: testPort(999) } } });
   });
   afterAll(async () => h.close());
 
@@ -30,7 +30,7 @@ describe('first-run setup in the browser (no administrator yet)', () => {
     const st = await h.api.expect<SetupStatusDto>(200, 'GET', '/v1/setup', undefined, { authorization: '' });
     expect(st.needed).toBe(true);
     expect(st.lan!.enabled).toBe(true);
-    expect(st.lan!.url).toMatch(/^http:\/\/[a-z0-9-]+\.local:18999\/$/);
+    expect(st.lan!.url).toMatch(new RegExp(`^http://[a-z0-9-]+\\.local:${testPort(999)}/$`));
     expect(st.tailscale!.installed).toBe(true);
     expect(st.version).toBeTruthy();
     // the console's data routes are still closed
@@ -41,6 +41,7 @@ describe('first-run setup in the browser (no administrator yet)', () => {
     const code = writeSetupCode(h.stateDir);
     await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/setup', { code: code === '000000' ? '000001' : '000000', username: 'admin', password: 'a-good-password-123' }, { authorization: '' });
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/setup', { code, username: 'admin', password: 'short' }, { authorization: '' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/setup', { code, username: 'admin', password: 'password1' }, { authorization: '' }); // #61: the first thing anyone tries
     await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/setup', { code, username: '1bad name', password: 'a-good-password-123' }, { authorization: '' });
     const s = await h.api.expect<{ token: string }>(201, 'POST', '/v1/setup', { code: `${code.slice(0, 3)} ${code.slice(3)}`, username: 'carlos', password: 'a-good-password-123', everyAppOnTailscale: true, deviceName: '  Kitchen  server ' }, { authorization: '' });
     expect(s.token).toBeTruthy();
@@ -70,7 +71,7 @@ describe('first-run setup in the browser (no administrator yet)', () => {
     expect(rendered).toMatch(/host_ip: ['"]?0\.0\.0\.0/);
     // the same daemon answers requests that arrive with a LAN Host header
     expect(await rawGet(h.baseUrl, '/healthz', { host: 'harbor.local' })).toBe(200);
-    expect(await rawGet(h.baseUrl, '/v1/setup', { host: 'kitchen-2.local:18999' })).toBe(200);
+    expect(await rawGet(h.baseUrl, '/v1/setup', { host: `kitchen-2.local:${testPort(999)}` })).toBe(200);
     expect(await rawGet(h.baseUrl, '/healthz', { host: 'evil.example.com' })).toBe(403);
     expect(await rawGet(h.baseUrl, '/v1/setup', { host: 'harbor.local', origin: 'http://harbor.local' })).toBe(200);
     expect(await rawGet(h.baseUrl, '/v1/setup', { host: 'harbor.local', origin: 'http://evil.example.com' })).toBe(403);

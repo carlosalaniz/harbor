@@ -63,6 +63,11 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
 
   return (
     <>
+      <p className="reach-hint">
+        <a className="btn on-wallpaper small" href="#/settings/reach">
+          Who can reach my apps?
+        </a>
+      </p>
       <section className="card" aria-label="Tailscale">
         <EveryAppOnTailscale c={c} />
       </section>
@@ -73,7 +78,7 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
             Domains
           </a>
         </div>
-        <p className="muted small">Public HTTPS addresses. The apps themselves keep listening on 127.0.0.1.</p>
+        <p className="muted small">Anyone can open these, wherever they are.</p>
         {apps.length === 0 ? (
           <Empty title="Nothing on the internet" hint="Publish an app on a domain you own and Harbor gets its HTTPS certificate." />
         ) : (
@@ -145,7 +150,7 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
               <li key={e.id} className="row between">
                 <div>
                   <strong>{e.instanceName}</strong>{' '}
-                  <a href={e.url} target="_blank" rel="noopener noreferrer" aria-label={e.url}>
+                  <a href={e.url} target="_blank" rel="noopener noreferrer" title={e.url}>
                     {base === hostOf(e.url) ? `:${e.port}` : shortUrl(e.url)}
                   </a>
                   <Copy text={e.url} />
@@ -176,7 +181,7 @@ export function Publishing({ c, onPublish }: { c: Console; onPublish: (i: Instan
                 {unpublished.map((i) => (
                   <li key={i.id} className="row between">
                     <AppName inst={i} name={i.name} />
-                    <button className="btn" onClick={() => onPublish(i)} aria-label={`Publish ${i.name}`}>
+                    <button className="btn" onClick={() => onPublish(i)} aria-label={`Add a domain: publish ${i.name}`}>
                       Add a domain…
                     </button>
                   </li>

@@ -1,4 +1,9 @@
-# Future context: Nextcloud with a document server (not implemented)
+# Not built: on purpose, or for later
+
+What Harbor does not do, with the reasons. Newer notes are further down. The first part is from September 2026 and is
+kept as history: Nextcloud has been in the App Store since then.
+
+## Future context: Nextcloud with a document server (not implemented)
 
 TDD.md section 14 describes a later goal: installing Nextcloud together with a browser document
 server (ONLYOFFICE Docs or Collabora Online). **Nothing of it is implemented, provisioned or
@@ -13,7 +18,7 @@ added for it. This note records how the current code already leaves room for it,
 | Multiple services, declared volumes, named endpoints per package | Manifest `deployment.services`, `storage[]`, `endpoints{}` are maps keyed by ID; n8n already has two services and two volumes. No one-container/one-port assumption in the engine. |
 | Browser URLs separate from container/host targets | State stores `hostPort`; `browserUrlFor()` in `src/config.ts` is the only place that renders `http://localhost:<port>/`. Readiness probes `127.0.0.1:<hostPort>`. A future proxy changes that one rendering/access function, not packages. |
 | Secrets referenced by instance + secret ID | `secrets/<id>` files under the instance directory; bindings are manifest data. No global "office password" concept exists. |
-| Validation/rendering separate from lifecycle I/O | `src/packages/*` and `src/planner/*` are pure; only `src/docker/*` and `src/lifecycle/runner.ts` perform I/O. |
+| Validation/rendering separate from lifecycle I/O | `src/packages/*` and `src/planner/*` are pure; only `src/docker/*` and `src/lifecycle/runner.ts` with the steps it runs (`src/lifecycle/operations/*`) perform I/O. |
 | Readiness distinct from user setup | `installState`/`readiness` vs. the manifest `setup` guidance shown separately in UI/CLI. A landing page answering HTTP is never treated as "integration works". |
 
 ## What a future integration would still need (deliberately not built)
@@ -44,7 +49,7 @@ Reviewed the implementation against the four points; no code change was needed.
 
 1. **Services/volumes/endpoints are package data keyed by identity** — `src/planner/render.ts` iterates `compose.services`, `manifest.storage[]` and `manifest.endpoints{}`; the runner records resources per `(instanceId, kind, role)` (`resources` table). There is no "web container" assumption; n8n's two services already flow through it.
 2. **Browser URLs are distinct from internal targets** — state holds `hostPort`; `browserUrlFor()` (`src/config.ts`) is the single rendering point used by DTOs and the `configuration` binding; readiness targets `127.0.0.1:<hostPort>` (`src/lifecycle/readiness.ts`). A proxy would change that function and the access policy, not packages.
-3. **Instance-owned removal and instance-scoped secrets do not assume unique product names** — every Docker resource is matched by `io.harbor.preview/instance=<uuid>` before mutation (`src/lifecycle/runner.ts`), volumes carry per-instance ownership tokens, secrets live under `instances/<uuid>/secrets/`. Two n8n instances coexist with distinct keys (live evidence A11).
+3. **Instance-owned removal and instance-scoped secrets do not assume unique product names** — every Docker resource is matched by `io.harbor.preview/instance=<uuid>` before mutation (`src/lifecycle/operations/*`), volumes carry per-instance ownership tokens, secrets live under `instances/<uuid>/secrets/`. Two n8n instances coexist with distinct keys (live evidence A11).
 4. **Runtime/readiness is distinct from setup** — `installState`/`readiness` come only from container state and the HTTP probe; the manifest `setup` block renders as separate guidance in `InstanceDetail.setup` and the UI ("Harbor did not create any account in this application").
 
 ## Catalog and storage follow-ups (recorded 2026-09-14)
@@ -81,7 +86,7 @@ disks), migration assistant, language settings.
 Harbor should HELP mount, format and partition EXTERNAL devices (never the system disk, never
 implicitly). Bring-your-own-folder stays mount-only; this is a separate advanced flow behind the
 Advanced tools acknowledgement. **Update 2026-09-20: the mount half is now built and the hardware
-blocker is gone** — a physical Ubuntu box (home-server) with a USB stick is available, and
+blocker is gone** — a physical test machine with a USB stick is available, and
 decision 88 ships enumerate + mount/unmount at `/mnt/<label>` with insert/remove notifications,
 missing-folder warnings, and the `.harbor-bind.json` marker; decisions 89–90 add the drive guard
 (app-generated identity, auto-stop, adopt), auto-mount on insert and auto-start on return

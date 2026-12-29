@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { InstanceSummary, PackageImportResultDto } from '../../src/contracts/api.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { FakeAdvertPublisher } from '../../src/advertise/publisher.js';
-import { freePort, startHarness, type Harness } from './harness.js';
+import { freePort, startHarness, testRange, type Harness } from './harness.js';
 
 const MANIFEST = `apiVersion: harbor/v1alpha1
 kind: Application
@@ -55,7 +55,7 @@ describe('LAN announcements (decision 200)', () => {
   const pub = new FakeAdvertPublisher();
   let first: InstanceSummary;
   beforeAll(async () => {
-    h = await startHarness({ portRange: { from: 18400, to: 18430 }, config: { lan: { enabled: true, port: await freePort() } }, overrides: { advertise: pub } });
+    h = await startHarness({ portRange: testRange(400, 430), config: { lan: { enabled: true, port: await freePort() } }, overrides: { advertise: pub } });
     await h.api.expect<PackageImportResultDto>(201, 'POST', '/v1/packages', { fileName: 'panel.zip', dataUrl: `data:application/zip;base64,${writeZip({ 'manifest.yaml': MANIFEST, 'compose.yaml': COMPOSE }, { folder: 'panel' }).toString('base64')}` });
   });
   afterAll(async () => h.close());

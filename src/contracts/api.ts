@@ -92,6 +92,9 @@ export interface InternetDto {
   allApps: boolean;
   // decision 208: the package allows only the VPN (or offline); direct is never offered
   requireVpn?: boolean;
+  // Harbor cannot read the file with the operator's choice, or its copy of the package: the values above are the last
+  // ones it read (offline when it never read any), until the operator chooses again or the file can be read
+  unreadable?: 'choice' | 'package';
 }
 // Spaces (decision 202): named groups of apps on Home; `shared` puts every service of every member on one private
 // network under the names Harbor gives (`<app>`, `<app>-<service>`).
@@ -291,6 +294,12 @@ export interface ExposureDto {
   isPrimary: boolean;
 }
 
+export interface AppRecoveryDto {
+  message: string;
+  // location: for a move; runId and targetId: for a restore
+  actions: { kind: 'reinstall' | 'restart' | 'seal' | 'move' | 'restore' | 'remove' | 'purge'; label: string; location?: { dir: string }; runId?: string; targetId?: string }[];
+}
+
 export interface InstanceSummary {
   id: string;
   name: string;
@@ -314,6 +323,8 @@ export interface InstanceSummary {
   hasRetainedData: boolean;
   // a newer revision of this app's package is available (bundled catalog after a Harbor upgrade, or an uploaded package)
   updateAvailable: { revision: string; version: string | null; releaseNotes: string | null } | null;
+  // #53: an update that waits for the backup made before it, or that stopped because that backup did not succeed
+  updateAfterBackup?: UpdateAfterBackupDto;
   // launcher customisation (Customize… in the app drawer); null = package defaults
   displayName: string | null;
   customIcon: { kind: 'glyph'; glyph: string; color: string } | { kind: 'image'; url: string } | null;
@@ -327,6 +338,9 @@ export interface InstanceSummary {
   // removed, unmounted, or swapped). The app is stopped; Start is refused
   // until the right folder is back or the operator adopts the new one.
   needsDrive: { path: string; purpose: string; detail: string } | null;
+  // set when the last change to this app failed or was cut short: what happened, and what settles it (first = primary).
+  // Each action is a plan of that kind (reviewed like any other). null = nothing to settle.
+  recovery?: AppRecoveryDto | null;
   // install-location apps: the encrypted home on the drive (null = system disk).
   // state locked means this machine cannot read it yet (BFU or foreign drive).
   home: AppHomeDto | null;
@@ -347,8 +361,21 @@ export interface InstanceSummary {
   apiOnly: boolean;
   // decision 195: the app's one Harbor login (absent on a removed app and on an app with no web endpoint)
   login?: AppLoginDto;
+  // what the installed release says about its own login (absent on a removed app)
+  access?: PackageAccessDto;
   // decision 200: endpoints the package announces on the LAN with DNS-SD (absent when it announces none)
   announce?: AnnounceDto[];
+}
+
+// #53: "Back up first". backing-up: the update to `revision` starts by itself when the backup succeeded; held: it did
+// not (message says why), nothing was changed and a person decides; started: the update is operation `operationId`.
+export interface UpdateAfterBackupDto {
+  instanceId: string;
+  revision: string;
+  state: 'backing-up' | 'held' | 'started';
+  message: string | null;
+  operationId: string | null;
+  since: string;
 }
 
 // Decision 200: one endpoint's LAN announcement. announced = avahi confirmed it under `name`; off = Harbor does not
@@ -388,6 +415,13 @@ export interface LoginChange {
   password?: true;
 }
 
+// Harbor 0.58.0: what the package says about the app's own login (`access` in the manifest). unknown = it does not say.
+export interface PackageAccessDto {
+  ownLogin: 'account' | 'first-visitor' | 'optional' | 'none' | 'unknown';
+  askByDefault: boolean; // a new install puts Harbor's password in front unless the request says login: false
+  keepPrivate: boolean; // no public address (a domain or your own proxy) is accepted for it
+}
+
 // decision 195: the app's one Harbor login, as the app page shows it (the password itself only through /login/reveal)
 export interface AppLoginDto {
   on: boolean;
@@ -395,7 +429,7 @@ export interface AppLoginDto {
   hasPassword: boolean;
   endpoints: string[]; // the web endpoints behind it
   open: string[]; // web endpoints the package keeps open for their own clients
-  ownLogin: boolean; // the package has its own accounts (setup or a provisioned admin)
+  ownLogin: boolean; // the package says the app always asks for its own login (PackageAccessDto says which kind)
 }
 
 export interface LinkChoice {
@@ -426,11 +460,10 @@ export interface NetworkHttpsDto {
   caLimited?: boolean;
   // Decision 116: apps whose only HTTPS address is the secure LAN one (they stop working when it is
   // turned off), and running apps that must be restarted to pick up a change of addresses.
-  // (only on GET/PUT /v1/network/https; the system DTO's copy omits them)
   breaksWhenOff?: string[];
   restartToApply?: string[];
   // Decision 167: running apps whose ports follow the HTTPS-only switch only after a restart (still open on
-  // plain http while it is on; secure address only while it is off). Same GET/PUT-only rule as above.
+  // plain http while it is on; secure address only while it is off).
   rebindToApply?: string[];
 }
 
@@ -511,6 +544,9 @@ export interface GithubSignInDto {
   userCode: string | null;
   verificationUri: string | null;
   authorizeUrl: string | null;
+  // relay: getharbor.app shows this code too, so the person sees that the page belongs to this Harbor (null = device,
+  // or a relay that shows none)
+  matchCode: string | null;
   expiresAt: string;
   intervalSeconds: number;
   account: GithubAccountDto | null;
@@ -616,6 +652,9 @@ export interface AppHomeDto {
   // false only for homes installed before sealing worked: the next Start
   // seals their data in place (one-time migration).
   sealed: boolean;
+  // parts of its data that are still in plain Docker volumes: not encrypted, in no backup (an update by a Harbor before
+  // 0.58 made them). A `seal` plan moves them into the home. Absent when there are none
+  notEncrypted?: string[];
 }
 
 export interface StorageClaimDto {
@@ -661,6 +700,10 @@ export interface PlanDto {
   notes: string[];
   // update plans: what changes between the installed release and the new one
   update?: { fromRevision: string; toRevision: string; fromVersion: string | null; toVersion: string | null; images: { service: string; from: string; to: string }[]; newSecrets: string[]; newStorage: string[]; newEndpoints: string[]; releaseNotes: string | null };
+  // install plans: the app also gets an address on the tailnet once it runs (the review says who can reach it)
+  onTailnet?: boolean;
+  // issue #71: an API token made it and only a person may approve it
+  approval?: PlanApprovalDto;
   exposure?: { endpointId: string; via: ExposureVia; url: string; protection: 'none' | 'basic'; makePrimary: boolean; credentials?: { username: string; password: string } };
 }
 
@@ -678,14 +721,55 @@ export interface OperationDto {
   queuedAction: boolean;
   // decision 183: a person may cancel it now (waiting, not picked yet, not queued by Harbor to protect something)
   cancellable: boolean;
+  /** Finished: succeeded, failed, needs_action or cancelled. Not finished: queued, applying or verifying. */
   state: OperationState;
   phase: string;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
   error: { code: string; message: string; nextAction: string } | null;
-  result: Record<string, unknown> | null;
+  /** What came out of it; null until it succeeds (or was rolled back). */
+  result: OperationResultDto | null;
   events: EventDto[];
+}
+
+// What a finished operation reports. Which fields are there depends on the kind of operation.
+export interface OperationResultDto {
+  instanceId: string;
+  name: string;
+  /** The address that opens the app (install), or the address just published (expose). */
+  url?: string;
+  exposureId?: string;
+  /** degraded: published, but it did not answer yet. */
+  exposureState?: 'active' | 'degraded';
+  /** A login made for you. Shown once. */
+  credentials?: { username: string; password: string };
+  credentialsLabel?: string;
+  credentialsNote?: string;
+  /** Generated values that are shown once. */
+  shownOnce?: { id: string; label: string; value: string }[];
+  /** 12 words that open this one app. Shown once. */
+  recoveryKey?: string;
+  recoveryNote?: string;
+  /** The Harbor recovery key: 12 words that open every app this Harbor encrypts. Shown once, when it is first made. */
+  installationRecoveryKey?: string;
+  installationRecoveryNote?: string;
+  // update
+  fromRevision?: string;
+  toRevision?: string;
+  /** true: it failed, and the app runs as it did before. */
+  rolledBack?: boolean;
+  // backup
+  downtimeMs?: number;
+  places?: number;
+  failed?: string[];
+  // restore: the time of the restore point, and where the data from before it is kept
+  restoredFrom?: string;
+  previous?: string;
+  /** Uninstalled completely, but the data in these folders was not deleted: its drive was not connected. */
+  notDeleted?: string[];
+  /** repair of a restore or an update that was cut short: one sentence that says which side the app runs on now. */
+  outcome?: string;
 }
 
 // GET /v1/operations (decision 183): the queue. `active` in run order (the running one first); `recent` finished,
@@ -693,6 +777,13 @@ export interface OperationDto {
 export interface OperationQueueDto {
   active: OperationDto[];
   recent: OperationDto[];
+}
+
+// GET /v1/catalog/:id/readme: the package's own notes, plain text (Markdown source; never HTML)
+export interface PackageReadmeDto {
+  id: string;
+  revision: string;
+  text: string;
 }
 
 export interface CatalogItemDto {
@@ -708,7 +799,11 @@ export interface CatalogItemDto {
   requiresHttps: boolean; // decision 116: needs an HTTPS main address in LAN mode
   // decision 195: the app's one login as the package decides it; null = no web endpoint
   login: { locked: 'required' | 'never' | null; ownLogin: boolean } | null;
-  presentation: { tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
+  // what the package says about its own login (absent when Harbor cannot read the package)
+  access?: PackageAccessDto;
+  // the install test of this revision (`qualification: passed`): when, and with which Harbor (null = not recorded)
+  installTest?: { date: string; harbor: string | null };
+  presentation: { keywords?: string[]; recommended?: true; tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
   // apps that ship with a fixed login (not generated by Harbor); shown with a "change it" warning
   defaultCredentials: { username: string; password: string; note: string | null } | null;
   setup: boolean;
@@ -750,7 +845,7 @@ export interface SystemDto {
   // https://harbor.local/ (plus <hostname>.local) with a Harbor-minted local
   // CA the operator trusts once per device. Apps get one secure address each.
   network: {
-    https: { enabled: boolean; httpsOnly: boolean; url: string | null; fingerprint: string | null; expiresAt: string | null; hosts: string[] }; // httpsOnly: decision 167
+    https: NetworkHttpsDto;
   };
   update: SelfUpdateStatusDto;
   docker: { available: boolean; observedAt: string | null; version: string | null; error: string | null };
@@ -761,6 +856,7 @@ export interface SystemDto {
   // (an app home that unlocks with it, or a backup place). A session that outlived the restart shows the
   // lock screen, which types the password once (POST /v1/account/unlock) instead of logging out and in.
   unlockNeeded: boolean;
+  recovery: RecoveryStatusDto; // the Harbor recovery key (12 words)
   // Decision 193: developer mode lets packages that are not from the official catalog ask for the trusted-only
   // permissions (privileged, binder); the console shows a banner while it is on.
   developerMode: DeveloperModeDto;
@@ -773,12 +869,6 @@ export interface DeveloperModeDto {
   // installed apps holding a trusted-only permission without coming from the official catalog
   untrustedApps: string[];
 }
-export const DEVELOPER_MODE_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['enabled', 'since', 'untrustedApps'],
-  properties: { enabled: { type: 'boolean' }, since: { type: ['string', 'null'] }, untrustedApps: { type: 'array', items: { type: 'string' } } },
-} as const;
 
 export interface PlatformToolDto {
   id: string;
@@ -792,12 +882,20 @@ export interface PlatformToolDto {
   // provider facts (tailscale: node dns name / tailnet; proxy: public address) for the UI
   facts?: Record<string, string | boolean | null>;
   // one-click install from the console (cockpit/portainer only): the root oneshot's progress
-  install?: { state: 'requested' | 'installing' | 'succeeded' | 'failed'; message: string; at: string } | null;
+  install?: { tool: string; state: 'requested' | 'installing' | 'succeeded' | 'failed'; message: string; at: string } | null;
 }
 
 export interface SessionDto {
   token: string;
   expiresAt: string;
+  // this browser's device mark: send it back as `device` with the next login, so failed logins of others do not lock
+  // this browser out. It opens nothing by itself.
+  device: string;
+}
+
+// POST /v1/account/confirm: until when this session, from this address, may do what answers CONFIRM_PASSWORD
+export interface ConfirmPasswordDto {
+  confirmedUntil: string;
 }
 
 export interface SessionInfoDto {
@@ -808,6 +906,43 @@ export interface SessionInfoDto {
   current: boolean;
 }
 
+// ---- API tokens (issue #71): how a script or an AI agent uses Harbor without the administrator password
+// read = see apps, operations, the catalog and the machine; plan = make plans, which change nothing;
+// operate = also submit plans. They add up: a token has exactly the ones it was made with.
+export type TokenScope = 'read' | 'plan' | 'operate';
+export const TOKEN_SCOPES: readonly TokenScope[] = ['read', 'plan', 'operate'];
+// Every token starts with this, so that secret scanners can find one that leaked.
+export const TOKEN_PREFIX = 'harbor_pat_';
+export const TOKEN_MAX_DAYS = 365;
+// The actor on a token's plans and operations. ':' cannot be in a login name, so no person can have it.
+export const tokenActor = (name: string): string => `token:${name}`;
+export const tokenNameOf = (actor: string): string | null => (actor.startsWith('token:') ? actor.slice('token:'.length) : null);
+
+export interface ApiTokenDto {
+  id: string;
+  name: string;
+  scopes: TokenScope[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null; // to the minute
+  expired: boolean; // it opens nothing any more; it stays listed until it is revoked or replaced
+}
+// POST /v1/tokens: the only answer that holds the token itself
+export interface NewApiTokenDto extends ApiTokenDto {
+  token: string;
+}
+// A plan a token made that only a person may approve. GET /v1/plans lists the waiting ones; the token follows its own
+// with GET /v1/plans/{id}.
+export interface PlanApprovalDto {
+  tokenName: string;
+  what: string; // e.g. "Update Immich"
+  why: string; // why a person has to approve it
+  state: 'waiting' | 'approved' | 'declined' | 'expired' | 'replaced';
+  operationId: string | null; // approved: the operation that carries it out
+  replacedBy: string | null; // replaced: the newer plan that waits instead (the app changed meanwhile, or the token asked again)
+}
+
+// code: see ERROR_CODES in src/errors.ts; new codes may be added
 export interface ApiErrorBody {
   // reason (issue #18): a typed discriminant within a code (see ERROR_REASONS in src/errors.ts); absent from older daemons
   error: { code: string; message: string; nextAction: string; operationId?: string; details?: string[]; reason?: string };
@@ -819,20 +954,19 @@ export interface InstallLocationRequest {
   // {manifest.json, vault/}) is created inside it at apply time (decision 97:
   // enforced <candidate>/<packageId> nesting; the instance name is not part
   // of the dir because the unique -2 suffix is only known at plan time).
-  dir: string;
-  // Encrypt the whole app home. Required for removable drives (the drive is
-  // portable, so its contents must be sealed); optional for the Harbor data
-  // folder (the system disk is not portable, so the default is Harbor's own
-  // key — silent unlock, no passphrase to remember). Shown once at install;
-  // a custom passphrase (or recovery key) is the only way to adopt on
-  // another machine.
+  // Absent = the Harbor data folder (<data folder>/harbor-apps/<package>).
+  dir?: string;
+  // The app's own passphrase. Absent = Harbor's own key: it unlocks at login
+  // here, and the Harbor recovery key opens it on another machine.
   passphrase?: string;
 }
 export type PlanRequest =
   // internet (decision 184): the operator's choice for the new app (absent = the package's default)
   // tailnet (decision 186): Also on Tailscale — an address on the tailnet once it runs (absent = what Every app on
   // Tailscale says; false keeps it off while that is on). Not the main address: that is `main`.
-  | { kind: 'install'; packageId: string; name?: string; storage?: Record<string, { hostPath: string }>; location?: InstallLocationRequest; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
+  // location: absent = encrypted in the Harbor data folder (the same from the console, the CLI and the API);
+  // null = asked for without encryption, on plain Docker volumes
+  | { kind: 'install'; packageId: string; name?: string; storage?: Record<string, { hostPath: string }>; location?: InstallLocationRequest | null; main?: InstallMainAddress; links?: Record<string, LinkChoice>; internet?: InternetMode; tailnet?: boolean; login?: boolean }
   | { kind: 'start' | 'stop' | 'restart' | 'remove' | 'reinstall' | 'purge'; instanceId: string }
   | { kind: 'update'; instanceId: string; storage?: Record<string, { hostPath: string }>; links?: Record<string, LinkChoice> }
   // decisions 125/126: secrets listed in `secrets` are replaced by the values the submission carries;
@@ -1008,11 +1142,11 @@ export interface SystemHostDto {
   gpu?: GpuDto;
 }
 
-// ---- diagnostics bundle for beta testers (`harbor diagnostics`): versions,
-// host facts, redacted instance summary, disk/mounts. Never carries secrets,
-// tokens, passphrases, credentials, or provider responses — safe to paste
-// into a bug report.
+// ---- diagnostics bundle for bug reports (`harbor diagnostics`): versions, host facts, instance summary, disk/mounts,
+// log tail. Names, addresses, repositories, own folders and secrets are replaced by labels ([app-1], #65); `privacy`
+// says what was replaced and what is still in it.
 export interface DiagnosticsDto {
+  privacy: { masked: string; contains: string[] };
   sampledAt: string;
   version: string;
   installationId: string;
@@ -1044,7 +1178,9 @@ export interface PackageImportResultDto {
 export interface SelfUpdateStatusDto {
   current: string;
   latest: { version: string; publishedAt: string | null; notes: string | null; url: string | null } | null;
-  available: boolean; // a newer release whose archive, SHA256SUMS and SHA256SUMS.sig are all published
+  // a newer release whose archive, SHA256SUMS and SHA256SUMS.sig are all published (or the running one again, when its
+  // own update was cut off before it finished)
+  available: boolean;
   // a newer release that cannot be installed yet (its files are still being uploaded), in plain words; else null
   pending?: string | null;
   checkedAt: string | null;
@@ -1065,22 +1201,6 @@ export interface CatalogStatusDto {
   checkedAt: string | null; // last check since the daemon started
   error: string | null; // why the last check failed (the active catalog is unchanged)
 }
-// Route response schema (fastify serialises with it; keep it in step with the interface above).
-export const CATALOG_STATUS_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['source', 'serial', 'commit', 'createdAt', 'origin', 'packages', 'checkedAt', 'error'],
-  properties: {
-    source: { type: ['string', 'null'] },
-    serial: { type: 'integer' },
-    commit: { type: ['string', 'null'] },
-    createdAt: { type: ['string', 'null'] },
-    origin: { type: 'string', enum: ['bundled', 'downloaded'] },
-    packages: { type: 'integer' },
-    checkedAt: { type: ['string', 'null'] },
-    error: { type: ['string', 'null'] },
-  },
-} as const;
 
 // ---- first-run setup (no administrator yet)
 // GET /v1/setup is open (no token). Decision 169: once an administrator exists it answers only `needed: false`
@@ -1096,9 +1216,7 @@ export interface SetupStatusDto {
   // decision 164: the console on plain http probes these https hosts and moves there when the browser trusts the certificate
   https: { enabled: boolean; hosts: string[] };
 }
-export interface SetupResultDto {
-  token: string;
-  expiresAt: string;
+export interface SetupResultDto extends SessionDto {
   // The Harbor recovery key: 12 words, shown once by the wizard and never
   // again. It opens every app this Harbor encrypts, on any machine.
   recoveryKey: string;
@@ -1122,7 +1240,7 @@ export interface SecurityDto {
   // The Harbor recovery key: when it was issued, never the words themselves.
   // Null on an installation that predates it; the next encrypted install
   // mints one and shows it once.
-  recoveryKey: { createdAt: string } | null;
+  recoveryKey: { createdAt: string; state: 'words-needed' | 'unconfirmed' | 'confirmed' } | null;
 }
 export interface RecoveryKeyRotationDto {
   recoveryKey: string; // the new 12 words, shown once
@@ -1142,6 +1260,22 @@ export interface RecoveryKeyCheckDto {
   // opens null = its folder cannot be read right now (drive unplugged). Empty when the words are malformed.
   apps: { instanceId: string; name: string; opens: boolean | null }[];
 }
+// After `harbor enroll --reset`: the 12 words, typed once, open the encrypted apps and backup places again.
+export interface RecoveryReconnectDto {
+  // ready: opens by itself at login. own-passphrase: opens with its own passphrase, as before. other-words: these words
+  // do not open it. unreachable: its folder or place did not answer now.
+  apps: { instanceId: string; name: string; state: 'ready' | 'own-passphrase' | 'other-words' | 'unreachable' }[];
+  places: { targetId: string; name: string; state: 'ready' | 'other-words' | 'unreachable' }[];
+}
+export interface RecoveryStatusDto {
+  // none: not made yet (the first encrypted app makes it). words-needed: the password was reset; type the words once.
+  // unconfirmed: nobody said yet that the words are written down; recovery-key/show gives them again, with the password.
+  key: 'none' | 'words-needed' | 'unconfirmed' | 'confirmed';
+  setup: boolean; // the setup wizard made it and it is unconfirmed: the console shows it after the next login
+}
+export interface RecoveryKeyShownDto {
+  recoveryKey: string; // the 12 words
+}
 export interface PassphraseCheckDto {
   opens: boolean; // the secret opens this app: its passphrase, its own 12 words or the Harbor recovery key
 }
@@ -1159,7 +1293,7 @@ export interface InstanceLogsDto {
 // WebSocket /v1/terminal: first client message {type:'auth', token, cols, rows}; then {type:'input', data} /
 // {type:'resize', cols, rows}; server sends binary frames (terminal bytes) and JSON {type:'ready'|'exit'|'error'}.
 export type TerminalClientMessage = { type: 'auth'; token: string; cols: number; rows: number } | { type: 'input'; data: string } | { type: 'resize'; cols: number; rows: number };
-export type TerminalServerMessage = { type: 'ready' } | { type: 'exit'; code: number | null; reason: string } | { type: 'error'; message: string };
+export type TerminalServerMessage = { type: 'ready' } | { type: 'exit'; code: number | null; reason: string } | { type: 'error'; message: string; code?: string }; // code CONFIRM_PASSWORD: confirm the password, then connect again
 
 // ---- app backups (decisions 149–154)
 export interface BackupRetentionDto {
@@ -1191,7 +1325,7 @@ export interface BackupAppPolicyDto {
 export interface BackupTargetFieldDto {
   id: string;
   label: string;
-  type: 'text' | 'secret' | 'textarea' | 'number';
+  type: 'text' | 'secret' | 'textarea' | 'number' | 'folder'; // folder: a path on this machine
   required: boolean;
   default: string | null;
   hint: string | null;
@@ -1236,6 +1370,7 @@ export interface BackupRunTargetDto {
   snapshotId: string | null;
   bytesAdded: number | null;
   error: string | null;
+  partial?: boolean; // this place took the backup, but some files could not be read and are not in it
 }
 export interface BackupRunDto {
   id: string;
@@ -1273,6 +1408,10 @@ export interface BackupAppDto {
   nextAt: string | null;
   lastRun: BackupRunDto | null;
   lastSuccessAt: string | null;
+  // folders of your own this app uses (bring your own folder): no backup holds them. Absent when it uses none
+  notIncluded?: string[];
+  // parts of an encrypted app that are not encrypted (AppHomeDto.notEncrypted): no backup holds them either
+  notEncrypted?: string[];
 }
 export interface BackupActivityDto {
   instanceId: string;

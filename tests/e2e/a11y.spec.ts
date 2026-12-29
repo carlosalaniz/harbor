@@ -1,0 +1,470 @@
+import { AxeBuilder } from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.js';
+import { SETUP_PORT } from './halves.js';
+
+// Issues #60 and #61: every main page has no serious or critical axe finding in light and dark, the keyboard reaches
+// everything, and the words before a decision are true. Runs after ui-manage.spec.ts on the same daemon, or alone.
+const ADMIN = { username: 'admin', password: 'e2e-fixture-password' };
+const SETUP_URL = `http://localhost:${SETUP_PORT}`;
+const APP = 'Uptime Kuma';
+const APP_ID = 'uptime-kuma';
+
+async function login(page: Page) {
+  await page.goto('/#/home');
+  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
+  await page.getByLabel(/Stay logged in/).uncheck();
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+}
+
+// The tests need one installed app; made through the API so nothing here depends on another spec.
+let instanceId = '';
+let instanceName = '';
+test.beforeAll(async ({ request }) => {
+  const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+  const headers = { authorization: `Bearer ${token}` };
+  type Inst = { id: string; name: string; packageId: string; installState: string; runtime: string };
+  const find = async () => ((await (await request.get('/v1/instances', { headers })).json()) as { items: Inst[] }).items.find((i) => i.packageId === APP_ID && i.installState === 'installed' && i.runtime === 'running');
+  if (!(await find())) {
+    const plan = (await (await request.post('/v1/plans', { headers, data: { kind: 'install', packageId: APP_ID } })).json()) as { id: string };
+    const op = await request.post('/v1/operations', { headers: { ...headers, 'idempotency-key': `a11y-${plan.id}` }, data: { planId: plan.id } });
+    expect(op.ok()).toBe(true);
+  }
+  await expect.poll(async () => Boolean(await find()), { timeout: 30_000 }).toBe(true);
+  const inst = (await find())!;
+  instanceId = inst.id;
+  instanceName = inst.name;
+});
+
+// Reduced motion still runs every colour change as a 0.01 ms transition: a scan in that frame reads the old colour.
+const SETTLED = `new Promise(requestAnimationFrame).then(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null)))).then(() => true)`;
+
+async function findings(page: Page) {
+  await page.evaluate(SETTLED);
+  // the drawn letter of an app without a picture is hidden from screen readers, but this rule reads it as part of the label
+  const NAME_RULE = 'label-content-name-mismatch';
+  const all = await new AxeBuilder({ page }).disableRules([NAME_RULE]).analyze();
+  const names = await new AxeBuilder({ page }).exclude('.icon-btn:has(.monogram)').withRules([NAME_RULE]).analyze();
+  const violations = [...all.violations, ...names.violations];
+  return violations.filter((v) => v.impact === 'serious' || v.impact === 'critical' || v.id === 'heading-order').map((v) => `${v.id}: ${v.nodes.map((n) => `${n.html.slice(0, 160)} (${n.any[0]?.message ?? n.failureSummary ?? ''})`).join(' | ')}`);
+}
+
+// A page that gets its data in the middle of a scan has a button half way from greyed out to ready: look again then.
+// A real finding is still there.
+async function scan(page: Page, where: string) {
+  let bad = await findings(page);
+  if (bad.length) bad = await findings(page);
+  expect.soft(bad, where).toEqual([]);
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`axe, ${scheme}`, () => {
+    // reduced motion: a dialog half way through its fade has half its contrast
+    test.use({ colorScheme: scheme, contextOptions: { reducedMotion: 'reduce' } });
+    test.setTimeout(180_000);
+
+    test(`no serious finding on the main pages (${scheme})`, async ({ page }) => {
+      await page.goto('/#/home');
+      await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+      await scan(page, 'login');
+      await login(page);
+      await expect(page.locator('.icon-tile.instance').first()).toBeVisible();
+      await scan(page, 'home');
+      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Publishing'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
+        await page.goto(`/#/${route}`);
+        await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
+        await scan(page, route);
+      }
+      // #62: an empty Store search, and Harbor not answering
+      await page.goto('/#/store');
+      await page.getByLabel('Search apps').fill('jelyfin');
+      await expect(page.getByText('These are close:')).toBeVisible();
+      await page.route(/\/(v1\/|healthz)/, (route) => route.abort());
+      await expect(page.locator('.down-banner')).toContainText('Trying again…', { timeout: 20_000 });
+      await scan(page, 'store, nothing found, Harbor not answering');
+      await page.unroute(/\/(v1\/|healthz)/);
+      await expect(page.locator('.down-banner')).toBeEmpty({ timeout: 20_000 });
+      await page.goto(`/#/app/${instanceId}`);
+      const app = page.getByRole('dialog');
+      for (const tab of ['Overview', 'Access', 'Network', 'Settings', 'Data']) {
+        await app.getByRole('tab', { name: tab, exact: true }).click();
+        await scan(page, `app page, ${tab}`);
+      }
+      await app.getByRole('button', { name: 'Close dialog' }).click();
+      const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
+      const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
+      const openInstall = async () => {
+        await page.goto('/#/store/jellyfin');
+        const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
+        await expect(install.or(another).first()).toBeVisible();
+        if (await another.isVisible()) await another.click();
+        await expect(install).toBeVisible();
+      };
+      await openInstall();
+      await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
+      await scan(page, 'install page');
+      await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+      await expect(page.getByRole('dialog', { name: 'Review install' })).toBeVisible();
+      await scan(page, 'install review');
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.keyboard.press('/');
+      await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
+      await scan(page, 'search');
+    });
+
+    test(`no serious finding around tokens and the changes they ask for (${scheme})`, async ({ page, request }) => {
+      const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+      const headers = { authorization: `Bearer ${token}` };
+      await request.post('/v1/account/confirm', { headers, data: { password: ADMIN.password } });
+      const made = (await (await request.post('/v1/tokens', { headers, data: { name: `A11y ${scheme}`, scopes: ['read', 'plan'], days: 1 } })).json()) as { id: string; token: string };
+      const asked = await request.post('/v1/plans', { headers: { authorization: `Bearer ${made.token}` }, data: { kind: 'restart', instanceId } });
+      expect(asked.status()).toBe(201);
+      await login(page);
+      const asks = page.getByRole('region', { name: 'A program asks you for a change' });
+      await expect(asks).toBeVisible();
+      await scan(page, 'home, a change waits');
+      await asks.getByRole('button', { name: /^Look at it/ }).click();
+      await expect(page.getByRole('dialog', { name: 'Review restart' })).toContainText(`Asked by A11y ${scheme}`);
+      await scan(page, 'review of a waiting change');
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await asks.getByRole('button', { name: /^No thanks/ }).click();
+      await expect(asks).toHaveCount(0);
+      await page.goto('/#/settings/account');
+      const card = page.getByRole('region', { name: 'Scripts and AI agents' });
+      await card.getByRole('button', { name: 'Make a token' }).click();
+      await scan(page, 'make a token');
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await card.getByRole('button', { name: `Revoke A11y ${scheme}` }).click();
+      await scan(page, 'revoke a token');
+      await page.getByRole('dialog').getByRole('button', { name: 'Revoke token' }).click();
+      await expect(card.getByText(`A11y ${scheme}`)).toHaveCount(0);
+      await scan(page, 'settings, account');
+    });
+
+    test(`no serious finding in Settings (${scheme})`, async ({ page }) => {
+      await login(page);
+      await page.goto('/#/settings');
+      const nav = page.getByRole('navigation', { name: 'Settings sections' });
+      await expect(nav).toBeVisible(); // Settings loads when opened (#62)
+      const n = await nav.getByRole('button').count();
+      expect(n).toBeGreaterThan(10);
+      for (let i = 0; i < n; i++) {
+        const button = nav.getByRole('button').nth(i);
+        await button.click();
+        await expect(page.locator('.settings-body section').first()).toBeVisible();
+        await scan(page, `settings, ${(await button.innerText()).split('\n')[0]}`);
+      }
+    });
+
+    test(`no serious finding on a phone (${scheme})`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await login(page);
+      await scan(page, 'home');
+      for (const route of ['store', 'publishing', 'platform', 'notifications', 'settings', 'settings/storage', `app/${instanceId}`]) {
+        await page.goto(`/#/${route}`);
+        await expect(page.getByRole('heading', { level: 1 }).first()).toBeAttached();
+        await scan(page, route);
+      }
+    });
+
+    test(`no serious finding in first-run setup (${scheme})`, async ({ page }) => {
+      // the account is never created here: setup.spec.ts needs this daemon unclaimed
+      await page.route('**/v1/setup', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ token: 'FIXTURE', expiresAt: '2099-01-01T00:00:00Z', recoveryKey: Array(12).fill('fixture').join(' ') }) }) : route.continue()));
+      await page.goto(SETUP_URL);
+      await expect(page.getByRole('heading', { name: 'Welcome. This is your own cloud.' })).toBeVisible();
+      await scan(page, 'name');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await scan(page, 'account');
+      const password = page.getByLabel('Password', { exact: true });
+      await password.fill('password1');
+      await page.getByLabel('Password again').fill('password1');
+      await page.getByLabel('Setup code').fill('000 000');
+      await page.getByRole('button', { name: 'Create account' }).click();
+      await expect(page.getByRole('alert')).toContainText('too easy to guess');
+      await expect(password).toHaveAttribute('type', 'password');
+      await page.getByRole('button', { name: 'Show password' }).click();
+      await expect(password).toHaveAttribute('type', 'text');
+      await password.fill('four-FIXTURE-words-here');
+      await page.getByLabel('Password again').fill('four-FIXTURE-words-here');
+      await page.getByRole('button', { name: 'Create account' }).click();
+      await expect(page.getByRole('heading', { name: 'Your recovery key' })).toBeVisible();
+      await scan(page, 'recovery key');
+      await page.getByLabel('I wrote down the recovery key').check();
+      await page.getByRole('button', { name: 'Dismiss recovery key' }).click();
+      await expect(page.getByRole('heading', { name: 'Make it yours' })).toBeVisible();
+      await scan(page, 'look');
+    });
+  });
+}
+
+test('keyboard: the skip link, search that keeps and returns the focus, arrow keys on tabs', async ({ page }) => {
+  await login(page);
+  // a fresh page: the first Tab stop is the skip link
+  await page.goto('/#/store');
+  await page.evaluate('document.activeElement?.blur()');
+  const skip = page.getByRole('link', { name: 'Skip to the page' });
+  await skip.focus();
+  await expect(skip).toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main')).toBeFocused();
+  await expect(page).toHaveURL(/#\/store$/); // the router's address is untouched
+
+  // search: Tab stays inside, Esc closes from anywhere in it, the focus goes back to the button
+  const open = page.getByRole('button', { name: /^Search/ });
+  await open.click();
+  const search = page.getByRole('dialog', { name: 'Search' });
+  await expect(search.getByLabel('Search everything')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate("document.activeElement === document.body || document.querySelector('dialog[open]').contains(document.activeElement)")).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await expect(open).toBeFocused();
+  // a click outside closes it too
+  await open.click();
+  await expect(search).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(search).toHaveCount(0);
+  // Enter picks a result once: the button that gets the focus back is not pressed by the same key
+  await open.click();
+  await search.getByLabel('Search everything').fill('App Store');
+  await expect(search.getByRole('option').first()).toBeVisible();
+  await search.getByRole('option', { name: /^App Store/ }).hover();
+  await search.getByLabel('Search everything').press('Enter');
+  await expect(search).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/store$/);
+
+  // Store categories
+  const cats = page.getByRole('tablist', { name: 'Categories' });
+  await cats.getByRole('tab', { name: 'All', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(cats.getByRole('tab').nth(1)).toBeFocused();
+  await expect(cats.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(cats.locator('[tabindex="0"]')).toHaveCount(1);
+
+  // the app page: opened from its tile, arrows move, closing gives the focus back
+  await page.goto('/#/home');
+  const details = page.getByRole('button', { name: `Details of ${instanceName}`, exact: true });
+  await details.focus();
+  await page.keyboard.press('Enter');
+  const app = page.getByRole('dialog');
+  await app.getByRole('tab', { name: 'Overview' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(app.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('End');
+  await expect(app.getByRole('tab', { name: 'Data' })).toBeFocused();
+  await expect(app.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(app.getByRole('tab', { name: 'Overview' })).toBeFocused();
+  await app.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(app).toHaveCount(0);
+  await expect(details).toBeFocused();
+});
+
+test('spoken names start with what the button shows; lists are lists', async ({ page }) => {
+  await login(page);
+  await expect(page.locator(`.icon-tile[data-instance="${instanceName}"] a.icon-btn`)).toHaveAccessibleName(new RegExp(`^${APP}.*open ${instanceName}$`));
+  await page.goto('/#/store');
+  await expect(page.locator('.store-wrap').first()).toBeVisible();
+  expect(await page.locator('li li.tile').count()).toBe(0);
+  for (const route of ['home', 'store', 'publishing', 'settings/overview', 'settings/storage', 'settings/account', `app/${instanceId}`]) {
+    await page.goto(`/#/${route}`);
+    await expect(page.locator('main')).toBeVisible();
+    // a monogram or emoji icon is a drawing (aria-hidden), but this experimental rule reads its letter as part of the label
+    const r = await new AxeBuilder({ page }).exclude('.icon-btn:has(.monogram)').withRules(['label-content-name-mismatch', 'list', 'listitem', 'aria-required-children', 'aria-required-parent']).analyze();
+    expect.soft(r.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.html.slice(0, 160)}`)), route).toEqual([]);
+  }
+});
+
+test('each page has its own title and one h1; a slow first request shows Harbor, not a blank page', async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/v1/setup', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#/home');
+  await expect(page.getByText('Opening Harbor…')).toBeVisible();
+  release();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await expect(page).toHaveTitle('Log in · Harbor');
+  await page.unroute('**/v1/setup');
+  await login(page);
+  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Publishing · .*Harbor$/], ['platform', /^Platform · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/]] as const) {
+    await page.goto(`/#/${route}`);
+    await expect(page).toHaveTitle(title);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  }
+});
+
+test('a tablet opens Settings as a list, then the section on its own with a way back', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await login(page);
+  await page.goto('/#/settings');
+  const list = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(list).toBeVisible();
+  await expect(page.locator('.settings-body')).toHaveCount(0);
+  await list.getByRole('button', { name: /^Storage/ }).click();
+  await expect(list).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Disks' })).toBeInViewport();
+  await page.getByRole('button', { name: 'Back to all settings' }).click();
+  await expect(list).toBeVisible();
+});
+
+test('App Store cards: no text runs under the buttons of a card, at any width', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/store');
+  await expect(page.locator('.tile.store').first()).toBeVisible();
+  for (const width of [360, 768, 1100, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    // every line of text in a card against every button of that card (the first button is the text itself)
+    const under = await page.evaluate(`[...document.querySelectorAll('.tile.store')].flatMap((card) => {
+      const text = card.querySelector('.tile-main');
+      const lines = [...text.querySelectorAll('h3, p')].flatMap((el) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        const box = el.getBoundingClientRect();
+        // what an ellipsis cuts off is not on the screen
+        return [...r.getClientRects()].map((c) => ({ left: c.left, right: getComputedStyle(el).overflow === 'hidden' ? Math.min(c.right, box.right) : c.right, top: c.top, bottom: c.bottom }));
+      });
+      return [...card.children].filter((el) => el !== text).map((el) => el.getBoundingClientRect())
+        .filter((b) => lines.some((l) => l.right > b.left + 0.5 && l.left < b.right && l.bottom > b.top && l.top < b.bottom))
+        .map(() => card.querySelector('h3').textContent);
+    })`);
+    expect.soft(under, `${width} px`).toEqual([]);
+  }
+});
+
+test('on a phone all five app tabs are on screen', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await login(page);
+  await page.goto(`/#/app/${instanceId}`);
+  const tabs = page.getByRole('tablist', { name: 'App sections' });
+  for (const name of ['Overview', 'Access', 'Network', 'Settings', 'Data']) await expect(tabs.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate("(() => { const el = document.querySelector('.tabs'); return el.scrollWidth <= el.clientWidth; })()")).toBe(true);
+});
+
+test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
+  await login(page);
+  const wiz = page.getByRole('dialog', { name: 'Jellyfin' });
+  const another = wiz.getByRole('button', { name: 'Add another copy of Jellyfin' }); // an earlier spec may leave one installed
+  const openInstall = async () => {
+    await page.goto('/#/store/jellyfin');
+    const install = wiz.getByRole('button', { name: 'Install Jellyfin now' });
+    await expect(install.or(another).first()).toBeVisible();
+    if (await another.isVisible()) await another.click();
+    await expect(install).toBeVisible();
+  };
+  await openInstall();
+  const files = wiz.getByRole('region', { name: 'Where are your files?' });
+  const own = files.getByLabel(/in a folder of my own \(not encrypted\)/);
+  await own.check(); // no need to open More options
+  await expect(files.getByRole('button', { name: 'Choose folder for Your media library' })).toBeVisible();
+  await own.uncheck();
+  await expect(wiz).toContainText('After this machine restarts, Jellyfin stays locked until you log in to Harbor.');
+  await wiz.getByRole('button', { name: 'How the encryption works' }).click();
+  await expect(wiz).toContainText('Not encrypted: the passwords Harbor makes for the app, its settings file and its logs');
+  await expect(wiz).not.toContainText('not even by root');
+  // also on Tailscale: the install page and the review use the same words
+  await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
+  const tailscale = wiz.getByLabel('Also on Tailscale');
+  await tailscale.check();
+  await expect(wiz.getByRole('region', { name: 'Who can reach it' })).toContainText('This machine and Tailscale');
+  await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  const review = page.getByRole('dialog', { name: 'Review install' });
+  await expect(review.locator('li', { hasText: 'Access' }).first()).toContainText('This machine and Tailscale');
+  await expect(review).not.toContainText('Only you, on this machine');
+  await expect(review).not.toContainText('Harbor never deletes data');
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  // and without it
+  await page.goto('/#/home');
+  await openInstall();
+  await wiz.getByRole('button', { name: 'Change who can reach Jellyfin' }).click();
+  await tailscale.uncheck();
+  await wiz.getByRole('button', { name: 'Install Jellyfin now' }).click();
+  await expect(review).toContainText('Only you, on this machine');
+});
+
+test('deleting everything: the review never says data is kept, and the button is red', async ({ page }) => {
+  await login(page);
+  await page.goto(`/#/app/${instanceId}`);
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: `Remove ${instanceName}`, exact: true }).click();
+  const ask = page.getByRole('dialog', { name: `Remove ${instanceName}` });
+  await ask.getByRole('radio', { name: 'Delete everything' }).check();
+  await ask.getByLabel(`Type ${instanceName} to confirm`).fill(instanceName);
+  await ask.getByRole('button', { name: `Uninstall ${instanceName} completely` }).click();
+  const review = page.getByRole('dialog', { name: /^Review/ });
+  await expect(review).toContainText("This deletes the app's data for good");
+  await expect(review).not.toContainText('never deletes');
+  await expect(review).not.toContainText('kept from before');
+  await expect(review.getByRole('button', { name: 'Delete everything' })).toHaveClass(/\bdanger\b/);
+  await review.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('restarting the machine says that apps wait for the login', async ({ page }) => {
+  await page.route('**/v1/system/host', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { power: Record<string, unknown> };
+    await route.fulfill({ response: res, json: { ...body, power: { ...body.power, available: true } } });
+  });
+  await login(page);
+  await page.goto('/#/settings/overview');
+  await page.getByRole('button', { name: /^Restart/ }).click();
+  const dlg = page.getByRole('dialog', { name: 'Restart this machine?' });
+  await expect(dlg).toContainText('Your encrypted apps stay locked until you log in to Harbor again.');
+  await expect(dlg).not.toContainText('come back on their own');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('a restart while an app is being changed is refused by name, and the person can still go ahead', async ({ page }) => {
+  await page.route('**/v1/system/host', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { power: Record<string, unknown> };
+    await route.fulfill({ response: res, json: { ...body, power: { ...body.power, available: true } } });
+  });
+  const sent: unknown[] = [];
+  await page.route('**/v1/system/power', async (route) => {
+    const body = route.request().postDataJSON() as { action: string; anyway?: boolean };
+    sent.push(body);
+    if (body.anyway) await route.fulfill({ status: 202, json: { action: body.action, accepted: true } });
+    else await route.fulfill({ status: 409, json: { error: { code: 'BUSY', message: 'board is being updated. Restarting now would cut it short', nextAction: 'Wait until it is done, then try again.', operationId: 'op-1' } } });
+  });
+  await login(page);
+  await page.goto('/#/settings/overview');
+  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Restart/ }).click();
+  await expect(page.getByText('board is being updated.')).toBeVisible();
+  await page.getByRole('button', { name: 'Restart anyway' }).click();
+  await expect(page.getByRole('button', { name: 'Restart anyway' })).toHaveCount(0);
+  expect(sent).toEqual([{ action: 'reboot' }, { action: 'reboot', anyway: true }]);
+});
+
+test('drives: a drive that can hold apps keeps Format behind More; the label is what you type', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/settings/storage');
+  const good = page.locator('.disk', { hasText: 'PHOTOS' });
+  await expect(good).toBeVisible();
+  await expect(good.getByRole('button', { name: 'Format PHOTOS as ext4' })).toHaveCount(0);
+  await good.getByRole('button', { name: 'More for PHOTOS' }).click();
+  await good.getByRole('button', { name: 'Format PHOTOS as ext4' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Format PHOTOS as ext4?' });
+  const go = dlg.getByRole('button', { name: 'Format (erase everything)' });
+  await dlg.getByLabel('Type PHOTOS to confirm').fill('sdc1');
+  await expect(go).toBeDisabled();
+  await dlg.getByLabel('Type PHOTOS to confirm').fill('PHOTOS');
+  await expect(go).toBeEnabled();
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('an empty Harbor describes installing as it is', async ({ page }) => {
+  await page.route('**/v1/instances', (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 200, contentType: 'application/json', body: '{"items":[]}' }) : route.continue()));
+  await login(page);
+  await expect(page.getByText('Harbor shows you where an app is kept and who can reach it before it installs anything.')).toBeVisible();
+  await expect(page.getByText(/One click installs/)).toHaveCount(0);
+});

@@ -24,7 +24,7 @@ README one-liner, put real data in it, and nothing Harbor says about that data i
       (ciphertext + ENOKEY while locked) and a reboot re-lock. The wizard's claim is true now.
 - [ ] **Fresh-machine acceptance run of the current release.** Last A01–A16 run and catalog
       qualification are from 2026-09-15 (Harbor 0.8.x era); 0.9 → 0.16 were verified only as
-      incremental upgrades on home-server. Rebuild `harbor-test`, install via the public
+      incremental upgrades on the test machine. Rebuild `harbor-test`, install via the public
       one-liner (`install.sh` → latest release), finish the browser setup wizard, run
       `pnpm test:vm -- --fresh --exposure` (check the runner still matches the setup-code flow)
       and `node scripts/vm/qualify-catalog.mjs --fresh`; refresh `docs/VERIFICATION.md` §3/§4
@@ -53,6 +53,5 @@ README one-liner, put real data in it, and nothing Harbor says about that data i
 
 ## Explicitly deferred (Carlos, 2026-09-21)
 
-- **No LICENSE file until 1.0.0** or until Carlos says otherwise (decision 100). The repo stays
-  public and all-rights-reserved by default; do not add one autonomously.
+- ~~No LICENSE file until 1.0.0~~: Carlos chose AGPL-3.0-or-later on 2026-12-28 (decision 294).
 - Backups of application data, multi-user/SSO, LAN HTTPS, ARM builds: unchanged, see `docs/FUTURE.md`.

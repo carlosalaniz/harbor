@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './harness.js';
 import type { PlatformToolDto } from '../../src/contracts/api.js';
+import { acquireLock } from '../../src/state/lock.js';
+import { readToolInstallStatus, runToolInstall, takeToolRecord } from '../../src/bootstrap/tools-install-apply.js';
 
 let h: Harness;
 beforeAll(async () => {
@@ -45,6 +47,27 @@ describe('platform tools state and binding', () => {
       await h2.api.expectError(409, 'BUSY', 'POST', '/v1/platform-tools/cockpit/install', {});
       const all = (await h2.api.expect<{ items: PlatformToolDto[] }>(200, 'GET', '/v1/platform-tools')).items;
       expect(all.find((x) => x.id === 'cockpit')?.install?.state).toBe('requested');
+    } finally {
+      await h2.close();
+    }
+  });
+  it('the root step finishes while the daemon runs and holds the state lock; the daemon records the tool', async () => {
+    const h2 = await startHarness({ overrides: { toolsProbe: async () => ({ reachable: true, note: null }), toolsInstallStarter: async () => undefined } });
+    const cockpit = async () => (await h2.api.expect<{ items: PlatformToolDto[] }>(200, 'GET', '/v1/platform-tools')).items.find((t) => t.id === 'cockpit')!;
+    const record = { id: 'cockpit', mode: 'managed' as const, browserUrl: 'https://localhost:9090/', installationState: 'installed' as const, availability: 'unknown' as const, observedAt: null, note: 'Installed.', resources: { port: 9090 } };
+    try {
+      await h2.api.expect(202, 'POST', '/v1/platform-tools/cockpit/install', {});
+      expect(() => acquireLock(h2.stateDir, 'bootstrap-tools')).toThrow(/locked/); // why the root step cannot write the database itself
+      await runToolInstall(h2.stateDir, 'cockpit', async () => record, () => undefined);
+      expect(await cockpit()).toMatchObject({ mode: 'managed', installationState: 'installed', browserUrl: 'https://localhost:9090/', install: { state: 'succeeded' } });
+      expect(h2.daemon.ctx.repo.platformTool('cockpit')).toMatchObject({ mode: 'managed', resources: { port: 9090 } });
+      await h2.restart();
+      expect(await cockpit()).toMatchObject({ mode: 'managed', installationState: 'installed' });
+      await h2.api.expectError(409, 'INVALID_STATE', 'POST', '/v1/platform-tools/cockpit/install', {});
+      // a recipe that fails says why, and leaves nothing to record
+      await expect(runToolInstall(h2.stateDir, 'portainer', async () => Promise.reject(new Error('port 9443 is in use')), () => undefined)).rejects.toThrow('9443');
+      expect(readToolInstallStatus(h2.stateDir, 'portainer')).toMatchObject({ state: 'failed', message: 'port 9443 is in use' });
+      expect(takeToolRecord(h2.stateDir, 'portainer')).toBeNull();
     } finally {
       await h2.close();
     }

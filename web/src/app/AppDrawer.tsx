@@ -4,13 +4,16 @@ import { api } from '../api';
 import { AppBackupsPanel } from './pages/Backups';
 import { Copy, Dialog, EventList, InstanceIcon, Pill, StatusPill, appLabel, openUrl } from './components';
 import { DefaultLogin, InternetDialog, MovePanel, PassphrasePanel, CheckPassphrasePanel, ResourcesDialog, RevealLoginDialog, RevealSecretsDialog, UnlockForm, limitsSummary, linkCandidates } from './dialogs';
+import { RecoveryButtons } from './Recovery';
 import { fmtBytes, fmtTime, fmtVersion, updateLine } from './format';
 import { gpuAppText } from './gpu-text';
 import { internetHint, internetSummary } from './internet-text';
 import type { Action } from './store';
 import { appActionGates, appQueueLine } from './queue';
 import { SettingsDialog } from './settings-fields';
+import { UPDATE_NOTE, UpdateWait, updateWaits } from './update-backup';
 import { settingText } from './setting-draft';
+import { tabKeys } from './tab-keys';
 
 // Decision 198: the app page. A fixed header (status, Open, Start/Stop/Restart), one slot above the tabs for what
 // blocks the app, then four tabs that are the same for every app: sections appear only when the app has something to
@@ -59,7 +62,7 @@ function Row({ title, sub, children }: { title: ReactNode; sub?: ReactNode; chil
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="page-section" aria-label={title}>
-      <h4>{title}</h4>
+      <h3>{title}</h3>
       {children}
     </section>
   );
@@ -114,6 +117,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
   }, [inst.id]);
   const need = detail?.needsDrive ?? inst.needsDrive;
   const home = detail?.home ?? inst.home;
+  const wholeAppAway = Boolean(need && need.path === home?.path); // its encrypted home, not a folder of the operator's
   const primary = inst.endpoints.find((e) => e.id === inst.primaryEndpoint) ?? inst.endpoints[0];
   const retained = inst.installState === 'retained';
   const locked = home?.state === 'locked';
@@ -229,38 +233,38 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       {detail?.lastError && (
         <div className="update-banner needs-drive" role="alert">
           <div>
-            <strong>{detail.lastError.code}</strong>
+            <strong>{inst.recovery ? 'It did not finish' : detail.lastError.code}</strong>
             <p className="muted small">
               {detail.lastError.message} Next: {detail.lastError.nextAction}
             </p>
           </div>
-          {(inst.installState === 'needs_action' || inst.installState === 'failed') && inst.hasRetainedData && !need && (
-            <button className="btn primary" onClick={() => onAction({ kind: 'restart', instance: inst })} aria-label={`Repair ${inst.name}`} title="Run it again from its stored release: re-render, recreate the containers, check it answers. Data, ports and addresses stay.">
-              Repair
-            </button>
-          )}
+          {!need && <RecoveryButtons inst={inst} onAction={onAction} />}
         </div>
       )}
-      {!detail?.lastError && (inst.installState === 'needs_action' || inst.installState === 'failed') && inst.hasRetainedData && !need && (
+      {!detail?.lastError && inst.recovery && !need && (
         <div className="update-banner needs-drive" role="alert">
           <div>
             <strong>It did not finish</strong>
-            <p className="muted small">Run it again from its stored release. Data and addresses stay.</p>
+            <p className="muted small">{inst.recovery.message}</p>
           </div>
-          <button className="btn primary" onClick={() => onAction({ kind: 'restart', instance: inst })} aria-label={`Repair ${inst.name}`}>
-            Repair
-          </button>
+          <RecoveryButtons inst={inst} onAction={onAction} />
         </div>
       )}
       {need && (
         <div className="update-banner needs-drive" role="alert">
           <div>
             <strong>Needs its drive</strong>
+            {wholeAppAway ? (
+              <p className="muted small">
+                Everything {name} saves is in <code className="path">{need.path}</code>, but {need.detail} Connect the drive again. If it is broken, restore {name} from a backup.
+              </p>
+            ) : (
             <p className="muted small">
               <code className="path">{need.path}</code> ({need.purpose}) is not the folder this app was using: {need.detail} Re-insert the drive or restore the folder with its marker at the same path, then start the app.
             </p>
+            )}
           </div>
-          <div className="row wrap">
+          {!wholeAppAway && <div className="row wrap">
             <button
               className="btn"
               disabled={adopting || inst.runtime === 'running' || inst.runtime === 'starting'}
@@ -273,12 +277,12 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                   .catch((e: Error) => setAdoptMsg(e.message))
                   .finally(() => setAdopting(false));
               }}
-              aria-label={`Accept the current folder as the new home for ${inst.name}`}
+              aria-label={`Use this folder instead, as the new home for ${inst.name}`}
               title={inst.runtime === 'running' || inst.runtime === 'starting' ? 'Stop the app first' : 'Stamp the current folder with a new identity and use it from now on'}
             >
               {adopting ? 'Accepting…' : 'Use this folder instead'}
             </button>
-          </div>
+          </div>}
           {adoptMsg && (
             <p className="small" role="status">
               {adoptMsg}
@@ -293,10 +297,10 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             <p className="muted small">
               This app lives sealed at <code className="path">{home!.path}</code>
               {home!.sealed ? ': its files are ciphertext on the disk right now — nothing on this machine can read them, Docker included.' : '.'}{' '}
-              {home!.defaultKey ? <>Log in again to unlock it silently.</> : home!.silentUnlock ? <>Its passphrase is your Harbor password: logging in again unlocks it, or type the passphrase (or the 12-word recovery key) below. A reboot locks it again.</> : <>Type the app passphrase (or the 12-word recovery key) to unlock it for this boot. A reboot locks it again.</>}
+              {home!.defaultKey && home!.silentUnlock ? <>Log in again to unlock it silently.</> : home!.defaultKey ? <>The Harbor password was reset. Type your 12 Harbor recovery words here, or in Settings → Account → Recovery key for all apps at once.</> : home!.silentUnlock ? <>Its passphrase is your Harbor password: logging in again unlocks it, or type the passphrase (or the 12-word recovery key) below. A reboot locks it again.</> : <>Type the app passphrase (or the 12-word recovery key) to unlock it for this boot. A reboot locks it again.</>}
             </p>
           </div>
-          {!home!.defaultKey && (
+          {!(home!.defaultKey && home!.silentUnlock) && (
             <UnlockForm
               inst={inst}
               onUnlocked={() => {
@@ -317,11 +321,14 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               {updateLine(inst, upd)}
               {upd.releaseNotes ? ` · ${upd.releaseNotes}` : ''}
             </span>
-            <p className="muted small">Your data, addresses and ports stay. If the new version does not start, Harbor puts the current one back.</p>
+            <p className="muted small">{UPDATE_NOTE}</p>
+            <UpdateWait inst={inst} onChanged={() => void api.instance(inst.id).then((d) => (setDetail(d), onChanged?.(d)), (e: Error) => setError(e.message))} />
           </div>
-          <button className="btn primary" disabled={!gate.update} onClick={() => onAction({ kind: 'update', instance: inst })} aria-label={`Update ${inst.name}`}>
-            Update
-          </button>
+          {!updateWaits(inst) && (
+            <button className="btn primary" disabled={!gate.update} onClick={() => onAction({ kind: 'update', instance: inst })} aria-label={`Update ${inst.name}`}>
+              Update
+            </button>
+          )}
         </div>
       )}
       {error && <p className="error">{error}</p>}
@@ -332,7 +339,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
     <>
       {detail?.setup && !setupDone && (
         <section className="setup-card" aria-label="Finish setup">
-          <h4>Finish setup inside the app</h4>
+          <h3 className="minor">Finish setup inside the app</h3>
           <p className={`small${stepsOpen ? '' : ' clamp-2'}`}>{detail.setup.instructions}</p>
           <div className="row wrap">
             {/* Same address rule as the Open button: the server's browserUrl is loopback, unreachable from a LAN browser. */}
@@ -348,7 +355,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                 hideSetup(inst.id);
                 setSetupDone(true);
               }}
-              aria-label={`Hide the setup steps of ${inst.name}`}
+              aria-label={`Done, hide this: the setup steps of ${inst.name}`}
             >
               Done, hide this
             </button>
@@ -380,8 +387,8 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         )}
         <SummaryLink label="Internet" value={internetSummary(inst.internet).label} onGo={() => setTab('network')} />
         {spaceLabel && <SummaryLink label="Space" value={spaceLabel} onGo={() => setTab('network')} />}
-        <SummaryLink label="Encrypted" value={home ? (home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} onGo={() => setTab('data')} />
-        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}` : 'Off') : '…'} warn={backups?.eligible === true && !backups.policy.enabled} onGo={() => setTab('data')} />
+        <SummaryLink label="Encrypted" value={home ? (home.notEncrypted ? `Yes, except ${home.notEncrypted.join(', ')}` : home.defaultKey ? 'Yes, on this machine' : 'Yes, with its own passphrase') : 'No'} warn={Boolean(home?.notEncrypted)} onGo={() => setTab('data')} />
+        <SummaryLink label="Backups" value={backups ? (!backups.eligible ? 'Not available' : backups.policy.enabled ? `On${backups.lastSuccessAt ? `, last ${fmtTime(backups.lastSuccessAt)}` : ''}${backups.notIncluded ? ', without your own folder' : ''}${backups.notEncrypted ? ', not all of it' : ''}` : 'Off') : '…'} warn={backups?.eligible === true && (!backups.policy.enabled || Boolean(backups.notIncluded ?? backups.notEncrypted))} onGo={() => setTab('data')} />
         <SummaryLink label="Updates" value={autoUpdate ? 'Automatic' : 'Manual'} onGo={() => setTab('settings')} />
       </div>
     </>
@@ -429,7 +436,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       {inst.endpoints.length > 0 && (
         <section className="page-section" aria-label="Addresses">
           <div className="page-section-head">
-            <h4>Addresses</h4>
+            <h3>Addresses</h3>
             <div className="row wrap">
               {exposures.length > 0 && (
                 <button className="btn small" onClick={() => onPublish('manage')} aria-label={`Manage the addresses of ${inst.name}`}>
@@ -442,10 +449,10 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                 </button>
                 {addOpen && (
                   <div className="menu-pop" role="group" aria-label="Add an address">
-                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('domain'))} aria-label={`Add a domain to ${inst.name}`}>
+                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('domain'))} aria-label={`A domain of yours for ${inst.name}`}>
                       A domain of yours…
                     </button>
-                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('proxy'))} aria-label={`Use your own proxy for ${inst.name}`}>
+                    <button className="btn small ghost" onClick={() => (setAddOpen(false), onPublish('proxy'))} aria-label={`Through my own proxy: ${inst.name}`}>
                       Through my own proxy…
                     </button>
                   </div>
@@ -518,7 +525,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       <section className="page-section" aria-label="Internet">
         <div className="page-row">
           <div className="page-row-text">
-            <h4>Internet</h4>
+            <h3>Internet</h3>
             <div className="muted small">
               {internetSummary(inst.internet).label}, {internetSummary(inst.internet).why}. {internetHint(inst.internet.mode)}
             </div>
@@ -548,7 +555,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
                         </option>
                       ))}
                     </select>
-                    <button className="btn small" disabled={!pick || (pick === l.provider?.instanceId && l.state === 'active')} onClick={() => onAction({ kind: 'configure', instance: inst, links: { [l.id]: { instanceId: pick } } })} aria-label={`Link ${l.id} to the chosen app`}>
+                    <button className="btn small" disabled={!pick || (pick === l.provider?.instanceId && l.state === 'active')} onClick={() => onAction({ kind: 'configure', instance: inst, links: { [l.id]: { instanceId: pick } } })} aria-label={`${l.provider ? 'Change' : 'Link'} ${l.id} to the chosen app`}>
                       {l.provider ? 'Change' : 'Link'}
                     </button>
                     {l.optional && l.provider && (
@@ -574,7 +581,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
       {inst.settings && inst.settings.length > 0 && (
         <section className="page-section" aria-label="App options">
           <div className="page-section-head">
-            <h4>App options</h4>
+            <h3>App options</h3>
             <button className="btn small" disabled={busy} onClick={() => setSettingsOpen(true)} aria-label={`Change the settings of ${inst.name}`}>
               Change…
             </button>
@@ -603,7 +610,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <Section title="Values you provided">
           {inst.operatorSecrets.map((s) => (
             <Row key={s.id} title={s.prompt} sub={s.set ? 'Set, never shown' : 'Not set'}>
-              <button className="btn small" disabled={busy} onClick={() => onAction({ kind: 'configure', instance: inst, secrets: [s.id] })} aria-label={`Change ${s.id}`}>
+              <button className="btn small" disabled={busy} onClick={() => onAction({ kind: 'configure', instance: inst, secrets: [s.id] })} aria-label={`${s.set ? 'Change' : 'Add'} ${s.id}`}>
                 {s.set ? 'Change…' : 'Add…'}
               </button>
             </Row>
@@ -634,7 +641,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <label className="page-row">
           <span className="page-row-text">
             Update automatically
-            <span className="muted small block">Backs up first if it has a backup place. Puts the current version back if the new one fails.</span>
+            <span className="muted small block">Backs up first if its backups are on. If the new version fails, Harbor starts the old one again; data the new one changed stays changed.</span>
           </span>
           <input
             type="checkbox"
@@ -644,7 +651,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               setAutoUpdate(e.target.checked); // optimistic; the poll corrects on failure
               void api.setAutoUpdate(inst.id, e.target.checked).catch(() => setAutoUpdate(!e.target.checked));
             }}
-            aria-label={`Automatic updates for ${inst.name}`}
+            aria-label={`Update automatically: ${inst.name}`}
           />
         </label>
         <label className="page-row">
@@ -660,13 +667,13 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               setHiddenFromHome(hidden);
               void api.setInstanceAppearance(inst.id, { hidden }).then((u) => onChanged?.(u), () => setHiddenFromHome(!hidden));
             }}
-            aria-label={`Show ${inst.name} on Home`}
+            aria-label={`Show on Home: ${inst.name}`}
           />
         </label>
       </Section>
       <Section title="Manage">
         <Row title="Technical details" sub="State, containers and volumes, recent events">
-          <button className="btn small" onClick={() => setTechOpen(true)} aria-label={`Technical details of ${inst.name}`}>
+          <button className="btn small" onClick={() => setTechOpen(true)} aria-label={`View technical details of ${inst.name}`}>
             View…
           </button>
         </Row>
@@ -690,8 +697,17 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         ) : (
           <Row title="Not encrypted" sub="Plain Docker volumes, readable on disk; starts on its own after a reboot">
             {inst.installState === 'installed' && (
-              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt ${inst.name}`} title="Move its data into a sealed home on this machine (Harbor's own key, unlocks when you log in)">
+              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt this app: ${inst.name}`} title="Move its data into a sealed home on this machine (Harbor's own key, unlocks when you log in)">
                 Encrypt this app…
+              </button>
+            )}
+          </Row>
+        )}
+        {home?.notEncrypted && (
+          <Row title={`Not encrypted: ${home.notEncrypted.join(', ')}`} sub="An update by an older Harbor put this part of its data in a plain Docker volume: readable on disk, and in no backup.">
+            {inst.installState === 'installed' && !locked && (
+              <button className="btn small" onClick={() => onAction({ kind: 'seal', instance: inst })} aria-label={`Encrypt the rest of ${inst.name}`} title="Move it into the encrypted folder the app already has">
+                Encrypt the rest…
               </button>
             )}
           </Row>
@@ -760,7 +776,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
           <code>{inst.id}</code>
         </dd>
       </dl>
-      <h4>Owned resources</h4>
+      <h3 className="minor">Owned resources</h3>
       <ul>
         {detail.resources.map((r) => (
           <li key={`${r.kind}-${r.role}`}>
@@ -769,7 +785,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         ))}
         {detail.resources.length === 0 && <li className="muted">none recorded</li>}
       </ul>
-      <h4>Recent events</h4>
+      <h3 className="minor">Recent events</h3>
       <EventList events={detail.events.slice(-10) as OperationDto['events']} />
     </Dialog>
   );
@@ -780,16 +796,17 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <>
           <div className="app-head">
             <InstanceIcon inst={inst} size={56} />
-            <p className="muted">Removed. Data volumes and secrets are retained; Reinstall restores the exact same release.</p>
+            <p className="muted">{inst.recovery ? 'Removed before its install finished. Try again goes on with what is there.' : 'Removed. Data volumes and secrets are retained; Reinstall restores the exact same release.'}</p>
           </div>
           <div className="row wrap actions">
-            {inst.hasRetainedData && (
+            <RecoveryButtons inst={inst} onAction={onAction} />
+            {inst.hasRetainedData && !inst.recovery && (
               <button className="btn primary" onClick={() => onAction({ kind: 'reinstall', instance: inst })} aria-label={`Reinstall ${inst.name}`}>
                 Reinstall
               </button>
             )}
             {gate.purge && (
-              <button className="btn danger" onClick={() => setRemoveOpen(true)} aria-label={`Delete the data of ${inst.name}`}>
+              <button className="btn danger" onClick={() => setRemoveOpen(true)} aria-label={`Delete data of ${inst.name}`}>
                 Delete data…
               </button>
             )}
@@ -800,9 +817,9 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
         <>
           {header}
           {blockers}
-          <div className="tabs" role="tablist" aria-label="App sections">
+          <div className="tabs" role="tablist" aria-label="App sections" onKeyDown={tabKeys}>
             {TABS.map((t) => (
-              <button key={t.id} role="tab" id={`app-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="app-tab-panel" className={`tab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
+              <button key={t.id} role="tab" id={`app-tab-${t.id}`} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} aria-controls="app-tab-panel" className={`tab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
                 {t.label}
               </button>
             ))}
@@ -860,8 +877,8 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
 
 function SummaryLink({ label, value, warn = false, onGo }: { label: string; value: string; warn?: boolean; onGo: () => void }) {
   return (
-    <button className="page-row summary-link" onClick={onGo} aria-label={`${label}: ${value}`}>
-      <span className="muted">{label}</span>
+    <button className="page-row summary-link" onClick={onGo}>
+      <span className="muted">{label}</span>{' '}
       <span className={warn ? 'warn' : undefined}>{value}</span>
       <span className="muted" aria-hidden="true">
         ›
@@ -908,7 +925,7 @@ function RemoveDialog({ inst, canKeep, canPurge, onClose, onAction }: { inst: In
           Cancel
         </button>
         <button className="btn danger" disabled={blocked} onClick={() => onAction({ kind: how === 'keep' ? 'remove' : 'purge', instance: inst })} aria-label={how === 'keep' ? `Review removing ${inst.name}` : `Uninstall ${inst.name} completely`}>
-          Review…
+          {how === 'keep' ? 'Review…' : 'Uninstall…'}
         </button>
       </div>
     </Dialog>

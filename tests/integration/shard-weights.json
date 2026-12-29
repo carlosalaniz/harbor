@@ -15,6 +15,8 @@
     "backup-run-finishes.test.ts": 5,
     "backups.test.ts": 6,
     "catalog-updates.test.ts": 4,
+    "cli-process.test.ts": 5,
+    "cli.test.ts": 40,
     "cookie-firewall.test.ts": 1,
     "developer-mode.test.ts": 2,
     "diagnostics.test.ts": 2,
@@ -36,6 +38,7 @@
     "notifications.test.ts": 6,
     "packages.test.ts": 3,
     "permissions.test.ts": 2,
+    "power-cut.test.ts": 45,
     "provisioned.test.ts": 2,
     "purge-domains.test.ts": 2,
     "queue.test.ts": 41,
@@ -54,9 +57,12 @@
     "subnets.test.ts": 2,
     "tailnet-all.test.ts": 30,
     "tools.test.ts": 2,
+    "try-again.test.ts": 70,
     "upgrade-jump.test.ts": 9,
     "usage.test.ts": 7,
     "vpn.test.ts": 5,
-    "widgets.test.ts": 2
+    "widgets.test.ts": 2,
+    "session-guards.test.ts": 60,
+    "backup-honesty.test.ts": 15
   }
 }

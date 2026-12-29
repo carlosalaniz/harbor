@@ -11,6 +11,7 @@ import { FakeCryptoProvider } from '../../src/storage/crypto-provider.js';
 import { writeZip } from '../../src/packages/zip.js';
 import { unsealMachineKey } from '../../src/auth/machine-key.js';
 import { generateRecoveryKey } from '../../src/storage/app-home.js';
+import { Cli } from './cli-run.js';
 import { ADMIN, startHarness, type Harness } from './harness.js';
 
 // Whole-app install locations: the app (including its database) lives
@@ -285,7 +286,7 @@ describe('install to an encrypted app home', () => {
     expect((await h.api.instances()).find((i) => i.id === driveInstanceId)!.home).toMatchObject({ state: 'unlocked', sealed: true });
   });
 
-  // Decision 190 (live-found on an Ubuntu 26.04 home server): after a reboot the remembered console session
+  // Decision 190 (live-found on Ubuntu 26.04): after a reboot the remembered console session
   // showed every app Locked with no hint that a password was needed, and an Update approved in that state deleted
   // the containers, could not mount the sealed volumes, and failed its rollback too.
   it('decision 190: after a reboot a remembered session reads unlockNeeded until the password, and a locked app refuses update at plan time', async () => {
@@ -370,7 +371,7 @@ presentation:
     }
   });
 
-  // Decision 190 (same home server): after the reboot only Vaultwarden came back. Immich and Nextcloud each have a
+  // Decision 190 (same machine): after the reboot only Vaultwarden came back. Immich and Nextcloud each have a
   // Redis with no sealed data, which Docker's restart policy had already started, so lock-guard read "running" from
   // that one container and never started the rest.
   it('decision 190: lock-guard starts a sealed app after a reboot even when Docker already restarted one of its containers', async () => {
@@ -400,13 +401,13 @@ presentation:
     const name = (await h.api.instances()).find((i) => i.id === driveInstanceId)!.name;
     const cliDir = mkdtempSync(path.join(tmpdir(), 'harbor-cli-'));
     writeFileSync(path.join(cliDir, 'cli.json'), JSON.stringify({ url: h.baseUrl, token: h.api.token }));
-    const cli = (args: string[], stdin: string) =>
+    const cli = (args: string[], stdin: string, seen: (stderr: string) => void = () => {}) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const c = spawn(process.execPath, ['--import', TSX, path.join(ROOT, 'src', 'cli', 'main.ts'), ...args], { cwd: ROOT, env: { ...process.env, HARBOR_CLI_CONFIG_DIR: cliDir, HARBOR_URL: h.baseUrl }, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         c.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
-        c.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
+        c.stderr.on('data', (d: Buffer) => seen((stderr += d.toString())));
         c.on('close', (code) => resolve({ code, stdout, stderr }));
         c.stdin.end(stdin);
       });
@@ -430,8 +431,9 @@ presentation:
       const other = await h.api.submit((await h.api.plan({ kind: 'install', packageId: 'bentopdf', name: 'r2-busy' })).id);
       await until(async () => (await h.api.expect<{ phase: string }>(200, 'GET', `/v1/operations/${other.operationId}`)).phase === 'checking', 'the other install in its readiness check', 20_000);
       await h.api.expect(202, 'POST', '/v1/operations', { action: { kind: 'restart', instanceId: driveInstanceId } }, { 'idempotency-key': 'r2-busy-restart' });
-      const pending = cli(['start', name, '--yes', '--passphrase-stdin'], `${PASS}\n`);
-      await new Promise((r) => setTimeout(r, 1500));
+      let said = '';
+      const pending = cli(['start', name, '--yes', '--passphrase-stdin'], `${PASS}\n`, (s) => (said = s));
+      await until(async () => said.includes('Queued start of'), 'the start queued behind the restart', 30_000);
       delete h.fake.behaviour.respond;
       const busy = await pending;
       expect(busy.code, busy.stderr).toBe(0);
@@ -696,7 +698,7 @@ describe('the Harbor recovery key', () => {
       await h.api.expectError(422, 'INVALID_REQUEST', 'POST', `/v1/instances/${inst.id}/unlock`, { passphrase: before });
     }
     // A wrong password never rotates.
-    await h.api.expectError(401, 'UNAUTHENTICATED', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
+    await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/account/recovery-key', { password: 'not my password' });
     harborCard = rot.recoveryKey;
   });
 
@@ -803,10 +805,17 @@ ui:
       db.close();
     }
 
-    const adopted = await other.api.expect<InstanceSummary>(201, 'POST', '/v1/found-apps/adopt', { home, passphrase: PASS, acceptPermissions: true });
+    // with the CLI, which waits for the end; --accept-permissions counts before and after the command (issue #72)
+    const cli = new Cli(other.baseUrl, other.api.token);
+    expect(await cli.json(['adopt', home, '--passphrase-stdin'], `${PASS}\n`)).toMatchObject({ code: 3, body: { error: { code: 'PERMISSION_REQUIRED' } } });
+    const { body: adopted } = await cli.json<InstanceSummary>(['adopt', home, '--passphrase-stdin', '--accept-permissions'], `${PASS}\n`);
+    cli.close();
     expect(adopted.packageId).toBe('gpullm');
     const op = await other.api.waitOperation(adopted.operationId!);
     expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+    // the package does not say it has a login of its own: Harbor's password is on here, as on a new install
+    const there = await other.api.expect<InstanceDetail>(200, 'GET', `/v1/instances/${op.instanceId!}`);
+    expect(there.login).toMatchObject({ on: true, ownLogin: false });
   });
 
   // Decision 183: an adopt waits in the queue like any install. Cancelled before it ran (by a person or a restart),

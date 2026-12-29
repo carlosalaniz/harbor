@@ -1,8 +1,8 @@
-import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue } from '../../src/contracts/api';
+import type { AppBackupsDto, BackupAppPolicyDto, BackupPolicyDto, BackupsOverviewDto, BackupTargetDto, FoundBackupAppDto, SettingValue, UpdateAfterBackupDto } from '../../src/contracts/api';
 import type { GithubAccountsDto, GithubCheckDto, GithubRepoDto, GithubSignInDto } from '../../src/contracts/api';
-import type { AddressOptionsDto, ApiErrorBody, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
-  RecoveryKeyCheckDto,
-  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
+import type { AddressOptionsDto, ApiErrorBody, ApiTokenDto, NewApiTokenDto, TokenScope, ConfirmPasswordDto, AppearanceDto, FoundAppDto, InstanceAppearancePatch, InstanceLogsDto, LogsDto, NetworkHttpsDto, PackageImportResultDto, RotationPatch, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, RecoveryKeyRotationDto,
+  RecoveryKeyCheckDto, RecoveryKeyShownDto, RecoveryReconnectDto,
+  PassphraseCheckDto, SetupRequest, SetupResultDto, SetupStatusDto, SystemHostDto, TotpSetupDto, CatalogItemDto, DomainDto, DomainsDto, ExposureDto, FolderListingDto, HostStorageDto, NotificationChannelDto, NotificationsDto, StorageUsageDto, AddSourceResult, PackageSourceDto, InstanceDetail, InstanceSummary, OperationDto, OperationQueueDto, QueueableKind, PlanDto, PlanRequest, PlatformToolDto, SessionDto, SystemDto, SystemMetricsDto, TailnetAllDto, TailscaleLoginDto, UiExposureDto, WidgetDto, LinkDto, CatalogStatusDto, VpnDto, AccessGuardDto, GuardLookupDto, DeveloperModeDto, PackageReadmeDto, SpaceDto, SpacesDto } from '../../src/contracts/api';
 
 export interface SpaceChange {
   name?: string;
@@ -31,6 +31,9 @@ export class ApiError extends Error {
 let token: string | null = null;
 
 const REMEMBER_KEY = 'harbor.remember';
+// The device mark of the last login here: it opens nothing, it only keeps failed logins of others from locking this
+// browser out. It stays after logging out.
+const DEVICE_KEY = 'harbor.device';
 
 function lsGet(k: string): string | null {
   try {
@@ -76,28 +79,64 @@ export function clearRemembered(): void {
   lsDel(REMEMBER_KEY);
 }
 
-async function call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+// The dialog that asks for the password again (app/confirm-password.tsx). Requests refused at the same time share it.
+let confirmDialog: (() => Promise<boolean>) | null = null;
+let asking: Promise<boolean> | null = null;
+export function onConfirmPassword(ask: (() => Promise<boolean>) | null): void {
+  confirmDialog = ask;
+}
+/** True once the password was typed and accepted; false when the dialog was closed. */
+export function askForPassword(): Promise<boolean> {
+  asking ??= (confirmDialog ? confirmDialog() : Promise.resolve(false)).finally(() => (asking = null));
+  return asking;
+}
+
+// #62: nobody answered at Harbor's address (stopped, restarting, or this browser is offline)
+const noAnswer = (status: number) => new ApiError(status, 'NO_ANSWER', 'Harbor is not answering', 'Try again in a moment.');
+export const isNoAnswer = (e: unknown): boolean => e instanceof ApiError && e.code === 'NO_ANSWER';
+// Whether anything answers now, without waiting long for a machine that is off.
+// `reasonToo`: also when it answers only to say why it cannot start (src/not-started.ts), in JSON unlike a proxy.
+export async function harborAnswers(ms = 4000, reasonToo = false): Promise<boolean> {
+  try {
+    const r = await fetch('/healthz', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(ms) });
+    return r.ok || (reasonToo && /json/.test(r.headers.get('content-type') ?? ''));
+  } catch {
+    return false;
+  }
+}
+
+async function call<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}, confirmed = false): Promise<T> {
   const h: Record<string, string> = { accept: 'application/json', ...headers };
   if (token) h['authorization'] = `Bearer ${token}`;
   if (body !== undefined) h['content-type'] = 'application/json';
-  const res = await fetch(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+  let res: Response;
+  try {
+    res = await fetch(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+  } catch {
+    throw noAnswer(0);
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
+  // Tailscale or Caddy in front of a stopped Harbor: an error of their own, never one of Harbor's
+  if ([502, 503, 504].includes(res.status) && !text.startsWith('{')) throw noAnswer(res.status);
   const parsed = text ? (JSON.parse(text) as unknown) : null;
   if (!res.ok) {
     const e = (parsed as ApiErrorBody | null)?.error;
     if (res.status === 401) token = null;
+    if (e?.code === 'CONFIRM_PASSWORD' && !confirmed && (await askForPassword())) return call<T>(method, url, body, headers, true);
     throw new ApiError(res.status, e?.code ?? 'HTTP_ERROR', e?.message ?? `HTTP ${res.status}`, e?.nextAction ?? '', e?.operationId, Array.isArray(e?.details) ? e.details : []);
   }
   return parsed as T;
 }
 
-// Design mode (`pnpm dev:ui`, `?mock=1`, or localStorage harbor.ui-mock=1): the console renders
+// Design mode (`pnpm dev:ui`; on the dev server also `?mock=1` or localStorage harbor.ui-mock=1): the console renders
 // from in-memory fixtures with no daemon and no login. The mock object mirrors this module's
 // surface; unknown keys fall back to the real fetch path so new endpoints fail loudly.
 const realApi = {
   async login(username: string, password: string, code?: string, remember = false): Promise<SessionDto> {
-    const s = await call<SessionDto>('POST', '/v1/sessions', { username, password, ...(code ? { code } : {}), ...(remember ? { remember: true } : {}) });
+    const device = lsGet(DEVICE_KEY);
+    const s = await call<SessionDto>('POST', '/v1/sessions', { username, password, ...(code ? { code } : {}), ...(remember ? { remember: true } : {}), ...(device ? { device } : {}) });
+    lsSet(DEVICE_KEY, s.device);
     token = s.token;
     if (remember) saveRemembered(s.token);
     else clearRemembered();
@@ -109,13 +148,14 @@ const realApi = {
   setupStatus: () => call<SetupStatusDto>('GET', '/v1/setup'),
   async setup(req: SetupRequest): Promise<SetupResultDto> {
     const s = await call<SetupResultDto>('POST', '/v1/setup', req);
+    lsSet(DEVICE_KEY, s.device);
     token = s.token;
     return s;
   },
   // Harbor's own updates
   selfUpdate: () => call<SelfUpdateStatusDto>('GET', '/v1/system/update'),
   selfUpdateCheck: () => call<SelfUpdateStatusDto>('POST', '/v1/system/update/check', {}),
-  selfUpdateApply: () => call<SelfUpdateStatusDto>('POST', '/v1/system/update/apply', {}),
+  selfUpdateApply: (anyway = false) => call<SelfUpdateStatusDto>('POST', '/v1/system/update/apply', anyway ? { anyway } : {}),
   async logout(): Promise<void> {
     try {
       await call<void>('DELETE', '/v1/sessions/current');
@@ -125,10 +165,17 @@ const realApi = {
     }
   },
   sessions: () => call<{ items: SessionInfoDto[] }>('GET', '/v1/sessions').then((r) => r.items),
+  tokens: () => call<{ items: ApiTokenDto[] }>('GET', '/v1/tokens').then((r) => r.items),
+  createToken: (name: string, scopes: TokenScope[], days: number) => call<NewApiTokenDto>('POST', '/v1/tokens', { name, scopes, days }),
+  revokeToken: (id: string) => call<void>('DELETE', `/v1/tokens/${id}`),
+  waitingPlans: () => call<{ items: PlanDto[] }>('GET', '/v1/plans').then((r) => r.items),
+  getPlan: (id: string) => call<PlanDto>('GET', `/v1/plans/${id}`),
+  declinePlan: (id: string) => call<void>('DELETE', `/v1/plans/${id}`),
   revokeOtherSessions: () => call<void>('DELETE', '/v1/sessions/others'),
   system: () => call<SystemDto>('GET', '/v1/system'),
   metrics: () => call<SystemMetricsDto>('GET', '/v1/system/metrics'),
   catalog: () => call<{ items: CatalogItemDto[] }>('GET', '/v1/catalog').then((r) => r.items),
+  packageReadme: (id: string) => call<PackageReadmeDto>('GET', `/v1/catalog/${id}/readme`),
   // decision 158: the official catalog in use, and "check for new apps" now
   catalogStatus: () => call<CatalogStatusDto>('GET', '/v1/catalog/status'),
   catalogRefresh: () => call<CatalogStatusDto>('POST', '/v1/catalog/refresh', {}),
@@ -191,7 +238,7 @@ const realApi = {
   // decision 183: cancel a waiting item (NOT_CANCELLABLE once it runs, or when Harbor queued it to protect something)
   cancelOperation: (id: string) => call<OperationDto>('POST', `/v1/operations/${id}/cancel`, {}),
   // settings
-  changePassword: (currentPassword: string, newPassword: string) => call<{ revokedSessions: number }>('PUT', '/v1/account/password', { currentPassword, newPassword }),
+  changePassword: (currentPassword: string, newPassword: string) => call<{ revokedSessions: number; revokedTokens: number }>('PUT', '/v1/account/password', { currentPassword, newPassword }),
   hostStorage: () => call<HostStorageDto>('GET', '/v1/host/storage'),
   setStoragePolicy: (p: { autoMount?: boolean; autoStart?: boolean }) => call<{ autoMount: boolean; autoStart: boolean }>('PUT', '/v1/host/storage/policy', p),
   mountDevice: (name: string) => call<{ device: string; state: string; message: string; mountpoint: string | null }>('POST', `/v1/host/devices/${name}/mount`, {}),
@@ -229,7 +276,12 @@ const realApi = {
   setUpdatesPolicy: (autoDefault: boolean) => call<{ autoDefault: boolean }>('PUT', '/v1/updates/policy', { autoDefault }),
   setAutoUpdate: (instanceId: string, enabled: boolean) => call<InstanceSummary>('PUT', `/v1/instances/${instanceId}/auto-update`, { enabled }),
   adoptDrive: (instanceId: string, storageId: string) => call<InstanceSummary>('POST', `/v1/instances/${instanceId}/adopt-drive`, { storageId }),
-  applyAllUpdates: () => call<{ started: { instanceId: string; name: string; operationId: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', {}),
+  // #53: approve an update that waits for a fresh backup of the app; cancel it (or dismiss one the backup held)
+  updateAfterBackup: (id: string, planId: string, secrets?: Record<string, string>, acceptPermissions = false, settings?: Record<string, SettingValue>) =>
+    call<UpdateAfterBackupDto>('POST', `/v1/instances/${id}/update-after-backup`, { planId, ...(secrets && Object.keys(secrets).length ? { secrets } : {}), ...(settings && Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) }),
+  waitingUpdate: (id: string) => call<UpdateAfterBackupDto>('GET', `/v1/instances/${id}/update-after-backup`),
+  cancelUpdateAfterBackup: (id: string) => call<undefined>('DELETE', `/v1/instances/${id}/update-after-backup`),
+  applyAllUpdates: () => call<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', {}),
   packageSources: () => call<{ items: PackageSourceDto[] }>('GET', '/v1/package-sources').then((r) => r.items),
   addPackageSource: (req: { url: string; ref?: string; subpath?: string; autoRedeploy?: boolean; token?: string; accountId?: string }) => call<AddSourceResult>('POST', '/v1/package-sources', req),
   setSourceAccount: (id: string, accountId: string | null) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/account`, { accountId }),
@@ -296,8 +348,12 @@ const realApi = {
   setDisplayName: (name: string | null) => call<{ username: string; displayName: string | null }>('PUT', '/v1/account/name', { name }),
   rotateRecoveryKey: (password: string) => call<RecoveryKeyRotationDto>('POST', '/v1/account/recovery-key', { password }),
   checkRecoveryKey: (words: string) => call<RecoveryKeyCheckDto>('POST', '/v1/account/recovery-key/check', { words }),
+  confirmRecoveryKey: (words: string) => call<{ confirmed: boolean }>('POST', '/v1/account/recovery-key/confirm', { words }),
+  showRecoveryKey: (password: string) => call<RecoveryKeyShownDto>('POST', '/v1/account/recovery-key/show', { password }),
+  reconnectRecoveryKey: (words: string) => call<RecoveryReconnectDto>('POST', '/v1/account/recovery-key/reconnect', { words }),
   // decision 164: after a daemon restart, the password unlocks this machine's key in place
   unlockMachine: (password: string) => call<{ unlocked: boolean }>('POST', '/v1/account/unlock', { password }),
+  confirmPassword: (password: string, code?: string) => call<ConfirmPasswordDto>('POST', '/v1/account/confirm', { password, ...(code ? { code } : {}) }),
   totpSetup: () => call<TotpSetupDto>('POST', '/v1/account/totp/setup', {}),
   totpEnable: (code: string) => call<void>('POST', '/v1/account/totp/enable', { code }),
   totpDisable: (password: string) => call<void>('POST', '/v1/account/totp/disable', { password }),
@@ -307,7 +363,7 @@ const realApi = {
   // your own apps
   uploadPackage: (fileName: string, dataUrl: string) => call<PackageImportResultDto>('POST', '/v1/packages', { fileName, dataUrl }),
   removePackage: (id: string) => call<void>('DELETE', `/v1/packages/${encodeURIComponent(id)}`),
-  power: (action: 'reboot' | 'poweroff') => call<{ action: string; accepted: boolean }>('POST', '/v1/system/power', { action }),
+  power: (action: 'reboot' | 'poweroff', anyway = false) => call<{ action: string; accepted: boolean }>('POST', '/v1/system/power', { action, ...(anyway ? { anyway } : {}) }),
   setWallpaper: (dataUrl: string) => call<void>('PUT', '/v1/appearance/wallpaper', { dataUrl }),
   clearWallpaper: () => call<void>('DELETE', '/v1/appearance/wallpaper'),
   hasWallpaper: async (): Promise<boolean> => {
@@ -321,7 +377,7 @@ const realApi = {
   },
 };
 
-// Design mode (`pnpm dev:ui`, `?mock=1`, or localStorage harbor.ui-mock=1): the console renders
+// Design mode (`pnpm dev:ui`; on the dev server also `?mock=1` or localStorage harbor.ui-mock=1): the console renders
 // from in-memory fixtures with no daemon and no login. The mock object mirrors this module's
 // surface; unknown keys fall back to the real fetch path so new endpoints fail loudly.
 export const api: typeof realApi = new Proxy(realApi, {

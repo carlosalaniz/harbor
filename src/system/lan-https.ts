@@ -374,12 +374,25 @@ function rewrittenSetCookies(value: string | string[] | undefined, pol: PortPoli
 
 const secFetchSite = (req: IncomingMessage) => (Array.isArray(req.headers['sec-fetch-site']) ? req.headers['sec-fetch-site'][0] : req.headers['sec-fetch-site']);
 
+// The relays run inside the daemon, so an app's answer is checked before it is passed on: a status outside 200–599 or a
+// header Node refuses to write is answered 502 instead of throwing out of a callback.
+const BAD_ANSWER = 'The app gave an answer that is not valid.\n';
+const passableStatus = (n: number | undefined): n is number => n !== undefined && n >= 200 && n <= 599;
+function refuseAnswer(res: ServerResponse): void {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(BAD_ANSWER);
+}
+
 // Minimal reverse proxy to one loopback app port (headers + streaming +
 // websocket upgrades). Apps stay plain HTTP on 127.0.0.1; only this listener
 // speaks TLS, so Docker binds never move. Decision 167: cookies are filtered both ways and a state-changing
 // request from another Harbor app's page is refused.
 function proxyHandler(targetPort: number, securePort: number, relay: Relay) {
-  return (req: IncomingMessage, res: ServerResponse) => {
+  const relayRequest = (req: IncomingMessage, res: ServerResponse) => {
     const pol = relay.policy(securePort);
     if (pol && isCrossAppRequest({ method: req.method, origin: req.headers.origin, host: req.headers.host, secFetchSite: secFetchSite(req) }, pol.ep.tag, pol.portTags)) {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
@@ -390,14 +403,26 @@ function proxyHandler(targetPort: number, securePort: number, relay: Relay) {
     const { headers, untagged } = filteredHeaders(req, targetPort, pol, relay);
     delete headers['connection'];
     const up = httpRequest({ host: '127.0.0.1', port: targetPort, method: req.method, path: req.url, headers: headers as Record<string, string | string[]> }, (down) => {
+      if (!passableStatus(down.statusCode)) {
+        down.resume();
+        refuseAnswer(res);
+        return;
+      }
       const out = { ...down.headers };
+      delete out['trailer']; // trailers are not relayed, and Node refuses to announce them on a plain answer
       // Every app shares the machine's name here (harbor.local:<port>), and HSTS pins a whole host, every port:
       // one app's Strict-Transport-Security (Trilium sends a year with includeSubDomains) would turn every plain
       // http:// app address on this machine into a TLS error in that browser. Only the relay knows the host is shared.
       delete out['strict-transport-security'];
-      const cookies = rewrittenSetCookies(down.headers['set-cookie'], pol, relay, untagged);
-      if (cookies) out['set-cookie'] = cookies;
-      res.writeHead(down.statusCode ?? 502, out);
+      try {
+        const cookies = rewrittenSetCookies(down.headers['set-cookie'], pol, relay, untagged);
+        if (cookies) out['set-cookie'] = cookies;
+        res.writeHead(down.statusCode, out);
+      } catch {
+        down.resume();
+        refuseAnswer(res);
+        return;
+      }
       down.pipe(res);
     });
     up.on('error', () => {
@@ -405,6 +430,19 @@ function proxyHandler(targetPort: number, securePort: number, relay: Relay) {
       res.end('app not reachable');
     });
     req.pipe(up);
+  };
+  return (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      relayRequest(req, res);
+    } catch {
+      // a request Node cannot send on (its address or a header)
+      req.resume();
+      if (res.headersSent) res.destroy();
+      else {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
+        res.end('That request is not valid.\n');
+      }
+    }
   };
 }
 
@@ -424,9 +462,7 @@ function rawHead(statusLine: string, rawHeaders: string[], cookies?: (v: string[
 }
 
 function proxyUpgrade(server: HttpsServer | HttpServer, targetPort: number, securePort: number, relay: Relay): void {
-  server.on('upgrade', (req: IncomingMessage, socket, head: Buffer) => {
-    const sock = socket as Socket;
-    sock.on('error', () => sock.destroy());
+  const relayUpgrade = (req: IncomingMessage, sock: Socket, head: Buffer) => {
     const pol = relay.policy(securePort);
     if (pol && isCrossAppRequest({ method: req.method, origin: req.headers.origin, host: req.headers.host, upgrade: true, secFetchSite: secFetchSite(req) }, pol.ep.tag, pol.portTags)) {
       sock.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(FORBIDDEN_BODY)}\r\nconnection: close\r\n\r\n${FORBIDDEN_BODY}`);
@@ -446,11 +482,25 @@ function proxyUpgrade(server: HttpsServer | HttpServer, targetPort: number, secu
       d.pipe(sock).pipe(d);
     });
     up.on('response', (down) => {
-      sock.write(rawHead(`HTTP/1.1 ${down.statusCode ?? 502} ${down.statusMessage ?? ''}`, down.rawHeaders, cookies));
+      if (!passableStatus(down.statusCode)) {
+        down.resume();
+        sock.end(`HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(BAD_ANSWER)}\r\nconnection: close\r\n\r\n${BAD_ANSWER}`);
+        return;
+      }
+      sock.write(rawHead(`HTTP/1.1 ${down.statusCode} ${down.statusMessage ?? ''}`, down.rawHeaders, cookies));
       down.pipe(sock);
     });
     up.on('error', () => sock.destroy());
     up.end();
+  };
+  server.on('upgrade', (req: IncomingMessage, socket, head: Buffer) => {
+    const sock = socket as Socket;
+    sock.on('error', () => sock.destroy());
+    try {
+      relayUpgrade(req, sock, head);
+    } catch {
+      sock.destroy(); // a handshake Node cannot send on
+    }
   });
 }
 
@@ -504,27 +554,46 @@ export class LanHttpsServers implements Relay {
   ports(): number[] {
     return [...this.servers.keys()].sort((a, b) => a - b);
   }
+  // The observer and an operation may reconcile at the same moment: both then wait for the one listener being opened.
+  private opening = new Map<number, Promise<void>>();
+  private openOnce(port: number, open: () => Promise<HttpsServer | HttpServer>): Promise<void> {
+    if (this.servers.has(port)) return Promise.resolve();
+    let p = this.opening.get(port);
+    if (!p) {
+      p = open()
+        .then((s) => void this.servers.set(port, s))
+        .finally(() => this.opening.delete(port));
+      this.opening.set(port, p);
+    }
+    return p;
+  }
   async ensureConsole(appRouting: (req: never, res: never) => void, key: Buffer, cert: Buffer): Promise<void> {
     const port = consoleHttpsPort();
-    if (this.servers.has(port)) return;
+    await this.openOnce(port, () => this.openConsole(port, appRouting, key, cert));
+  }
+  private async openConsole(port: number, appRouting: (req: never, res: never) => void, key: Buffer, cert: Buffer): Promise<HttpsServer> {
     const server = track(createHttpsServer({ key, cert }, (req, res) => appRouting(req as never, res as never)));
     server.on('upgrade', (req, socket, head) => {
       const fastify = (appRouting as unknown as { server?: { emit: (e: string, ...a: unknown[]) => void } }).server;
       fastify?.emit('upgrade', req, socket, head);
     });
     await listen(server, port);
-    this.servers.set(port, server);
+    return server;
   }
   async ensureAppProxy(securePort: number, targetPort: number, key: Buffer, cert: Buffer): Promise<void> {
-    if (this.servers.has(securePort)) return;
+    await this.openOnce(securePort, () => this.openAppProxy(securePort, targetPort, key, cert));
+  }
+  private async openAppProxy(securePort: number, targetPort: number, key: Buffer, cert: Buffer): Promise<HttpsServer> {
     const server = track(createHttpsServer({ key, cert }, proxyHandler(targetPort, securePort, this)));
     proxyUpgrade(server, targetPort, securePort, this);
     await listen(server, securePort);
-    this.servers.set(securePort, server);
+    return server;
   }
   // Decision 196: plain http on loopback only; `tailscale serve` is its one client.
   async ensureTailnetProxy(relayPort: number, targetPort: number): Promise<void> {
-    if (this.servers.has(relayPort)) return;
+    await this.openOnce(relayPort, () => this.openTailnetProxy(relayPort, targetPort));
+  }
+  private async openTailnetProxy(relayPort: number, targetPort: number): Promise<HttpServer> {
     const server = track(createHttpServer(proxyHandler(targetPort, relayPort, this)), 'connection');
     proxyUpgrade(server, targetPort, relayPort, this);
     await new Promise<void>((resolve, reject) => {
@@ -534,7 +603,7 @@ export class LanHttpsServers implements Relay {
         resolve();
       });
     });
-    this.servers.set(relayPort, server);
+    return server;
   }
   dropExcept(wanted: Set<number>): void {
     for (const [port, s] of this.servers) {
@@ -750,7 +819,7 @@ export async function reconcileLanHttps(ctx: Ctx): Promise<void> {
     return;
   }
   // When Caddy (the public proxy) is installed it owns :443 and terminates TLS for the LAN hostnames
-  // itself (see caddyLanHttps in runner.ts) — the daemon must not try to bind 443 too. App proxies on
+  // itself (see caddyLanHttps in caddy-routes.ts) — the daemon must not try to bind 443 too. App proxies on
   // hostPort + OFFSET are still served by the daemon (Caddy only proxies the console, not app endpoints).
   let caddyOwns443 = false;
   try {

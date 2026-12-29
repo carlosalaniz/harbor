@@ -39,6 +39,12 @@ describe('wallpaper sources', () => {
     expect(c).toEqual([{ imageUrl: 'https://www.bing.com/th?id=OHR.FortUnion_EN-US5138724452_UHD.jpg', title: 'Fort Union National Monument, New Mexico', author: 'zrfphoto/Getty Images', sourceName: 'Bing', link: 'https://www.bing.com/search?q=x', width: 3840, height: 2160 }]);
   });
 
+  it('bing: a picture Bing marks as not for wallpaper is never offered', async () => {
+    const day = (name: string, wp?: boolean) => ({ urlbase: `/th?id=OHR.${name}`, copyright: `${name} (© someone)`, ...(wp === undefined ? {} : { wp }) });
+    const f = new FakeFetcher().on('https://www.bing.com/HPImageArchive.aspx', json({ images: [day('Allowed', true), day('Refused', false), day('Unmarked')] }));
+    expect((await bingCandidates(f)).map((x) => x.title)).toEqual(['Allowed', 'Unmarked']);
+  });
+
   it('wikimedia: picture of the day for the last days; huge originals are asked for as the standard 1920px rendition', async () => {
     const f = new FakeFetcher()
       .on('https://api.wikimedia.org/feed/v1/wikipedia/en/featured/2026/09/15', json({ image: { title: 'File:Big.jpg', image: { source: 'https://upload.wikimedia.org/wikipedia/commons/e/e8/Big.jpg?utm=x', width: 6000, height: 4000 }, thumbnail: { source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Big.jpg/960px-Big.jpg?utm=x' }, artist: { text: 'Diego Delso' }, file_page: 'https://commons.wikimedia.org/wiki/File:Big.jpg', description: { text: 'A church' } } }))

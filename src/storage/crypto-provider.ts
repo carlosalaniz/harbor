@@ -149,6 +149,7 @@ export class FakeCryptoProvider implements CryptoProvider {
   async unlockApp(ref: AppHomeRef, _masterKeyHex: string): Promise<void> {
     this.calls.push({ op: 'unlockApp', home: ref.home });
     this.fail();
+    this.sealed.add(ref.home); // fscrypt unlocks only what is sealed: the disk remembers, this fake does not
     this.open.add(ref.home);
   }
   async lockApp(ref: AppHomeRef): Promise<void> {
@@ -225,9 +226,9 @@ export async function startUnitBounded(unit: string, timeoutMs: number, ctl: Uni
   }
 }
 
-function systemctl(args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+function systemctl(spawnFn: typeof spawn, args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('/usr/bin/systemctl', args, { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    const child = spawnFn('/usr/bin/systemctl', args, { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -252,23 +253,25 @@ function systemctl(args: string[], timeoutMs: number): Promise<{ code: number | 
   });
 }
 
-export const systemctlControl: UnitControl = {
+// `spawnFn` is a fake in the unit tests.
+export const systemctlControlWith = (spawnFn: typeof spawn): UnitControl => ({
   async start(unit, timeoutMs) {
-    const r = await systemctl(['start', unit], timeoutMs);
+    const r = await systemctl(spawnFn, ['start', unit], timeoutMs);
     if (r.timedOut) return 'timeout';
     if (r.code === 0) return 'done';
     throw new Error(r.stderr.trim() || `systemctl start ${unit} exited ${r.code}`);
   },
   async stop(unit, timeoutMs) {
-    const r = await systemctl(['stop', unit], timeoutMs);
+    const r = await systemctl(spawnFn, ['stop', unit], timeoutMs);
     if (r.timedOut) throw new Error(`systemctl stop ${unit} did not return within ${Math.round(timeoutMs / 1000)}s`);
     if (r.code !== 0) throw new Error(r.stderr.trim() || `systemctl stop ${unit} exited ${r.code}`);
   },
   async activeState(unit) {
     // is-active exits non-zero for anything but active; the state is on stdout either way
-    return (await systemctl(['is-active', unit], 10_000)).stdout.trim() || 'unknown';
+    return (await systemctl(spawnFn, ['is-active', unit], 10_000)).stdout.trim() || 'unknown';
   },
-};
+});
+export const systemctlControl: UnitControl = systemctlControlWith(spawn);
 
 // `systemctl start <unit>` WITHOUT --no-block: returns when the oneshot finished, non-zero when it failed. polkit
 // allows the harbor user to start (and stop) harbor-app-crypto@* (bootstrap rule); no root, no prompt. A timeout
@@ -353,7 +356,15 @@ export class RootCryptoProvider implements CryptoProvider {
     this.unsettled = new UnsettledUnits(unitState);
   }
 
-  private async run(ref: AppHomeRef, action: AppCryptoAction, extra: { protectorName?: string; keyHex?: string; imports?: VolumeImport[]; target?: string } = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
+  // One step per app at a time: they share the request and status files (the observer asks for the seal too).
+  private readonly last = new Map<string, Promise<unknown>>();
+  private run(ref: AppHomeRef, action: AppCryptoAction, extra: Parameters<RootCryptoProvider['step']>[2] = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
+    const mine = (this.last.get(ref.instanceId) ?? Promise.resolve()).then(() => this.step(ref, action, extra));
+    this.last.set(ref.instanceId, mine.catch(() => undefined));
+    return mine;
+  }
+
+  private async step(ref: AppHomeRef, action: AppCryptoAction, extra: { protectorName?: string; keyHex?: string; imports?: VolumeImport[]; target?: string } = {}): Promise<{ encrypted: boolean; unlocked: boolean }> {
     // a step of this app that timed out and may still run (e.g. a seal) blocks every other one (e.g. its rollback's destroy)
     await this.unsettled.check(ref.instanceId);
     const files = appCryptoFiles(this.stateDir, ref.instanceId);
