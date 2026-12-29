@@ -316,11 +316,17 @@ test('a tablet opens Settings as a list, then the section on its own with a way 
   await expect(list).toBeVisible();
 });
 
+// Each system brings its own font, and the usual one of Linux is much wider than that of a Mac. Verdana is as wide (and
+// where it is missing, DejaVu Sans is there): what fits with it fits for everybody.
+const wideFont = (page: Page) => page.evaluate(`document.querySelectorAll('body, body *').forEach((el) => { el.style.fontFamily = 'Verdana, "DejaVu Sans", sans-serif'; })`);
+
 test('App Store cards: no text runs under the buttons of a card, at any width', async ({ page }) => {
   await login(page);
   await page.goto('/#/store');
   await expect(page.locator('.tile.store').first()).toBeVisible();
-  for (const width of [360, 768, 1100, 1280, 1440, 1920]) {
+  const widths = [360, 768, 1100, 1280, 1440, 1920];
+  for (const [i, width] of [...widths, ...widths].entries()) {
+    if (i === widths.length) await wideFont(page);
     await page.setViewportSize({ width, height: 900 });
     // every line of text in a card against every button of that card (the first button is the text itself)
     const under = await page.evaluate(`[...document.querySelectorAll('.tile.store')].flatMap((card) => {
@@ -336,7 +342,7 @@ test('App Store cards: no text runs under the buttons of a card, at any width', 
         .filter((b) => lines.some((l) => l.right > b.left + 0.5 && l.left < b.right && l.bottom > b.top && l.top < b.bottom))
         .map(() => card.querySelector('h3').textContent);
     })`);
-    expect.soft(under, `${width} px`).toEqual([]);
+    expect.soft(under, `${width} px${i < widths.length ? '' : ', wide font'}`).toEqual([]);
   }
 });
 
@@ -345,8 +351,11 @@ test('on a phone all five app tabs are on screen', async ({ page }) => {
   await login(page);
   await page.goto(`/#/app/${instanceId}`);
   const tabs = page.getByRole('tablist', { name: 'App sections' });
-  for (const name of ['Overview', 'Access', 'Network', 'Settings', 'Data']) await expect(tabs.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
-  expect(await page.evaluate("(() => { const el = document.querySelector('.tabs'); return el.scrollWidth <= el.clientWidth; })()")).toBe(true);
+  for (const wide of [false, true]) {
+    if (wide) await wideFont(page);
+    for (const name of ['Overview', 'Access', 'Network', 'Settings', 'Data']) await expect(tabs.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate("(() => { const el = document.querySelector('.tabs'); return el.scrollWidth <= el.clientWidth; })()")).toBe(true);
+  }
 });
 
 test('install: files first for a media app, honest encryption text, and the review repeats who can reach it', async ({ page }) => {
