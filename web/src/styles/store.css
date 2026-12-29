@@ -207,6 +207,18 @@
 }
 
 /* the review of a change */
+.dialog-head > .window-title h2 {
+  font-size: 22px;
+  letter-spacing: -0.01em;
+}
+.dialog-head:has(> .window-title) {
+  margin-bottom: 16px;
+}
+.dialog-head:has(> .window-title) > .btn.icon,
+.install-done > .app-window-close {
+  color: var(--fg);
+  font-size: 24px;
+}
 .dialog:has(> .plan) .rows {
   background: var(--card-2);
 }

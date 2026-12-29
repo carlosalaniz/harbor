@@ -266,8 +266,9 @@ settings:
   await expect(form.getByLabel('Context length (tokens)', { exact: true })).toHaveValue('8192');
   await reviewBtn.click();
   const plan = page.getByRole('dialog', { name: 'Review new settings' });
-  await expect(plan).toContainText('Memory cache precision: Full → Half');
-  await expect(plan).toContainText('Context length (tokens): 16384 → 8192 (default)');
+  // one row per option: what it was, and what it becomes
+  await expect(plan.getByRole('listitem').filter({ hasText: 'Memory cache precision' })).toHaveText('Memory cache precisionIt was FullHalf');
+  await expect(plan.getByRole('listitem').filter({ hasText: 'Context length (tokens)' })).toHaveText('Context length (tokens)It was 163848192 (default)');
   await plan.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('heading', { name: /settings applied$/ })).toBeVisible({ timeout: 30_000 });
   // the window closed when the review opened; opened again, it shows the new values
@@ -305,7 +306,7 @@ test('decision 170: a one-copy app shows only Open once installed, on its page',
   await expect(removed).toContainText('Removed · data kept');
   await removed.click();
   const page2 = page.getByRole('dialog');
-  await expect(page2).toContainText('your removed copy still keeps its data');
+  await expect(page2).toContainText('Your removed copy still keeps its data');
   await expect(page2.getByRole('button', { name: 'Install Tunnel E2E now', exact: true })).toHaveCount(0);
   await page2.getByRole('button', { name: 'Reinstall… Tunnel E2E', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Reinstall tunnel-e2e', exact: true })).toBeVisible();

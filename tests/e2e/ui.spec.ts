@@ -502,10 +502,10 @@ test('install page: a wrong-filesystem drive offers Format, not Mount or a passp
   await expect(where.getByRole('radiogroup', { name: 'Where to keep BentoPDF' })).toContainText('This machine');
   // the unmounted vfat stick shows with Format, never Mount
   await expect(where.getByText(/uses vfat, which cannot hold apps\. Format it as ext4 to use it\./)).toBeVisible();
-  await expect(where.getByRole('button', { name: 'Format USB20FD as ext4', exact: true })).toBeVisible();
+  await expect(where.getByRole('button', { name: 'Format… USB20FD as ext4', exact: true })).toBeVisible();
   await expect(where.getByRole('button', { name: 'Mount USB20FD', exact: true })).toHaveCount(0);
   // formatting from the wizard remounts ext4 and selects the drive
-  await where.getByRole('button', { name: 'Format USB20FD as ext4', exact: true }).click();
+  await where.getByRole('button', { name: 'Format… USB20FD as ext4', exact: true }).click();
   const dlg = page.getByRole('dialog', { name: /Format USB20FD as ext4/ });
   await expect(dlg).toContainText(/erases everything/);
   const go = dlg.getByRole('button', { name: 'Format (erase everything)' });

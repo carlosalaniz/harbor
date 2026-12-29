@@ -6,6 +6,8 @@ import { reachText } from './reach-text';
 import { InfoRow } from './rows';
 import { settingText } from './setting-draft';
 
+const ABOUT_DATA = new Set<PlanDto['kind']>(['install', 'reinstall', 'remove', 'purge', 'restore', 'move', 'seal']);
+
 // What a review says about a change, one row per fact, in the words of the install page. Every kind of plan draws the same
 // rows; a kind without a fact has no row for it.
 export function Facts({ plan, children }: { plan: PlanDto; children?: ReactNode }) {
@@ -17,8 +19,8 @@ export function Facts({ plan, children }: { plan: PlanDto; children?: ReactNode 
     plan.location && <InfoRow key="place" label="Where it lives" sub="Encrypted" value={plan.location.onDrive ? 'Your drive' : 'This machine'} />,
     !plan.location && plan.kind === 'install' && <InfoRow key="plain" label="Not encrypted" warn sub="Its data is in plain Docker volumes" />,
     ...plan.ports.map((x) => <InfoRow key={`port-${x.id}`} label={`Port ${x.hostPort}, on every network`} sub={`${x.protocol.toUpperCase()} · ${x.purpose}. To reach it from outside, forward this port on your router to this machine.`} />),
-    // an update leaves the data where it is: what it adds has its own row below
-    ...(u ? [] : plan.storage).map((s) => (
+    // only where the data is what the change is about; an update names what it adds in a row below
+    ...(ABOUT_DATA.has(plan.kind) ? plan.storage : []).map((s) => (
       <InfoRow
         key={`data-${s.id}`}
         label={s.purpose || s.id}

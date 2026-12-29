@@ -60,11 +60,12 @@ export function PlacePage({ item, onBack, place, setPlace, driveDir, setDriveDir
   const doing = (d: Device, verb: 'Format' | 'Mount', run: () => void) => {
     const name = d.label ?? d.name;
     const busy = busyDevice === d.name;
+    const doingIt = verb === 'Format' ? 'Formatting…' : 'Mounting…';
     return (
-      <button type="button" className={`btn small ${verb === 'Format' ? 'danger' : ''}`} disabled={busyDevice !== null} aria-busy={busy} onClick={run} aria-label={busy ? `${verb}ing… ${name}` : verb === 'Format' ? `Format… ${name} as ext4` : `Mount ${name}`}>
+      <button type="button" className={`btn small ${verb === 'Format' ? 'danger' : ''}`} disabled={busyDevice !== null} aria-busy={busy} onClick={run} aria-label={busy ? `${doingIt} ${name}` : verb === 'Format' ? `Format… ${name} as ext4` : `Mount ${name}`}>
         {busy ? (
           <>
-            <span className="spin" aria-hidden="true" /> {verb}ing…
+            <span className="spin" aria-hidden="true" /> {doingIt}
           </>
         ) : verb === 'Format' ? (
           'Format…'
