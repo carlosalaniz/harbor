@@ -83,7 +83,7 @@ export async function restoreAppPlan(ctx: Ctx, service: PlanHost, req: { targetI
   } catch (e) {
     // only a missing package is "add it first"; "needs Harbor x.y.z" (or a broken package) says what it is
     if (!HarborError.is(e, 'NOT_FOUND')) throw e;
-    throw new HarborError('NOT_FOUND', `this Harbor has no package ${pkgId}`, { nextAction: 'Add that app\'s package first (App Store → Your apps → Upload, or its git source), then restore again.' });
+    throw new HarborError('NOT_FOUND', `this Harbor has no package ${pkgId}`, { nextAction: 'Add that app\'s package first (App Store → Your own apps → Add an app), then restore again.' });
   }
   const instances = repo.listInstances();
   const copies = instances.filter((i) => i.packageId === pkg.id);

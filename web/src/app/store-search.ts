@@ -48,9 +48,3 @@ export function searchCatalog(items: CatalogItemDto[], query: string): CatalogIt
     .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name))
     .map((x) => x.item);
 }
-
-// The Recommended row: what the official catalog marks, only on the untouched first page of the Store.
-export function splitRecommended(items: CatalogItemDto[], browsing: boolean): { recommended: CatalogItemDto[]; rest: CatalogItemDto[] } {
-  const pick = (i: CatalogItemDto) => browsing && i.presentation.recommended === true && i.availability === 'available';
-  return { recommended: items.filter(pick), rest: items.filter((i) => !pick(i)) };
-}

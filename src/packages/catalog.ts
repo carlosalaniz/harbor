@@ -13,6 +13,8 @@ import { isNeedsHarbor, missingHarbor, needsHarborError, peekMinHarbor } from '.
 import { parseRestrictedYaml } from './yaml.js';
 import { installTestOf } from './qualification.js';
 import { packageVersionOf } from './version.js';
+import { appTypeOf, searchWords } from './app-type.js';
+import type { AppType } from '../contracts/api.js';
 
 const MAX_README_BYTES = 256 * 1024;
 
@@ -132,7 +134,7 @@ export interface CatalogItem {
   login: { locked: 'required' | 'never' | null; ownLogin: boolean } | null;
   access?: PackageAccess;
   installTest?: { date: string; harbor: string | null };
-  presentation: { keywords?: string[]; recommended?: true; tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
+  presentation: { type: AppType; keywords?: string[]; recommended?: true; tagline: string | null; category: string; icon: string | null; gallery: string[]; developer: string | null; website: string | null; source: string | null; releaseNotes: string | null; sizeHint: string | null; hasWidget: boolean };
   defaultCredentials: { username: string; password: string; note: string | null } | null;
   setup: boolean;
   storage: number;
@@ -206,7 +208,7 @@ export function listCatalog(catalogDir: string, origin: PackageOrigin = 'bundled
         qualification: 'invalid',
         requiresHttps: false,
         login: null,
-        presentation: peek ? { ...presentationOf(peek, origin), icon: null, gallery: [] } : { tagline: null, category: 'other', icon: null, gallery: [], developer: null, website: null, source: null, releaseNotes: null, sizeHint: null, hasWidget: false },
+        presentation: peek ? { ...presentationOf(peek, origin), icon: null, gallery: [] } : { type: 'other', tagline: null, category: 'other', icon: null, gallery: [], developer: null, website: null, source: null, releaseNotes: null, sizeHint: null, hasWidget: false },
         defaultCredentials: null,
         setup: false,
         storage: 0,
@@ -225,7 +227,8 @@ export { RELEASE_FILES };
 // `recommended` counts only from the official catalog: an uploaded package cannot put itself in that row
 export function presentationOf(pkg: LoadedPackage, origin: PackageOrigin): CatalogItem['presentation'] {
   const p = pkg.manifest.presentation ?? {};
-  return { ...(p.keywords ? { keywords: p.keywords } : {}), ...(origin === 'bundled' && p.recommended ? { recommended: true as const } : {}), tagline: p.tagline ?? null, category: p.category ?? 'other', icon: p.icon ?? null, gallery: p.gallery ?? [], developer: p.developer ?? null, website: p.website ?? null, source: p.source ?? null, releaseNotes: p.releaseNotes ?? null, sizeHint: p.sizeHint ?? null, hasWidget: p.widget != null };
+  const keywords = searchWords(p.keywords ?? []);
+  return { type: appTypeOf(p.category, p.keywords), ...(keywords.length ? { keywords } : {}), ...(origin === 'bundled' && p.recommended ? { recommended: true as const } : {}), tagline: p.tagline ?? null, category: p.category ?? 'other', icon: p.icon ?? null, gallery: p.gallery ?? [], developer: p.developer ?? null, website: p.website ?? null, source: p.source ?? null, releaseNotes: p.releaseNotes ?? null, sizeHint: p.sizeHint ?? null, hasWidget: p.widget != null };
 }
 
 export function defaultCredentialsOf(m: Manifest): CatalogItem['defaultCredentials'] {

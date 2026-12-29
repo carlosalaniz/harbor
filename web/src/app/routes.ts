@@ -1,10 +1,11 @@
 import { assertNever } from '../../../src/assert-never.js';
 
 // The addresses of the console. Pure; router.ts listens to the address bar.
-// #/home, #/store, #/publishing[/<way in>], #/notifications, #/settings[/<section>], #/store/<packageId>, #/app/<instanceId>
+// #/home, #/store, #/own-apps, #/publishing[/<way in>], #/notifications, #/settings[/<section>], #/store/<packageId>, #/app/<instanceId>
 export type Route =
   | { page: 'home' }
   | { page: 'store'; packageId?: string }
+  | { page: 'own-apps' }
   | { page: 'publishing'; section?: string }
   | { page: 'notifications' }
   | { page: 'settings'; section?: string }
@@ -35,6 +36,8 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case 'store':
       return parts[1] ? { page: 'store', packageId: parts[1] } : { page: 'store' };
+    case 'own-apps':
+      return { page: 'own-apps' };
     case 'publishing':
       return parts[1] ? { page: 'publishing', section: parts[1] } : { page: 'publishing' };
     case 'notifications':
@@ -59,6 +62,7 @@ export function routeHref(r: Route): string {
     case 'publishing':
       return r.section ? `#/${r.page}/${r.section}` : `#/${r.page}`;
     case 'home':
+    case 'own-apps':
     case 'notifications':
       return `#/${r.page}`;
     default:

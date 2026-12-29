@@ -42,6 +42,7 @@ export function mockCatalog(): CatalogItemDto[] {
     requiresHttps: false,
     login: { locked: null, ownLogin: false },
     presentation: {
+      type: 'documents',
       tagline: description,
       category: 'productivity',
       icon: null,
@@ -69,6 +70,7 @@ export function mockCatalog(): CatalogItemDto[] {
       version: '3.3.1',
       claims: [{ id: 'library', purpose: 'Photo library', external: { hint: '/photos', required: false, readOnly: false } }],
       presentation: {
+        type: 'media',
         tagline: 'Photo backup and timeline',
         category: 'media',
         icon: null,
@@ -83,6 +85,7 @@ export function mockCatalog(): CatalogItemDto[] {
     }),
     app('jellyfin', 'Jellyfin', 'Movies and shows, streamed at home', {
       presentation: {
+        type: 'media',
         tagline: 'Movies and shows, streamed at home',
         category: 'media',
         icon: null,
@@ -99,6 +102,7 @@ export function mockCatalog(): CatalogItemDto[] {
     app('vaultwarden', 'Vaultwarden', 'Password manager for the whole family', {
       multiInstance: false,
       presentation: {
+        type: 'security',
         tagline: 'Password manager for the whole family',
         category: 'security',
         icon: null,
@@ -113,6 +117,7 @@ export function mockCatalog(): CatalogItemDto[] {
     }),
     app('n8n', 'n8n', 'Automate the boring parts of your week', {
       presentation: {
+        type: 'automation',
         tagline: 'Automate the boring parts of your week',
         category: 'automation',
         icon: null,
@@ -127,6 +132,7 @@ export function mockCatalog(): CatalogItemDto[] {
     }),
     app('memos', 'Memos', 'Quick notes that stay yours', {
       presentation: {
+        type: 'documents',
         tagline: 'Quick notes that stay yours',
         category: 'productivity',
         icon: null,
@@ -144,6 +150,7 @@ export function mockCatalog(): CatalogItemDto[] {
     app('open-webui', 'Open WebUI', 'Chat with models running on your machine', {
       multiInstance: false,
       presentation: {
+        type: 'ai',
         tagline: 'Chat with models running on your machine',
         category: 'ai',
         icon: null,
@@ -160,6 +167,7 @@ export function mockCatalog(): CatalogItemDto[] {
     app('ollama', 'Ollama', 'Run language models on your own machine', {
       multiInstance: false,
       presentation: {
+        type: 'ai',
         tagline: 'Run language models on your own machine',
         category: 'ai',
         icon: null,

@@ -703,14 +703,6 @@ pre.code {
   display: grid;
   gap: 4px;
 }
-/* decision 170: Open plus "Add another copy…" sit on their own row under the app */
-.tile.store.two-actions {
-  grid-template-columns: 1fr;
-}
-.store-actions {
-  justify-content: flex-end;
-  gap: 8px;
-}
 .icon-copy {
   font-size: 11px;
   color: var(--muted);
@@ -1881,7 +1873,7 @@ progress {
   right: 4px;
   opacity: 0;
   transition: opacity 0.15s var(--ease);
-  background: var(--card);
+  background: var(--card-solid);
   border: 1px solid var(--line);
   border-radius: 999px;
 }
@@ -2518,6 +2510,9 @@ progress {
 .content.below {
   max-width: 824px;
 }
+.content.below:has(> .own-apps) {
+  max-width: 1044px; /* a table */
+}
 .set-list h1,
 .sub-head h1 {
   font-size: 30px;
@@ -2884,6 +2879,10 @@ button.vital:hover {
 .palette-item.active {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
+/* the grey text was 4.38 on the selected row's blue */
+.palette-item.active .muted {
+  color: inherit;
+}
 .palette-text {
   display: grid;
   min-width: 0;
@@ -2926,7 +2925,7 @@ button.vital:hover {
   color: var(--muted);
 }
 
-/* ---- App Store → Your repositories ---- */
+/* ---- Your own apps → From a repository ---- */
 .repos {
   margin-top: 16px;
   display: grid;
@@ -2934,18 +2933,9 @@ button.vital:hover {
   gap: 12px;
   container-type: inline-size;
 }
-.repos-title {
-  flex: 1 1 280px;
-  min-width: 0;
-}
-.repos-title h2 {
-  margin: 0 0 4px;
-  font-size: 17px;
-}
-.repos-title h2:focus {
+.repos h2:focus {
   outline: none;
 }
-.repos-title p,
 .repos-said,
 .repos-banner p,
 .repos form.stack > p,
@@ -3156,9 +3146,6 @@ button.vital:hover {
   .spin-svg {
     animation: none;
   }
-}
-.store-tabs {
-  margin: 14px 0 4px;
 }
 .catalog-line .error {
   overflow-wrap: anywhere;
@@ -3420,7 +3407,6 @@ button.vital:hover {
   .grid {
     grid-template-columns: 1fr 1fr;
   }
-  .grid.store,
   .grid.tools {
     grid-template-columns: 1fr;
   }
@@ -4395,5 +4381,302 @@ html {
   }
   html {
     scroll-padding-bottom: calc(var(--tray-h, 0px) + 92px);
+  }
+}
+
+/* ---- App Store (decision 356): filters beside the apps; on a phone the types are a row and the rest opens ---- */
+.store-page {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  gap: 20px 34px;
+  align-items: start;
+}
+.content .store-page h1.page-h,
+.content .own-apps h1.page-h {
+  font-size: 30px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.store-page h2,
+.own-apps h2 {
+  font-size: 20px;
+}
+.store-page h2 .muted {
+  font-size: 14px;
+  font-weight: 400;
+  margin-left: 6px;
+}
+.store-head {
+  grid-column: 1 / -1;
+}
+.store-own {
+  border-radius: 99px;
+  padding-inline: 16px;
+}
+.store-side {
+  grid-row: 2 / span 2;
+  min-width: 0;
+}
+.store-find {
+  grid-column: 2;
+  position: relative;
+}
+.store-find svg {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  pointer-events: none;
+}
+.store-find input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px 0 44px;
+  border-radius: 11px;
+  font-size: 16px;
+}
+.store-found {
+  grid-column: 2;
+  min-width: 0;
+  display: grid;
+  gap: 30px;
+}
+.store-found-head {
+  min-height: 34px;
+}
+.store-apps {
+  list-style: none;
+  margin: 6px -10px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
+  gap: 4px 34px;
+}
+.store-app {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 76px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.store-app:hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+.store-app:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -1px;
+}
+.store-app-text {
+  flex: 1;
+  min-width: 0;
+}
+.store-app-text p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.store-state {
+  flex: 0 1 auto;
+  max-width: 40%;
+  font-weight: 600;
+  text-align: right;
+}
+.store-state.info {
+  color: var(--accent);
+}
+.store-state.muted {
+  color: var(--muted);
+}
+.store-state.warn {
+  color: var(--warn);
+}
+.store-state.bad {
+  color: var(--bad);
+}
+.store-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+.store-choice {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  min-width: 0;
+}
+.store-choice legend {
+  padding: 6px 10px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.store-choice label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.store-choice label:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.store-choice label:has(:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: -1px;
+}
+.store-choice input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent-fill);
+}
+.store-choice input:focus-visible {
+  outline: none;
+}
+/* the types: the row itself is the mark, the radio button is only drawn away */
+.store-types legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.store-types input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.store-types label:has(:checked) {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  font-weight: 600;
+}
+.store-count {
+  margin-left: auto;
+  font-weight: 400;
+}
+.store-types label:has(:checked) .store-count {
+  color: inherit;
+}
+.store-filter-btn,
+.store-filter-done {
+  display: none;
+}
+.own-apps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  width: 100%;
+  max-width: 980px;
+  margin-inline: auto;
+}
+.own-apps p {
+  margin: 4px 0 0;
+}
+.own-apps .sub-back {
+  justify-self: start;
+  margin-bottom: -10px;
+}
+.own-zips ul {
+  margin-top: 10px;
+  padding: 6px 12px;
+}
+.own-zips li + li {
+  border-top: 1px solid var(--line);
+}
+.own-zip {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  gap: 12px;
+  padding: 10px 6px;
+}
+.own-zip > span {
+  display: grid;
+}
+@media (max-width: 760px) {
+  .store-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 12px;
+  }
+  .content .store-page h1.page-h,
+  .content .own-apps h1.page-h {
+    font-size: 27px;
+  }
+  .store-head,
+  .store-side,
+  .store-find,
+  .store-found {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .store-side {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  .store-filter-btn {
+    display: inline-flex;
+    min-height: 40px;
+  }
+  .store-types {
+    display: flex;
+    gap: 8px;
+    margin: 0 -14px 0 0;
+    padding: 3px 14px 3px 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .store-types label {
+    flex: none;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--fg) 9%, transparent);
+    white-space: nowrap;
+  }
+  .store-types label:has(:checked) {
+    background: var(--accent-fill);
+    color: var(--accent-fg);
+  }
+  .store-types .store-count {
+    display: none;
+  }
+  .store-filters {
+    display: none;
+    grid-column: 1 / -1;
+    padding: 8px 8px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+  .store-filters.open {
+    display: block;
+  }
+  .store-filters label {
+    min-height: 44px;
+  }
+  .store-filter-done {
+    display: flex;
+    position: sticky;
+    bottom: calc(76px + env(safe-area-inset-bottom)); /* above the tab bar */
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
   }
 }

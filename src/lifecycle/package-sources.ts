@@ -82,7 +82,7 @@ export class PackageSources {
       try {
         b = unwrapSecretForMachine(wrapped, mk);
       } catch {
-        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Change the sign-in.');
+        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your own apps → ⋯ → Change the sign-in.');
       }
       try {
         return { token: b.toString('utf8') };
@@ -102,7 +102,7 @@ export class PackageSources {
   private refusalFor(s: PackageSourceRow, e: HarborError): HarborError {
     const account = this.ctx.github?.accountOfSource(s.id);
     if (!account || e.code !== 'SOURCE_REFUSED' || isCredentialLost(e.message)) return e;
-    return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
+    return new HarborError('SOURCE_REFUSED', `${ACCOUNT_REFUSED_PREFIX}${account.login} for this repository`, { nextAction: `Sign in to ${account.login} again (App Store → Your own apps → Add an app → GitHub → Add account), or give the Harbor App Manager access to the repository on GitHub.` });
   }
   private recordSourceRefused(s: PackageSourceRow, e: HarborError): void {
     this.ctx.repo.updatePackageSource(s.id, { note: e.message, checkedAt: rfc3339(this.ctx.clock.now()) });

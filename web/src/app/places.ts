@@ -1,19 +1,23 @@
 // Every page, every way in and every row of Settings, once (#62, decision 357): the menu, the Settings list, the
 // search box and the tests read these tables. `finds` are the words a person types when they do not know the name; the
 // search shows the one that matched. Pure (no DOM, no relative imports), so unit tests import it directly.
-export type PageId = 'home' | 'store' | 'publishing' | 'notifications' | 'settings';
+export type PageId = 'home' | 'store' | 'own-apps' | 'publishing' | 'notifications' | 'settings';
 export type AccessId = 'home' | 'tailscale' | 'internet' | 'allowed';
 export type SectionId = 'account' | 'recovery' | 'appearance' | 'backups' | 'storage' | 'help' | 'about' | 'overview' | 'notifications' | 'vpn' | 'scripts' | 'access' | 'troubleshoot' | 'developer';
 export type GroupId = 'you' | 'data' | 'help' | 'machine' | 'experts';
 
-// the main menu, in its order
-export const PAGES: { id: PageId; label: string; short: string; blurb: string; finds: string[] }[] = [
+// The main menu, in its order. A page with `under` is not in the menu: it opens from that page, which stays marked.
+export const PAGES: { id: PageId; under?: PageId; label: string; short: string; blurb: string; finds: string[] }[] = [
   { id: 'home', label: 'Home', short: 'Home', blurb: 'Your apps', finds: ['My apps', 'Launcher', 'Arrange apps', 'Spaces and groups'] },
-  { id: 'store', label: 'App Store', short: 'Store', blurb: 'Find and install apps', finds: ['Install an app', 'Add an app', 'Catalog', 'Download', 'Your own app from GitHub', 'Your repositories', 'Upload a package'] },
+  { id: 'store', label: 'App Store', short: 'Store', blurb: 'Find and install apps', finds: ['Install an app', 'Catalog', 'Download', 'Recommended apps', 'Types of apps'] },
+  { id: 'own-apps', under: 'store', label: 'Your own apps', short: 'Your apps', blurb: 'Apps from your repositories and zip files', finds: ['Add an app', 'Your own app from GitHub', 'Your repositories', 'Git repository', 'Upload a package', 'Zip file'] },
   { id: 'publishing', label: 'Who can open my apps', short: 'Access', blurb: 'At home, on Tailscale, on the internet', finds: ['Publishing', 'Publish an app', 'Share an app', 'Sharing', 'Who can reach my apps', 'Links and addresses', 'Domain of an app', 'Access from outside', 'Is my app on the internet', 'Private or public', 'Security', 'Exposed'] },
   { id: 'notifications', label: 'Notifications', short: 'Alerts', blurb: 'What happened', finds: ['Alerts', 'Warnings', 'Messages', 'Bell'] },
   { id: 'settings', label: 'Settings', short: 'Settings', blurb: 'Everything about this Harbor', finds: ['Options', 'Preferences', 'Configuration'] },
 ];
+
+export type MenuId = Exclude<PageId, 'own-apps'>;
+export const MENU = PAGES.filter((p): p is (typeof PAGES)[number] & { id: MenuId } => !p.under);
 
 // the pages under Who can open my apps
 export const ACCESS: { id: AccessId; label: string; blurb: string; finds: string[] }[] = [

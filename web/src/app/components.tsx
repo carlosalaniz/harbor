@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { appUrlFrom, type EndpointUrls } from './app-url';
-import { copiesOf, copyName, storeAction } from './copies';
-import type { CatalogItemDto, FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
+import { copiesOf, copyName } from './copies';
+import type { FolderListingDto, HostStorageDto, InstanceSummary, OperationDto } from '../../../src/contracts/api';
 import { api } from '../api';
 import { FormatDriveDialog } from './FormatDriveDialog';
-import { fmtBytes, fmtTime, fmtVersion, monogram, plainStatus, updateLine } from './format';
+import { fmtBytes, fmtTime, monogram, plainStatus, updateLine } from './format';
 import { from12, minuteChoices, to12, uses12h, withHour24, withMinute } from './time-text';
 
 export { copiesOf, copyName };
@@ -128,70 +128,9 @@ export function Empty({ title, hint, action }: { title: string; hint?: string; a
   );
 }
 
-// Decision 170: once an app is installed the card opens it (the first copy) instead of offering a dead or
-// surprising Install; an app that allows copies also offers "Add another copy…" (another label and style).
-// An installed copy with a newer revision waiting: the Store card's primary action becomes Update (Open stays next to it).
+// An installed copy with a newer revision waiting.
 export function outdatedCopy(copies: InstanceSummary[]): InstanceSummary | null {
   return copies.find((i) => i.updateAvailable && i.installState === 'installed') ?? null;
-}
-
-export function StoreCard({ item, copies = [], removed = [], onOpen, onInstall, onAddCopy, onManage, onUpdate }: { item: CatalogItemDto; copies?: InstanceSummary[]; removed?: InstanceSummary[]; onOpen: () => void; onInstall: () => void; onAddCopy: () => void; onManage: (i: InstanceSummary) => void; onUpdate: (i: InstanceSummary) => void }) {
-  const installed = copies.length;
-  const action = storeAction(item, [...copies, ...removed]);
-  const addCopy = action === 'open-or-copy';
-  const outdated = outdatedCopy(copies);
-  return (
-    <div className={`tile store ${addCopy || outdated ? 'two-actions' : ''}`}>
-      <button className="tile-main" onClick={onOpen}>
-        <AppIcon packageId={item.id} icon={item.presentation.icon} name={item.name} size={56} />
-        <div>
-          <h3>{item.name}</h3>
-          <p className="muted small">{item.presentation.tagline ?? item.description}</p>
-          <p className="row wrap badges">
-            {installed > 0 && !outdated && <Pill tone="ok">{installed === 1 ? 'Installed' : `${installed} installed`}</Pill>}
-            {outdated && <Pill tone="info">Update available</Pill>}
-            {installed === 0 && removed.length > 0 && <Pill tone="muted">Removed · data kept</Pill>}
-            {item.origin === 'local' && <Pill tone="info">Your app</Pill>}
-            {outdated ? (
-              <span className="muted small store-ver">{updateLine(outdated, outdated.updateAvailable!)}</span>
-            ) : (
-              item.version && (
-                <span className="muted small store-ver" title={`App version ${item.version} · Harbor package revision ${item.revision}`}>
-                  {fmtVersion(item.version)}
-                </span>
-              )
-            )}
-            {item.qualification !== 'passed' && item.availability === 'available' && (
-              <Pill tone={item.qualification === 'blocked' ? 'warn' : 'muted'}>{item.qualification === 'blocked' ? 'Install test failed' : 'Not install tested yet'}</Pill>
-            )}
-          </p>
-          <span className="visually-hidden"> About {item.name}</span>
-        </div>
-      </button>
-      {installed > 0 ? (
-        <div className="row wrap store-actions">
-          {addCopy && !outdated && (
-            <button className="btn" onClick={onAddCopy} aria-label={`Add another copy of ${item.name}`}>
-              Add another copy…
-            </button>
-          )}
-          <OpenCopy inst={copies[0]!} name={item.name} onManage={onManage} primary={!outdated} />
-          {outdated && <UpdateButton inst={outdated} copies={copies} onUpdate={onUpdate} />}
-        </div>
-      ) : action === 'unavailable' ? (
-        <Pill tone="bad">Unavailable</Pill>
-      ) : action === 'reinstall' ? (
-        // one copy per machine and a removed one keeps its data: bring that one back (its page has Reinstall)
-        <button className="btn primary" onClick={() => onManage(removed[0]!)} aria-label={`Reinstall ${item.name}`}>
-          Reinstall…
-        </button>
-      ) : (
-        <button className="btn primary" onClick={onInstall} aria-label={`Install ${item.name}`}>
-          Install
-        </button>
-      )}
-    </div>
-  );
 }
 
 // "Open" for an installed copy: its address in a new tab when it is running, else its page in Harbor

@@ -10,13 +10,14 @@ import { CustomizeDialog, InstallWizard, PlanDialog, PublishWizard, UploadPackag
 import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
 import { WhoCanOpen } from './app/pages/WhoCanOpen';
+import { OwnApps } from './app/pages/OwnApps';
 import { Store } from './app/pages/Store';
 import { DownBanner } from './app/DownBanner';
 import { GuideLink } from './app/help';
 import { lazyPage } from './app/lazy-page';
 import { useRoute, type Route } from './app/router';
 import { pageTitle } from './app/page-title';
-import { ACCESS, PAGES, SECTIONS, type PageId } from './app/places';
+import { ACCESS, MENU, PAGES, SECTIONS, type MenuId } from './app/places';
 import { applySurfacesOpacity, applyTheme, applyWallpaperPhoto, bootWallpaper, readSurfacesOpacity, readTheme, syncWallpaperPicture } from './app/theme';
 import { isMockUi } from './mock/api';
 import { Palette, usePaletteShortcut } from './app/Palette';
@@ -313,7 +314,7 @@ function UnlockForm({ onDone, onAuthLost }: { onDone: () => void; onAuthLost: (m
 }
 
 // the icon of each page in the menu; names and order: places.ts
-const NAV_ICON: Record<PageId, (active: boolean) => ReactNode> = {
+const NAV_ICON: Record<MenuId, (active: boolean) => ReactNode> = {
   home: (active) => (
     <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3.5 10.5 10 4l6.5 6.5" />
@@ -411,7 +412,8 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const page = route.page === 'app' ? 'home' : route.page;
   // a page one step below Settings or Who can open my apps (decision 357)
   const wayIn = route.page === 'publishing' ? ACCESS.find((a) => a.id === route.section) : undefined;
-  const below = Boolean(wayIn) || (route.page === 'settings' && SECTIONS.some((x) => x.id === route.section && x.id !== 'developer'));
+  const here = PAGES.find((p) => p.id === page);
+  const below = Boolean(wayIn) || Boolean(here?.under) || (route.page === 'settings' && SECTIONS.some((x) => x.id === route.section && x.id !== 'developer'));
   const unread = c.data.notifications?.unread ?? 0;
   const mock = isMockUi();
   const trayShown = c.queue.active.length > 0 || c.finished.length > 0;
@@ -466,8 +468,8 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <kbd aria-hidden="true">⌘K</kbd>
         </button>
         <ul>
-          {PAGES.map((p) => {
-            const active = page === p.id;
+          {MENU.map((p) => {
+            const active = page === p.id || here?.under === p.id;
             return (
               <li key={p.id}>
                 <a href={`#/${p.id}`} className={active ? 'active' : ''} aria-current={active ? (below ? 'true' : 'page') : undefined}>
@@ -520,15 +522,10 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <Store
             c={c}
             onOpen={(item) => setStoreItem(item)}
-            onInstall={(item) => setStoreItem(item)}
-            onAddCopy={(item) => setStoreItem(item, 'copy')}
-            onManage={(i) => {
-              setStoreItem(null);
-              setDrawer(i);
-            }}
-            onUpload={() => setUploading(true)}
+            onAddOwn={() => setUploading(true)}
           />
         )}
+        {page === 'own-apps' && <OwnApps c={c} onOpen={(item) => setStoreItem(item)} onManage={(i) => setDrawer(i)} onAdd={() => setUploading(true)} />}
         {page === 'publishing' && (wayIn ? <WaysIn c={c} section={wayIn.id} title={wayIn.label} /> : <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'access')} />)}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}
         {route.page === 'settings' && <Settings c={c} section={route.section} onSection={(section) => go({ page: 'settings', section })} />}

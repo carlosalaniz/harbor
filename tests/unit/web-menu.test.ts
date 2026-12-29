@@ -2,15 +2,15 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { BackupsOverviewDto, SelfUpdateStatusDto } from '../../src/contracts/api.js';
 import { pageTitle } from '../../web/src/app/page-title.js';
-import { ACCESS, GROUPS, PAGES, SECTIONS } from '../../web/src/app/places.js';
+import { ACCESS, GROUPS, MENU, SECTIONS } from '../../web/src/app/places.js';
 import { MOVED, movedTo, parseRoute, routeHref } from '../../web/src/app/routes.js';
 import { rowValues, whenText, type SettingsFacts } from '../../web/src/app/settings-values.js';
 
 // Decision 357: the menu has five pages, Settings is a list of rows, and every address from before still lands.
 describe('the addresses of the console', () => {
   it('the menu has five pages, and Platform is not one of them', () => {
-    expect(PAGES.map((p) => p.label)).toEqual(['Home', 'App Store', 'Who can open my apps', 'Notifications', 'Settings']);
-    expect(PAGES.map((p) => p.short)).toEqual(['Home', 'Store', 'Access', 'Alerts', 'Settings']);
+    expect(MENU.map((p) => p.label)).toEqual(['Home', 'App Store', 'Who can open my apps', 'Notifications', 'Settings']);
+    expect(MENU.map((p) => p.short)).toEqual(['Home', 'Store', 'Access', 'Alerts', 'Settings']);
   });
   it.each([
     ['#/platform', '#/settings/overview'],

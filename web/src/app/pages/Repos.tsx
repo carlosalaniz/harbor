@@ -24,9 +24,9 @@ interface Row {
 }
 type Asking = { kind: 'branch' | 'sign-in' | 'stop'; row: Row };
 
-// App Store → Your repositories (decision 80): the apps whose package is a git repository, one row each. What a row can
+// App Store → Your own apps (decision 80): the apps whose package is a git repository, one row each. What a row can
 // do sits in one menu; how Harbor signs in is a GitHub account (decision 226) or a pasted token (decision 211).
-export function Repositories({ c, sources, failed, reload, onAdd, onOpen, onManage }: { c: Console; sources: PackageSourceDto[] | null; failed: string | null; reload: () => Promise<void>; onAdd: () => void; onOpen: (item: CatalogItemDto) => void; onManage: (i: InstanceSummary) => void }) {
+export function Repositories({ c, sources, failed, reload, onOpen, onManage }: { c: Console; sources: PackageSourceDto[] | null; failed: string | null; reload: () => Promise<void>; onOpen: (item: CatalogItemDto) => void; onManage: (i: InstanceSummary) => void }) {
   const [github, setGithub] = useState<GithubAccountsDto | null>(null);
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,26 +71,13 @@ export function Repositories({ c, sources, failed, reload, onAdd, onOpen, onMana
     }
   };
   const shown = searchRepos(rows, q);
-  const add = (
-    <button className="btn primary" onClick={onAdd}>
-      + Add from GitHub
-    </button>
-  );
   return (
     <section aria-labelledby="sources-h" className="repos">
       <div className="row between wrap">
-        <div className="repos-title">
-          <h2 id="sources-h" ref={heading} tabIndex={-1}>
-            Apps from your repositories
-          </h2>
-          <p className="muted small">A new commit becomes an update. If the new version does not start, Harbor goes back to the old one.</p>
-        </div>
-        {rows.length > 0 && (
-          <div className="row wrap">
-            {rows.length >= SEARCH_FROM && <input className="search" type="search" placeholder="Search repositories" aria-label="Search repositories" value={q} onChange={(e) => setQ(e.target.value)} />}
-            {add}
-          </div>
-        )}
+        <h2 id="sources-h" ref={heading} tabIndex={-1}>
+          From a repository
+        </h2>
+        {rows.length >= SEARCH_FROM && <input className="search" type="search" placeholder="Search repositories" aria-label="Search repositories" value={q} onChange={(e) => setQ(e.target.value)} />}
       </div>
       <TokenBanner rows={rows} github={github} reload={changed} reloadGithub={loadGithub} />
       {error && (
@@ -112,7 +99,7 @@ export function Repositories({ c, sources, failed, reload, onAdd, onOpen, onMana
       {sources === null ? (
         !failed && <p className="muted">Loading…</p>
       ) : rows.length === 0 ? (
-        <Empty title="No app from a repository yet" hint="Keep an app in a repository of your own and Harbor installs it from there." action={add} />
+        <Empty title="No app from a repository yet" hint="Keep an app in a repository of your own and Harbor installs it from there." />
       ) : shown.length === 0 ? (
         <Empty
           title={`No repository matches “${q.trim()}”.`}

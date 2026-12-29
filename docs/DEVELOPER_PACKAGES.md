@@ -1,12 +1,12 @@
 # Build your own app for Harbor
 
 Harbor installs *packages*: a zip with a manifest, a Compose file and a few optional files. Anyone can
-build one and upload it from the console (**App Store → + Your own app**) or the CLI
+build one and upload it from the console (**App Store → Your own apps → Add an app**) or the CLI
 (`harbor packages add my-app`). Harbor checks the package the same way it checks the built-in
 catalog, pins the images by digest for you, and puts it in *your* App Store. Upload a higher
 `release.revision` later and Harbor offers an **Update** to every app installed from it.
 
-Developing in a repository? Point Harbor at it instead (**App Store → + Your own app → Git
+Developing in a repository? Point Harbor at it instead (**App Store → Your own apps → Add an app → Git
 repository**, or `harbor sources add https://github.com/you/your-app`): Harbor fetches the branch,
 imports the `harbor/` folder below, and every new commit becomes an update — deployed automatically
 if you turn on *redeploy on commit*. See §7.
@@ -24,7 +24,7 @@ if you turn on *redeploy on commit*. See §7.
 4. **Try it on this computer.** `harbor packages try my-app` runs the app on your own Docker, prints its address and
    shows its log. Ctrl+C ends it and removes everything it made. See [Try it on your own computer](#try-it-on-your-own-computer).
 5. **Run it on your Harbor.** `harbor packages add my-app` sends the folder, then `harbor install my-app`. In the
-   console: **App Store → + Your own app** takes a zip of the folder. Did it not start? `harbor logs my-app` shows why.
+   console: **App Store → Your own apps → Add an app** takes a zip of the folder. Did it not start? `harbor logs my-app` shows why.
 6. **Change it.** Raise `release.revision`, check and add it again, then `harbor update my-app`.
 7. **Share it.** Send a zip of the folder, publish the git repository (others add it with `harbor sources add <address>`),
    or propose the app for the official App Store (§10).
@@ -50,7 +50,7 @@ Then, anywhere:
 harbor-app init my-app
 harbor-app validate my-app
 harbor-app try my-app
-harbor-app zip my-app          # my-app.zip, for App Store → + Your own app
+harbor-app zip my-app          # my-app.zip, for App Store → Your own apps → Add an app
 ```
 
 ### Try it on your own computer
@@ -413,7 +413,8 @@ presentation:
   source: https://github.com/you/my-app   # Harbor ≥ 0.30.0 (declare release.minHarbor: "0.30.0"): "Source code on GitHub" on the install page
   releaseNotes: What changed in this revision (shown before an update)
   sizeHint: About 300 MB, plus your files   # optional, ≤ 120 chars: shown as "Needs …" on the install page
-  keywords: [ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to 20 of 40 chars
+  keywords: ["type: network", ad block, dns filter]   # Harbor >= 0.58.0 (minHarbor "0.58.0"): words people search for, up to
+                                 # 20 of 40 chars; "type: …" names the type in the App Store (below)
   recommended: true              # Harbor >= 0.58.0: in the Store's Recommended row. Official catalog only; ignored elsewhere
   hideFromHome: false            # true suggests hiding it from Home (helpers without a page); the operator decides
 ```
@@ -421,6 +422,13 @@ presentation:
 Text the operator reads (names, descriptions, prompts, setup instructions, notes) is plain text: it is
 shown as text everywhere, never as HTML, so `Bearer <token>` and `https://<domain>/` are fine
 (decision 137). Control characters are refused.
+
+**The type in the App Store** (since 0.59.0). People look for an app by what it is for, and `category` is too coarse for that.
+Name the type with one search word, in quotes: `"type: photos"`. The words Harbor knows: `media`, `photos`, `notes`,
+`documents`, `sharing`, `household`, `start-pages`, `money`, `bitcoin`, `ai`, `automation`, `chat`, `work`, `network`,
+`developer`, `security`, `other`. Without it, or with another word, the category decides (`files` becomes *sharing*,
+`productivity` becomes *work*, `finance` becomes *money*, `home` becomes *household*; the others keep their name). No new `minHarbor` is
+needed: Harbor 0.58 accepts the word and only searches it.
 
 **The README is shown too** (since 0.58.0), on the install page under *Notes about <app>* and with
 `harbor catalog readme <id>`. Harbor reads a small part of Markdown: headings, lists, tables, code, bold, and `https://`
@@ -700,7 +708,7 @@ is never touched. `harbor sources add/check/redeploy/token/remove` mirror the co
 ### Private repositories (Harbor 0.50.0)
 
 A private repository needs an access token that can read it, given once when the source is added (App Store →
-*+ Your own app* → *Git repository* → *Access token*, or `harbor sources add <url> --token-stdin < token.txt`).
+*Your own apps* → *Add an app* → *Other git host* → *Access token*, or `harbor sources add <url> --token-stdin < token.txt`).
 
 - **GitHub**: a *fine-grained personal access token*, *Repository access: Only select repositories* → the one
   repository, *Permissions → Contents: Read-only* (Metadata: read-only comes with it). Nothing else. Give it an

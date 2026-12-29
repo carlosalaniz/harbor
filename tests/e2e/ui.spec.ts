@@ -1,5 +1,5 @@
 import { expect, openRow, test } from './fixtures.js';
-import { ADMIN, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, tab, trayDone } from './helpers.js';
+import { ADMIN, aboutInStore, addOwnApp, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, storeTile, tab, trayDone } from './helpers.js';
 import { PORT } from './halves.js';
 
 // Half 1 of the console's tests (halves.ts): logging in, Home, the App Store, installing and removing, drives, settings,
@@ -26,10 +26,8 @@ test('home shows the machine in one line and an empty launcher; store lists real
 
   await page.getByRole('link', { name: 'App Store' }).click();
   for (const name of ['Excalidraw', 'BentoPDF']) await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-  // decision 174: the card shows the app's own version (BentoPDF names none in its manifest: its image's, from release.json)
-  await expect(page.getByRole('button', { name: 'About BentoPDF' })).toContainText('v2.8.8');
   // Icons are served by the daemon from hashed package assets (SVG, sandboxed).
-  const icon = page.locator('.tile.store img').first();
+  const icon = page.locator('.store-app img').first();
   const src = await icon.getAttribute('src');
   expect(src).toMatch(/^\/v1\/catalog\/[a-z0-9-]+\/asset\/icon\.svg$/);
   const res = await page.request.get(src!);
@@ -60,17 +58,9 @@ test('home shows the machine in one line and an empty launcher; store lists real
   await page.getByRole('link', { name: 'App Store' }).click();
   await expect(page.locator('.catalog-line').getByRole('status')).toContainText(/^Last check failed: .*catalog\.json/);
   await expect(page.locator('.catalog-line')).toContainText(/· checked (just now|\d+ min ago)/);
-  // category chips filter the grid
-  const all = await page.locator('.tile.store').count();
-  await page.getByRole('tab', { name: 'Productivity' }).click();
-  const filtered = page.locator('.tile.store');
-  expect(await filtered.count()).toBeGreaterThan(0);
-  expect(await filtered.count()).toBeLessThan(all);
-  await expect(filtered.filter({ hasText: 'Excalidraw' })).toHaveCount(1);
-  await page.getByRole('tab', { name: 'All' }).click();
-  await page.getByLabel('Search apps').fill('pdf');
-  await expect(page.locator('.tile.store')).toHaveCount(1);
-  await expect(page.locator('.tile.store')).toContainText('BentoPDF');
+  await page.getByLabel('Find an app').fill('pdf');
+  await expect(page.locator('.store-app')).toHaveCount(1);
+  await expect(page.locator('.store-app')).toContainText('BentoPDF');
 
   await openRow(page, 'Machine and updates');
   await expect(page.getByRole('heading', { name: 'Tools behind Harbor' })).toBeVisible();
@@ -168,8 +158,7 @@ test('an app that needs HTTPS has a way to set it up on its install page', async
     await route.fulfill({ response: res, json: body });
   });
   await login(page);
-  await page.goto('/#/store');
-  await page.getByRole('button', { name: 'Install BentoPDF' }).click();
+  await aboutInStore(page, 'BentoPDF');
   await expect(page.getByRole('alert').filter({ hasText: 'BentoPDF needs HTTPS' })).toBeVisible();
   await page.getByRole('link', { name: 'Set up secure addresses' }).click();
   await expect(page).toHaveURL(/#\/publishing\/home$/);
@@ -191,10 +180,10 @@ test('the App Store finds apps by the search words of their package, and shows w
   await login(page);
   await page.getByRole('link', { name: 'App Store' }).click();
   const row = page.getByRole('list', { name: 'Recommended' });
-  await expect(row.locator('.tile.store')).toHaveCount(1);
+  await expect(row.locator('.store-app')).toHaveCount(1);
   await expect(row).toContainText('BentoPDF');
   await page.getByRole('searchbox').fill('zettel');
-  await expect(page.locator('.tile.store')).toHaveCount(1);
+  await expect(page.locator('.store-app')).toHaveCount(1);
   await expect(row).toHaveCount(0);
   // CAT-5: text from a package never becomes a tag, a picture or a script link
   await page.getByRole('button', { name: 'About Memos' }).click();
@@ -954,7 +943,7 @@ test('rotating wallpapers: off until switched on, a picture with credit appears,
   await expect(page.getByRole('button', { name: 'Next picture' })).toHaveCount(0);
 });
 
-test('your own app: upload a package zip, it appears under Your apps, installs; a higher revision offers an Update that keeps the address', async ({ page }) => {
+test('your own app: upload a package zip, it appears under Your own apps, installs; a higher revision offers an Update that keeps the address', async ({ page }) => {
   const { writeZip } = await import('../../src/packages/zip.js');
   const manifest = (rev: string, notes = '') => `apiVersion: harbor/v1alpha1
 kind: Application
@@ -992,19 +981,17 @@ presentation:
 ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   const zip = (rev: string, image: string, notes = '') => writeZip({ 'manifest.yaml': manifest(rev, notes), 'compose.yaml': `services:\n  web:\n    image: ${image}\n`, 'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' }, { folder: 'hello-e2e' });
   await login(page);
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
   await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'hello-e2e.zip', mimeType: 'application/zip', buffer: zip('1', 'nginx:1.27-alpine') });
   await expect(dlg).toContainText('Hello E2E is in your App Store');
   await expect(dlg).toContainText('nginx:1.27-alpine');
   await dlg.getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  const card = page.locator('.tile.store').filter({ hasText: 'Hello E2E' });
-  await expect(card).toContainText('Your app');
-  await expect(card.locator('.store-ver')).toHaveText('v1.1'); // decision 174: the app's own version, on its own
-  await card.getByRole('button', { name: 'Install Hello E2E', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'From a zip file' })).toContainText('v1.1 · not installed'); // decision 174: the app's own version
+  await page.goto('/#/store');
+  await expect(storeTile(page, 'Hello E2E')).toContainText('Your own');
+  await storeTile(page, 'Hello E2E').click();
   const wiz = page.getByRole('dialog');
   await expect(wiz.getByRole('region', { name: 'Where it lives' })).toBeVisible();
   await wiz.getByRole('button', { name: 'Install Hello E2E now' }).click();
@@ -1018,20 +1005,22 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(tile).toBeVisible();
   const href = await tile.getByRole('link', { name: 'Open hello-e2e' }).getAttribute('href');
   // revision 2 with a new image: the console offers an update
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   const dlg2 = page.getByRole('dialog', { name: 'Your own app' });
   await dlg2.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg2.getByLabel('Package zip file').setInputFiles({ name: 'hello-e2e-2.zip', mimeType: 'application/zip', buffer: zip('2', 'nginx:1.28-alpine', 'Shinier hello') });
   await expect(dlg2).toContainText('replaces revision 1');
   await expect(dlg2).toContainText('Updates available for hello-e2e');
   await dlg2.getByRole('button', { name: 'Done' }).click();
-  // the Store card leads with Update (Open stays next to it) and says which versions
-  const card2 = page.locator('.tile.store').filter({ hasText: 'Hello E2E' });
-  await expect(card2).toContainText('Update available');
-  await expect(card2.locator('.store-ver')).toHaveText('v1.1 → v1.2');
-  await expect(card2.getByRole('button', { name: 'Update hello-e2e', exact: true })).toBeEnabled();
-  await expect(card2.getByRole('link', { name: 'Open Hello E2E', exact: true })).toBeVisible();
+  // its row and its page lead with Update (Open stays next to it) and say which versions; the tile says there is one
+  const row = page.getByRole('region', { name: 'From a zip file' }).getByRole('listitem').filter({ hasText: 'Hello E2E' });
+  await expect(row.getByRole('button', { name: 'Update hello-e2e', exact: true })).toHaveAttribute('title', 'v1.1 → v1.2');
+  await page.goto('/#/store');
+  await expect(storeTile(page, 'Hello E2E')).toContainText('Update');
+  await storeTile(page, 'Hello E2E').click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Update hello-e2e', exact: true })).toBeEnabled();
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Open Hello E2E', exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close dialog' }).click();
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   // one small button on Home; its window says from which version to which, and updates
   await page.getByRole('button', { name: '1 update', exact: true }).click();
@@ -1114,24 +1103,20 @@ links:
   const zip = (m: string, services: string[]) => writeZip({ 'manifest.yaml': m, 'compose.yaml': `services:\n${services.map((x) => `  ${x}:\n    image: nginx:1.27-alpine\n`).join('')}` });
   await login(page);
   for (const [file, buf, name] of [['docs.zip', zip(docs, ['web', 'db']), 'Docs E2E'], ['gw.zip', zip(gw, ['web']), 'Gateway E2E']] as const) {
-    await page.getByRole('link', { name: 'App Store' }).click();
-    await page.getByRole('button', { name: 'Add your own app' }).click();
+    await addOwnApp(page);
     const dlg = page.getByRole('dialog', { name: 'Your own app' });
     await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
     await dlg.getByLabel('Package zip file').setInputFiles({ name: file, mimeType: 'application/zip', buffer: buf });
     await expect(dlg).toContainText(`${name} is in your App Store`);
     await dlg.getByRole('button', { name: 'Done' }).click();
   }
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Docs E2E' }).getByRole('button', { name: 'Install Docs E2E', exact: true }).click();
+  await aboutInStore(page, 'Docs E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Docs E2E now' }).click();
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   // the consumer: the wizard picks the only provider; the review asks for the token
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Gateway E2E' }).getByRole('button', { name: 'Install Gateway E2E', exact: true }).click();
+  await aboutInStore(page, 'Gateway E2E');
   const wiz = page.getByRole('dialog');
   await expect(wiz).toContainText('Talks privately to');
   await expect(wiz.getByLabel('Provider for docs', { exact: true })).toHaveValue(/.+/);
@@ -1314,12 +1299,11 @@ defaultCredentials:
   password: changeme
   note: Sign in with these once and change them in the app's settings.
 `;
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('button', { name: 'Add your own app' }).click();
+  await addOwnApp(page);
   await page.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await page.getByLabel('Package zip file').setInputFiles({ name: 'hello-creds.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:alpine\n' }) });
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
-  await page.getByRole('button', { name: 'About Hello Creds' }).click();
+  await aboutInStore(page, 'Hello Creds');
   const about = page.getByRole('dialog');
   // decision 164: the manifest's source link leads the install page
   await expect(about.getByRole('link', { name: /Source code on GitHub/ })).toHaveAttribute('href', 'https://github.com/example/hello-creds');
@@ -1492,9 +1476,7 @@ presentation:
   };
   const upload = (rev: string) => send('POST', '/v1/packages', { fileName: `diary-${rev}.zip`, dataUrl: `data:application/zip;base64,${zip(rev).toString('base64')}` });
   await upload('1');
-  await page.getByRole('link', { name: 'App Store' }).click();
-  await page.getByRole('tab', { name: 'Your apps' }).click();
-  await page.locator('.tile.store').filter({ hasText: 'Diary E2E' }).getByRole('button', { name: 'Install Diary E2E', exact: true }).click();
+  await aboutInStore(page, 'Diary E2E');
   await page.getByRole('dialog').getByRole('button', { name: 'Install Diary E2E now' }).click();
   await approve(page, 'Install');
   await trayDone(page, 'Install');
@@ -1569,20 +1551,74 @@ test('decision 169: an SFTP place shows the server key fingerprint and is added 
   await expect(page.getByRole('status')).toContainText('SFTP server is ready');
 });
 
-test('decision 170: Store cards for 0, 1 and 2 copies; the second copy says so, with its own name, and Home tells them apart', async ({ page }) => {
+// Decision 356: 163 apps need more than a search box.
+test('decision 356: the App Store filters by type, installed, login and download; on a phone behind a Filter button', async ({ page }) => {
+  // what an app is, from the catalog: nothing here depends on the apps themselves
+  await page.route('**/v1/catalog', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { id: string; presentation: Record<string, unknown>; access?: Record<string, unknown> }[] };
+    const as = (id: string, type: string, sizeHint: string, ownLogin: string) => {
+      const i = body.items.find((x) => x.id === id)!;
+      Object.assign(i.presentation, { type, sizeHint });
+      i.access = { ownLogin, askByDefault: true, keepPrivate: false };
+    };
+    as('immich', 'photos', 'About 4 GB, plus your photos', 'first-visitor');
+    as('memos', 'photos', 'About 100 MB', 'none');
+    await route.fulfill({ response: res, json: body });
+  });
+  await login(page);
+  await page.goto('/#/store');
+  const tiles = page.getByRole('list', { name: 'Apps', exact: true }).locator('.store-app');
+  const type = page.getByRole('group', { name: 'Type', exact: true });
+  await expect(tiles.first()).toBeVisible(); // count() does not wait for the catalog
+  const all = await tiles.count();
+  await expect(page.getByRole('heading', { name: `All apps ${all} apps` })).toBeVisible();
+  await type.getByRole('radio', { name: 'Photos, 2 apps' }).check();
+  await expect(tiles).toHaveCount(2);
+  await expect(page.getByRole('heading', { name: 'Photos 2 apps' })).toBeVisible();
+  await page.getByRole('group', { name: 'Login' }).getByRole('radio', { name: 'Has its own login' }).check();
+  await expect(tiles).toHaveCount(1);
+  await expect(tiles).toContainText('Immich');
+  // the types count for the other filters
+  await expect(type.getByRole('radio', { name: 'Photos, 1 app' })).toBeChecked();
+  // nothing left: a way out that keeps the search
+  await page.getByLabel('Find an app').fill('memos');
+  await expect(page.getByText('No app matches “memos” with these filters.')).toBeVisible();
+  await page.getByRole('button', { name: 'Take the filters away' }).click();
+  await expect(tiles).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Found for “memos” 1 app' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(tiles).toHaveCount(all);
+  await page.getByRole('group', { name: 'Download' }).getByRole('radio', { name: 'Under 500 MB' }).check();
+  await expect(tiles.filter({ hasText: 'Memos' })).toHaveCount(1);
+  await expect(tiles.filter({ hasText: 'Immich' })).toHaveCount(0);
+  // a phone: the types are a row to swipe, the rest is behind one button that says how much is set
+  await page.setViewportSize({ width: 390, height: 844 });
+  const filter = page.getByRole('button', { name: 'Filter · 1', exact: true });
+  await expect(page.getByRole('group', { name: 'Login' })).toBeHidden();
+  await filter.click();
+  await page.getByRole('group', { name: 'Login' }).getByRole('radio', { name: 'Has no login' }).check();
+  await page.getByRole('button', { name: /^Show \d+ apps?$/ }).click();
+  await expect(page.getByRole('group', { name: 'Login' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Filter · 2', exact: true })).toBeVisible();
+  await expect(tiles.filter({ hasText: 'Memos' })).toHaveCount(1);
+  expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
+});
+
+test('decision 170: the App Store with 0, 1 and 2 copies; the second copy says so, with its own name, and Home tells them apart', async ({ page }) => {
   await login(page);
   const store = async () => {
     await page.getByRole('link', { name: 'App Store' }).click();
     await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
-    return page.locator('.tile.store').filter({ has: page.getByRole('heading', { name: 'FreshRSS', exact: true }) });
+    return storeTile(page, 'FreshRSS');
   };
   // no copy yet: Install only
-  let card = await store();
-  await expect(card.getByRole('button', { name: 'Install FreshRSS', exact: true })).toBeVisible();
-  await expect(card.getByRole('link', { name: 'Open FreshRSS', exact: true })).toHaveCount(0);
-  await expect(card.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Install FreshRSS', exact: true }).click();
+  let tile = await store();
+  await expect(tile.locator('.store-state')).toHaveCount(0);
+  await tile.click();
   const first = page.getByRole('dialog');
+  await expect(first.getByRole('link', { name: 'Open FreshRSS', exact: true })).toHaveCount(0);
+  await expect(first.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true })).toHaveCount(0);
   await expect(first.getByRole('note', { name: 'Another copy' })).toHaveCount(0);
   // a bad name typed under Advanced says why Install is greyed out (no silent dead button)
   await first.getByText(/^More options/).click();
@@ -1599,12 +1635,13 @@ test('decision 170: Store cards for 0, 1 and 2 copies; the second copy says so, 
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   // one copy: Open (the copy you have) plus a secondary "Add another copy…"
-  card = await store();
-  await expect(card).toContainText('Installed');
-  await expect(card.getByRole('link', { name: 'Open FreshRSS', exact: true })).toHaveAttribute('href', /^http:\/\/localhost:\d+\/$/);
-  await expect(card.getByRole('button', { name: 'Install FreshRSS', exact: true })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true }).click();
+  tile = await store();
+  await expect(tile).toContainText('Installed');
+  await tile.click();
   const wiz = page.getByRole('dialog');
+  await expect(wiz.getByRole('link', { name: 'Open FreshRSS', exact: true })).toHaveAttribute('href', /^http:\/\/localhost:\d+\/$/);
+  await expect(wiz.getByRole('button', { name: 'Install FreshRSS now', exact: true })).toHaveCount(0);
+  await wiz.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true }).click();
   const notice = wiz.getByRole('note', { name: 'Another copy' });
   await expect(notice).toContainText('You already have FreshRSS. This installs a separate copy with its own data, address and login; the first one is not touched.');
   const nameField = wiz.getByLabel('Name for this copy', { exact: true });
@@ -1625,11 +1662,9 @@ test('decision 170: Store cards for 0, 1 and 2 copies; the second copy says so, 
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  // two copies: the card counts them; Home names each copy under its icon
-  card = await store();
-  await expect(card).toContainText('2 installed');
-  await expect(card.getByRole('link', { name: 'Open FreshRSS', exact: true })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true })).toBeVisible();
+  // two copies: the tile counts them; Home names each copy under its icon
+  tile = await store();
+  await expect(tile).toContainText('2 installed');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.icon-tile[data-instance="freshrss"] .icon-copy')).toHaveText('freshrss');
   await expect(page.locator('.icon-tile[data-instance="freshrss-2"] .icon-copy')).toHaveText('freshrss-2');
@@ -1662,40 +1697,22 @@ test('decision 164: a locked machine key asks for the password in place and carr
   await page.unroute('**/v1/plans');
 });
 
-test('decision 164: Store sections, the catalog line with its refresh icon on top, settings readable and scrolling on their own', async ({ page }) => {
+test('decision 164: the catalog line with its refresh icon', async ({ page }) => {
   await login(page);
   await page.getByRole('link', { name: 'App Store' }).click();
-  const head = page.locator('.store-head');
-  await expect(head.getByText(/^App catalog (from|bundled with this Harbor)/)).toBeVisible();
-  await expect(head.getByRole('button', { name: 'Check for new apps', exact: true })).toBeVisible();
-  const sections = page.getByRole('group', { name: 'Store sections' });
-  await sections.getByRole('button', { name: 'Backup places' }).click();
-  await expect(page.getByRole('heading', { name: 'Backup places' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add Another disk' })).toBeVisible();
-  await sections.getByRole('button', { name: 'Apps' }).click();
-  await expect(page.getByRole('tablist', { name: 'Categories' })).toBeVisible();
-  // desktop settings: the two columns scroll on their own, the page itself does not
-  await page.goto('/#/settings/storage');
-  await expect(page.locator('.settings-body')).toBeVisible();
-  expect(await page.evaluate("getComputedStyle(document.querySelector('.settings-body')).overflowY")).toBe('auto');
-  expect(await page.evaluate("getComputedStyle(document.querySelector('.settings-nav')).overflowY")).toBe('auto');
+  const line = page.locator('.store-found');
+  await expect(line.getByText(/^App catalog (from|bundled with this Harbor)/)).toBeVisible();
+  await expect(line.getByRole('button', { name: 'Check for new apps', exact: true })).toBeVisible();
 });
 
-test('decision 164: phone settings open as a list, then one section with a way back', async ({ page }) => {
+test('decision 357: a phone has the same list of Settings, each row a page, and one bar with short names', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await login(page);
-  const nav = page.getByRole('navigation', { name: 'Main' });
-  await nav.getByRole('link', { name: 'Settings' }).click();
-  const list = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(list).toBeVisible();
-  await expect(page.locator('.settings-body')).toHaveCount(0);
-  await list.getByRole('button', { name: /^Appearance/ }).click();
-  await expect(page.getByRole('heading', { name: 'Look' })).toBeVisible();
-  await expect(list).toHaveCount(0);
-  await page.getByRole('button', { name: 'Back to all settings' }).click();
-  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
-  // one Notifications destination in the dock (the bell hides on phones)
-  await expect(page.locator('.bell-btn')).toBeHidden();
+  await openRow(page, 'Look');
+  await expect(page.locator('a.set-row')).toHaveCount(0);
+  await page.locator('.sub-back').click();
+  await expect(page.locator('a.set-row').first()).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main' }).locator('.nav-short')).toHaveText(['Home', 'Store', 'Access', 'Alerts', 'Settings']);
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
 });
 

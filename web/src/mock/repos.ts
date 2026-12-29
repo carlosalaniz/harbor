@@ -1,6 +1,6 @@
 import type { CatalogItemDto, InstanceSummary, PackageSourceDto } from '../../../src/contracts/api';
 
-// App Store → Your repositories. Preview switches:
+// App Store → Your own apps, "From a repository". Preview switches:
 //   (none)          no repository yet
 //   ?repos=many     eleven invented apps, two GitHub ones still on a pasted token, a GitHub account signed in
 //   ?repos=signin   the same with no GitHub account

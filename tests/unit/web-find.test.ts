@@ -27,7 +27,7 @@ describe('the table of places', () => {
     expect(ACCESS.map((a) => a.id).sort()).toEqual(shown(waysIn));
   });
   it('has exactly the pages the router knows (an app page opens over Home)', () => {
-    const routes = new Set([...router.matchAll(/\| \{ page: '([a-z]+)'/g)].map((m) => m[1]!));
+    const routes = new Set([...router.matchAll(/\| \{ page: '([a-z-]+)'/g)].map((m) => m[1]!));
     routes.delete('app');
     expect(PAGES.map((p) => p.id).sort()).toEqual([...routes].sort());
   });
