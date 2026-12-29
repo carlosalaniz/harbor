@@ -19,7 +19,8 @@ export type QueueableKind = (typeof QUEUEABLE_KINDS)[number];
 // not cancellable and an auto-update's refusal rings the bell, both decided by the actor name). A person's queued
 // action never merges into an item of one of these actors (decision 183 dedupe); the console reads the same list.
 // vpn-policy (decision 184): the restarts that move running apps' DNS when every-app VPN is switched
-// space-policy (decision 202): the live attach/detach that follows a space's apps or its shared-network switch
+// space-policy (decision 202): the live attach/detach that follows a space's apps or its shared-network switch, and the
+// restarts that follow its internet setting (decision 355)
 export const INTERNAL_ACTORS = ['drive-guard', 'link-guard', 'lock-guard', 'scheduler', 'auto-update', 'git-source', 'tailnet-policy', 'vpn-policy', 'space-policy'] as const;
 export type InternalActor = (typeof INTERNAL_ACTORS)[number];
 // 'proxy' = published through the operator's own reverse proxy (decision 118); Harbor runs nothing for it.
@@ -92,6 +93,10 @@ export interface InternetDto {
   allApps: boolean;
   // decision 208: the package allows only the VPN (or offline); direct is never offered
   requireVpn?: boolean;
+  // decision 355: the app's space decides (choice is kept underneath and comes back when it no longer does); reason says
+  // it in words, also when the app cannot follow the space. Changing it on the app is refused meanwhile (SPACE_DECIDES)
+  space?: { id: string; name: string; internet: InternetMode };
+  reason?: string;
   // Harbor cannot read the file with the operator's choice, or its copy of the package: the values above are the last
   // ones it read (offline when it never read any), until the operator chooses again or the file can be read
   unreadable?: 'choice' | 'package';
@@ -110,17 +115,55 @@ export interface SpaceAppDto {
   name: string;
   addresses: SpaceAddressDto[]; // empty unless the space is shared
 }
+// Decision 355: what a space decides for every app in it, now and later. null = each app chooses.
+export type SpaceTailnet = 'on' | 'off';
 export interface SpaceDto {
   id: string;
   name: string;
   shared: boolean;
+  internet: InternetMode | null;
+  tailnet: SpaceTailnet | null;
   network: string | null; // the Docker network's name while shared
   apps: SpaceAppDto[];
   // what would make the shared names ambiguous (after an update added a service, say); Harbor leaves those out
   conflicts: string[];
+  // only in the answer to a change: what it did to the apps, in the shape of the preview
+  effect?: SpaceEffectDto;
 }
 export interface SpacesDto {
   items: SpaceDto[];
+  // only in the answer to a deleted space
+  effect?: SpaceEffectDto;
+}
+// What a change of a space means for the apps, before it is made (POST /v1/spaces/preview) or as it was made.
+export interface SpaceEffectAppDto {
+  instanceId: string;
+  name: string; // the app's label (display name or instance name)
+  // each only when it changes
+  internet?: { from: InternetMode; to: InternetMode };
+  // has (or gets) a Tailscale address; both true = it gets another one, or keeps only some
+  tailnet?: { from: boolean; to: boolean };
+  // on the space's shared network
+  network?: { from: boolean; to: boolean };
+  // it runs, and restarts for a few seconds
+  restarts: boolean;
+}
+export interface SpaceEffectStayDto {
+  instanceId: string;
+  name: string;
+  setting: 'internet' | 'tailnet';
+  internet?: InternetMode; // what it keeps
+  reason: string; // "it may only reach the internet through the VPN"
+  nextAction: string;
+}
+export type SpaceConfirm = 'confirmShared' | 'confirmDirect' | 'confirmTailnet';
+export interface SpaceEffectDto {
+  apps: SpaceEffectAppDto[]; // the apps that change; empty = nothing changes for them
+  cannotFollow: SpaceEffectStayDto[]; // the apps of the space that keep something else, and why
+  // the flags the change needs, set to true: confirmDirect = an app leaves the VPN or offline for direct;
+  // confirmTailnet = an app becomes reachable from the devices on the tailnet; confirmShared = the shared network
+  confirm: SpaceConfirm[];
+  warnings: string[];
 }
 
 export interface VpnDto {
@@ -1086,6 +1129,8 @@ export interface TailnetAllAppDto {
   state: TailnetAllAppState;
   url: string | null; // its tailnet address when published
   note: string | null;
+  // decision 355: the app's space decides; the per-app switch is refused meanwhile (SPACE_DECIDES)
+  space?: { id: string; name: string; tailnet: SpaceTailnet };
 }
 export interface TailnetAllDto {
   enabled: boolean;

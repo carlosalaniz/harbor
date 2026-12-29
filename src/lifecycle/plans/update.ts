@@ -76,7 +76,7 @@ export async function updatePlan(ctx: Ctx, service: PlanHost, req: Extract<PlanR
   // decision 180: new settings start at their default (the submission may choose); dropped and no longer allowed ones say so
   const settingPlan = plannedUpdateSettings(current.manifest, next.manifest, readSettingOverrides(ctx.config.stateDir, inst.id));
   // decision 184: an app that follows its package's default moves with it
-  const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, ctx.egress?.access(inst).choice ?? null, inst.name, internetContext(ctx));
+  const internetPlan = plannedUpdateInternet(current.manifest, next.manifest, ctx.egress?.access(inst).choice ?? null, inst.name, internetContext(ctx, inst.id));
   // Harbor's password: an update never opens an app that asked for one, and never locks one unread
   const loginPlan = updateLogin(current.manifest, next.manifest, readLoginChoices(ctx.config.stateDir, inst.id), inst.name);
   const onInternet = next.manifest.access?.keepPrivate ? repo.exposures(inst.id).filter((e) => e.via !== 'tailnet').map((e) => exposureUrl(e)) : [];

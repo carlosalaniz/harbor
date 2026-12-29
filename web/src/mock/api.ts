@@ -83,19 +83,22 @@ const editSource = async (id: string, change: Partial<PackageSourceDto>): Promis
   return sources.find((s) => s.id === id)!;
 };
 // decision 202: spaces. "AI tooling" shares a network (open-webui + ollama); ?spaces=none starts without any.
-let mockSpaces: { id: string; name: string; shared: boolean; apps: string[] }[] =
+type MockSpace = { id: string; name: string; shared: boolean; apps: string[]; internet?: SpaceDto['internet']; tailnet?: SpaceDto['tailnet'] };
+let mockSpaces: MockSpace[] =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('spaces') === 'none'
     ? []
     : [
         { id: 'a1b2c3d4', name: 'AI tooling', shared: true, apps: ['inst-open-webui', 'inst-ollama'] },
         { id: 'e5f6a7b8', name: 'Media', shared: false, apps: ['inst-jellyfin'] },
       ];
-function spaceDto(s: { id: string; name: string; shared: boolean; apps: string[] }): SpaceDto {
+function spaceDto(s: MockSpace): SpaceDto {
   const apps = s.apps.map((id) => instances.find((i) => i.id === id)).filter((i): i is InstanceSummary => Boolean(i));
   return {
     id: s.id,
     name: s.name,
     shared: s.shared,
+    internet: s.internet ?? null,
+    tailnet: s.tailnet ?? null,
     network: s.shared ? `hb_space_${s.id}` : null,
     conflicts: [],
     apps: apps.map((i) => ({

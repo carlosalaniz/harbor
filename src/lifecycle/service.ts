@@ -1837,6 +1837,7 @@ export class ApplicationService {
     } catch {
       primary = null;
     }
+    this.tailnetAll.operatorChanged(plan.instanceId, plan.proposal.exposure.endpointId, false);
     if (plan.proposal.exposure.endpointId === primary) this.tailnetAll.operatorWithdrew(plan.instanceId);
   }
 
