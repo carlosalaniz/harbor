@@ -851,17 +851,21 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   const before = await loose.count();
   await page.getByRole('button', { name: 'New space', exact: true }).click();
   const dlg = page.getByRole('dialog', { name: 'New space' });
-  await dlg.getByLabel('Space name', { exact: true }).fill('Productivity');
-  const boxes = dlg.getByRole('group', { name: 'Apps' }).getByRole('checkbox');
+  await dlg.getByLabel('Name of the space', { exact: true }).fill('Productivity');
+  await dlg.getByRole('button', { name: 'Next: choose apps', exact: true }).click();
+  const pick = page.getByRole('dialog', { name: 'Apps in “Productivity”' });
+  const boxes = pick.getByRole('group', { name: 'Apps' }).getByRole('checkbox');
   await boxes.nth(0).check();
   await boxes.nth(1).check();
-  await dlg.getByRole('checkbox', { name: /Share a network/ }).check();
-  await expect(dlg.getByRole('note')).toContainText('databases included');
-  const create = dlg.getByRole('button', { name: 'Create space', exact: true });
+  await expect(pick.getByText('2 chosen', { exact: true })).toBeVisible();
+  await pick.getByText('Advanced: let these apps talk to each other', { exact: true }).click();
+  await pick.getByRole('checkbox', { name: /Share a network/ }).check();
+  await expect(pick.getByRole('note')).toContainText('databases included');
+  const create = pick.getByRole('button', { name: 'Create space', exact: true });
   await expect(create).toBeDisabled();
-  await dlg.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
+  await pick.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
   await create.click();
-  await expect(dlg).toBeHidden();
+  await expect(pick).toBeHidden();
   const group = page.getByRole('region', { name: 'Productivity' });
   await expect(group.getByText('Shared network', { exact: true })).toBeVisible();
   const inSpace = page.getByRole('list', { name: 'Apps in Productivity' }).locator('.icon-tile.instance');
@@ -882,6 +886,67 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   await edit.getByRole('button', { name: 'Delete Productivity? Apps stay installed', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Productivity' })).toHaveCount(0);
   await expect(loose).toHaveCount(before);
+});
+
+test('0.59.0: New space — a name, then the apps with a search box; Back keeps both, a used name stops at the first step, Rename', async ({ page }) => {
+  // a machine with many apps: the real ones, and copies that only the list shows
+  await page.route('**/v1/instances', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { id: string; name: string; displayName: string | null; installState: string }[] };
+    const like = body.items.find((i) => i.installState === 'installed')!;
+    const extra = ['Photo Album', 'Film Shelf', 'Recipe Book', 'Reading List', 'Home Budget', 'Garden Diary', 'Chess Club'];
+    await route.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra.map((displayName, n) => ({ ...like, id: `inst-extra-${n}`, name: `extra-${n}`, displayName }))] } });
+  });
+  await login(page);
+  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  const first = page.getByRole('dialog', { name: 'New space' });
+  const nameBox = first.getByLabel('Name of the space', { exact: true });
+  await expect(nameBox).toBeFocused();
+  await expect(first.getByRole('searchbox')).toHaveCount(0); // never beside the name
+  await expect(first.getByRole('button', { name: 'Next: choose apps', exact: true })).toBeDisabled();
+  await nameBox.fill('Evenings');
+  await nameBox.press('Enter');
+  const pick = page.getByRole('dialog', { name: 'Apps in “Evenings”' });
+  const search = pick.getByRole('searchbox', { name: 'Find an app', exact: true });
+  await expect(search).toBeFocused();
+  await search.fill('film');
+  await search.press('Enter'); // finds, never creates
+  await expect(pick.getByRole('checkbox', { name: 'Film Shelf', exact: true })).toBeVisible();
+  await expect(pick.getByRole('group', { name: 'Apps' }).getByRole('checkbox')).toHaveCount(1);
+  await search.fill('nothing like this');
+  await expect(pick.getByRole('status')).toHaveText('No app matches “nothing like this”.');
+  await search.fill('');
+  const box = pick.getByRole('group', { name: 'Apps' }).getByRole('checkbox').first();
+  const app = (await box.getAttribute('aria-label'))!;
+  await box.check();
+  // Back keeps the name and the chosen app
+  await pick.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(nameBox).toHaveValue('Evenings');
+  await first.getByRole('button', { name: 'Next: choose apps', exact: true }).click();
+  await pick.getByRole('button', { name: `Take out ${app}`, exact: true }).click();
+  await expect(pick.getByText('No apps chosen', { exact: true })).toBeVisible();
+  await expect(search).toBeFocused();
+  await pick.getByRole('button', { name: 'Create space', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // the same name again stops before the apps
+  await page.getByRole('button', { name: 'New space', exact: true }).click();
+  await nameBox.fill('evenings');
+  await expect(first.getByRole('alert')).toContainText('There is already a space called evenings');
+  await expect(first.getByRole('button', { name: 'Next: choose apps', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  // rename, then delete
+  await page.getByRole('button', { name: 'Edit space Evenings', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit Evenings' });
+  await edit.getByRole('button', { name: 'Rename', exact: true }).click();
+  await edit.getByLabel('Name of the space', { exact: true }).fill('Weekends');
+  await edit.getByRole('button', { name: 'Done', exact: true }).click();
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Weekends' })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit space Weekends', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete space', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete Weekends? Apps stay installed', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Weekends' })).toHaveCount(0);
 });
 
 test('decision 210: drag an app onto a space and back out; a drop into a shared space asks first', async ({ page }) => {
@@ -913,9 +978,10 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
   };
   await page.getByRole('button', { name: 'New space', exact: true }).click();
   const dlg = page.getByRole('dialog', { name: 'New space' });
-  await dlg.getByLabel('Space name', { exact: true }).fill('Dragged');
-  await dlg.getByRole('button', { name: 'Create space', exact: true }).click();
-  await expect(dlg).toBeHidden();
+  await dlg.getByLabel('Name of the space', { exact: true }).fill('Dragged');
+  await dlg.getByRole('button', { name: 'Next: choose apps', exact: true }).click();
+  await page.getByRole('button', { name: 'Create space', exact: true }).click(); // no apps yet is fine
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   const group = page.getByRole('region', { name: 'Dragged' });
   await expect(group.getByText(/No apps here yet/)).toBeVisible();
   const inSpace = page.getByRole('list', { name: 'Apps in Dragged' }).locator('.icon-tile.instance');
@@ -936,6 +1002,7 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
   // a shared space: the drop asks, Cancel leaves the app where it was, Move puts it in
   await group.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Edit Dragged' });
+  await edit.getByText('Advanced: let these apps talk to each other', { exact: true }).click();
   await edit.getByRole('checkbox', { name: /Share a network/ }).check();
   await edit.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
   await edit.getByRole('button', { name: 'Save', exact: true }).click();

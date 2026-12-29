@@ -3,6 +3,11 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Overview → *Update*
 ([how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## Unreleased (0.59.0)
+
+- **New space** asks for the name first, then the apps. A search box finds apps when you have many, the apps you chose
+  stay on top, and the shared network is under *Advanced*.
+
 ## Unreleased (0.58.0)
 
 **Look at these before you update**

@@ -8,10 +8,12 @@ a shared network is an **explicit, insecure opt-in** for operators who know what
 
 ## 1. What the operator sees
 
-- **Home → New space** makes a space (a name), picks its apps, renames or deletes it. An app is in at most one space.
+- **Home → New space** makes a space in two steps (since 0.59.0): its name, then its apps, with a search box from 7 apps
+  on. The name box and the search box are never on screen together: people took the name for a search. *Edit* opens on
+  the apps; *Rename* leads to the name. An app is in at most one space.
   Home shows each space as its own section under the apps that are in none.
 - A space is **grouping only** by default: nothing about the apps' networks changes.
-- **Share a network** (a switch on the space, off by default) puts every app of the space on one private network.
+- **Share a network** (under *Advanced*, off by default) puts every app of the space on one private network.
   Turning it on asks for a confirmation that says what it costs, in these words:
   *Every service of these apps, databases included, can reach every other one. Harbor's app login does not apply
   between them; only each app's own login does. Turn it on only for apps you trust with each other's data.*

@@ -1883,23 +1883,96 @@ progress {
   border: 0;
   padding: 0;
   margin: 0;
+  min-width: 0;
 }
-.space-apps legend {
-  padding: 0;
-  margin-bottom: 4px;
+.space-apps:focus {
+  outline: none; /* gets the focus when the step opens; what is inside shows its own */
 }
-.space-apps ul {
-  max-height: 260px;
-  overflow-y: auto;
+.space-apps > p {
+  margin: 8px 0 0;
 }
-.space-apps .plain > li {
-  padding: 2px 0;
-  border-bottom: 0;
+.search-field {
+  position: relative;
 }
-.space-apps .check {
+.search-field svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.search-field input {
+  width: 100%;
+  padding-left: 36px;
+}
+.space-chosen {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin: 12px 0;
+  max-height: 92px;
+  overflow-y: auto;
+}
+.space-tiles {
+  list-style: none;
   margin: 0;
+  padding: 3px; /* room for the focus ring inside the scrolling box */
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+  max-height: 268px;
+  overflow-y: auto;
+}
+.space-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  min-height: 52px;
+  margin: 0;
+  padding: 8px 28px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.space-tile input {
+  /* the whole tile is the checkbox; the tick and the border show its state */
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.space-tile:hover {
+  background: var(--card-2);
+}
+.space-tile.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.space-tile:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 0;
+}
+.space-tile-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.space-tick {
+  position: absolute;
+  right: 10px;
+  top: 8px;
+  font-weight: 700;
+}
+.space-advanced .warn-box {
+  margin-top: 10px;
 }
 .warn-box {
   border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--line));

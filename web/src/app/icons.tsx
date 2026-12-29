@@ -102,3 +102,12 @@ export function GlobeIcon(): ReactNode {
     </svg>
   );
 }
+
+export function SearchIcon(): ReactNode {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.6" />
+      <path d="M10.5 10.5 14 14" />
+    </svg>
+  );
+}
