@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react';
 import type { RecoveryStatusDto } from '../../../src/contracts/api';
 import { api, ApiError } from '../api';
 import { Dialog, RecoveryCard } from './components';
+import { HomeNotice } from './HomeNotice';
 
 export function ShowRecoveryKey({ onClose, onConfirmed }: { onClose: () => void; onConfirmed: () => void }) {
   const [password, setPassword] = useState('');
@@ -58,37 +59,32 @@ export function RecoveryReminder({ status, onChanged }: { status: RecoveryStatus
   if (!status) return null;
   const wordsLeft = status.key === 'words-needed' || status.key === 'unconfirmed';
   if (!wordsLeft && !showing) return null;
+  const needed = status.key === 'words-needed';
   return (
-    <section className="card attention" aria-labelledby="recovery-h">
-      <h2 id="recovery-h">If this machine dies</h2>
-      <ul className="plain">
-        {status.key === 'words-needed' && (
-          <li className="row between wrap">
-            <span>
-              <strong>Type your 12 recovery words.</strong> <span className="muted small">Your password was reset. Until then your encrypted apps stay locked and backups wait.</span>
-            </span>
-            <a className="btn primary" href="#/settings/account">
-              Type them
-            </a>
-          </li>
-        )}
-        {status.key === 'unconfirmed' && (
-          <li className="row between wrap">
-            <span>
-              <strong>Write down your 12 recovery words.</strong> <span className="muted small">Without them, nobody can open your encrypted apps or your backups on another machine.</span>
-            </span>
-            <button className="btn primary" onClick={() => setShowing(true)}>
-              Show my words
-            </button>
-          </li>
-        )}
-      </ul>
-      {showing && (
-        <ShowRecoveryKey
-          onClose={() => setShowing(false)}
-          onConfirmed={onChanged}
-        />
+    <>
+      {wordsLeft && (
+        <HomeNotice
+          title="If this machine dies"
+          quiet
+          actions={
+            needed ? (
+              <a className="btn primary small" href="#/settings/account">
+                Type them
+              </a>
+            ) : (
+              <button className="btn primary small" onClick={() => setShowing(true)}>
+                Show my words
+              </button>
+            )
+          }
+        >
+          <p>
+            <strong>{needed ? 'Type your 12 recovery words.' : 'Write down your 12 recovery words.'}</strong>{' '}
+            <span className="muted small">{needed ? 'Your password was reset. Until then your encrypted apps stay locked and backups wait.' : 'Without them, nobody can open your encrypted apps or your backups on another machine.'}</span>
+          </p>
+        </HomeNotice>
       )}
-    </section>
+      {showing && <ShowRecoveryKey onClose={() => setShowing(false)} onConfirmed={onChanged} />}
+    </>
   );
 }

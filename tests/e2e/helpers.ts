@@ -21,6 +21,20 @@ export async function login(page: Page) {
     await dlg.getByRole('button', { name: 'Continue' }).click();
   });
 }
+// Home: the ⋯ button at the top right.
+export async function homeMenu(page: Page, item: 'New space' | 'Arrange') {
+  await page.getByRole('button', { name: 'Home menu', exact: true }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+// Home: a space is a folder. Its tile, and the window it opens.
+export const folderTile = (page: Page, name: string) => page.locator(`.icon-tile.space-folder[data-space="${name}"]`);
+export async function openFolder(page: Page, name: string): Promise<Locator> {
+  await folderTile(page, name).getByRole('button').click();
+  const open = page.getByRole('dialog', { name, exact: true });
+  await expect(open).toBeVisible();
+  return open;
+}
+
 export const passwordAgain = (page: Page) => page.getByRole('dialog', { name: 'Type your password again', exact: true });
 
 // Every mutation goes through the same wizard: action → server plan review → approve → tray.

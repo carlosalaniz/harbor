@@ -150,7 +150,8 @@ pre.code {
 .dialog,
 .tray,
 .palette,
-.meter {
+.home-pill,
+.home-notice {
   backdrop-filter: var(--blur);
   -webkit-backdrop-filter: var(--blur);
 }
@@ -489,24 +490,6 @@ pre.code {
   padding: 0 0 10px;
 }
 
-/* page head */
-.page-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 6px 4px 0;
-}
-.page-head h1 {
-  font-size: 24px;
-  letter-spacing: -0.02em;
-  font-weight: 650;
-}
-.page-head p {
-  margin: 4px 0 0;
-  max-width: 60ch;
-}
 .welcome {
   display: grid;
   gap: 12px;
@@ -1432,25 +1415,8 @@ label.small {
 .note {
   margin: 4px 0 0;
 }
-.attention {
-  border-color: color-mix(in srgb, var(--warn) 50%, var(--line));
-}
 
-/* system strip */
-.strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
-.meter {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  display: grid;
-  gap: 4px;
-  box-shadow: var(--shadow-sm);
-}
+/* numbers of this machine (Settings → Overview) */
 .meter-label {
   color: var(--muted);
   font-size: 12px;
@@ -1483,10 +1449,6 @@ label.small {
 .bar span.hot {
   background: var(--bad);
 }
-.meter.bad {
-  border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
-}
-
 /* dialogs */
 .dialog {
   border: 1px solid var(--line-strong);
@@ -1783,30 +1745,17 @@ progress {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-.launcher-head .clock {
-  margin: 0;
-  font-size: 13px;
-  letter-spacing: 0.1em;
-  color: var(--muted);
-  text-transform: uppercase;
-  font-variant-numeric: tabular-nums;
-}
-.head-actions {
-  align-self: center;
-}
 .launcher {
   padding: 8px 4px;
-}
-.arrange-hint {
-  margin: 0 0 10px;
 }
 .icons {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
   gap: 18px 10px;
+  align-items: start;
 }
 .icon-tile {
   position: relative;
@@ -1861,18 +1810,24 @@ progress {
   font-size: 13px;
   font-weight: 600;
   line-height: 1.25;
-  max-width: 120px;
+  max-width: 100%;
+  /* two lines, so "Home Assistant" reads whole on a phone too */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
 }
 .icon-status {
   font-size: 12px;
   color: var(--muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  margin-top: -4px;
+}
+.icon-status .dot {
+  margin-right: 2px;
+  vertical-align: 0.02em;
 }
 .icon-widget {
   font-size: 11px;
@@ -1926,9 +1881,14 @@ progress {
 .launcher.dragging .icon-tile .more {
   opacity: 0;
 }
-.icon-tile.retained .appicon {
+.icon-tile.tone-muted .appicon {
   filter: grayscale(1);
   opacity: 0.7;
+}
+/* many icons are made for a light page: a white plate keeps them readable in the dark */
+.icon-btn img.appicon,
+.need-list img.appicon {
+  background: #ffffff;
 }
 .icon-tile.installing .appicon,
 .icon-tile.busy .appicon {
@@ -1944,11 +1904,11 @@ progress {
   }
 }
 /* arrange mode: the iOS jiggle, tiles are draggable, taps do not open */
-.launcher.arranging .icon-tile:not(.dragging) .icon-btn {
+.launcher.arranging .icon-tile.instance:not(.dragging) .icon-btn {
   animation: jiggle 0.35s ease-in-out infinite alternate;
   cursor: grab;
 }
-.launcher.arranging .icon-tile:nth-child(odd):not(.dragging) .icon-btn {
+.launcher.arranging .icon-tile.instance:nth-child(odd):not(.dragging) .icon-btn {
   animation-delay: -0.17s;
 }
 .launcher.arranging .icon-tile.dragging .icon-btn {
@@ -1974,68 +1934,324 @@ progress {
 .retained-list {
   margin-top: 18px;
 }
-/* decision 202: spaces on Home */
-.space-group {
-  margin-top: 24px;
+/* ---- Home: a quiet line, small buttons, then the icons ---- */
+.home-head {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 52px 0; /* the sides keep the greeting off the menu button */
 }
-.space-head {
+.home-head h1 {
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.home-head p {
+  margin: 0;
+}
+.home-menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  text-align: left;
+}
+.home-menu .more-btn {
+  min-height: 40px;
+  font-size: 24px;
+  line-height: 1;
+  background: transparent;
+  border-color: transparent;
+}
+.home-menu .more-btn:hover,
+.home-menu .more-btn[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.home-facts {
+  min-height: 22px; /* the numbers arrive a moment later: nothing moves */
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.home-facts a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.home-facts a:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+.home-facts.offline a {
+  color: var(--bad);
+  font-weight: 600;
+}
+.home-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.home-pill {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.home-pill.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+}
+.home-pill:hover {
+  background: var(--card-2-solid);
+}
+.home-pill:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.home-notices {
+  display: grid;
+  gap: 8px;
+}
+.home-notices:empty {
+  display: none;
+}
+.home-notices,
+.home-notice,
+.home-apps {
+  width: 100%;
+  max-width: 906px; /* six icons in a row */
+  margin-inline: auto;
+}
+.home-notice {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  background: var(--card);
+}
+.home-notice-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-notice h2 {
+  font-size: 14px;
+}
+.home-notice p {
+  margin: 0;
+  font-size: 14px;
+}
+.home-notice .small {
+  font-size: 13px;
+}
+.home-notice-do {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.home-apps {
+  position: relative;
+  box-sizing: border-box;
+  padding: 30px 0 8px;
+}
+/* stands in the room above the icons, so they do not move when Arrange starts under a finger */
+.arrange-bar {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.arrange-bar p {
+  margin: 0;
+}
+
+@media (min-width: 1800px) {
+  .home-apps {
+    max-width: 1202px; /* eight */
+  }
+}
+
+/* a space is a folder (decision 202): its tile shows the first icons */
+.icon-btn .appicon.folder-face {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 7px;
+  background: color-mix(in srgb, var(--card-2-solid) 78%, transparent);
+  border: 1px solid var(--line-strong);
+  box-shadow: none;
+  transition: transform 0.15s var(--ease);
+}
+.icon-btn .folder-face .appicon {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: 24%;
+  font-size: 9px;
+}
+.space-folder .icon-btn {
+  position: relative;
+}
+.folder-dot {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  margin-left: 28px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bad);
+  border: 2px solid var(--bg);
+}
+/* decision 210: an app over a folder: the folder says that it takes it */
+.icon-tile.space-folder.drop-target .folder-face {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  transform: scale(1.08);
+}
+
+/* an open folder. The dialog is the whole window and scrolls, so an app can be dragged out of the panel */
+.dialog.folder-window {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 24px 24px 24px 252px; /* beside the sidebar */
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  overflow: auto;
+}
+.dialog.folder-window[open] {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  align-content: safe center;
+}
+.dialog.folder-window::backdrop {
+  background: rgba(5, 10, 16, 0.6);
+}
+.folder-panel {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 640px;
+  padding: 26px 28px 44px;
+  border-radius: 24px;
+  border: 1px solid var(--line-strong);
+  background: var(--card-solid);
+  outline: 2px dashed transparent;
+  outline-offset: 6px;
+}
+.folder-panel.leaving {
+  outline-color: var(--accent);
+}
+.folder-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+.folder-head h2 {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.folder-do {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
-}
-.space-head h2 {
-  font-size: 1rem;
-  margin: 0;
-}
-.space-head .btn {
   margin-left: auto;
 }
-/* decision 210: drag an app onto a space (or back to the main grid); the group under the pointer lights up */
-.space-group,
-.launcher .icons {
-  border-radius: 18px;
-  outline: 2px dashed transparent;
-  outline-offset: 6px;
-  transition: outline-color 0.15s var(--ease), background 0.15s var(--ease);
+.folder-panel .icons {
+  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
 }
-.launcher.dragging .icons,
-.launcher.dragging .space-empty {
-  min-height: 96px;
+/* stands in the panel's lower edge, so nothing moves when it appears */
+.folder-hint {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
 }
-.space-group.drop-target,
-.launcher .icons.drop-target {
-  outline-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-.drop-hint {
+.folder-panel.leaving .folder-hint {
   color: var(--fg);
   font-weight: 600;
 }
-.space-empty {
+
+/* what the buttons under the greeting open */
+.need-list > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.need-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.need-text p {
   margin: 0;
-  display: grid;
-  align-items: center;
 }
-/* buttons that sit straight on the wallpaper (Home): a frosted surface so they read over any picture */
-.btn.on-wallpaper {
-  background: color-mix(in srgb, var(--card-solid) 72%, transparent);
-  border-color: var(--line-strong);
-  color: var(--fg);
-  backdrop-filter: var(--blur);
-  -webkit-backdrop-filter: var(--blur);
+.need-text p + p {
+  margin-top: 6px;
 }
-.btn.on-wallpaper:hover {
-  background: color-mix(in srgb, var(--card-solid) 88%, transparent);
+.need-what {
+  color: var(--warn);
 }
-.btn.on-wallpaper.active {
-  border-color: var(--accent);
-  color: var(--accent);
+.need-do {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
-:root[data-wallpaper='photo'] .space-head h2,
+:root[data-wallpaper='photo'] .home-facts:not(.offline) a,
+:root[data-wallpaper='photo'] .home-head > .muted,
+:root[data-wallpaper='photo'] .home-apps .icon-status,
+:root[data-wallpaper='photo'] .home-apps .icon-copy,
+:root[data-wallpaper='photo'] .home-apps .icon-widget,
 :root[data-wallpaper='photo'] .launcher .retained-list summary {
   color: var(--fg);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
 }
 .space-apps {
   border: 0;
@@ -3197,8 +3413,8 @@ button.vital:hover {
 /* launchpad feel on wide screens */
 @media (min-width: 1100px) {
   .icons {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: 22px 12px;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 14px 12px;
   }
   .icon-btn .appicon {
     width: 72px;
@@ -3278,18 +3494,8 @@ button.vital:hover {
   .content {
     padding: 14px 14px 160px;
   }
-  .strip {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .meter {
-    padding: 10px 12px;
-  }
   .meter-value {
     font-size: 15px;
-  }
-  .page-head h1 {
-    font-size: 24px;
   }
   .facts-list > li {
     grid-template-columns: 1fr;
@@ -3343,8 +3549,53 @@ button.vital:hover {
   .picker {
     grid-template-columns: 1fr;
   }
-  .icons {
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  /* four in a row on a phone */
+  .icons,
+  .folder-panel .icons {
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    gap: 14px 6px;
+  }
+  .icon-btn {
+    padding: 8px 0;
+  }
+  .icon-label {
+    font-size: 12px;
+    letter-spacing: -0.03em; /* "Vaultwarden" on one line with a wide font too */
+  }
+  .icon-status {
+    font-size: 11px;
+  }
+  .home-head {
+    padding: 14px 44px 0;
+  }
+  .home-head h1 {
+    font-size: 25px;
+  }
+  .home-head .home-facts,
+  .home-pills {
+    justify-self: stretch;
+    margin-inline: -44px; /* below the menu button: the whole width is free */
+  }
+  .home-notice {
+    flex-wrap: wrap;
+  }
+  .home-notice-do {
+    margin-left: auto;
+  }
+  .home-apps {
+    padding-top: 22px;
+  }
+  .arrange-bar {
+    top: -15px;
+  }
+  .arrange-more {
+    display: none;
+  }
+  .dialog.folder-window {
+    padding: 16px 14px;
+  }
+  .folder-panel {
+    padding: 18px 12px 40px;
   }
   .icon-btn .appicon {
     width: 60px;
@@ -3355,6 +3606,8 @@ button.vital:hover {
   }
   .icon-tile .more {
     opacity: 1;
+    top: 0;
+    right: 0;
   }
   .palette-kind {
     display: none;
@@ -3407,13 +3660,11 @@ button.vital:hover {
 .update-banner p {
   margin: 4px 0 0;
 }
-.updates {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-}
 .icon-tile .update-dot {
   position: absolute;
   top: 6px;
-  left: 14px;
+  left: 50%;
+  margin-left: -44px; /* the icon's corner, whatever the width of the column */
   width: 22px;
   height: 22px;
   border-radius: 50%;
@@ -3426,9 +3677,10 @@ button.vital:hover {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   pointer-events: none;
 }
-@media (min-width: 1100px) {
+@media (max-width: 760px) {
   .icon-tile .update-dot {
-    left: 22px;
+    top: 2px;
+    margin-left: -38px;
   }
 }
 

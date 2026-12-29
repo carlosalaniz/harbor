@@ -1,8 +1,9 @@
-// Home: one quiet card while no app on this machine is backed up. Backups are off until someone turns them on, and
+// Home: one quiet line while no app on this machine is backed up. Backups are off until someone turns them on, and
 // nothing else says so. "Hide" keeps it away in this browser (UI state, never a secret).
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { nothingBackedUp } from './backup-text';
+import { HomeNotice } from './HomeNotice';
 
 const HIDDEN_KEY = 'harbor.backupCardHidden';
 function readHidden(): boolean {
@@ -38,21 +39,20 @@ export function BackupCard({ apps }: { apps: number }) {
     setHidden(true);
   };
   return (
-    <section className="card attention" aria-labelledby="backup-card-h">
-      <div className="row between wrap">
-        <div>
-          <h2 id="backup-card-h">Nothing is backed up</h2>
-          <p className="muted small">If this disk fails, your apps and their data are gone. Add a USB disk or a cloud place, then turn backups on for your apps.</p>
-        </div>
-        <span className="row">
-          <a className="btn primary" href="#/settings/backups">
+    <HomeNotice
+      title="Nothing is backed up"
+      actions={
+        <>
+          <a className="btn small" href="#/settings/backups">
             Set up backups
           </a>
-          <button className="btn ghost" onClick={hide} aria-label="Hide the backup reminder">
+          <button className="btn ghost small" onClick={hide} aria-label="Hide the backup reminder">
             Hide
           </button>
-        </span>
-      </div>
-    </section>
+        </>
+      }
+    >
+      <p className="muted small">If this disk fails, your apps and their data are gone.</p>
+    </HomeNotice>
   );
 }

@@ -553,7 +553,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             </button>
           </p>
         )}
-        {page === 'home' && <Home c={c} onOpenApp={(i) => setDrawer(i)} onGoStore={() => go({ page: 'store' })} onPick={setStoreItem} />}
+        {page === 'home' && <Home c={c} onOpenApp={setDrawer} onGoStore={() => go({ page: 'store' })} onPick={setStoreItem} />}
         {page === 'store' && (
           <Store
             c={c}

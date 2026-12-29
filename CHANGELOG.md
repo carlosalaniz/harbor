@@ -5,6 +5,16 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 
 ## Unreleased (0.59.0)
 
+**Home**
+
+- Home is icons now, like a phone. Each space is a folder: click it to see its apps, drag an app onto it to put it in, drag
+  an app out of the open folder to take it out.
+- The big cards are gone. *3 apps need you* and *2 updates* are small buttons under your name, and only when there is
+  something. Each opens a list that says what is wrong or new, with a button to the right place.
+- An app that runs well shows only its name. A state is written only when you should know it.
+- One line shows the processor, the memory and the free space. Click it for more.
+- *New space* and *Arrange* are under **⋯** at the top right.
+
 **Who can open my apps**
 
 - One page answers it now, in one table: every app, whether it opens at home, on Tailscale and on the internet, and what

@@ -115,6 +115,34 @@ for (const scheme of ['light', 'dark'] as const) {
       await scan(page, 'search');
     });
 
+    test(`no serious finding on Home with a folder and an app that needs you (${scheme})`, async ({ page, request }) => {
+      const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
+      const headers = { authorization: `Bearer ${token}` };
+      const space = (await (await request.post('/v1/spaces', { headers, data: { name: `Folder ${scheme}`, apps: [instanceId], shared: false } })).json()) as { id: string };
+      // the app answers no more: its folder has the red dot, and Home has the button
+      await page.route('**/v1/instances', async (route) => {
+        const res = await route.fetch();
+        const body = (await res.json()) as { items: { id: string }[] };
+        await route.fulfill({ response: res, json: { ...body, items: body.items.map((i) => (i.id === instanceId ? { ...i, readiness: 'unhealthy' } : i)) } });
+      });
+      await login(page);
+      const tile = page.locator(`.space-folder[data-space="Folder ${scheme}"]`);
+      await expect(tile.locator('.folder-dot')).toBeVisible();
+      await scan(page, 'home, a folder');
+      await tile.getByRole('button').click();
+      await expect(page.getByRole('dialog', { name: `Folder ${scheme}`, exact: true })).toBeVisible();
+      await scan(page, 'an open folder');
+      await page.keyboard.press('Escape');
+      await page.locator('.home-pills').getByRole('button', { name: /needs? you$/ }).click();
+      await expect(page.getByRole('dialog', { name: /needs? you$/ })).toBeVisible();
+      await scan(page, 'the apps that need you');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Home menu' }).click();
+      await page.getByRole('menuitem', { name: 'Arrange' }).click();
+      await scan(page, 'arranging');
+      expect((await request.delete(`/v1/spaces/${space.id}`, { headers })).ok()).toBe(true);
+    });
+
     test(`no serious finding around tokens and the changes they ask for (${scheme})`, async ({ page, request }) => {
       const { token } = (await (await request.post('/v1/sessions', { data: ADMIN })).json()) as { token: string };
       const headers = { authorization: `Bearer ${token}` };

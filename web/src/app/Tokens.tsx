@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { ApiTokenDto, NewApiTokenDto, TokenScope } from '../../../src/contracts/api';
+import type { ApiTokenDto, NewApiTokenDto, PlanDto, TokenScope } from '../../../src/contracts/api';
 import { ApiError, api } from '../api';
 import { Copy, Dialog } from './components';
+import { HomeNotice } from './HomeNotice';
 import type { Console } from './store';
 
 // Issue #71: tokens for scripts and AI agents (Settings → Account), and on Home the changes they asked for.
@@ -173,37 +174,63 @@ function RevokeToken({ token, onClose }: { token: ApiTokenDto; onClose: () => vo
 // Home: what a token asked for and only a person may decide. "Look at it" opens the same review as the person's own changes.
 export function TokenAsks({ c }: { c: Console }) {
   const [error, setError] = useState<string | null>(null);
-  if (!c.data.asks.length) return null;
+  const [all, setAll] = useState(false);
+  const asks = c.data.asks;
+  if (!asks.length) return null;
+  const say = (p: PlanDto) => (
+    <>
+      <strong>{p.approval!.what}</strong>
+      <span className="muted small"> · asked by {p.approval!.tokenName}</span>
+    </>
+  );
+  const answers = (p: PlanDto) => (
+    <>
+      <button className="btn small" onClick={() => void api.declinePlan(p.id).then(() => setError(null), (e) => setError(problemOf(e))).then(() => c.refresh())} aria-label={`No thanks: ${p.approval!.what}`}>
+        No thanks
+      </button>
+      <button className="btn primary small" onClick={() => void c.start({ kind: 'review-plan', planId: p.id })} aria-label={`Look at it: ${p.approval!.what}`}>
+        Look at it
+      </button>
+    </>
+  );
+  const problem = error && (
+    <p className="error small" role="alert">
+      {error}
+    </p>
+  );
+  const one = asks.length === 1 ? asks[0]! : null;
+  const title = one ? 'A program asks you for a change' : `Programs ask you for ${asks.length} changes`;
   return (
-    <section className="card attention" aria-labelledby="asks-h">
-      <h2 id="asks-h">{c.data.asks.length === 1 ? 'A program asks you for a change' : `Programs ask you for ${c.data.asks.length} changes`}</h2>
-      <p className="muted small">{c.data.asks.length === 1 ? 'It comes from a token' : 'They come from tokens'} you made for scripts and AI agents. Nothing changes until you say yes.</p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+    <>
+      <HomeNotice
+        title={title}
+        actions={
+          one ? (
+            answers(one)
+          ) : (
+            <button className="btn primary small" onClick={() => setAll(true)}>
+              Show them
+            </button>
+          )
+        }
+      >
+        <p>{one ? say(one) : <span className="muted small">Nothing changes until you say yes.</span>}</p>
+        {!all && problem}
+      </HomeNotice>
+      {all && (
+        <Dialog title={title} onClose={() => setAll(false)}>
+          <p className="muted small">They come from tokens you made for scripts and AI agents. Nothing changes until you say yes.</p>
+          {problem}
+          <ul className="plain need-list">
+            {asks.map((p) => (
+              <li key={p.id} className="row between wrap">
+                <span>{say(p)}</span>
+                <span className="row">{answers(p)}</span>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
       )}
-      <ul className="plain">
-        {c.data.asks.map((p) => {
-          const a = p.approval!;
-          return (
-            <li key={p.id} className="row between wrap">
-              <span>
-                <strong>{a.what}</strong>
-                <span className="muted small"> · asked by {a.tokenName}</span>
-              </span>
-              <span className="row">
-                <button className="btn" onClick={() => void api.declinePlan(p.id).then(() => setError(null), (e) => setError(problemOf(e))).then(() => c.refresh())} aria-label={`No thanks: ${a.what}`}>
-                  No thanks
-                </button>
-                <button className="btn primary" onClick={() => void c.start({ kind: 'review-plan', planId: p.id })} aria-label={`Look at it: ${a.what}`}>
-                  Look at it
-                </button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    </>
   );
 }

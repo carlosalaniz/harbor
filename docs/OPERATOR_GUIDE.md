@@ -305,9 +305,8 @@ qualifies, a LAN IP over plain HTTP does not. Do not disable app security settin
 
 ## 4. Application lifecycle
 
-Console pages (sidebar on desktop, bottom tabs on a phone): **Home** (system strip with processor,
-memory, storage and Docker; your apps as tiles with a plain-words status, Open and the app's page
-with Start/Stop/Remove/Reinstall and technical details), **App Store** (catalog cards with icon,
+Console pages (sidebar on desktop, bottom tabs on a phone): **Home** (your apps and spaces as icons, like
+a phone; see *Reading Home* below; the app's page has Start/Stop/Remove/Reinstall and technical details), **App Store** (catalog cards with icon,
 tagline, category chips and search; an app page with Install and the storage choices), **Who can open my
 apps** (called *Publishing* until 0.59: every app in one table, section 6a), **Platform** (Docker, Cockpit,
 Portainer, Tailscale, proxy with real state and links; Cockpit and Portainer show a **Set up**
@@ -683,7 +682,7 @@ skipped, never forced open.
   may belong to a running backup is left alone.
 - **The bell** also tells you when old backups could not be removed, when the weekly cleanup of a place failed,
   and when *Only when I ask* is on and nothing was backed up for two weeks.
-- **Home** shows one card, *Nothing is backed up*, until an app is switched on with a place to go to
+- **Home** shows one line under the icons, *Nothing is backed up*, until an app is switched on with a place to go to
   (*Hide* puts it away in that browser).
 
 **Restore in place** (the app's *Backups* → a restore point → *Restore…*): Harbor stops the app,
@@ -797,7 +796,7 @@ drive never gains extra rights from it. A drive is never mounted on top of anoth
   apps, Format is behind **More…**. Formatting is refused while an app uses the drive,
   and asks you to type the drive's label (its device name, e.g. `sdb1`, when it has
   none) as confirmation. System disks are never offered.
-- **A drive that needs you** (decision 122) gets a card on Home and, after a minute, a bell warning
+- **A drive that needs you** (decision 122) gets a line on Home and, after a minute, a bell warning
   that opens Settings → Storage:
   - *Mounted by your desktop* — a desktop (KDE, GNOME) grabbed it at `/media/<you>/<label>`, where
     Harbor cannot write, so apps cannot use it. **Let Harbor manage …** unmounts it there (refused
@@ -881,7 +880,7 @@ a spare house key.
   reloaded the browser during setup, your next login shows that step again.
 - **After you confirm** (*I wrote it down* → *Done*, or type them right once with `harbor recovery check`),
   Harbor does not show them again.
-- **Home reminds you** until the words are confirmed. A second card reminds you while no app is backed up (section 4g): the
+- **Home reminds you** until the words are confirmed. A second line reminds you while no app is backed up (section 4g): the
   words open a backup, they are not one.
 
 When an install issues words (the Harbor key the first time, or an app's own words), the tray and the CLI show
@@ -1074,7 +1073,20 @@ bottom bar as the *Alerts* tab, with the unread count on it.
 
 ### 4c. Make it yours: arrange and customise the launcher
 
-- **Arrange**: drag an icon with the mouse, or press and hold it on a phone, and drop it where you want it. *Arrange* (top right of Home) turns on a jiggle mode where the arrow keys also move the focused app; *Done* or Esc leaves it. The order is saved on the machine, so every device sees the same home screen.
+**Reading Home** (since 0.59.0):
+
+- **Under your name**: how busy the processor and the memory are, and the free space. Click the line for more
+  (Settings → Overview). When Docker is offline, the line says so instead.
+- **_3 apps need you_** shows only when something is wrong: an app that failed or does not answer, a missing drive, an
+  address that does not work. It opens a list that says what is wrong, with a button to the right place. **_2 updates_**
+  opens the list of updates, with *Update* and *Update all*.
+- **A question gets one line** above the icons: a program that asks for a change, a drive, your recovery words.
+- **The icons**: your spaces first (a folder with small icons), then your other apps, then *Add app*. An app that runs
+  well shows only its name. Any other state is written under it, and a stopped app is grey. A red dot on a folder: an app
+  inside needs you.
+- **⋯** at the top right has *New space* and *Arrange*.
+
+- **Arrange**: drag an icon with the mouse, or press and hold it on a phone, and drop it where you want it. *⋯ → Arrange* (top right of Home) turns on a jiggle mode where the arrow keys also move the focused app; *Done* or Esc leaves it. The order is saved on the machine, so every device sees the same home screen.
 - **Customize…** (in an app's details): give the app the name you use for it ("Photos" instead of "Immich") and pick an icon: the app's own, an emoji or two letters on a colour, or a picture of yours (≤ 1 MB). Also shown in search and in progress messages.
 - **Hide from Home** (in an app's details): helpers without a page of their own (an MCP gateway, a
   document server) leave the launcher; Home shows a quiet *N hidden apps* to reach them, and they stay in
@@ -1090,15 +1102,15 @@ bottom bar as the *Alerts* tab, with the unread count on it.
 
 ### Spaces: group apps, optionally on one shared network (since 0.46.0)
 
-- **Home → New space** asks two things: the name of the space ("Media"), then its apps. With many apps, a search box
-  finds them. You can also make the space without apps and add them later. Home then shows each space as its own
-  section under the apps that are in none; **Edit** on a section renames it, changes its apps or deletes it (its apps
-  stay installed). An app is in at most one space: picking it for another space moves it.
-- **Drag and drop** (since 0.49.0): drag an app's icon onto a space to move it there, or back onto the main grid to
-  take it out of its space. The space under the pointer lights up (*Drop to move here*); near the top or bottom of
-  the window the page scrolls by itself. On a phone, hold an icon until it lifts, then drag. Dropping into a space
-  with a shared network asks first (the app and the space's apps can then reach each other). Inside a space, icons
-  can be arranged like the main grid.
+- **Home → ⋯ → New space** asks two things: the name of the space ("Media"), then its apps. With many apps, a search box
+  finds them. You can also make the space without apps and add them later. Home then shows each space as a
+  folder before your other apps. Click the folder to see its apps; Esc or a click outside closes it. **Edit** in the
+  open folder renames the space, changes its apps or deletes it (its apps stay installed). An app is in at most one space: picking it for another space moves it.
+- **Drag and drop** (since 0.49.0): drag an app's icon onto a folder to move it there. To take it out, open the
+  folder and drag the app out of its window (or use **Edit**). The folder under the pointer lights up; near the top or
+  bottom of the window the page scrolls by itself. Esc puts a lifted icon back. On a phone, hold an icon until it lifts, then drag. Dropping into a space
+  with a shared network asks first (the app and the space's apps can then reach each other). Inside a folder, icons
+  can be arranged like on Home.
 - A space is **grouping only** unless you tick **Share a network** (under *Advanced*). Then every service of every app in the space
   joins one private network (no internet route, nothing published) and the apps reach each other by name:
   `<app>` for the app's main page and `<app>-<service>` for each of its services, e.g. `http://erpnext:8080`,
@@ -1133,7 +1145,7 @@ Disconnecting from the tailnet (`tailscale logout`) used to wipe the permission 
   - **From a token to your GitHub sign-in**: when apps from GitHub still use a pasted token, a line above the list offers to switch them all (sign in to GitHub first, if you have not). Harbor tries each repository with your account. One that GitHub refuses keeps its token and is named with the reason: usually the Harbor App Manager has no access to it yet. For one app: *Change the sign-in…* (`harbor sources account <app> <login>`). Tokens stay possible, for GitHub and for every other git host: *Keep the tokens* hides the line in this browser.
 - **Private repositories** (0.50.0): give an access token when you add it, in the *Access token* field (or `harbor sources add <url> --token-stdin < token.txt`; never on the command line). For GitHub make a *fine-grained personal access token* limited to that one repository with **Contents: read-only**. Harbor keeps it encrypted with this machine's key and never shows it again: the list only says *Pasted token* (SIGN-IN column *token*). When the token expires or is revoked, checks fail with *the repository refused the token*: the source shows it and Notifications says so once. Replace it under *Your repositories* → **⋯** → *Change the sign-in…* (`harbor sources token <app> --token-stdin`; Harbor tries it on the branch first and keeps a refused one out), or choose *No sign-in* there (`--clear`). *Stop following…* deletes the token too. To follow another branch (say, `main` after you merged the branch you tested), use *Your repositories* → **⋯** → *Change the branch…* (`harbor sources branch <app> <branch>`, 0.52.0): the sign-in and the *New commits* choice stay, Harbor fetches the branch first and changes nothing if it cannot read it, and a newer commit shows as an update. A branch whose newest commit is older than the one installed is refused (Harbor never moves an app back). After Harbor restarts, private repositories are checked again once you log in (the token is locked with the machine key until then, like backups).
 - **Versions** (0.33.0): App Store cards and the app's page show the app's own version (*v0.12.0*), next to Harbor's package revision (*rev 3*, which only counts Harbor's releases of the package). `harbor list` has a VERSION column, `harbor catalog` too.
-- **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows an *updates available* card and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Ports and addresses stay. If the new version fails to start, Harbor starts the old one again and tells you. It cannot undo what the new version already changed in the app's data; only a backup made before the update can.
+- **Update an app**: when a newer revision of its package exists (you uploaded one, or a newer official catalog arrived — see below), Home shows a small button (*2 updates*) and the app's tile gets a blue ↑, with the versions it moves between (*v0.11.3 → v0.12.0*); its App Store card and Store page say *Update available* and lead with an **Update** button (0.33.1). Press **Update**, review the plan (which images change, what is added), approve. Ports and addresses stay. If the new version fails to start, Harbor starts the old one again and tells you. It cannot undo what the new version already changed in the app's data; only a backup made before the update can.
   - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (its *Data* tab). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
   - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
