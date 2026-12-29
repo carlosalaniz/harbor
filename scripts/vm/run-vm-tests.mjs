@@ -103,6 +103,8 @@ async function uiLogin(page, route = 'home', { ephemeral = false } = {}) {
 }
 
 async function apiToken() {
+  // Often the first request after minutes of work over ssh: a kept connection may just have been closed by the other side.
+  await fetch(`${UI}/healthz`).catch(() => {});
   const r = await fetch(`${UI}/v1/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ADMIN) });
   if (r.status !== 201) throw new Error(`login failed ${r.status}`);
   return (await r.json()).token;
@@ -115,7 +117,7 @@ function step(id, title, fn) {
       const { status = 'pass', details = {}, notes = [] } = (await fn()) ?? {};
       ev.record(id, title, status, details, notes);
     } catch (e) {
-      ev.record(id, title, 'fail', { error: e.message, stack: (e.stack ?? '').split('\n').slice(0, 6) }, [String(e.message)]);
+      ev.record(id, title, 'fail', { error: e.message, ...(e.cause ? { cause: String(e.cause.code ?? e.cause.message ?? e.cause) } : {}), stack: (e.stack ?? '').split('\n').slice(0, 6) }, [String(e.message)]);
       if (id === 'A01') throw e; // nothing else can run without a bootstrapped host
     }
   };

@@ -1,7 +1,7 @@
-# Live run of Harbor 0.58.0, 2026-12-28
+# Live run of Harbor 0.58.0, 2026-12-29 (UTC)
 
 `node scripts/vm/run-vm-tests.mjs --fresh` on a cloud server that was wiped to a clean Ubuntu 24.04 first (x86-64, 4 processors,
-8 GB), with the archive built from commit b2b0461. All 17 checks passed.
+8 GB), with the archive built from commit 0bd4539. All 17 checks passed.
 
 It proves on real Docker: the install on a clean machine, a second install over it, apps side by side, a workflow in n8n that
 survives *Remove* and *Reinstall*, missing data that is never replaced by empty data, an install cut by a restart of

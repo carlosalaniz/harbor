@@ -1,12 +1,12 @@
 {
-  "startedAt": "2026-12-28T20:20:43.717Z",
-  "updatedAt": "2026-12-28T20:39:08.546Z",
+  "startedAt": "2026-12-29T00:31:57.355Z",
+  "updatedAt": "2026-12-29T00:50:31.506Z",
   "results": [
     {
       "id": "A01",
       "title": "Clean VM bootstrap without Node/npm; re-run preserves identity/admin/app state",
       "status": "pass",
-      "at": "2026-12-28T20:24:12.479Z",
+      "at": "2026-12-29T00:35:15.576Z",
       "details": {
         "preinstalledBefore": {
           "docker": false,
@@ -23,7 +23,7 @@
           "node": "v24.24.0",
           "harbor": "0.58.0"
         },
-        "installationId": "9aec5167-9ab4-4f00-a833-59501baae141",
+        "installationId": "9adb6cf7-d0ea-4e2b-b2da-054734fd6519",
         "config": {
           "stateDir": "/var/lib/harbor",
           "catalogDir": "/opt/harbor/catalog",
@@ -92,7 +92,7 @@
             "id": "tailscale",
             "name": "Tailscale",
             "browserUrl": null,
-            "observedAt": "2026-12-28T20:23:40Z",
+            "observedAt": "2026-12-29T00:34:43Z",
             "mode": "absent",
             "install": null,
             "installationState": "not_installed",
@@ -103,7 +103,7 @@
             "id": "proxy",
             "name": "Public proxy (Caddy)",
             "browserUrl": null,
-            "observedAt": "2026-12-28T20:23:40Z",
+            "observedAt": "2026-12-29T00:34:43Z",
             "mode": "absent",
             "install": null,
             "installationState": "not_installed",
@@ -112,8 +112,8 @@
           }
         ],
         "logs": [
-          "docs/evidence/vm-2026-12-28T20-20-43/bootstrap-1.log",
-          "docs/evidence/vm-2026-12-28T20-20-43/bootstrap-2.log"
+          "docs/evidence/vm-2026-12-29T00-31-57/bootstrap-1.log",
+          "docs/evidence/vm-2026-12-29T00-31-57/bootstrap-2.log"
         ]
       },
       "notes": [
@@ -128,7 +128,7 @@
       "id": "A02",
       "title": "CLI and UI show the real pinned catalog (incl. the three demo packages); invalid package hash/schema rejected before effects",
       "status": "pass",
-      "at": "2026-12-28T20:24:32.136Z",
+      "at": "2026-12-29T00:35:37.832Z",
       "details": {
         "catalogStatus": {
           "source": null,
@@ -9237,33 +9237,33 @@
       "id": "A03",
       "title": "Excalidraw + BentoPDF coexist; representative browser actions; installing B does not recreate A",
       "status": "pass",
-      "at": "2026-12-28T20:25:49.356Z",
+      "at": "2026-12-29T00:36:52.256Z",
       "details": {
         "excalidraw": {
-          "id": "c91ea360-6b84-4db0-90fc-fe12327837dd",
+          "id": "6005aaac-c4c8-4afc-9d52-22eb74b4274f",
           "port": 18080,
           "containers": [
             {
-              "id": "5581217ba24f420b3eaaddfccfa464862d85b0ebd3ea7d22ff42471dd4b32bcc",
-              "name": "hb_c91ea3606b844db090fcfe12327837dd-web-1",
-              "created": "2026-12-28 20:24:41 +0000 UTC",
+              "id": "8ecc18e1d730c62ac47959089544b9cd90d06c349255dae71c7d1924e3aa3c59",
+              "name": "hb_6005aaacc4c84afc9d5222eb74b4274f-web-1",
+              "created": "2026-12-29 00:35:46 +0000 UTC",
               "state": "running"
             }
           ]
         },
         "bentopdf": {
-          "id": "114f4bbb-2c63-49f0-8d22-76fe13226f82",
+          "id": "e03ef945-1cb8-4c35-b984-44d887e463ce",
           "port": 18081,
           "containers": [
             {
-              "id": "6adccffa3896a52bac9b4975b69c0a1971b0c5a1257994431bb091fac90b0748",
-              "name": "hb_114f4bbb2c6349f08d2276fe13226f82-web-1",
-              "created": "2026-12-28 20:25:37 +0000 UTC",
+              "id": "dd612cb32ecf1b49b7b157c13ceb5b0cf1df035d868c31bf4fe47d9a7b0701b5",
+              "name": "hb_e03ef9451cb84c35b98444d887e463ce-web-1",
+              "created": "2026-12-29 00:36:40 +0000 UTC",
               "state": "running"
             }
           ]
         },
-        "excalidrawExportBytes": 9401,
+        "excalidrawExportBytes": 8726,
         "mergedPdfBytes": 1049,
         "mergedPages": 2,
         "bentopdfHeaders": {
@@ -9282,16 +9282,16 @@
       "id": "A04",
       "title": "Second Excalidraw has distinct project/network/ports; a fourth supported-profile package needs no engine branch",
       "status": "pass",
-      "at": "2026-12-28T20:27:31.024Z",
+      "at": "2026-12-29T00:38:36.932Z",
       "details": {
         "first": {
-          "id": "c91ea360-6b84-4db0-90fc-fe12327837dd",
-          "network": "hb_c91ea3606b844db090fcfe12327837dd_default",
+          "id": "6005aaac-c4c8-4afc-9d52-22eb74b4274f",
+          "network": "hb_6005aaacc4c84afc9d5222eb74b4274f_default",
           "port": 18080
         },
         "second": {
-          "id": "82b1301a-abfe-4c8b-9c10-3bba23a53b3c",
-          "network": "hb_82b1301aabfe4c8b9c103bba23a53b3c_default",
+          "id": "f55b4ad4-60ae-41b7-8e8c-7ea94d5d4f19",
+          "network": "hb_f55b4ad460ae41b78e8c7ea94d5d4f19_default",
           "port": 18082
         },
         "fourthPackage": {
@@ -9349,12 +9349,12 @@
       "id": "A05",
       "title": "Occupied port/name or conflicting foreign resource fails safely; no foreign listener/container is stopped",
       "status": "pass",
-      "at": "2026-12-28T20:27:42.244Z",
+      "at": "2026-12-29T00:38:50.300Z",
       "details": {
         "sentinel": {
           "port": 18084,
-          "id": "3c767a55b30830b7c957fd0ea16d19f5e8d7991386f1eafc7005979fdd2343a5",
-          "created": "2026-12-28T20:27:35.161384965Z"
+          "id": "980d6a8040f391b9f60240bcebb422cd84203f5f2f38337296308bcfdc8dd875",
+          "created": "2026-12-29T00:38:41.626055992Z"
         },
         "plannedPortForNextInstall": 18085,
         "nameConflict": {
@@ -9373,15 +9373,15 @@
       "id": "A06",
       "title": "Refresh, logout, CLI disconnect and duplicate submission do not cancel/duplicate an accepted operation",
       "status": "pass",
-      "at": "2026-12-28T20:28:08.083Z",
+      "at": "2026-12-29T00:39:16.770Z",
       "details": {
-        "operationId": "2350684d-d28f-4ecc-b9e7-75695d9d9dbb",
+        "operationId": "cc39b82a-ef3e-45c1-8aca-a68fb104cc23",
         "duplicateReturnedSame": true,
         "otherKey": {
           "code": "IDEMPOTENCY_CONFLICT",
-          "message": "plan e1d1f8a4-be5b-472e-af8b-7d0853b37623 was already submitted",
+          "message": "plan 94900443-2653-4f59-a7f7-2fec10811b51 was already submitted",
           "nextAction": "Poll the existing operation instead of submitting again.",
-          "operationId": "2350684d-d28f-4ecc-b9e7-75695d9d9dbb"
+          "operationId": "cc39b82a-ef3e-45c1-8aca-a68fb104cc23"
         }
       },
       "notes": [
@@ -9393,7 +9393,7 @@
       "id": "A07",
       "title": "Expired/stale plan and reused key with different request are rejected; same request returns original",
       "status": "pass",
-      "at": "2026-12-28T20:28:23.760Z",
+      "at": "2026-12-29T00:39:35.088Z",
       "details": {
         "stalePlan": {
           "code": "STATE_CHANGED",
@@ -9404,9 +9404,9 @@
           "code": "IDEMPOTENCY_CONFLICT",
           "message": "this idempotency key was already used for a different request",
           "nextAction": "Use a new idempotency key for a different request.",
-          "operationId": "1693281f-2620-4e9e-acf6-19056399df6c"
+          "operationId": "467e5c27-756e-4104-bfbc-f54e46276add"
         },
-        "originalOperation": "1693281f-2620-4e9e-acf6-19056399df6c"
+        "originalOperation": "467e5c27-756e-4104-bfbc-f54e46276add"
       },
       "notes": [
         "stale plan (generation changed) -> 409 STATE_CHANGED",
@@ -9418,9 +9418,9 @@
       "id": "A08",
       "title": "Stop/start/remove acts on one instance only; retains persistence; tools and sentinel unchanged",
       "status": "pass",
-      "at": "2026-12-28T20:28:55.168Z",
+      "at": "2026-12-29T00:40:09.462Z",
       "details": {
-        "target": "c8dc121a-89d9-4982-92b3-7fdf1e48f843",
+        "target": "796d129b-46f3-4d09-b0e1-62d9be8232e4",
         "retained": {
           "installState": "retained",
           "port": 18085
@@ -9435,22 +9435,22 @@
       "id": "A11",
       "title": "n8n/PostgreSQL installs; owner setup and credentialed workflow execution; two copies have separate volumes/keys",
       "status": "pass",
-      "at": "2026-12-28T20:31:40.742Z",
+      "at": "2026-12-29T00:42:47.429Z",
       "details": {
         "n8n": {
-          "id": "7e0ae929-9603-4741-bb30-42d14f1dd596",
+          "id": "86197dcc-e12e-4ad2-95fa-d725308b442f",
           "port": 18086,
           "containers": [
             {
-              "id": "6117ca53c456ee009c5d8057f6b6215f4dad0962f40327e2a2061f23afb8313e",
-              "name": "hb_7e0ae92996034741bb3042d14f1dd596-postgres-1",
-              "created": "2026-12-28 20:29:59 +0000 UTC",
+              "id": "9130bf9ec08e80a19ce0cc3e1ceb3e9fbe2347a178cc61838b4d8e3d05cd89eb",
+              "name": "hb_86197dcce12e4ad295fad725308b442f-postgres-1",
+              "created": "2026-12-29 00:41:08 +0000 UTC",
               "state": "running"
             },
             {
-              "id": "4c31f5e78782aee380769d5e4e50e6b1515e2bbff1c535602321c72e1bf03b20",
-              "name": "hb_7e0ae92996034741bb3042d14f1dd596-web-1",
-              "created": "2026-12-28 20:30:02 +0000 UTC",
+              "id": "586e8cb4e08a5f180501bb5e599290a8f863b5a88552d8daa350a644bf71a74f",
+              "name": "hb_86197dcce12e4ad295fad725308b442f-web-1",
+              "created": "2026-12-29 00:41:10 +0000 UTC",
               "state": "running"
             }
           ],
@@ -9460,16 +9460,16 @@
           ]
         },
         "n8n2": {
-          "id": "7580f6ad-c46c-493e-a6a0-8136e36e19d5",
+          "id": "0fafece4-e287-4b53-a1ea-0bcaaf5c86c1",
           "port": 18087,
           "volumes": [
-            "hb_7580f6adc46c493ea6a08136e36e19d5_app-state",
-            "hb_7580f6adc46c493ea6a08136e36e19d5_database"
+            "hb_0fafece4e2874b53a1ea0bcaaf5c86c1_app-state",
+            "hb_0fafece4e2874b53a1ea0bcaaf5c86c1_database"
           ]
         },
         "volumesInstance1": [
-          "hb_7e0ae92996034741bb3042d14f1dd596_app-state",
-          "hb_7e0ae92996034741bb3042d14f1dd596_database"
+          "hb_86197dcce12e4ad295fad725308b442f_app-state",
+          "hb_86197dcce12e4ad295fad725308b442f_database"
         ],
         "secretsDiffer": {
           "encryptionKey": "different",
@@ -9484,23 +9484,23 @@
           }
         ],
         "workflow": {
-          "workflowId": "xjLjtCgjPQEcF9mx",
-          "credentialId": "IhhVW6i6dnXKm5Z0",
+          "workflowId": "MK5SXgocxYwoSUks",
+          "credentialId": "AJPngJIFpPnGDWJs",
           "executionId": "1",
           "executionStatus": "success",
           "fixtureSawCredentialedCall": true,
           "newFixtureHits": [
             {
-              "at": "2026-12-28T20:30:52.529Z",
+              "at": "2026-12-29T00:41:59.680Z",
               "path": "/n8n-demo",
               "ok": true
             }
           ]
         },
         "secretFileModes": [
-          "600 /var/lib/harbor/instances/7e0ae929-9603-4741-bb30-42d14f1dd596/secrets/database-password",
-          "600 /var/lib/harbor/instances/7e0ae929-9603-4741-bb30-42d14f1dd596/secrets/encryption-key",
-          "600 /var/lib/harbor/instances/7e0ae929-9603-4741-bb30-42d14f1dd596/runtime/compose.yaml"
+          "600 /var/lib/harbor/instances/86197dcc-e12e-4ad2-95fa-d725308b442f/secrets/database-password",
+          "600 /var/lib/harbor/instances/86197dcc-e12e-4ad2-95fa-d725308b442f/secrets/encryption-key",
+          "600 /var/lib/harbor/instances/86197dcc-e12e-4ad2-95fa-d725308b442f/runtime/compose.yaml"
         ]
       },
       "notes": [
@@ -9514,23 +9514,23 @@
       "id": "A12",
       "title": "Remove/reinstall the exact n8n instance preserves workflow and credential; missing volume blocks without replacement",
       "status": "pass",
-      "at": "2026-12-28T20:33:37.039Z",
+      "at": "2026-12-29T00:44:59.750Z",
       "details": {
-        "instance": "7e0ae929-9603-4741-bb30-42d14f1dd596",
-        "volumeIdentity": "2026-12-28T20:29:03Z ad4cf55390485c02f9589c9fca940651",
+        "instance": "86197dcc-e12e-4ad2-95fa-d725308b442f",
+        "volumeIdentity": "2026-12-29T00:40:19Z 50f6c272398c2cf7332a7e08e5b5b046",
         "encryptionKeySha256Prefix": {
-          "before": "ebe5459b1882f572",
-          "after": "ebe5459b1882f572"
+          "before": "098831163014cc26",
+          "after": "098831163014cc26"
         },
         "postReinstall": {
-          "workflowId": "xjLjtCgjPQEcF9mx",
-          "credentialId": "IhhVW6i6dnXKm5Z0",
+          "workflowId": "MK5SXgocxYwoSUks",
+          "credentialId": "AJPngJIFpPnGDWJs",
           "executionId": "2",
           "executionStatus": "success",
           "fixtureSawCredentialedCall": true,
           "newFixtureHits": [
             {
-              "at": "2026-12-28T20:32:30.419Z",
+              "at": "2026-12-29T00:43:40.521Z",
               "path": "/n8n-demo",
               "ok": true
             }
@@ -9541,7 +9541,7 @@
           "sameDatabase": true
         },
         "missingDataCase": {
-          "instance": "7580f6ad-c46c-493e-a6a0-8136e36e19d5",
+          "instance": "0fafece4-e287-4b53-a1ea-0bcaaf5c86c1",
           "exit": 3,
           "error": {
             "code": "DATA_MISSING",
@@ -9563,10 +9563,10 @@
       "id": "A10",
       "title": "Failed/interrupted install shows needs_action, retains scope, no blind replay; Docker unavailable is not healthy",
       "status": "pass",
-      "at": "2026-12-28T20:35:03.857Z",
+      "at": "2026-12-29T00:46:31.189Z",
       "details": {
         "interruptedOperation": {
-          "id": "436d1c70-7b82-4858-9390-9060173517e5",
+          "id": "3b274c64-e855-4b1f-9765-448dabb3b692",
           "state": "needs_action",
           "phase": "needs_action",
           "error": {
@@ -9581,7 +9581,7 @@
             "available": false,
             "version": null,
             "error": "Docker Engine is not reachable (ECONNREFUSED): connect ECONNREFUSED /var/run/docker.sock",
-            "observedAt": "2026-12-28T20:34:27Z"
+            "observedAt": "2026-12-29T00:46:02Z"
           },
           "instances": [
             [
@@ -9635,7 +9635,7 @@
           "available": true,
           "version": "29.10.2",
           "error": null,
-          "observedAt": "2026-12-28T20:34:57Z"
+          "observedAt": "2026-12-29T00:46:22Z"
         }
       },
       "notes": [
@@ -9647,7 +9647,7 @@
       "id": "A13",
       "title": "UI login/logout, bearer auth, Host/Origin/content type controls; no secrets in DTOs or browser storage",
       "status": "pass",
-      "at": "2026-12-28T20:35:20.098Z",
+      "at": "2026-12-29T00:46:43.411Z",
       "details": {
         "statusChecks": {
           "noToken": 401,
@@ -9661,7 +9661,7 @@
           "wrongPassword": 401,
           "afterLogout": 401
         },
-        "browserStorage": "{\"ls\":{\"harbor.device\":\"duleXyEwXHkUOjCeHaTPpA._au0anA-kNPHmYrKRswv06vL4CyezHb5_t1qu9mNe6w\"},\"ss\":{}}",
+        "browserStorage": "{\"ls\":{\"harbor.device\":\"WApv1P5XsaY-p46bVK2RqA.x-CxFl1TmkkC3R7UlgRFtDIhDqUf8bz_ef2FAGRn7U0\"},\"ss\":{}}",
         "cookies": 0
       },
       "notes": [
@@ -9675,7 +9675,7 @@
       "id": "A14",
       "title": "Cockpit and Portainer bootstrapped with approval; onboarding works; real Open links; absent/external tools honest",
       "status": "pass",
-      "at": "2026-12-28T20:35:52.589Z",
+      "at": "2026-12-29T00:47:14.175Z",
       "details": {
         "toolsBefore": [
           {
@@ -9684,7 +9684,7 @@
             "installationState": "installed",
             "availability": "reachable",
             "browserUrl": "https://localhost:9090/",
-            "observedAt": "2026-12-28T20:35:22Z",
+            "observedAt": "2026-12-29T00:46:41Z",
             "note": "Existing Cockpit installation bound without changes. Listener on port 9090 as configured by the host. Log in with an OS account. Login page reachable (HTTP 200). Uses a self-signed certificate; your browser will ask you to trust it.",
             "mode": "external",
             "install": null
@@ -9695,7 +9695,7 @@
             "installationState": "setup_required",
             "availability": "reachable",
             "browserUrl": "https://localhost:9443/",
-            "observedAt": "2026-12-28T20:35:22Z",
+            "observedAt": "2026-12-29T00:46:41Z",
             "note": "Portainer CE 2.39.7 with Docker socket access (root-equivalent). First run: create the admin in Portainer's own form within 5 minutes of start; it asks for the one-time setup token printed in the container log (sudo docker logs hb_platform_portainer-portainer-1 2>&1 | grep setup_token). If the window expired, run: sudo docker restart hb_platform_portainer-portainer-1 (prints a new token). Self-signed certificate. Login page reachable (HTTP 200). Uses a self-signed certificate; your browser will ask you to trust it.",
             "mode": "managed",
             "install": null
@@ -9704,7 +9704,7 @@
             "id": "tailscale",
             "name": "Tailscale",
             "browserUrl": null,
-            "observedAt": "2026-12-28T20:35:22Z",
+            "observedAt": "2026-12-29T00:46:41Z",
             "mode": "absent",
             "install": null,
             "installationState": "not_installed",
@@ -9715,7 +9715,7 @@
             "id": "proxy",
             "name": "Public proxy (Caddy)",
             "browserUrl": null,
-            "observedAt": "2026-12-28T20:35:22Z",
+            "observedAt": "2026-12-29T00:46:41Z",
             "mode": "absent",
             "install": null,
             "installationState": "not_installed",
@@ -9730,7 +9730,7 @@
             "installationState": "installed",
             "availability": "reachable",
             "browserUrl": "https://localhost:9090/",
-            "observedAt": "2026-12-28T20:35:49Z",
+            "observedAt": "2026-12-29T00:47:11Z",
             "note": "Existing Cockpit installation bound without changes. Listener on port 9090 as configured by the host. Log in with an OS account. Login page reachable (HTTP 200). Uses a self-signed certificate; your browser will ask you to trust it.",
             "mode": "external",
             "install": null
@@ -9741,7 +9741,7 @@
             "installationState": "installed",
             "availability": "reachable",
             "browserUrl": "https://localhost:9443/",
-            "observedAt": "2026-12-28T20:35:49Z",
+            "observedAt": "2026-12-29T00:47:11Z",
             "note": "Portainer CE 2.39.7 with Docker socket access (root-equivalent). First run: create the admin in Portainer's own form within 5 minutes of start; it asks for the one-time setup token printed in the container log (sudo docker logs hb_platform_portainer-portainer-1 2>&1 | grep setup_token). If the window expired, run: sudo docker restart hb_platform_portainer-portainer-1 (prints a new token). Self-signed certificate. Login page reachable (HTTP 200). Uses a self-signed certificate; your browser will ask you to trust it.",
             "mode": "managed",
             "install": null
@@ -9750,7 +9750,7 @@
             "id": "tailscale",
             "name": "Tailscale",
             "browserUrl": null,
-            "observedAt": "2026-12-28T20:35:49Z",
+            "observedAt": "2026-12-29T00:47:11Z",
             "mode": "absent",
             "install": null,
             "installationState": "not_installed",
@@ -9761,7 +9761,7 @@
             "id": "proxy",
             "name": "Public proxy (Caddy)",
             "browserUrl": null,
-            "observedAt": "2026-12-28T20:35:49Z",
+            "observedAt": "2026-12-29T00:47:11Z",
             "mode": "absent",
             "install": null,
             "installationState": "not_installed",
@@ -9799,23 +9799,23 @@
       "id": "C01",
       "title": "Per-app kernel sealing: Local install is fscrypt-sealed; Lock = ciphertext + ENOKEY even via a Docker bypass; Start unlocks; reboot re-locks (A09)",
       "status": "pass",
-      "at": "2026-12-28T20:36:45.834Z",
+      "at": "2026-12-29T00:48:10.811Z",
       "details": {
         "home": "/srv/harbor/harbor-apps/memos/sealed-demo",
         "claim": "data",
-        "filesystem": "ext4 filesystem \"/\" has 8 protectors and 8 policies.\nAll users can create fscrypt metadata on this filesystem.\n\nPROTECTOR         LINKED  DESCRIPTION\nf39865834fd43d61  No      raw key protector \"harbor-n8n-2-7580f6ad-ca9b77\"\n472bc53e2148dae3  No      raw key protector \"harbor-n8n-7e0ae929-5e93c7\"\nff8cb795d417231f  No      raw key protector \"harbor-demo-whiteboard-684ee540-346d0b\"\n30e8717721180ed2  No      raw key protector \"harbor-excalidraw-2-82b1301a-ff4803\"\n3283bc327a560af5  No      raw key protector \"harbor-bentopdf-114f4bbb-630954\"\n3a960f5619ec2c5e  No      raw key protector \"harbor-interrupted-7ce7e072-a72727\"\n0c4e3857240d7eee  No      raw key protector \"harbor-pdf-b-c8dc121a-ebd631\"\n27899faf1186ea07  No      raw key protector \"harbor-excalidraw-c91ea360-eb1ace\"\n\nPOLICY                            UNLOCKED  PROTECTORS\n6cc0aa68386f1d21c61f69efd5e05dcf  Yes       f39865834fd43d61\n26487f6df0fca3f9205d081aa396bff0  Yes       3a960f5619ec2c5e\n5d7bf8675f90f4cb7c8ada778af07e46  Yes       472bc53e2148dae3\nc08232ee61268f742502907e2517964f  Yes       0c4e3857240d7eee\n93ed00bb76e2c2c30026fe1c6a892337  Yes       ff8cb795d417231f\nd1af47c0f24fa65c38e7087bec60ca16  Yes       30e8717721180ed2\n8f8c46b1c05f558363874805282daf8c  Yes       3283bc327a560af5\n277cbaa5e3eba25c56f1cafd584a1301  Yes       27899faf1186ea07\nFilesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg encrypt sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
+        "filesystem": "ext4 filesystem \"/\" has 8 protectors and 8 policies.\nAll users can create fscrypt metadata on this filesystem.\n\nPROTECTOR         LINKED  DESCRIPTION\n6f776e272ef997b8  No      raw key protector \"harbor-n8n-86197dcc-a5214e\"\nddc38657ba33be86  No      raw key protector \"harbor-n8n-2-0fafece4-944b54\"\n7b3b61edd28d3c32  No      raw key protector \"harbor-bentopdf-e03ef945-8c9876\"\nfa94a9ebcf179fd1  No      raw key protector \"harbor-excalidraw-2-f55b4ad4-96ffae\"\n6d8ba0c14c902450  No      raw key protector \"harbor-demo-whiteboard-52f05100-8561d1\"\n8cccd7caa86cd949  No      raw key protector \"harbor-excalidraw-6005aaac-094d76\"\nd607b483ccc0f3af  No      raw key protector \"harbor-pdf-b-796d129b-b1a65f\"\n6bbb17dd1fc11ce2  No      raw key protector \"harbor-interrupted-a1bd4340-7c313b\"\n\nPOLICY                            UNLOCKED  PROTECTORS\nbad64b60a72e89c3f8fb00ddce2821df  Yes       ddc38657ba33be86\n510830ecc91f8f94f21b187bd8def732  Yes       6bbb17dd1fc11ce2\na64eaee56fae3b17dbce8e5ed0ce01ae  Yes       fa94a9ebcf179fd1\ne004915cba5e7e46a011313b9f6501e1  Yes       8cccd7caa86cd949\n740a14583aacf0a72c5f41a1c313ee89  Yes       d607b483ccc0f3af\ncb8f693aaf745bfd43df246cf1b57251  Yes       7b3b61edd28d3c32\nd2e84538fcbddd7d0043d1ac02b68211  Yes       6d8ba0c14c902450\n8c79deb1cebb6bb569b3286e9bda1490  Yes       6f776e272ef997b8\nFilesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg encrypt sparse_super large_file huge_file dir_nlink extra_isize metadata_csum",
         "sealEvents": [
           "install accepted for instance sealed-demo",
           "kernel-sealed /srv/harbor/harbor-apps/memos/sealed-demo/volumes (fscrypt v2, per-app key)",
           "created encrypted app home /srv/harbor/harbor-apps/memos/sealed-demo (this machine unlocks it silently) (kernel-sealed)",
-          "created retained volume hb_44d9c5a92c5e4e318a34cdd018ff388b_data in the app's encrypted home (/srv/harbor/harbor-apps/memos/sealed-demo/volumes/data)"
+          "created retained volume hb_5f5045d35e224104b84d2fca2977516f_data in the app's encrypted home (/srv/harbor/harbor-apps/memos/sealed-demo/volumes/data)"
         ],
-        "statusUnlocked": "\"/srv/harbor/harbor-apps/memos/sealed-demo/volumes\" is encrypted with fscrypt.\n\nPolicy:   6b885e6049ed79b171d99333b06e7260\nOptions:  padding:32 contents:AES_256_XTS filenames:AES_256_CTS policy_version:2 \nUnlocked: Yes\n\nProtected with 1 protector:\nPROTECTOR         LINKED  DESCRIPTION\nf0896e4f28459ae5  No      raw key protector \"harbor-sealed-demo-44d9c5a9-97f569\"\n",
-        "statusLocked": "\"/srv/harbor/harbor-apps/memos/sealed-demo/volumes\" is encrypted with fscrypt.\n\nPolicy:   6b885e6049ed79b171d99333b06e7260\nOptions:  padding:32 contents:AES_256_XTS filenames:AES_256_CTS policy_version:2 \nUnlocked: No\n\nProtected with 1 protector:\nPROTECTOR         LINKED  DESCRIPTION\nf0896e4f28459ae5  No      raw key protector \"harbor-sealed-demo-44d9c5a9-97f569\"\n",
+        "statusUnlocked": "\"/srv/harbor/harbor-apps/memos/sealed-demo/volumes\" is encrypted with fscrypt.\n\nPolicy:   301c2a98682a2a9b6f859c933d43b1c8\nOptions:  padding:32 contents:AES_256_XTS filenames:AES_256_CTS policy_version:2 \nUnlocked: Yes\n\nProtected with 1 protector:\nPROTECTOR         LINKED  DESCRIPTION\n51425029140e4611  No      raw key protector \"harbor-sealed-demo-5f5045d3-26c383\"\n",
+        "statusLocked": "\"/srv/harbor/harbor-apps/memos/sealed-demo/volumes\" is encrypted with fscrypt.\n\nPolicy:   301c2a98682a2a9b6f859c933d43b1c8\nOptions:  padding:32 contents:AES_256_XTS filenames:AES_256_CTS policy_version:2 \nUnlocked: No\n\nProtected with 1 protector:\nPROTECTOR         LINKED  DESCRIPTION\n51425029140e4611  No      raw key protector \"harbor-sealed-demo-5f5045d3-26c383\"\n",
         "lsLocked": [
-          "KONgUK0zlvKYzCrzDp7vwfABfzV-dCq2FtCb_82PbonP5uuI1x4kEg"
+          "YuYQPFu2K78ADIOH3sK9teZn8S8-uNwqn_7FWSpPdr97RtvRZ7fBxw"
         ],
-        "bypass": "KONgUK0zlvKYzCrzDp7vwfABfzV-dCq2FtCb_82PbonP5uuI1x4kEg\nENxDIlMaTQGsftCNgNLnkwjoDZ0C90wMypz_voRjt4iS70jLZjWYTw\nWFTCiQEiy9TodwZRXt-Y8YxLU2AEc82HxsXfMVkLCaYXPqQDgg2nmA\ncat: can't open '/d/KONgUK0zlvKYzCrzDp7vwfABfzV-dCq2FtCb_82PbonP5uuI1x4kEg/ENxDIlMaTQGsftCNgNLnkwjoDZ0C90wMypz_voRjt4iS70jLZjWYTw': Required key not available\ncat: can't open '/d/KONgUK0zlvKYzCrzDp7vwfABfzV-dCq2FtCb_82PbonP5uuI1x4kEg/WFTCiQEiy9TodwZRXt-Y8YxLU2AEc82HxsXfMVkLCaYXPqQDgg2nmA': Required key not available\nsh: can't create /d/write-probe: Required key not available\n",
+        "bypass": "YuYQPFu2K78ADIOH3sK9teZn8S8-uNwqn_7FWSpPdr97RtvRZ7fBxw\nMG4ZVTORnT_ptgtRgVhB_E4zMUVCLxeIooyX24IM2anKUdrC7mXCJA\nlHrJM8wNJLPz-cFzuRVVjwSxh975BwGweQpn_Bhfhyh2U83MubeYjg\ncat: can't open '/d/YuYQPFu2K78ADIOH3sK9teZn8S8-uNwqn_7FWSpPdr97RtvRZ7fBxw/MG4ZVTORnT_ptgtRgVhB_E4zMUVCLxeIooyX24IM2anKUdrC7mXCJA': Required key not available\ncat: can't open '/d/YuYQPFu2K78ADIOH3sK9teZn8S8-uNwqn_7FWSpPdr97RtvRZ7fBxw/lHrJM8wNJLPz-cFzuRVVjwSxh975BwGweQpn_Bhfhyh2U83MubeYjg': Required key not available\nsh: can't create /d/write-probe: Required key not available\n",
         "units": "2"
       },
       "notes": [
@@ -9828,43 +9828,43 @@
       "id": "A09",
       "title": "Daemon restart leaves apps running; host reboot returns desired-running apps; intentional stop stays stopped",
       "status": "pass",
-      "at": "2026-12-28T20:38:57.652Z",
+      "at": "2026-12-29T00:50:21.582Z",
       "details": {
         "beforeRestart": {
           "a": [
             {
-              "id": "5581217ba24f420b3eaaddfccfa464862d85b0ebd3ea7d22ff42471dd4b32bcc",
-              "name": "hb_c91ea3606b844db090fcfe12327837dd-web-1",
-              "created": "2026-12-28 20:24:41 +0000 UTC",
+              "id": "8ecc18e1d730c62ac47959089544b9cd90d06c349255dae71c7d1924e3aa3c59",
+              "name": "hb_6005aaacc4c84afc9d5222eb74b4274f-web-1",
+              "created": "2026-12-29 00:35:46 +0000 UTC",
               "state": "running"
             }
           ],
           "a2": [
             {
-              "id": "35121eb7199e143dafef76891ab4902b81995e5f49d54a05cbc7c05cd6f5e84c",
-              "name": "hb_82b1301aabfe4c8b9c103bba23a53b3c-web-1",
-              "created": "2026-12-28 20:25:56 +0000 UTC",
+              "id": "d779371dc7f9076f5bb95db190091deed30ffced07beac18f4625a5c67dee1b2",
+              "name": "hb_f55b4ad460ae41b78e8c7ea94d5d4f19-web-1",
+              "created": "2026-12-29 00:37:00 +0000 UTC",
               "state": "exited"
             }
           ],
           "n8n": [
             {
-              "id": "eb02820656cb6cdd5b2afed51ebf8a1d2ebffac05399af378584a79595560e6a",
-              "name": "hb_7e0ae92996034741bb3042d14f1dd596-postgres-1",
-              "created": "2026-12-28 20:32:02 +0000 UTC",
+              "id": "5774cc8d6055799b08919b1a8020c9daeb6c8b02294fb122bb7d43d355df4fa3",
+              "name": "hb_86197dcce12e4ad295fad725308b442f-postgres-1",
+              "created": "2026-12-29 00:43:11 +0000 UTC",
               "state": "running"
             },
             {
-              "id": "52cecf39fd11924c0828ec40c5c4eab87bd71d0ae27fa4bea1bb257a3379f388",
-              "name": "hb_7e0ae92996034741bb3042d14f1dd596-web-1",
-              "created": "2026-12-28 20:32:02 +0000 UTC",
+              "id": "dd9fb9f3d37db78722102ee05c69c00b8eec888a3573bcb58163db556fa2d087",
+              "name": "hb_86197dcce12e4ad295fad725308b442f-web-1",
+              "created": "2026-12-29 00:43:11 +0000 UTC",
               "state": "running"
             }
           ]
         },
         "reboot": {
-          "bootBefore": "2026-12-28 20:21:09",
-          "bootAfter": "2026-12-28 20:37:30",
+          "bootBefore": "2026-12-29 00:32:23",
+          "bootAfter": "2026-12-29 00:48:54",
           "instances": [
             {
               "name": "excalidraw",
@@ -10007,7 +10007,7 @@
           "sealed": {
             "lockedAfterReboot": true,
             "ciphertextNames": [
-              "KONgUK0zlvKYzCrzDp7vwfABfzV-dCq2FtCb_82PbonP5uuI1x4kEg"
+              "YuYQPFu2K78ADIOH3sK9teZn8S8-uNwqn_7FWSpPdr97RtvRZ7fBxw"
             ]
           }
         }
@@ -10016,14 +10016,14 @@
         "daemon restart: container ids/creation unchanged; UI recovered after login",
         "sealed-demo (C01) read Locked with ciphertext names after the reboot, before any login",
         "sealed-demo unlocked silently by the login and came back healthy (lock-guard auto-start)",
-        "host reboot (2026-12-28 20:21:09 -> 2026-12-28 20:37:30): desired-running apps healthy again, excalidraw-2 stayed stopped"
+        "host reboot (2026-12-29 00:32:23 -> 2026-12-29 00:48:54): desired-running apps healthy again, excalidraw-2 stayed stopped"
       ]
     },
     {
       "id": "A15",
       "title": "Package traversal/aliases/duplicate keys/interpolation/undeclared mounts/privileges rejected; malformed API bodies never execute",
       "status": "pass",
-      "at": "2026-12-28T20:39:08.543Z",
+      "at": "2026-12-29T00:50:31.500Z",
       "details": {
         "apiStatuses": [
           400,
@@ -10050,7 +10050,7 @@
       "id": "A16",
       "title": "Build artifact installs and reproduces the full section-1 demo with recorded results",
       "status": "pass",
-      "at": "2026-12-28T20:39:08.546Z",
+      "at": "2026-12-29T00:50:31.505Z",
       "details": {
         "missing": [],
         "failed": [],

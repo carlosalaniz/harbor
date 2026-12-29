@@ -14,7 +14,7 @@ Apply the Harbor installation steps above?
 [bootstrap] installed release 0.58.0 to /opt/harbor
 [bootstrap] /usr/local/bin/harbor already points at /opt/harbor/bin/harbor
 [bootstrap] per-app encryption ready on / (ext4, /dev/vda1)
-[bootstrap] existing state found (installation 9aec5167-9ab4-4f00-a833-59501baae141); apps, keys and administrator preserved
+[bootstrap] existing state found (installation 9adb6cf7-d0ea-4e2b-b2da-054734fd6519); apps, keys and administrator preserved
 [bootstrap] keeping administrator admin
 [bootstrap] daemon healthy at http://localhost:18000
 
@@ -34,7 +34,7 @@ Set up Portainer?
 [bootstrap] starting hb_platform_portainer
 [bootstrap] daemon healthy at http://localhost:18000
 Harbor 0.58.0 is ready (node v24.24.0, docker 29.10.2, compose 5.8.1).
-Installation 9aec5167-9ab4-4f00-a833-59501baae141; administrator kept.
+Installation 9adb6cf7-d0ea-4e2b-b2da-054734fd6519; administrator kept.
 cockpit: external installed https://localhost:9090/
     Existing Cockpit installation bound without changes. Listener on port 9090 as configured by the host. Log in with an OS account.
 portainer: managed setup_required https://localhost:9443/

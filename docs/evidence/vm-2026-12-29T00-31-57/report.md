@@ -1,10 +1,10 @@
-# Live VM run vm-2026-12-28T20-20-43
+# Live VM run vm-2026-12-29T00-31-57
 
 - Target: digitalocean droplet 634832257 ({"kind":"digitalocean","dropletId":634832257,"size":"s-4vcpu-8gb","image":"ubuntu-24-04-x64","region":"sfo3"})
 - Archive: harbor-0.58.0-linux-x64.tar.gz
 - Fresh VM: true · reboot test: true
 - Versions: {"ubuntu":"Ubuntu 24.04.5 LTS","arch":"x86_64","systemd":"systemd 255 (255.4-1ubuntu8.19)","docker":"29.10.2","compose":"5.8.1","node":"v24.24.0","harbor":"0.58.0"}
-- Started 2026-12-28T20:20:43.717Z, finished 2026-12-28T20:39:09.534Z
+- Started 2026-12-29T00:31:57.355Z, finished 2026-12-29T00:50:32.403Z
 
 | ID | Test | Result | Evidence notes |
 |---|---|---|---|
@@ -22,7 +22,7 @@
 | A13 | UI login/logout, bearer auth, Host/Origin/content type controls; no secrets in DTOs or browser storage | **PASS** | 401/403/422/400 controls verified over the tunnel<br>no secret values or bearer tokens in DTOs or journal<br>browser: no localStorage/sessionStorage/cookies; logout revokes the token<br>login rate limiting (429) is covered by tests/integration/auth.test.ts to avoid locking this run out |
 | A14 | Cockpit and Portainer bootstrapped with approval; onboarding works; real Open links; absent/external tools honest | **PASS** | Cockpit external (pre-installed fixture bound without reconfiguring its listener): login with an OS account succeeded<br>Portainer managed: card showed setup_required before; first-run admin created in its own form with the setup token from the container log; card now installed (admin check HTTP 204)<br>tools absent before --with-tools were shown as not_installed with no fake link (A01 evidence)<br>binding a managed tool is rejected (INVALID_STATE) |
 | C01 | Per-app kernel sealing: Local install is fscrypt-sealed; Lock = ciphertext + ENOKEY even via a Docker bypass; Start unlocks; reboot re-locks (A09) | **PASS** | memos installed sealed at /srv/harbor/harbor-apps/memos/sealed-demo (fscrypt v2 raw_key protector, sealed before volumes were rooted)<br>Docker bind of the sealed dir: plaintext while unlocked; ciphertext names + "Required key not available" + failed write while locked<br>Lock refused while running; Stop → Lock → Start restored access with the machine key |
-| A09 | Daemon restart leaves apps running; host reboot returns desired-running apps; intentional stop stays stopped | **PASS** | daemon restart: container ids/creation unchanged; UI recovered after login<br>sealed-demo (C01) read Locked with ciphertext names after the reboot, before any login<br>sealed-demo unlocked silently by the login and came back healthy (lock-guard auto-start)<br>host reboot (2026-12-28 20:21:09 -> 2026-12-28 20:37:30): desired-running apps healthy again, excalidraw-2 stayed stopped |
+| A09 | Daemon restart leaves apps running; host reboot returns desired-running apps; intentional stop stays stopped | **PASS** | daemon restart: container ids/creation unchanged; UI recovered after login<br>sealed-demo (C01) read Locked with ciphertext names after the reboot, before any login<br>sealed-demo unlocked silently by the login and came back healthy (lock-guard auto-start)<br>host reboot (2026-12-29 00:32:23 -> 2026-12-29 00:48:54): desired-running apps healthy again, excalidraw-2 stayed stopped |
 | A15 | Package traversal/aliases/duplicate keys/interpolation/undeclared mounts/privileges rejected; malformed API bodies never execute | **PASS** | malformed/oversized/invalid API bodies -> 4xx with zero Docker effects<br>package with privileged/alias/interpolation/bind mount -> unavailable in catalog, plan rejected<br>full parser/schema negative matrix: tests/unit/yaml.test.ts, manifest.test.ts |
 | A16 | Build artifact installs and reproduces the full section-1 demo with recorded results | **PASS** | run started from a rebuilt VM |
 

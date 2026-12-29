@@ -1374,12 +1374,12 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 
 ## 0.58.0 (decisions 235–350)
 
-Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12-28, real Docker. "Cut" means: the power went off
+Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12-28 and 29, real Docker. "Cut" means: the power went off
 (`sysrq b`, no shutdown) while the queue showed that phase. The data was compared by checksum or by a marker file.
 
 | Check | Result |
 |---|---|
-| The acceptance suite, server wiped first (`run-vm-tests.mjs --fresh`, archive of commit b2b0461) | 17 of 17 passed: [evidence/vm-2026-12-28T20-20-43](evidence/vm-2026-12-28T20-20-43/report.md). Not run: addresses on the internet (`--exposure`) |
+| The acceptance suite, server wiped first (`run-vm-tests.mjs --fresh`, archive of commit 0bd4539) | 17 of 17 passed: [evidence/vm-2026-12-29T00-31-57](evidence/vm-2026-12-29T00-31-57/report.md). Not run: addresses on the internet (`--exposure`) |
 | Update from 0.57.0 (installed with the public one-liner) with three apps | the app containers were not touched, all healthy, data there |
 | Restart of the machine with encrypted apps | they stay locked until the first login, then all start |
 | Password reset, then `recovery reconnect` with the 12 words | encrypted apps and backups work again; installs work before and after |
@@ -1403,11 +1403,13 @@ Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12
 | `systemctl restart harbor` during an install (Excalidraw, Nextcloud) | **Found:** *failed*, with Docker's raw text. Fixed (decision 349): *cut short*, and `harbor repair` finishes the install |
 | Password in front of an app | a browser is sent to the login page, a program gets 401 |
 | An app without internet | no way out, no `CAP_NET_RAW`, still answers on the network |
-| Every app of the store (163, catalog of 2026-12-28), one after the other: install encrypted, wait until it answers, uninstall completely | 161 healthy; the slowest was ComfyUI with 264 s. "Healthy" is the package's own check, not a test of the app's features. IP Lookup refuses without a VPN, as it should. **Zeronote cannot be installed any more:** its source and its image are gone |
+| Every app of the store (163, catalog of 2026-12-28), one after the other: install encrypted, wait until it answers, uninstall completely | 162 healthy; the slowest was ComfyUI with 264 s. "Healthy" is the package's own check, not a test of the app's features. IP Lookup refuses without a VPN, as it should, and was tried without internet. **Zeronote cannot be installed any more:** its source and its image are gone |
 | Gitea, Forgejo, encrypted | **Found:** an app that runs as a user of its own could not enter its data folder (in 0.57 too). Fixed (decision 350, `tests/unit/home-layout.test.ts`); both healthy |
 | Home Assistant, first start | **Found:** its package restarted it before it could take the signal, which stopped the container. Fixed in the package (harbor-apps, revision 9); tried by hand on the same image: no restart of the container |
 | An image that was taken down (Zeronote) | **Found:** *esent locally*, the end of a cut line. Fixed (`tests/unit/plain-errors.test.ts`, `compose-cli.test.ts`): *A part of this app could not be found where it is published* |
 | Kavita with a folder of books that belongs to root | **Found:** refused without saying how to fix it. Fixed (`tests/unit/bind-marker.test.ts`); with the command it now shows, the install worked and the books kept their owner |
+| `pnpm gate`, macOS arm64, 2026-12-28 | all groups green in 472 s: unit 1,826 + 2 skipped, integration 757 + 4 live-Docker skipped, e2e 96. Two gates side by side on one Mac, a few commits earlier: both green in 526 s |
+| Not checked | addresses on the public internet with a real domain; a graphics card; a real VPN provider; IDrive |
 
 ## 0.57.0 (decision 226)
 

@@ -34,11 +34,11 @@ Apply the Harbor installation steps above?
 [bootstrap] installing rclone 1.75.2 (cloud transport for backups)
 [bootstrap] rclone 1.75.2 installed at /usr/local/lib/harbor/bin/rclone
 [bootstrap] installing wireguard-tools (VPN and offline apps)
-[bootstrap] initialized state (installation 9aec5167-9ab4-4f00-a833-59501baae141)
+[bootstrap] initialized state (installation 9adb6cf7-d0ea-4e2b-b2da-054734fd6519)
 [bootstrap] enrolled administrator admin
 [bootstrap] daemon healthy at http://localhost:18000
 Harbor 0.58.0 is ready (node v24.24.0, docker 29.10.2, compose 5.8.1).
-Installation 9aec5167-9ab4-4f00-a833-59501baae141; administrator enrolled.
+Installation 9adb6cf7-d0ea-4e2b-b2da-054734fd6519; administrator enrolled.
 
 Web UI (on this machine): http://localhost:18000/
 From another machine, forward the same port numbers over SSH (management, app ports, tools):
