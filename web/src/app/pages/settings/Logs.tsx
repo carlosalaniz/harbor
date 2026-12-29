@@ -14,7 +14,7 @@ function SelectRow({ label, value, options, onChange }: { label: string; value: 
     <li>
       <label className="set-row select-row">
         <span className="set-name">{label}</span>
-        <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
           {options.map(([v, text]) => (
             <option key={v} value={v}>
               {text}
