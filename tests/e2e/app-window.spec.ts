@@ -92,9 +92,11 @@ test('the menu moves an app: a new space starts with it, inside the folder the s
   const app = await appSettings(page, instanceName);
   await appPage(app, 'space');
   await app.getByRole('radio', { name: 'From the menu', exact: true }).check();
-  await app.getByRole('button', { name: 'Edit space From the menu' }).click();
-  await page.getByRole('button', { name: 'Delete space', exact: true }).click();
-  await page.getByRole('button', { name: /^Delete From the menu\?/ }).click();
+  await app.getByRole('button', { name: 'Settings of From the menu…', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+  await expect(settings.getByRole('button', { name: /^Back to / })).toBeVisible();
+  await settings.locator('[data-row="delete"]').click();
+  await settings.getByRole('button', { name: 'Delete From the menu', exact: true }).click();
   await expect(app.getByRole('radio', { name: 'No space', exact: true })).toBeChecked();
   await app.getByRole('button', { name: 'Close dialog' }).click();
   // out of the launcher and back
