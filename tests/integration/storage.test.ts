@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { InstanceDetail, InstanceSummary } from '../../src/contracts/api.js';
+import type { ApiErrorBody, InstanceDetail, InstanceSummary, PlanDto } from '../../src/contracts/api.js';
 import { DIGEST_B, MINIMAL_MANIFEST, writePackage } from '../unit/helpers.js';
 import { Cli } from './cli-run.js';
 import { startHarness, type Harness } from './harness.js';
@@ -198,9 +198,18 @@ describe('external storage', () => {
     // adopting the replacement stamps a new identity; start works again
     const adopted = await h.api.expect<InstanceSummary>(200, 'POST', `/v1/instances/${inst.id}/adopt-drive`, { storageId: 'library' });
     expect(adopted.needsDrive).toBeNull();
-    const plan = await h.api.plan({ kind: 'start', instanceId: inst.id });
-    const op = await h.api.waitOperation((await h.api.submit(plan.id)).operationId);
-    expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+    // the observer also starts the app once its folder is accepted: it may be first, and still at it or done already
+    const plan = await h.api.json<PlanDto & ApiErrorBody>('POST', '/v1/plans', { kind: 'start', instanceId: inst.id });
+    if (plan.status === 201) {
+      const op = await h.api.waitOperation((await h.api.submit(plan.body.id)).operationId);
+      expect(op.state, JSON.stringify(op.error)).toBe('succeeded');
+    } else expect(['BUSY', 'INVALID_STATE'], JSON.stringify(plan.body)).toContain(plan.body.error.code);
+    let started: InstanceSummary | undefined;
+    for (const startBy = Date.now() + 20_000; Date.now() < startBy; await new Promise((r) => setTimeout(r, 250))) {
+      started = (await h.api.instances()).find((i) => i.id === inst.id);
+      if (started?.runtime === 'running' && !started.operationId) break;
+    }
+    expect(started).toMatchObject({ runtime: 'running', needsDrive: null });
     // restore the original folder for later tests (adopt it back)
     await h.api.run({ kind: 'stop', instanceId: inst.id });
     // adopt-drive refuses while the summary still says running: on a slow runner it can lag the stop operation
