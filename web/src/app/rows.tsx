@@ -2,10 +2,12 @@ import type { ReactNode } from 'react';
 
 // The rows of the app window and its pages, in the look of Settings (decision 357): a name, a short line under it, and
 // at the end how it stands now, a switch or a button.
-export function RowGroup({ title, children }: { title: string; children: ReactNode }) {
+// level 2: on a page, right below its name; 3: in a window, whose name is a level 2 itself.
+export function RowGroup({ title, level = 3, children }: { title: string; level?: 2 | 3; children: ReactNode }) {
+  const H = level === 2 ? 'h2' : 'h3';
   return (
     <section aria-label={title}>
-      <h3 className="rows-title">{title}</h3>
+      <H className="rows-title">{title}</H>
       <ul className="rows">{children}</ul>
     </section>
   );

@@ -215,10 +215,10 @@ export function EventList({ events }: { events: OperationDto['events'] }) {
   );
 }
 
-export function Copy({ text }: { text: string }) {
+export function Copy({ text, word }: { text: string; word?: boolean }) {
   return (
     <button
-      className="btn ghost icon"
+      className={word ? 'btn small' : 'btn ghost icon'}
       aria-label={`Copy ${text}`}
       title="Copy"
       onClick={() => {
@@ -240,7 +240,7 @@ export function Copy({ text }: { text: string }) {
         }
       }}
     >
-      ⧉
+      {word ? 'Copy' : '⧉'}
     </button>
   );
 }

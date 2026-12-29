@@ -1,1 +1,175 @@
 /* The pages under Who can open my apps, and adding an address. */
+
+/* a line under a group of rows, in line with its title */
+.rows-note {
+  margin: 10px 6px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.rows-note > p {
+  margin: 0;
+}
+/* a group whose title has buttons beside it */
+.rows-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-bottom: 4px;
+}
+.rows-head .rows-title {
+  margin: 0 6px;
+}
+.rows-more {
+  margin-top: 12px;
+}
+.sub-page .rows a {
+  color: var(--accent);
+}
+.sub-page .rows a.set-row,
+.sub-page .rows a.btn {
+  color: var(--fg);
+}
+.sub-page .rows a.btn.primary {
+  color: var(--accent-fg);
+}
+/* what the switches of the apps change waits here for its review; on the left, because the queue covers the right */
+.rows-review {
+  position: sticky;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+  width: fit-content;
+  margin-top: 12px;
+  padding: 10px;
+  background: var(--window);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+@media (max-width: 1199px) {
+  .rows-review {
+    bottom: calc(28px + var(--tray-h, 0px)); /* no room beside the queue: above it */
+  }
+}
+@media (max-width: 760px) {
+  .rows-review {
+    bottom: calc(84px + var(--tray-h, 0px) + env(safe-area-inset-bottom)); /* above the tab bar and the queue */
+  }
+}
+
+/* an address: the domain, the record it needs, and the check */
+.address-field {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.address-field input,
+.address-field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  font-size: 16px;
+  font-weight: 400;
+}
+.dns-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+.dns-box.ok {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.dns-box > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dns-box .btn {
+  flex: none;
+}
+.address-choices {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.address-choices:empty {
+  display: none;
+}
+.address-choices > p {
+  margin: 0;
+}
+.address-choices .check {
+  align-items: flex-start;
+  color: var(--fg);
+}
+/* the buttons at the end; the first one stands apart when there are three */
+.address-do {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.address-do > :first-child:is(.ghost, .danger) {
+  margin-right: auto;
+}
+.domain-window .rows {
+  background: var(--card-2);
+}
+.domain-window .rows ~ section > .rows-title {
+  margin: 18px 6px 8px; /* a page in a window: its title has rows above it */
+}
+.trust-steps {
+  display: grid;
+  gap: 10px;
+  padding-left: 22px;
+}
+.guard-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.guard-head p {
+  margin: 0;
+}
+.guard-list > li {
+  border-bottom: 0; /* the row draws its own line */
+}
+@media (max-width: 760px) {
+  .address-do > .ghost:first-child {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.address-choices .check input {
+  flex: none;
+  min-height: 0;
+  margin-top: 3px;
+}
+/* apps in a list of rows: the size of the drawing */
+.rows-head + .rows .appicon,
+.domain-window .appicon {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+/* on a photo, what stands outside the cards takes the text colour, like on Home */
+:root[data-wallpaper='photo'] .sub-lead,
+:root[data-wallpaper='photo'] .sub-page > :not(dialog) > .rows-title,
+:root[data-wallpaper='photo'] .sub-page .rows-head > .rows-title,
+:root[data-wallpaper='photo'] .sub-page > div .rows-title,
+:root[data-wallpaper='photo'] .rows-note.muted {
+  color: var(--fg);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
+}
