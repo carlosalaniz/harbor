@@ -92,7 +92,7 @@ describe('external storage', () => {
     try {
       const nw = await h.api.expectError(422, 'INVALID_REQUEST', 'POST', '/v1/plans', { kind: 'install', packageId: 'mediaapp', storage: { library: { hostPath: locked } } });
       expect(nw.error.message).toMatch(/cannot write/);
-      expect(nw.error.nextAction).toMatch(/\/srv\/harbor, \/mnt or \/media/);
+      expect(nw.error.nextAction).toContain(`sudo chgrp harbor ${locked} && sudo chmod g+rwx ${locked}`);
     } finally {
       chmodSync(locked, 0o755);
     }
