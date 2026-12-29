@@ -1,5 +1,5 @@
 // In LAN mode Harbor listens on every interface. Over Tailscale the console still follows its own switch
-// (Who can open my apps → Tailscale → Harbor on your tailnet). The Tailscale interface is made up: 100.64.0.10 and ::1.
+// (Who can open my apps → Tailscale → Open Harbor itself with Tailscale). The Tailscale interface is made up: 100.64.0.10 and ::1.
 import { request } from 'node:http';
 import type * as NodeOs from 'node:os';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -49,7 +49,7 @@ describe('the console over Tailscale in LAN mode', () => {
       const res = await get(r);
       expect(res.status, JSON.stringify(r)).toBe(403);
       expect(res.body.error).toMatchObject({ code: 'FORBIDDEN_ORIGIN', message: 'Harbor is not open to your Tailscale devices' });
-      expect(res.body.error?.nextAction).toContain('Harbor on your tailnet');
+      expect(res.body.error?.nextAction).toContain('Open Harbor itself with Tailscale');
     }
   });
 

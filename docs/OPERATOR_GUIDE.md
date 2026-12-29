@@ -47,7 +47,7 @@ Harbor is a beta for **one administrator**. It controls Docker, and that is as m
 [Tailscale for every app](#every-app-on-tailscale-since-0330-on-by-default-for-a-new-harbor-since-0420) ·
 [Tailscale for some apps](#choosing-apps-for-tailscale-in-bulk-and-at-install-since-0370) ·
 [On the internet, step by step](#publishing-on-the-internet-step-by-step) ·
-[Allowed addresses](#allowed-addresses-who-can-reach-your-public-apps-since-0480)
+[Who may come in](#who-may-come-in-who-can-reach-your-public-apps-since-0480)
 
 **Harbor itself**
 [Settings](#4b-settings-in-the-console-for-people-who-do-not-use-a-terminal) ·
@@ -158,7 +158,7 @@ Other firewalls (firewalld, your router) are yours to open.
 or the IP), secure LAN, Tailscale and your domains. Its **main address**, picked at install, is only the one it
 puts in links it sends out (emails, share links, webhooks). The install page offers only what is set up:
 *this network* (secure when secure addresses are on), Tailscale, or a domain that points here; picking
-Tailscale or a domain publishes the app in the same step. Apps that do not work at all over plain `http://`
+Tailscale or a domain adds that address in the same step. Apps that do not work at all over plain `http://`
 (n8n, Vaultwarden) need an HTTPS main address in LAN mode — the store says so before you install.
 
 **Found on your network** (Harbor 0.44.0, decision 200). Some apps ask to be announced on the LAN with
@@ -169,18 +169,18 @@ Anything on a LAN can announce itself under any name, so a device should not tru
 
 **Restart after network changes.** Turning secure addresses on or off, or renaming the machine, changes the
 addresses apps know about. Open the app and press **Restart** (CLI: `harbor restart <app>`): Harbor rewrites its
-settings with today's addresses and recreates its containers — data, secrets and ports stay. The Network card
+settings with today's addresses and recreates its containers — data, secrets and ports stay. The page At home
 lists which apps want a restart, and warns before turning secure addresses off if an app would stop working.
-Publishing or withdrawing a Tailscale or domain address needs no restart. Nextcloud keeps its list of trusted
+Adding or removing a Tailscale or domain address needs no restart. Nextcloud keeps its list of trusted
 addresses itself after every start (decision 116).
 
 **Secure addresses** (Who can open my apps → At home, needs LAN mode) turn those same addresses into HTTPS:
 Harbor makes its own certificate on the machine (no outside service is asked)
 and serves the console on port 443 plus one secure address per app. Each device trusts the one
-Harbor certificate once — the card shows whether *this* browser already does, and the trust sheet
-walks through every platform (iOS needs two stages: install the profile, then enable full trust;
-Firefox keeps its own store everywhere). Until a device trusts it, the plain-HTTP console shows a
-banner pointing at the sheet; the browser's own warning page for the HTTPS address cannot be
+Harbor certificate once. The page says whether *this* browser already does, and under *So a device shows no warning*
+it has the steps for iPhone and iPad (two stages: install the profile, then enable full trust), Android, Mac, Windows
+and Linux; Firefox keeps its own store everywhere. Until a device trusts it, the plain-HTTP console shows a
+banner pointing at these steps; the browser's own warning page for the HTTPS address cannot be
 styled by Harbor.
 
 **Apps keep their logins to themselves (0.32.0, decision 167).** On your network every app lives at
@@ -193,11 +193,11 @@ cleared from the browser the next time that app sets its cookie (logging out and
 away, and also ends the old session on the app's side). Tailscale addresses are covered since 0.42.0. The signing key is `<state dir>/cookie-firewall.key`: stop Harbor, delete it and start
 Harbor again to log every browser out of every app once.
 
-**HTTPS only** (Who can open my apps → At home, under Secure addresses; `harbor network https-only on|off`). Once
+**HTTPS only** (Who can open my apps → At home, once secure addresses are on; `harbor network https-only on|off`). Once
 every device you use trusts the certificate, this closes the plain-http doors: `http://harbor.local/`
 answers every request with a redirect to `https://` (except the certificate download and the probe, so
 a new device can still fetch the certificate), and each app answers only on its secure address. Apps
-switch when they restart: the card and the CLI name the ones that still need it, every time you open them. It can only be turned
+switch when they restart: the page and the CLI name the ones that still need it, every time you open them. It can only be turned
 on from a page opened over https (or on the machine itself), so you cannot lock yourself out from a
 browser that never reached the https console; turning it off always works, and turning secure
 addresses off turns it off too (apps it moved then need a restart to get their plain address back).
@@ -283,7 +283,8 @@ locked apps: if you find the paper later, type the old words in the app's settin
 
 - **On your home network** (LAN mode): `http://harbor.local/`, or the machine's IP address when a device does not find
   the name ([section 7](#7-troubleshooting)). Section 2a has the secure address, `https://harbor.local/`.
-- **From anywhere, over Tailscale:** log in under Who can open my apps → Tailscale and turn on *Harbor on your tailnet*
+- **From anywhere, over Tailscale:** log in under Who can open my apps → Tailscale and turn on *Open Harbor itself with
+  Tailscale*
   ([section 6a](#6a-publishing-apps-beyond-localhost-exposure)).
 - **On the machine itself:** `http://localhost:18000/` (or the port you chose).
 - **Over SSH**, when LAN mode is off: forward the **same** port numbers from your computer, then open
@@ -1035,10 +1036,10 @@ to open its page.
 
 | Page | What you can do |
 |---|---|
-| **At home** | **secure addresses** on your home network: turn on HTTPS for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate); the card shows whether *this* browser already trusts it, and *How to trust it on a new device…* walks through macOS, iOS (install the profile, then enable full trust), Windows, Android and Linux, plus the Firefox note. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the card then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
-| **Tailscale** | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the node name; turn *Harbor on your tailnet* on or off; **Every app on Tailscale** (give every app its own tailnet address, see §6a); **Apps on Tailscale** (tick the apps that get an address, *Select all* / *Select none*, review and apply in one go); log out of the tailnet. The page also shows the tailnet addresses and when the key of this machine expires; a notification warns two weeks before (after that date the machine leaves the tailnet until you log in again). The auth key you used is single-use and is not stored |
-| **Internet** | the wizard for publishing on the internet: this machine's public address, your domains with a DNS check (*Points here* / *Points elsewhere* / *No DNS record yet*), which app uses each, re-check and forget; certificates are automatic |
-| **Allowed addresses** | who may come in from the internet: everybody, or only the addresses on your list (section 6a) |
+| **At home** | **secure addresses** on your home network: whether other devices at home can open Harbor and the apps (and the one command that turns it on), and the switch *Secure addresses (https)* for Harbor and every app (`https://harbor.local/` with no warning once each device trusts the one Harbor certificate). The page says whether *this* browser already trusts it, and each device (iPhone and iPad, Android, Mac, Windows, Linux) has a row with its steps. Once a browser trusts the certificate, opening `http://harbor.local/` moves to `https://harbor.local/` by itself (Harbor checks the browser really trusts it first, so an untrusted device stays on http with no warning page). To stay on plain http in one tab anyway, add `?skiphttps` to the address (`http://harbor.local/?skiphttps`); `?skiphttps=false` undoes it. Apps open with the same scheme as the console: from an http console their plain http address, from https their secure one. The certificate can only vouch for this machine's `.local` names, its own name and private addresses — never another website. A certificate from Harbor 0.30 or older could vouch for any site: the page then says so and offers *Replace certificate…* (`harbor network replace-ca`); trust the new one once per device afterwards. Harbor answers its console names only to devices on your own network, even when a public domain is published |
+| **Tailscale** | connect this machine to your Tailscale tailnet by clicking *Log in with Tailscale* (opens the approval page) or by pasting an auth key; see the name of this machine; *Open Harbor itself with Tailscale*; *Every app, new ones too* (see §6a); one switch per app (*Select all* / *Select none*, then review and apply in one go); *Disconnect from Tailscale…*. *Technical details* shows the tailnet addresses and when the key of this machine expires; a notification warns two weeks before (after that date the machine leaves the tailnet until you log in again). The auth key you used is single-use and is not stored |
+| **Internet** | *Add a domain*; your domains, each with its app and how it stands (*Works*, *Does not point here*, …); the address they must point to; and *Who may come in*. A domain opens its own window: where it points, its certificate, the DNS record to make, *Check now*, the app that opens there, and *Remove the address…* or *Remove the domain* |
+| **Internet → Who may come in** | who may come in from the internet: everybody, or only the addresses on your list (section 6a) |
 
 Old addresses still work: bookmarks and links in old messages lead to the new page.
 
@@ -1689,7 +1690,7 @@ harbor expose --ui --via tailnet                    # Harbor itself on your tail
   app's package does not say whether it has a login. It is amber when such an app is on the internet.
 - **Find an app or an address** filters the table: part of a name, a domain, a port, or a pasted address.
 - **Change** opens the app's settings on *Who can open it*. There you turn its password and Tailscale on or off, add a domain or your
-  own proxy (**Add an address…**), and choose the main address or withdraw one (**Manage…**).
+  own proxy (**Add an address…**), and choose the main address or remove one (**Manage…**).
 - **Fix** stands there instead when something is wrong. That page then says what, and what to do.
 
 Harbor's own address on Tailscale, and which apps are on Tailscale, are in **Who can open my apps → Tailscale**.
@@ -1705,12 +1706,12 @@ Notes:
   and an address on your own proxy. Your network and Tailscale still work.
 - **Create your account first** in an app where the first visitor becomes the owner, then add the domain. The review
   reminds you.
-- **One app, several domains** (decision 127): publish the same app again with another `--host`
-  (console: **Add a domain…** again). Each domain gets its own Caddy route, its own
+- **One app, several domains** (decision 127): `harbor expose` the same app again with another `--host`
+  (console: **Add an address…** again). Each domain gets its own Caddy route, its own
   Let's Encrypt certificate and its own protection; a domain is used by one app only. The app's hook
   (Nextcloud's trusted domains, `HARBOR_ADDRESSES`) gets all of them; the base URL apps embed is the
   **main** one — the first domain published, or the one you pick with `harbor primary <app> public
-  --host <fqdn>` (console: *Make primary* on that row). With several domains, `harbor unexpose`
+  --host <fqdn>` (console: **Manage…** → *Make main* on that row). With several domains, `harbor unexpose`
   needs `--host` (Harbor never guesses which to withdraw); withdrawing the main domain makes the next
   remaining one main. Basic-auth domains of one app share its one generated password.
 - An address shows `degraded` until DNS resolves and the certificate is issued; Harbor keeps
@@ -1726,7 +1727,7 @@ Notes:
   own port once after the upgrade (new entry first, old one removed after) and leaves a notification with
   the new address; an app whose main address is the tailnet one should be restarted so its links follow.
 - The Harbor UI answers on this machine, in LAN mode on your home network, and on your tailnet when you turn on
-  *Harbor on your tailnet* (Who can open my apps → Tailscale); the API refuses any public exposure of it. While that switch
+  *Open Harbor itself with Tailscale* (Who can open my apps → Tailscale); the API refuses any public exposure of it. While that switch
   is off, the console also refuses devices that reach it over Tailscale in LAN mode, on this machine's Tailscale
   address or any other. Turn the switch on from your home network or on the machine itself. App ports in LAN mode are
   not covered by it: they answer on every interface.
@@ -1736,7 +1737,7 @@ Notes:
 An address on your tailnet can be reached from every device on it, including people you share the tailnet with.
 **A new Harbor** gives every app its own tailnet address as soon as Tailscale is connected. **A Harbor that already has
 apps** asks once in **Who can open my apps → Tailscale**; *Not now* leaves them as they are. The switch is **Who can open my apps → Tailscale →
-Every app on Tailscale** (decisions 177, 197):
+Every app, new ones too** (decisions 177, 197):
 
 - **Turning it on** shows the apps that will get an address and asks first ("any device on your tailnet
   can reach it"). It is refused, with the step to take, while Tailscale is not ready (not installed, not
@@ -1744,7 +1745,7 @@ Every app on Tailscale** (decisions 177, 197):
 - **Cookies stay apart** (since 0.42.0): every address uses this machine's one tailnet name (one port each), so Harbor
   sends them through the same cookie firewall as secure home addresses, and one app cannot read another's login cookies.
 - Harbor then publishes each app without a tailnet address, **one at a time**, each through its own
-  ordinary *Publish* operation (you see them in the tray; the actor is `tailnet-policy`). Only an app that
+  ordinary operation (you see them in the tray; the actor is `tailnet-policy`). Only an app that
   is running and answering gets one; a stopped, busy, installing or broken app gets its address once it
   runs again. Nothing is planned while another operation runs, and an app is left alone while one of its
   plans is open for review (so approving it still works). The main address of an app does not change.
@@ -1753,7 +1754,7 @@ Every app on Tailscale** (decisions 177, 197):
   that this page is reachable from your tailnet as soon as it runs: create the account right after
   install, or switch it off in the app's settings while it installs.
 - **Keep one app off**: open the app's settings → **Tailscale** → switch **On Tailscale** off. If it has an address, the review
-  withdraws it, and Harbor keeps the app off from then on. Switch it back on to let Harbor publish it again.
+  removes it, and Harbor keeps the app off from then on. Switch it back on to let Harbor add it again.
 - **A space can decide** (since 0.59.0) that its apps open with Tailscale, or never do, whatever this switch says. See
   [Spaces](#spaces-group-apps-optionally-on-one-shared-network-since-0460). When Harbor cannot take an address down, a
   notification says that the app still opens, and Harbor tries again every 5 minutes.
@@ -1762,23 +1763,23 @@ Every app on Tailscale** (decisions 177, 197):
   there lets Harbor try once more at its next check (within seconds, once no other operation
   runs). A refusal that only meant "not now" (the app got busy at that moment) is not a failure: Harbor
   simply tries later.
-- **Turning it off** never withdraws an address: every app keeps the one it has; withdraw them one by one.
+- **Turning it off** never removes an address: every app keeps the one it has. Switch the apps off in the list below it.
 - Every kind of app counts, API-only ones too (a script on your laptop can use the address as well).
 - Uninstalled apps leave the list of apps kept off; a removed app you may reinstall keeps its choice.
 
 ### Choosing apps for Tailscale in bulk, and at install (since 0.37.0)
 
-- **Who can open my apps → Tailscale → Apps on Tailscale** lists every app with a checkbox: ticked = it has a
-  tailnet address. Tick or untick apps (or use **Select all** / **Select none**), then **Review N changes**:
+- **Who can open my apps → Tailscale → Apps** lists every app with a switch: on = it has a
+  tailnet address. Switch apps on or off (or use **Select all** / **Select none**), then **Review N changes**:
   the dialog lists the apps that get an address (with the address each will have) and the ones that lose
   theirs, plus any app that cannot change and why (for example *no free port left*). **Apply** sends them
-  all to the queue; each is its own operation in the tray. Unticking an app also keeps it off when Every
-  app on Tailscale is on; ticking one that was kept off includes it again.
+  all to the queue; each is its own operation in the tray. Switching an app off also keeps it off while *Every
+  app, new ones too* is on; switching one on that was kept off includes it again. **Undo** forgets the changes you did not review.
 - **Install page → Who can reach it → Change → Also on Tailscale**: the new app also gets a tailnet address once it
-  runs (not its main address, which is *Opens first at* in the same place). It is ticked by default only while Every app on
-  Tailscale is on; untick it there to keep this one app off. CLI: `harbor install <app> --tailnet`
+  runs (not its main address, which is *Opens first at* in the same place). It is ticked by default only while *Every app, new ones
+  too* is on; untick it there to keep this one app off. CLI: `harbor install <app> --tailnet`
   (or `--no-tailnet`).
-- **An address in a review is not live yet.** The review of a *Publish* shows the address it will create as
+- **An address in a review is not live yet.** The review shows the address it will create as
   plain text, "(once you approve)". Nothing answers there until you approve and the operation has run;
   the address then appears in the app's settings, on *Who can open my apps* and in the tray.
 
@@ -1792,31 +1793,36 @@ harbor tailscale every-app off                      # stop; nothing is withdrawn
 
 ### Publishing on the internet, step by step
 
-1. **Who can open my apps → Internet** shows this machine's public address. Create an A (and, if shown, AAAA)
-   record for your domain pointing at it. Behind a home router, forward ports 80 and 443 to this machine.
-2. Add the domain in the same page. Harbor resolves it and says *Points here*, *Points elsewhere* (with
-   the address it found) or *No DNS record yet*; *Re-check* after DNS has spread.
-3. Open the app's settings → **Internet** → **Add an address…** → **A domain of yours…** (*Who can open my apps* → **Change** leads there too). Type the name; the dialog shows the DNS record to create and checks it. Caddy requests the Let's Encrypt
-   certificate as soon as the address is added and renews it; the address is *pending* for a minute and
-   then *active*. Apps without their own login get a generated password unless you opt out.
+1. **Who can open my apps → Internet → Your domains must point to** shows this machine's public address. Behind a home
+   router, forward ports 80 and 443 to this machine.
+2. **Add a domain** on the same page. Harbor looks where it points and opens the domain's window. While it says *Does not
+   point here*, that window shows the record to make where you bought the domain (type, name, value). Then **Check now**; a
+   change can take some minutes.
+3. Choose **The app that opens here** in that window and press **Add an address…**. The other way works too: the app's
+   settings → **Internet** → **Add an address…** (*Who can open my apps* → **Change** leads there); type the domain, and the
+   page shows the same record and check. **Add the address…** opens the review. Caddy requests the Let's Encrypt
+   certificate as soon as the address is added and renews it; the domain says *Being set up* for a minute and
+   then *Works*. Apps without their own login get a password unless you opt out.
+4. To take it away: **Remove the address…** in the domain's window, or the app's settings → **Internet** → **Manage…**. The
+   domain stays in your list, free for another app, until you press **Remove the domain**.
 
 `harbor domains` prints the same table from the terminal.
 
-### Allowed addresses: who can reach your public apps (since 0.48.0)
+### Who may come in: who can reach your public apps (since 0.48.0)
 
-**Who can open my apps → Allowed addresses** (Access Guard, decision 207) decides who reaches the apps you publish on the
-internet:
+**Who can open my apps → Internet → Who may come in** (Access Guard, decision 207; called *Allowed addresses* until 0.59)
+decides who reaches your apps on the internet:
 
 | Setting | Who reaches your public apps |
 |---|---|
-| **Everyone** (the default) | anyone, as before; each app's own login (or Harbor's password) protects it |
-| **Allowed list only** | only the addresses on the list, plus your own network, the tailnet and this machine; every other connection is **dropped** before it opens: no page, no certificate, no answer |
+| **Everybody** (the default) | anyone, as before; each app's own login (or Harbor's password) protects it |
+| **Only the addresses on my list** | only the addresses on the list, plus your own network, the tailnet and this machine; every other connection is **dropped** before it opens: no page, no certificate, no answer |
 
-- **Add address…**: one address (`203.0.113.7`, `2001:db8::7`) or a range (`203.0.113.0/24`; a home IPv6
-  connection usually needs its `/64`), with an optional label, tags and an expiry (24 hours, 7 days, 30 days). Ranges
+- **My list → Add an address…**: one address (`203.0.113.7`, `2001:db8::7`) or a range (`203.0.113.0/24`; a home IPv6
+  connection usually needs its `/64`), with an optional name, tags and an expiry (24 hours, 7 days, 30 days). Ranges
   wider than /8 (IPv4) or /16 (IPv6) are refused. Addresses on your own network or the tailnet need no entry and are
   refused with that reason.
-- **Allowed list only** asks first and says how many entries will get in. An empty list is allowed: then nobody on the
+- **Only the addresses on my list** asks first and says how many entries will get in. An empty list is allowed: then nobody on the
   internet gets in. The switch only moves once the firewall loaded the list; if it cannot, the previous setting stays
   and the page says why.
 - **Never dropped**: `127/8`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `100.64/10` (Tailscale), IPv6
@@ -1824,11 +1830,11 @@ internet:
   names point to: some routers send home traffic back in through them). A wrong list never locks you out of the
   console, which is never on the internet anyway.
 - **On a phone**: reach your apps through the tailnet. Mobile carriers change your address too often to allow.
-- **Dropped**: every address that was dropped, with a packet count (a client resends its first packet when nobody
+- **Turned away → See all**: every address that was dropped, with a packet count (a client resends its first packet when nobody
   answers, so one try counts about 2–3), when it was last seen, its tags, and **Look up**: country and network from a
   database on this machine (DB-IP Lite, downloaded from db-ip.com the first time you look one up and refreshed monthly;
   the address itself never leaves the machine). **Tag** works on any address ("scanner", "me on mobile?"); a tagged
-  address is kept past the 30 days and never notified about. **Allow…** prefills the add dialog. Harbor reads the
+  address is kept past the 30 days and never notified about. **Allow…** fills in the add window. Harbor reads the
   counts every 10 minutes (**Check now** reads them at once).
 - **Ask online** appears once **IP Lookup** (App Store) is installed and running: it asks ipinfo and, with a key,
   AbuseIPDB (abuse score, reports, hosting/VPN/Tor flags). IP Lookup only goes on the internet through your VPN

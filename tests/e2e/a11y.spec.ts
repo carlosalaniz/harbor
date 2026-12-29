@@ -229,7 +229,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 390, height: 844 });
       await login(page);
       await scan(page, 'home');
-      for (const route of ['store', 'publishing', 'publishing/home', 'notifications', 'settings', 'settings/overview', 'settings/storage', `app/${instanceId}`]) {
+      for (const route of ['store', 'publishing', 'publishing/home', 'publishing/tailscale', 'publishing/internet', 'publishing/allowed', 'notifications', 'settings', 'settings/overview', 'settings/storage', `app/${instanceId}`]) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1 }).first()).toBeAttached();
         await scan(page, route);

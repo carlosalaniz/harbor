@@ -239,11 +239,17 @@ export async function copyText(text: string): Promise<boolean> {
     from?.focus({ preventScroll: true });
   }
 }
-// `what` names a text that is secret or long, so that it does not stand in the button's name.
-export function Copy({ text, what }: { text: string; what?: string }) {
+// `word`: a button that says Copy. `what` names a text that is secret or long, so that it does not stand in the button's name.
+export function Copy({ text, what, word }: { text: string; what?: string; word?: boolean }) {
   return (
-    <button type="button" className="btn ghost icon" aria-label={`Copy ${what ?? text}`} title="Copy" onClick={() => void copyText(text)}>
-      ⧉
+    <button
+      type="button"
+      className={word ? 'btn small' : 'btn ghost icon'}
+      aria-label={`Copy ${what ?? text}`}
+      title="Copy"
+      onClick={() => void copyText(text)}
+    >
+      {word ? 'Copy' : '⧉'}
     </button>
   );
 }
