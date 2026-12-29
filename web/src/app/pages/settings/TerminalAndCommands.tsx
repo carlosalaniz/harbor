@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { lazyPage } from '../../lazy-page';
-import { Copy, appLabel } from '../../components';
+import { Command } from '../../Command';
+import { appLabel } from '../../components';
 import { Technical } from '../../help';
 import { InfoRow } from '../../rows';
 import type { Console } from '../../store';
@@ -21,15 +22,6 @@ const COMMANDS: [string, string][] = [
   ['harbor logs immich', 'what the app wrote down'],
   ['harbor --help', 'every command'],
 ];
-
-function Line({ text }: { text: string }) {
-  return (
-    <div className="cmd">
-      <pre className="code wrap">{text}</pre>
-      <Copy text={text} />
-    </div>
-  );
-}
 
 export function Access({ c, head }: { c: Console; head: PageHead }) {
   const port = c.data.system ? new URL(c.data.system.managementOrigin).port : '18000';
@@ -56,14 +48,14 @@ export function Access({ c, head }: { c: Console; head: PageHead }) {
         <h2 id="access-h" className="rows-title">
           From another computer, without Tailscale
         </h2>
-        <Line text={ssh([Number(port)])} />
+        <Command text={ssh([Number(port)])} />
         <p className="muted small rows-note">
           Write your own login for this machine in place of <code>user@this-machine</code>, and leave the window open. Then open <code>http://localhost:{port}</code> on that computer.
         </p>
         <Technical label="The apps too, and the port numbers">
           <div>
             <p className="small">Harbor, every app, Cockpit and Portainer in one line:</p>
-            <Line text={ssh([Number(port), ...appPorts, 9090, 9443])} />
+            <Command text={ssh([Number(port), ...appPorts, 9090, 9443])} />
             {apps.length > 0 && (
               <dl className="kv">
                 {apps.map((i) => (
