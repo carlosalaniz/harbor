@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogItemDto, OperationResultDto } from '../../src/contracts/api.js';
 import { appLinks, goodToKnow, newsLink, permissionFact, stillNeeded, type InstallState } from '../../web/src/app/install/app-facts.js';
-import { loginsShownOnce } from '../../web/src/app/install/install-result.js';
+import { loginsShownOnce, nothingLeft } from '../../web/src/app/install/install-result.js';
 
 const item = (over: Partial<CatalogItemDto> = {}): CatalogItemDto => ({
   id: 'demo',
@@ -101,5 +101,19 @@ describe('what an install shows once', () => {
   it('nothing to show is an empty list', () => {
     expect(loginsShownOnce({ result: null } as never, 'Demo', [])).toEqual([]);
     expect(loginsShownOnce(result({}), 'Demo', [])).toEqual([]);
+  });
+});
+
+describe('when the window of an install closes by itself', () => {
+  it('stays when the queue misses a running install for one pass, or has not listed it yet', () => {
+    expect(nothingLeft(null, null)).toBe(false);
+    expect(nothingLeft({ state: 'queued' }, null)).toBe(false);
+    expect(nothingLeft({ state: 'applying' }, null)).toBe(false);
+    expect(nothingLeft({ state: 'succeeded' }, { state: 'succeeded' })).toBe(false);
+  });
+  it('closes once it was cancelled, or its result was cleared', () => {
+    expect(nothingLeft({ state: 'cancelled' }, { state: 'cancelled' })).toBe(true);
+    expect(nothingLeft({ state: 'succeeded' }, null)).toBe(true);
+    expect(nothingLeft({ state: 'failed' }, null)).toBe(true);
   });
 });

@@ -106,10 +106,10 @@ signature (0.32.0 and later: `SHA256SUMS.sig`, Harbor's release key is built int
 the signature is missing or wrong) and its checksum, names the machine `harbor` (so it answers as **http://harbor.local** on your network through mDNS),
 installs Tailscale and Caddy (the HTTPS proxy), and prints a **setup code** as soon as Harbor runs, before those two optional
 parts. If one of them fails, Harbor still works: the end of the output says what failed and the command that tries it
-again. Then open the printed address in a browser (the name, or the IP address next to it) and follow the wizard: name your Harbor, create your account (type the code, pick a login name,
-tell Home what to call you), pick a look. Nothing
+again. Then open the printed address in a browser (the name, or the IP address next to it) and follow the four steps: give the machine a name, create your account (a login name,
+what Home calls you, a password, the code), write down your 12 recovery words, pick a look. Nothing
 is typed on the terminal. A new password needs at least 8 characters, and Harbor refuses the ones everybody tries first
-(*password*, *12345678*, your username); the short list is built in, nothing is sent anywhere.
+(*password*, *12345678*, your login name); the short list is built in, nothing is sent anywhere.
 
 - **Before it changes anything** the installer checks the machine, and stops with the next step when: another program
   uses port 80 and LAN mode needs it (free it, or `HARBOR_LAN_PORT=8080` gives Harbor another port); Docker was
@@ -311,8 +311,8 @@ a phone; see *Reading Home* below; right click or press and hold an icon for its
 of apps and three filters, see *Finding an app* below; an app page with Install and the storage choices), **Who can open my
 apps** (called *Publishing* until 0.59: every app in one table, section 6a), **Notifications** (what happened, with a
 number when something is new) and **Settings** (section 4b). *Platform* was a page of its own until 0.59: its tools are in
-Settings → Machine and updates now. Every change goes through the same plan review; the queue at the bottom right shows what runs, what
-waits its turn and what just finished, with, once, any generated credentials (see *The queue* below).
+Settings → Machine and updates now. Every change goes through the same plan review; a card at the foot of the menu shows what runs and how
+much waits, and a panel at the bottom right what just finished, with, once, any generated credentials (see *The queue* below).
 
 CLI (`harbor`; bootstrap links `/usr/local/bin/harbor` to `/opt/harbor/bin/harbor` since 0.28.2, and never replaces a file of yours there):
 
@@ -441,11 +441,15 @@ because something else is running: what you approve joins the **queue** and runs
   Restart). Other changes
   (publishing, settings, moving, restoring), and any review where you already typed a value or ticked a permission,
   wait for the app in their review, then show the plan again.
-- **The queue** sits at the bottom right (on a phone or a small window as one line above the tabs once all went well; tap it to open): the running item with its progress, the waiting items in the order they
-  will run, and finished items: what you started here (whatever happened), anything that shows a password or
-  recovery words once, and anything that failed. Background work that went fine (a nightly backup, an automatic
-  update) leaves by itself. Fold the queue to one line, close an item with ×, or **Clear finished** (a password or
-  recovery words stay until you acknowledge them).
+- **The queue** is a card at the foot of the menu while something runs or waits (on a phone a line above the tabs). It
+  opens **What Harbor is doing**: what runs now, what waits in the order it will run, and what finished lately. A
+  running or finished item opens its own page with its log and, when it failed, why and what to do next. The search finds
+  this window too, also when nothing runs.
+- **What finished** shows in a panel at the bottom right (on a phone or a small window one line, once all went well; tap
+  it to open): what you started here (whatever happened), anything that shows a password or recovery words once, and
+  anything that failed. Background work that went fine (a nightly backup, an automatic update) leaves by itself. Fold the
+  panel to one line, close an item with ×, or **Clear finished** (a password or recovery words stay until you acknowledge
+  them; only this panel shows them).
 - **Cancel** takes a waiting item out before it starts; nothing is changed. A cancelled install frees its name and
   ports and cancels what you queued behind it for that app; a cancelled adopt leaves the app on the drive ready to
   adopt again. A running item cannot be stopped halfway. Items Harbor queued itself to protect an app (a stop because
@@ -571,14 +575,14 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
 
 ### Failure states
 
-- An **install that failed or was cut short**: choose **Try again** (in the tray, in the app's settings, or `harbor repair
+- An **install that failed or was cut short**: choose **Try again** (in the panel of what finished, in the app's settings, or `harbor repair
   <app>`). It is reviewed like an install and goes on with the same app: the choices you made, its name, ports, data,
   and the passwords already typed or made are kept. Harbor asks only for what is missing, and takes a free port if
   something else took the first one. A half-made encrypted home is deleted first; the review says so. If the version
   you started with is gone, or it keeps failing, **Uninstall completely** frees its name, ports and folder.
 - What went wrong is said in one sentence (no internet, disk full, download limit, slow start, a port in use). A health
   check that fails says what came back and what the app's package expects. What Docker itself answered is under
-  **Technical steps** in the tray.
+  **Technical steps** in the panel of what finished, and in *What Harbor is doing*.
 - `needs_action`: an operation was interrupted (daemon restart), an ownership/data check failed, or an
   update failed and its rollback failed too. Nothing is replayed automatically. The way out (decision 135):
   if the error names a port or an address, withdraw that address first (`harbor unexpose <app> --via
@@ -597,7 +601,7 @@ The data in your apps stays as it is. **You lose what you changed in Harbor afte
   from before is put back). Harbor never deletes the data from before the restore here.
 - A power cut while an app is **updated**: **Repair** finishes the update when the new release was ready, downloading
   the images that are missing, and goes back to the old release when it was not, or when the new one does not start. The
-  finished item in the tray says which of the two happened.
+  finished item says which of the two happened.
 - A power cut while an app is **stopped for its backup**: nothing to do. Harbor starts the app again by itself; an
   encrypted app that is still locked starts once you log in. An app you had stopped yourself stays stopped.
 - Every change a power cut stopped sends one notification that names the app and the button to press. It goes away when
@@ -893,12 +897,12 @@ a spare house key.
 - **Until you confirm** that you wrote them down, Harbor can show them again: *Show my words* on Home or in
   Settings → Recovery key, or `harbor recovery show`. It asks for your password. If you closed or
   reloaded the browser during setup, your next login shows that step again.
-- **After you confirm** (*I wrote it down* → *Done*, or type them right once with `harbor recovery check`),
+- **After you confirm** (tick *I wrote them down*, then *Continue*, or type them right once with `harbor recovery check`),
   Harbor does not show them again.
 - **Home reminds you** until the words are confirmed. A second line reminds you while no app is backed up (section 4g): the
   words open a backup, they are not one.
 
-When an install issues words (the Harbor key the first time, or an app's own words), the tray and the CLI show
+When an install issues words (the Harbor key the first time, or an app's own words), the panel at the bottom right and the CLI show
 them (`--credentials-file` saves them to a file instead). Harbor keeps an app's own words in memory for a day and
 never writes them to its database, so a restart before you have copied them loses them: then use
 *Change passphrase…* on that app. Settings → Recovery key tells you when the Harbor key was made and
@@ -953,7 +957,7 @@ Harbor sends one notification, *Log in to start your apps*, naming the apps that
 channel set up (Settings → Messages to your phone) it reaches you when the machine restarted while you were away.
 It goes away by itself after the login.
 
-A browser that stayed logged in (*Stay logged in on this browser*) does not skip this step: after a
+A browser that stayed logged in (*Stay logged in for 30 days*) does not skip this step: after a
 reboot, or any restart of Harbor itself (a Harbor update included), it opens on a **lock screen** that
 asks only for your password, like a phone after a restart. The password unlocks every data-folder app
 and lets the nightly backups run again; your session is kept, so nothing else is logged out. From the
@@ -1060,8 +1064,9 @@ Old addresses still work: bookmarks and links in old messages lead to the new pa
 
 The same actions exist as commands: `harbor account set-password`, `harbor account name [name]` (show or set the Home greeting name; empty clears it), `harbor account sessions` (where you are logged in) and `harbor account logout-others`, `harbor tokens create|list|revoke`, `harbor tailscale login [--authkey-stdin]`, `harbor tailscale logout`, `harbor tailscale every-app [on|off]`, `harbor network https` / `harbor network https on|off` / `harbor network ca`, `harbor storage`, `harbor domains [add|check|forget]`, `harbor purge`.
 
-Search everything with **⌘K / Ctrl+K** (or `/`), or the search field on top of the page on a phone: installed apps open on
-Enter, store apps show their page, the pages of Settings and of *Who can open my apps* open too. Common words work too: *wifi*, *password*,
+Search everything with **⌘K / Ctrl+K** (or `/`), or the search field on top of the page on a phone. The results come in
+three groups: your apps (Enter opens them), the App Store (Enter shows the app's page) and the pages, with those of Settings
+and of *Who can open my apps*. The best result is on top. Common words work too: *wifi*, *password*,
 *disk* or *restore* find the right page, the old names (*Platform*, *Storage*, *Remote access*) too, and a small typing mistake still finds
 what is close.
 
@@ -1080,8 +1085,10 @@ CLI: `harbor notifications channels` lists where Harbor sends them. `harbor noti
 comes from `--secret-stdin` or `--secret-file`, never from the command line. `… channels test` tries them all.
 
 **Notifications** in the main menu (*Alerts* on a phone) collects updates, warnings and failures. The number on it is
-what you have not read. Clicking a row marks it read and, for app rows, opens the app. Each row has a **×** to
-dismiss it, and **Dismiss all** clears the list; **Mark all read** takes the number away without deleting anything. Dismissing deletes the row outright — a one-shot event (a failed
+what you have not read. What is new stands first, the rest under *Earlier*. A row says when it happened and has a button
+for what helps; its name marks it read and opens the app or the page it is about. Each row has a **×** to
+dismiss it, and **Clear all** clears the list; **Mark all read** takes the number away without deleting anything.
+**Also on my phone** leads to Settings → Messages to your phone. Dismissing deletes the row outright — a one-shot event (a failed
 install) is gone for good, while a row for a problem that still exists (a missing drive) comes back
 on the next check, because the condition is still true.
 
@@ -1121,7 +1128,7 @@ answering → **Open app**, a channel that failed → **Check channels**.
   document server) leave the launcher; Home shows a quiet *N hidden apps* to reach them, and they stay in
   the App Store, *Who can open my apps*, `harbor list` and notifications. A package can suggest it
   (`presentation.hideFromHome`); your choice wins. API-only apps have no *Open* button, only addresses.
-- **Wallpaper**: a new Harbor starts with the flat *Harbor* look and downloads no picture. Choose *Picture of the
+- **Wallpaper**: a new Harbor starts with the flat *Harbor* look and downloads no picture. Choose *A new picture every
   day* in the setup wizard, or *A new one every day* in Settings → Look, and Harbor gets a new picture every day (Wikimedia Commons
   unless you pick another source; credit on Home); offline it keeps the last picture or flat Harbor. The other backgrounds are *Plain Harbor* (light or dark,
   with the theme) and your own picture; the old Dusk/Forest/Plain presets are gone (a browser that had one
@@ -1443,7 +1450,7 @@ and limits on how much of a card an app uses.
   service's access token, an SMTP password. The install page asks for each one the app needs (the ones it can do without are under *More options*); the
   value is kept like the secrets Harbor generates (a private file of that app, kept when you remove and
   reinstall it, deleted by *Uninstall completely*) and is never shown again — not in the console, the
-  API, plans, logs or the tray. Change it later in the app's settings (*Saved passwords → Change…*).
+  API, plans, logs or the queue. Change it later in the app's settings (*Saved passwords → Change…*).
   CLI: `harbor install <app> --secret <id>=@file` (or `<id>=-` to read stdin; on a terminal Harbor
   asks without echo), `harbor configure <app> --secret <id>=@file`. A value typed on the command line
   itself is refused (shell history).
@@ -1762,7 +1769,7 @@ Every app, new ones too** (decisions 177, 197):
 - **Cookies stay apart** (since 0.42.0): every address uses this machine's one tailnet name (one port each), so Harbor
   sends them through the same cookie firewall as secure home addresses, and one app cannot read another's login cookies.
 - Harbor then publishes each app without a tailnet address, **one at a time**, each through its own
-  ordinary operation (you see them in the tray; the actor is `tailnet-policy`). Only an app that
+  ordinary operation (you see them in the queue; the actor is `tailnet-policy`). Only an app that
   is running and answering gets one; a stopped, busy, installing or broken app gets its address once it
   runs again. Nothing is planned while another operation runs, and an app is left alone while one of its
   plans is open for review (so approving it still works). The main address of an app does not change.
@@ -1790,7 +1797,7 @@ Every app, new ones too** (decisions 177, 197):
   tailnet address. Switch apps on or off (or use **Select all** / **Select none**), then **Review N changes**:
   the dialog lists the apps that get an address (with the address each will have) and the ones that lose
   theirs, plus any app that cannot change and why (for example *no free port left*). **Apply** sends them
-  all to the queue; each is its own operation in the tray. Switching an app off also keeps it off while *Every
+  all to the queue; each is its own operation. Switching an app off also keeps it off while *Every
   app, new ones too* is on; switching one on that was kept off includes it again. **Undo** forgets the changes you did not review.
 - **Install page → Who can open it → Also on Tailscale**: the new app also gets a tailnet address once it
   runs (not its *Main address*, in the same place). It is on by default only while *Every app,
@@ -1798,7 +1805,7 @@ Every app, new ones too** (decisions 177, 197):
   (or `--no-tailnet`).
 - **An address in a review is not live yet.** The review shows the address it will create as
   plain text, "(once you approve)". Nothing answers there until you approve and the operation has run;
-  the address then appears in the app's settings, on *Who can open my apps* and in the tray.
+  the address then appears in the app's settings, on *Who can open my apps* and in the panel of what finished.
 
 ```sh
 harbor tailscale every-app                          # on/off, waiting reason, where each app stands
@@ -1896,7 +1903,7 @@ decides who reaches your apps on the internet:
 | *Check for new apps* shows an error, the App Store says "Last check failed: …", or `harbor catalog refresh` says "Could not update the catalog: …" (exit 1) | Nothing was changed: Harbor keeps the catalog it has. The message says why (no internet, the server answered an error, "the app catalog archive does not match its catalog.json checksum" — an incomplete download, "dated in the future" — check the machine's clock). When a new catalog is published during a check, Harbor checks again once by itself. Try again later, or check that the machine can reach `github.com`. |
 | Login 429 | Rate limited after repeated failures; wait ten minutes. Harbor counts wrong passwords per visitor, and a browser that logged in here before has tries of its own, so other people's failures do not lock you out (changing the password starts this over). |
 | "too many wrong passwords" while logged in | Five wrong passwords in a row in one of the boxes that ask for it again; wait ten minutes. You stay logged in. |
-| UI says "session ended" after reload | Expected unless you ticked *Remember this browser*: short sessions live in memory only. Log in again; running operations continue. |
+| UI says "session ended" after reload | Expected unless you ticked *Stay logged in for 30 days*: short sessions live in memory only. Log in again; running operations continue. |
 | Public address stays `degraded` | Check `dig +short <hostname>` resolves to this host and that 80/443 are open in your cloud firewall; `journalctl -u caddy` shows certificate attempts. |
 | Tailnet address stays `degraded` | `tailscale status` must show the node online; enable HTTPS certificates in the admin console; `tailscale serve status` lists Harbor's entries. |
 | Portainer login page loads but no admin form, or the form refuses to submit | The 5-minute window expired (restart its container, above) or the setup token is missing (read it from the container log). |

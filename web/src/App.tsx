@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto } from '../../src/contracts/api';
-import { ApiError, api, forgetToken, hasToken, restoreRemembered } from './api';
-import { Copy, EventList, RecoveryCard, appLabel, openUrl as appOpenUrl } from './app/components';
-import { EyeIcon, EyeOffIcon, Mark } from './app/icons';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CatalogItemDto, InstanceSummary } from '../../src/contracts/api';
+import { api, forgetToken, hasToken, restoreRemembered } from './api';
+import { AuthScreen, Login, UnlockForm } from './app/auth';
+import { appLabel } from './app/components';
+import { Mark } from './app/icons';
+import { NAV_ICON, SearchIcon } from './app/nav-icons';
 import { AppWindow } from './app/app-window/AppWindow';
 import type { AppPage } from './app/app-rows';
-import { RecoveryButtons } from './app/Recovery';
 import { PlanDialog, PublishWizard, StoreWindow, UploadPackageDialog, type PublishMode } from './app/dialogs';
 import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
@@ -13,19 +14,18 @@ import { WhoCanOpen } from './app/pages/WhoCanOpen';
 import { OwnApps } from './app/pages/OwnApps';
 import { Store } from './app/pages/Store';
 import { DownBanner } from './app/DownBanner';
-import { GuideLink } from './app/help';
 import { lazyPage } from './app/lazy-page';
 import { useRoute, type Route } from './app/router';
 import { pageTitle } from './app/page-title';
-import { ACCESS, MENU, PAGES, SECTIONS, type MenuId } from './app/places';
+import { ACCESS, MENU, PAGES, SECTIONS } from './app/places';
 import { applySurfacesOpacity, applyTheme, applyWallpaperPhoto, bootWallpaper, readSurfacesOpacity, readTheme, syncWallpaperPicture } from './app/theme';
 import { isMockUi } from './mock/api';
 import { Palette, usePaletteShortcut } from './app/Palette';
 import { SetupWizard } from './app/Setup';
 import type { SetupStatusDto } from '../../src/contracts/api';
 import { useConsole, type Console } from './app/store';
-import { useNarrow, useTrayRoom } from './app/tray-room';
-import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, queueSummary, whoOf, notDeleted } from './app/queue';
+import { FinishedPanel, MenuQueue, QueueWindow } from './app/QueueWindow';
+import { usePhone } from './app/tray-room';
 
 // #62: Settings (with the QR code maker) loads when it is opened, not with Home
 const Settings = lazyPage(() => import('./app/pages/Settings').then((m) => m.Settings));
@@ -46,10 +46,9 @@ export function App() {
       const screen = new URLSearchParams(window.location.search).get('screen');
       if (screen === 'login')
         return (
-          <main className="login-wrap auth-wrap">
-            <AuthHero name="homelab" />
+          <AuthScreen>
             <Login notice={null} onDone={() => undefined} />
-          </main>
+          </AuthScreen>
         );
     } catch {
       /* ignore */
@@ -78,8 +77,7 @@ export function App() {
   }
   if (view.kind === 'login') {
     return (
-      <main className="login-wrap auth-wrap">
-        <AuthHero />
+      <AuthScreen>
         <Login
           notice={notice}
           onDone={(password) => {
@@ -87,34 +85,11 @@ export function App() {
             void unconfirmedSetupWords(password).then((v) => setView(v ?? { kind: 'console' }));
           }}
         />
-      </main>
+      </AuthScreen>
     );
   }
   if (view.kind === 'setup-words') return <SetupWizard status={view.status} resume={view.words} onDone={() => setView({ kind: 'console' })} />;
   return <ConsoleShell onAuthLost={onAuthLost} />;
-}
-
-// Umbrel-style auth hero: the Harbor mark, a lowercase greeting, one quiet line.
-// The device name comes from the daemon when known (mock preview uses "homelab").
-function AuthHero({ name, sub }: { name?: string | null; sub?: string }) {
-  const [device, setDevice] = useState<string | null>(name ?? null);
-  useEffect(() => {
-    if (name !== undefined) return;
-    api
-      .system()
-      .then((s) => setDevice(s.deviceName ?? s.hostname ?? null))
-      .catch(() => setDevice(null));
-  }, [name]);
-  const label = device?.trim() ? device.trim() : 'your Harbor';
-  return (
-    <div className="auth-hero">
-      <span className="auth-mark" aria-hidden="true">
-        <Mark size={88} />
-      </span>
-      <h1 className="auth-title">welcome back</h1>
-      <p className="auth-sub">{sub ?? `Enter the password to log in to ${label}`}</p>
-    </div>
-  );
 }
 
 // The page was reloaded (or closed) on the wizard's recovery step: the password just typed shows the words again.
@@ -127,234 +102,6 @@ async function unconfirmedSetupWords(password: string): Promise<View | null> {
     return null; // Home still reminds
   }
 }
-
-function Login({ onDone, notice }: { onDone: (password: string) => void; notice: string | null }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
-  const [code, setCode] = useState('');
-  const [needCode, setNeedCode] = useState(false);
-  // Checked by default: a reload resumes silently (30-day session) and the
-  // explicit Log out button in Settings → Account is the manual lock.
-  // Untick for an ephemeral session that ends with the tab / after 12 h.
-  const [remember, setRemember] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.login(username, password, needCode ? code.replace(/\s/g, '') : undefined, remember);
-      setPassword('');
-      setCode('');
-      onDone(password);
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'TOTP_REQUIRED') setNeedCode(true);
-      else setError(err instanceof ApiError ? `${err.message}. ${err.nextAction}` : 'Cannot reach the Harbor daemon.');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="auth-card" aria-labelledby="login-h">
-      <h2 id="login-h" className="visually-hidden">
-        Log in
-      </h2>
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
-      <form onSubmit={submit}>
-        {!needCode && (
-          <div className="auth-field">
-            <label className="visually-hidden" htmlFor="login-username">
-              Username
-            </label>
-            <input
-              id="login-username"
-              className="auth-input"
-              name="username"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Username"
-              required
-              autoFocus
-            />
-          </div>
-        )}
-        {needCode ? (
-          <label className="visually-hidden" htmlFor="login-code">
-            Two-factor code
-          </label>
-        ) : null}
-        {needCode ? (
-          <input
-            id="login-code"
-            className="auth-input"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="6-digit code"
-            required
-            autoFocus
-          />
-        ) : (
-          <div className="auth-field">
-            <label className="visually-hidden" htmlFor="login-password">
-              Password
-            </label>
-            <input
-              id="login-password"
-              className="auth-input"
-              name="password"
-              type={show ? 'text' : 'password'}
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              required
-            />
-            <button
-              className="auth-eye"
-              type="button"
-              onClick={() => setShow((v) => !v)}
-              aria-label={show ? 'Hide password' : 'Show password'}
-              aria-pressed={show}
-            >
-              {show ? <EyeOffIcon /> : <EyeIcon />}
-            </button>
-          </div>
-        )}
-        {error && (
-          <p className="error auth-error" role="alert">
-            {error}
-          </p>
-        )}
-        <label className="auth-remember">
-          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-          Stay logged in on this browser for 30 days
-        </label>
-        <button className="btn primary auth-submit" type="submit" disabled={busy || (!needCode && (!username || !password)) || (needCode && !code)}>
-          {busy ? 'Logging in…' : 'Log in'}
-        </button>
-        <p className="auth-help">
-          <GuideLink topic="password" version={null}>
-            Forgot your password?
-          </GuideLink>
-        </p>
-      </form>
-    </section>
-  );
-}
-
-// The lock screen's form (decision 190): the session is still valid, so only the password, which unseals the
-// machine key in place (POST /v1/account/unlock). Wrong passwords are limited per session.
-function UnlockForm({ onDone, onAuthLost }: { onDone: () => void; onAuthLost: (msg?: string) => void }) {
-  const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await api.unlockMachine(password);
-      setPassword('');
-      onDone();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError ? `${err.message}. ${err.nextAction}` : 'Cannot reach the Harbor daemon.');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="auth-card" aria-labelledby="unlock-h">
-      <h2 id="unlock-h" className="visually-hidden">
-        Unlock
-      </h2>
-      <form onSubmit={submit}>
-        <div className="auth-field">
-          <label className="visually-hidden" htmlFor="unlock-password">
-            Password
-          </label>
-          <input
-            id="unlock-password"
-            className="auth-input"
-            name="password"
-            type={show ? 'text' : 'password'}
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            required
-            autoFocus
-          />
-          <button className="auth-eye" type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}>
-            {show ? <EyeOffIcon /> : <EyeIcon />}
-          </button>
-        </div>
-        {error && (
-          <p className="error auth-error" role="alert">
-            {error}
-          </p>
-        )}
-        <button className="btn primary auth-submit" type="submit" disabled={busy || !password}>
-          {busy ? 'Unlocking…' : 'Unlock'}
-        </button>
-      </form>
-    </section>
-  );
-}
-
-// the icon of each page in the menu; names and order: places.ts
-const NAV_ICON: Record<MenuId, (active: boolean) => ReactNode> = {
-  home: (active) => (
-    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3.5 10.5 10 4l6.5 6.5" />
-      <path d="M5.5 9.5V16h9V9.5" />
-    </svg>
-  ),
-  store: (active) => (
-    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.5" />
-      <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.5" />
-      <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.5" />
-      <rect x="11" y="11" width="5.5" height="5.5" rx="1.5" />
-    </svg>
-  ),
-  publishing: (active) => (
-    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="10" cy="10" r="6.5" />
-      <path d="M3.5 10h13M10 3.5c-4.5 4.2-4.5 8.8 0 13 4.5-4.2 4.5-8.8 0-13Z" />
-    </svg>
-  ),
-  notifications: (active) => (
-    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M10 3.5c-3 0-4.8 2-4.8 5v2.6L3.8 13h12.4l-1.4-1.9V8.5c0-3-1.8-5-4.8-5Z" />
-      <path d="M8.3 15.5c.3 1 1 1.5 1.7 1.5s1.4-.5 1.7-1.5" />
-    </svg>
-  ),
-  settings: (active) => (
-    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3.5 7h7.2M14.3 7h2.2M3.5 13h2.2M9.3 13h7.2" />
-      <path d="M12.5 5.2v3.6M7.5 11.2v3.6" />
-    </svg>
-  ),
-};
-
-const SearchIcon = () => (
-  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
-    <circle cx="9" cy="9" r="5.5" />
-    <path d="m13.5 13.5 3 3" />
-  </svg>
-);
 
 function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const c = useConsole(onAuthLost);
@@ -372,6 +119,9 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const [publishMode, setPublishMode] = useState<PublishMode>('domain');
   const [palette, setPalette] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [doing, setDoing] = useState(false); // the window with everything Harbor runs and ran
+  const openDoing = useCallback(() => setDoing(true), []);
+  const phone = usePhone();
   const openPalette = useCallback(() => setPalette(true), []);
   usePaletteShortcut(openPalette);
 
@@ -419,15 +169,14 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const below = Boolean(wayIn) || Boolean(here?.under) || (route.page === 'settings' && SECTIONS.some((x) => x.id === route.section && x.id !== 'developer'));
   const unread = c.data.notifications?.unread ?? 0;
   const mock = isMockUi();
-  const trayShown = c.queue.active.length > 0 || c.finished.length > 0;
+  const trayShown = c.finished.length > 0 || (phone && c.queue.active.length > 0);
   // Decision 190: Harbor restarted since the last password, so encrypted apps and backups wait for it. A remembered
   // session lands on the lock screen (like a phone after a reboot) instead of a console whose apps say Locked.
   if (c.data.system?.unlockNeeded) {
     return (
-      <main className="login-wrap auth-wrap">
-        <AuthHero sub="Harbor restarted. Enter your password to unlock your apps." />
+      <AuthScreen sub="Harbor restarted. Enter your password to unlock your apps.">
         <UnlockForm onDone={() => void c.refresh()} onAuthLost={onAuthLost} />
-      </main>
+      </AuthScreen>
     );
   }
   return (
@@ -496,6 +245,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             );
           })}
         </ul>
+        <MenuQueue c={c} onOpen={openDoing} />
       </nav>
       <main id="main" tabIndex={-1} className={`content ${below ? 'below' : page === 'settings' ? 'set-page' : ''}`}>
         <DownBanner c={c} />
@@ -617,205 +367,15 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             go({ page: 'store' });
             setStoreItem(item);
           }}
+          onQueue={openDoing}
+          from={here?.short ?? 'Home'}
           onClose={() => setPalette(false)}
         />
       )}
       <PlanDialog c={c} />
-      <Tray c={c} />
+      {doing && !c.pending && <QueueWindow c={c} onClose={() => setDoing(false)} />}
+      <FinishedPanel c={c} onOpen={openDoing} />
     </div>
-  );
-}
-
-// Bottom-right queue panel (decision 183): the running operation (phase, progress), the waiting ones in run order
-// (each with Cancel when a person may cancel it), and the operations this console saw finish, each with its own
-// result (credentials and recovery words shown once) until dismissed. Collapses to one line.
-function Tray({ c }: { c: ReturnType<typeof useConsole> }) {
-  const [cancelError, setCancelError] = useState<string | null>(null);
-  const [cancelling, setCancelling] = useState<string | null>(null);
-  const active = c.queue.active;
-  const finished = c.finished;
-  const box = useRef<HTMLElement>(null);
-  const narrow = useNarrow();
-  const shown = active.length > 0 || finished.length > 0;
-  // something to read (a password shown once, a failure) opens it on any screen
-  const collapsed = c.trayCollapsed ?? (narrow && finished.every((f) => f.state === 'succeeded' && !hasShownOnce(f)));
-  useTrayRoom(box, shown);
-  if (!active.length && !finished.length) return null;
-  const running = active.filter(isRunning);
-  const waiting = active.filter((o) => !isRunning(o));
-  const who = (op: OperationDto) => whoOf(c.data.instances.find((i) => i.id === op.instanceId), op.instanceName);
-  const tone = finished.some((f) => f.state === 'failed' || f.state === 'needs_action') ? 'failed' : !active.length && finished.every((f) => f.state === 'succeeded') ? 'succeeded' : '';
-  const cancel = (op: OperationDto) => {
-    setCancelling(op.id);
-    setCancelError(null);
-    void c.cancelOperation(op.id).then((err) => {
-      setCancelling(null);
-      setCancelError(err);
-    });
-  };
-  return (
-    <aside ref={box} className={`tray ${tone} ${collapsed ? 'folded' : ''}`} aria-live="polite" aria-labelledby="tray-h">
-      <h2 id="tray-h" className="tray-head">
-        <button className="tray-toggle" aria-expanded={!collapsed} onClick={() => c.setTrayCollapsed(!collapsed)} title={collapsed ? 'Show the queue' : 'Collapse to one line'}>
-          <span>{queueSummary(running.length, waiting.length, finished.length)}</span>
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={collapsed ? 'chev up' : 'chev'}>
-            <path d="M4 6l4 4 4-4" />
-          </svg>
-        </button>
-      </h2>
-      {!collapsed && (
-        <>
-          {running.map((op) => (
-            <section key={op.id} className="tray-item" aria-label={opTitle(op, who(op))}>
-              <h3>{opTitle(op, who(op))}</h3>
-              <p className="muted small">{op.queuedAction && op.phase === 'queued' ? 'planning it now' : (PHASE[op.phase] ?? op.phase)}</p>
-              <progress aria-label="operation progress" />
-            </section>
-          ))}
-          {waiting.length > 0 && (
-            <ol className="plain tray-item tray-waiting" aria-label="Waiting">
-              {waiting.map((op) => (
-                <li key={op.id} className="row between">
-                  <span className="tray-wait-text">
-                    <span>{opTitle(op, who(op))}</span>
-                    <span className="muted small"> · waiting{op.queuedAction ? ', planned at its turn' : ''}</span>
-                    {!op.cancellable && <span className="muted small tray-why">{notCancellableReason(op)}</span>}
-                  </span>
-                  {op.cancellable && (
-                    <button className="btn small ghost" disabled={cancelling === op.id} onClick={() => cancel(op)} aria-label={`Cancel ${VERB[op.kind] ?? op.kind} ${who(op)}`}>
-                      {cancelling === op.id ? 'Cancelling…' : 'Cancel'}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-          {cancelError && (
-            <p className="error small" role="alert">
-              {cancelError}
-            </p>
-          )}
-          {finished.some((f) => !hasShownOnce(f)) && (
-            // every finished item at once; those showing a value once still need their own acknowledgment
-            <div className="row end tray-clear">
-              <button className="btn ghost small" onClick={c.clearFinished}>
-                Clear finished
-              </button>
-            </div>
-          )}
-          {finished.map((op) => (
-            <FinishedItem key={op.id} c={c} op={op} who={who(op)} />
-          ))}
-        </>
-      )}
-    </aside>
-  );
-}
-
-function FinishedItem({ c, op, who }: { c: ReturnType<typeof useConsole>; op: OperationDto; who: string }) {
-  const inst = c.data.instances.find((i) => i.id === op.instanceId);
-  const [detail, setDetail] = useState<InstanceDetail | null>(null);
-  const finishedInstall = op.state === 'succeeded' && (op.kind === 'install' || op.kind === 'reinstall');
-  useEffect(() => {
-    if (!finishedInstall) return;
-    api.instance(op.instanceId).then(setDetail, () => setDetail(null));
-  }, [op.id, op.instanceId, finishedInstall]);
-  const creds = op.result?.['credentials'] as { username: string; password: string } | undefined;
-  // decision 138: the package's own name for it (an admin login is not basic-auth), and shown-once values
-  const credsLabel = typeof op.result?.['credentialsLabel'] === 'string' ? (op.result['credentialsLabel'] as string) : 'Login';
-  const credsNote = typeof op.result?.['credentialsNote'] === 'string' ? (op.result['credentialsNote'] as string) : null;
-  const shownOnce = (op.result?.['shownOnce'] as { id: string; label: string; value: string }[] | undefined) ?? [];
-  const recoveryKey = typeof op.result?.['recoveryKey'] === 'string' ? (op.result['recoveryKey'] as string) : null;
-  const recoveryNote = typeof op.result?.['recoveryNote'] === 'string' ? (op.result['recoveryNote'] as string) : null;
-  // The Harbor recovery key appears only in the operation that issued it.
-  const harborKey = typeof op.result?.['installationRecoveryKey'] === 'string' ? (op.result['installationRecoveryKey'] as string) : null;
-  const harborNote = typeof op.result?.['installationRecoveryNote'] === 'string' ? (op.result['installationRecoveryNote'] as string) : null;
-  const title = opTitle(op, who);
-  const openUrl = inst ? appOpenUrl(inst) : null;
-  const dismiss = () => c.dismiss(op.id);
-  return (
-    <section className={`tray-item done ${op.state}`} aria-label={title} data-op={op.id}>
-      <div className="row between">
-        <h3>
-          <span className={`dot tone-${op.state === 'succeeded' ? 'ok' : op.state === 'cancelled' ? 'muted' : 'bad'}`} aria-hidden="true" /> {title}
-        </h3>
-        <button className="btn ghost icon" onClick={dismiss} aria-label={`Dismiss: ${title}`} title="Dismiss">
-          ×
-        </button>
-      </div>
-      {finishedInstall && inst && (
-        <div className="next-step">
-          {openUrl && (
-            <a className="btn primary" href={openUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open ${inst.packageName}: launch ${inst.name}`}>
-              Open {inst.packageName}
-            </a>
-          )}
-          {detail?.setup ? (
-            <p className="small">
-              <strong>Next step:</strong> {detail.setup.instructions}
-            </p>
-          ) : (
-            <p className="small muted">No account needed. It is yours to use.</p>
-          )}
-        </div>
-      )}
-      {op.state === 'succeeded' && typeof op.result?.['outcome'] === 'string' && <p className="small">{op.result['outcome']}</p>}
-      {op.state === 'succeeded' && Boolean(op.result?.['url'] && op.result['exposureState']) && (
-        <p>
-          Its new address:{' '}
-          <a href={String(op.result?.['url'])} target="_blank" rel="noopener noreferrer">
-            {String(op.result?.['url'])}
-          </a>{' '}
-          ({String(op.result?.['exposureState'])})
-        </p>
-      )}
-      {notDeleted(op).length > 0 && (
-        <p className="warn">
-          Not deleted, because its drive was not connected: {notDeleted(op).map((p) => <code key={p} className="path">{p}</code>)} To delete it, connect the drive and delete that folder.
-        </p>
-      )}
-      {creds && (
-        <p className="warn">
-          {credsLabel}, shown once: <code>{creds.username}</code> / <code>{creds.password}</code> <Copy text={creds.password} />
-          {credsNote && <span className="muted small"> {credsNote}</span>}
-        </p>
-      )}
-      {shownOnce.map((x) => (
-        <p key={x.id} className="warn">
-          {x.label}, shown once: <code>{x.value}</code> <Copy text={x.value} />
-        </p>
-      ))}
-      {harborKey && <RecoveryCard harbor words={harborKey} note={harborNote} title="Your Harbor recovery key" onDismiss={dismiss} />}
-      {recoveryKey && <RecoveryCard words={recoveryKey} note={recoveryNote} onDismiss={dismiss} />}
-      {op.error && op.state === 'cancelled' && <p className="muted small">{[op.error.message, op.error.nextAction].filter(Boolean).join(' ')}</p>}
-      {op.error && op.state !== 'cancelled' && (
-        <p className="error">
-          {op.error.message}
-          {op.error.nextAction && (
-            <>
-              <br />
-              <span className="muted">Next: {op.error.nextAction}</span>
-            </>
-          )}
-          <br />
-          <GuideLink topic="failures" version={c.data.system?.version}>
-            What to do when it fails
-          </GuideLink>
-        </p>
-      )}
-      {inst?.recovery && inst.operationId === op.id && !inst.needsDrive && (
-        <div className="row wrap">
-          <RecoveryButtons inst={inst} onAction={(a) => void c.start(a)} />
-        </div>
-      )}
-      {op.events.length > 0 && (
-        <details>
-          <summary className="muted small">Technical steps</summary>
-          {op.error && <p className="muted small">{op.error.code}</p>}
-          <EventList events={op.events} />
-        </details>
-      )}
-    </section>
   );
 }
 

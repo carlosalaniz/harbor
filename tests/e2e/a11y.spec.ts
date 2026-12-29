@@ -14,7 +14,7 @@ const APP_ID = 'uptime-kuma';
 
 async function login(page: Page) {
   await page.goto('/#/home');
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel(/Stay logged in/).uncheck();
   await page.getByRole('button', { name: 'Log in' }).click();
@@ -113,6 +113,20 @@ for (const scheme of ['light', 'dark'] as const) {
         await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
         await scan(page, route);
       }
+      // what opens over a page: the search and what Harbor is doing
+      await page.keyboard.press('/');
+      await page.getByLabel('Search everything').fill('back');
+      await expect(page.getByRole('option').first()).toBeVisible();
+      await scan(page, 'search');
+      await page.getByLabel('Search everything').fill('What Harbor is doing');
+      await page.keyboard.press('Enter');
+      const doing = page.getByRole('dialog', { name: 'What Harbor is doing', exact: true });
+      await expect(doing.getByRole('region', { name: 'Finished lately' })).toBeVisible();
+      await scan(page, 'what Harbor is doing');
+      await doing.getByRole('region', { name: 'Finished lately' }).getByRole('button').first().click();
+      await expect(doing.locator('.events')).toBeVisible();
+      await scan(page, 'one operation');
+      await doing.getByRole('button', { name: 'Close dialog', exact: true }).click();
       // #62: an empty Store search, and Harbor not answering
       await page.goto('/#/store');
       await page.getByLabel('Find an app').fill('jelyfin');
@@ -293,10 +307,10 @@ for (const scheme of ['light', 'dark'] as const) {
       await password.fill('four-FIXTURE-words-here');
       await page.getByLabel('Password again').fill('four-FIXTURE-words-here');
       await page.getByRole('button', { name: 'Create account' }).click();
-      await expect(page.getByRole('heading', { name: 'Your recovery key' })).toBeVisible();
-      await scan(page, 'recovery key');
-      await page.getByLabel('I wrote down the recovery key').check();
-      await page.getByRole('button', { name: 'Dismiss recovery key' }).click();
+      await expect(page.getByRole('heading', { name: 'Write down these 12 words' })).toBeVisible();
+      await scan(page, 'recovery words');
+      await page.getByLabel('I wrote them down').check();
+      await page.getByRole('button', { name: 'Continue' }).click();
       await expect(page.getByRole('heading', { name: 'Make it yours' })).toBeVisible();
       await scan(page, 'look');
     });

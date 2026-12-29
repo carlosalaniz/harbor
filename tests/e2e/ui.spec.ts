@@ -8,7 +8,7 @@ test.describe.configure({ mode: 'serial' });
 
 test('login rejects bad credentials without revealing which field is wrong', async ({ page }) => {
   await page.goto('/');
-  await page.getByLabel('Username', { exact: true }).fill('nobody');
+  await page.getByLabel('Login name', { exact: true }).fill('nobody');
   await page.getByLabel('Password', { exact: true }).fill('not-the-password');
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('alert')).toContainText('invalid username or password');
@@ -239,7 +239,7 @@ test('reload requires login and then resumes existing state; no token in browser
 test('staying logged in survives a reload; logging out clears it', async ({ page }) => {
   await page.goto('/#/home');
   await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel(/Stay logged in/).check();
   await page.getByRole('button', { name: 'Log in' }).click();
@@ -256,7 +256,7 @@ test('staying logged in survives a reload; logging out clears it', async ({ page
 
 test('decision 190: after a restart a remembered session lands on the lock screen, and the password unlocks in place', async ({ page }) => {
   await page.goto('/#/home');
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel(/Stay logged in/).check();
   await page.getByRole('button', { name: 'Log in' }).click();
@@ -276,7 +276,7 @@ test('decision 190: after a restart a remembered session lands on the lock scree
   await page.reload();
   // a lock screen, not the login form: the session is still valid, so only the password
   await expect(page.getByText('Harbor restarted. Enter your password to unlock your apps.')).toBeVisible();
-  await expect(page.getByLabel('Username', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Login name', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Your apps' })).toHaveCount(0);
   await page.getByLabel('Password', { exact: true }).fill('not-the-password');
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
@@ -851,7 +851,7 @@ test('internet: the public IP, add and check a domain, its window, the address p
   const pal = page.getByRole('dialog', { name: 'Search' });
   await expect(pal).toBeVisible();
   await pal.getByLabel('Search everything').fill('storage');
-  await expect(pal.getByRole('option', { name: /Settings · Disks/ })).toBeVisible();
+  await expect(pal.getByRole('option', { name: /^Disks\s*Settings · / })).toBeVisible();
   await pal.getByLabel('Search everything').press('Enter');
   await expect(page.getByRole('button', { name: /^Harbor data folder/ })).toBeVisible();
   await page.keyboard.press('/');
@@ -1118,7 +1118,7 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   // one small button on Home; its window says from which version to which, and updates
   await page.getByRole('button', { name: '1 update', exact: true }).click();
-  const list = page.getByRole('dialog', { name: '1 update available', exact: true });
+  const list = page.getByRole('dialog', { name: '1 update', exact: true });
   await expect(list).toContainText('Shinier hello');
   await expect(list).toContainText('v1.1');
   await expect(list.getByRole('button', { name: 'Update hello-e2e', exact: true })).toBeEnabled();
@@ -1341,7 +1341,7 @@ test('two-factor login: set up with a live code, log in again with password + co
   await page.goto('/#/settings/account');
   await page.getByRole('button', { name: 'Log out', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByLabel('Two-factor code')).toBeVisible();
@@ -1644,7 +1644,7 @@ presentation:
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: /^\d+ updates?$/ }).click({ timeout: 20_000 });
-  await page.getByRole('dialog', { name: /updates? available$/ }).getByRole('button', { name: 'Update diary-e2e', exact: true }).click();
+  await page.getByRole('dialog', { name: /^\d+ updates?$/ }).getByRole('button', { name: 'Update diary-e2e', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Update Diary E2E', exact: true });
   await expect(review).toContainText('Last backup: never');
   const first = review.getByRole('checkbox', { name: 'Back up first' });
@@ -1895,4 +1895,40 @@ test('decision 164: a notification brings its own button — Harbor X is availab
   await expect(page.getByRole('dialog')).toContainText('verifies its checksum', { timeout: 15_000 });
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.unroute('**/v1/notifications');
+});
+
+test('Notifications: new ones first, then the earlier ones; read, clear one, clear all, and the way to messages on a phone', async ({ page }) => {
+  const row = (id: string, title: string, read: boolean, severity = 'info') => ({ id, createdAt: new Date(Date.now() - 3_600_000).toISOString(), kind: 'backup-failed', severity, title, body: '', instanceId: null, read, link: '#/settings/backups', actions: [] });
+  let items = [row('n1', 'The backup did not finish', false, 'error'), row('n2', 'A backup is old', true)];
+  const answer = () => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ unread: items.filter((i) => !i.read).length, items }) });
+  await page.route('**/v1/notifications', async (route) => {
+    if (route.request().method() === 'DELETE') items = [];
+    await route.fulfill(answer());
+  });
+  await page.route('**/v1/notifications/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('read')) items = items.map((i) => (url.includes('n2') ? i : { ...i, read: true }));
+    else items = items.filter((i) => !url.endsWith(i.id));
+    await route.fulfill(answer());
+  });
+  await login(page);
+  await page.goto('/#/notifications');
+  const fresh = page.getByRole('list', { name: 'New', exact: true });
+  const earlier = page.getByRole('list', { name: 'Earlier', exact: true });
+  await expect(fresh.getByRole('listitem')).toHaveText([/^The backup did not finish.*Problem · Today/]); // a word, not only a colour
+  await expect(earlier.getByRole('listitem')).toHaveText([/^A backup is old/]);
+  // its name opens where it is fixed and marks it read; on the next visit it is an earlier one
+  const marked = page.waitForResponse((r) => r.url().endsWith('/v1/notifications/n1/read'));
+  await fresh.getByRole('button', { name: 'The backup did not finish', exact: true }).click();
+  await marked;
+  await expect(page).toHaveURL(/#\/settings\/backups$/);
+  await page.goto('/#/notifications');
+  await expect(fresh).toHaveCount(0);
+  await expect(earlier.getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Dismiss notification: A backup is old', exact: true }).click();
+  await expect(earlier.getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Clear all', exact: true }).click();
+  await expect(page.getByText('Nothing yet')).toBeVisible();
+  await page.getByRole('link', { name: 'Also on my phone', exact: true }).click();
+  await expect(page).toHaveURL(/#\/settings\/notifications$/);
 });

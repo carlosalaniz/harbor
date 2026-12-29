@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InstanceSummary, SystemMetricsDto } from '../../src/contracts/api.js';
-import { appProblem, folderSays, launcherOrder, machineFacts, needLabel, needsYou, tileWord, updateLabel } from '../../web/src/app/home-text.js';
+import { addressLine, appProblem, folderSays, launcherOrder, machineFacts, needLabel, needsYou, problemLine, tileWord, updateLabel } from '../../web/src/app/home-text.js';
 
 const app = (id: string, over: Partial<InstanceSummary> = {}): InstanceSummary =>
   ({ id, name: id, packageName: id, installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', links: [], needsDrive: null, home: null, ...over }) as unknown as InstanceSummary;
@@ -53,6 +53,20 @@ describe('the apps that need you', () => {
   });
   it('keeps an address whose app it does not know', () => {
     expect(needsYou([], [address('x', 'gone')], () => '')).toMatchObject([{ name: 'gone', installed: false }]);
+  });
+  it('says for each what is wrong and what the first button does', () => {
+    const line = (over: Partial<InstanceSummary>) => problemLine(app('a', over), 'Photos');
+    expect(line({ readiness: 'unhealthy' })).toEqual({ title: 'Photos does not answer', sub: 'It is running, but its page does not open.', fix: 'restart' });
+    expect(line({ needsDrive: { path: '/mnt/usb', purpose: 'data', detail: '' } })).toMatchObject({ title: 'Photos needs its drive', fix: 'drive' });
+    expect(line({ installState: 'failed', recovery: { message: 'No space left.' } as NonNullable<InstanceSummary['recovery']> })).toEqual({ title: 'Photos did not finish its last change', sub: 'No space left.', fix: 'why' });
+    expect(line({ installState: 'needs_action' })).toMatchObject({ title: 'Photos needs your attention', fix: 'why' });
+    expect(line(link('needs_provider'))).toMatchObject({ title: 'Photos needs another app', fix: 'why' });
+  });
+  it('names the address that does not work', () => {
+    const says = (state: string, note: string) => addressLine(needsYou([], [address('p', 'x', state, note)], () => '')[0]!.addresses[0]!);
+    expect(says('degraded', 'not reachable: getaddrinfo ENOTFOUND p.example.org')).toBe('p.example.org does not point here');
+    expect(says('degraded', 'not reachable: certificate has expired')).toBe('p.example.org: its certificate is not ready');
+    expect(says('degraded', 'not reachable: ETIMEDOUT')).toBe('p.example.org does not answer');
   });
   it('counts in words', () => {
     expect([needLabel(1), needLabel(3), updateLabel(1), updateLabel(2)]).toEqual(['1 app needs you', '3 apps need you', '1 update', '2 updates']);

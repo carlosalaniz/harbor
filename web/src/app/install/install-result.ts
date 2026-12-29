@@ -35,3 +35,10 @@ export function loginsShownOnce(op: Pick<OperationDto, 'result'>, name: string, 
   }
   return groups;
 }
+
+// Cancelled, or its result cleared from the queue: the window has nothing left to say. An install that has not ended can
+// be missing from the queue for one pass (it was accepted while the list was being read), so that closes nothing.
+export function nothingLeft(last: Pick<OperationDto, 'state'> | null, listed: Pick<OperationDto, 'state'> | null): boolean {
+  if (last?.state === 'cancelled') return true;
+  return listed === null && last !== null && ['succeeded', 'failed', 'needs_action'].includes(last.state);
+}

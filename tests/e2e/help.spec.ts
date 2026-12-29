@@ -17,7 +17,7 @@ let instanceName = '';
 
 async function login(page: Page, base = '') {
   await page.goto(`${base}/#/home`);
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel(/Stay logged in/).uncheck();
   await page.getByRole('button', { name: 'Log in' }).click();
@@ -39,6 +39,8 @@ test.beforeAll(async ({ request }) => {
 });
 
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Search' });
+// 'Settings · Disks' in the search: a row named Disks whose second line starts with Settings
+const found = (name: string) => new RegExp(`^${name.split(' · ')[1]}\\s*${name.split(' · ')[0]} · `);
 
 test('every row of Settings opens its own page and comes back; so does every way in', async ({ page }) => {
   await login(page);
@@ -91,7 +93,7 @@ test('search finds every Settings section by its name, and by the words people t
   const box = palette(page).getByLabel('Search everything');
   for (const name of [...SECTIONS.map((s) => `Settings · ${s.label}`), ...ACCESS.map((a) => `Who can open my apps · ${a.label}`)]) {
     await box.fill(name.split(' · ')[1]!);
-    await expect(palette(page).getByRole('option', { name }).first()).toBeVisible();
+    await expect(palette(page).getByRole('option', { name: found(name) }).first()).toBeVisible();
   }
   const words = [
     ['wifi', 'Who can open my apps · At home'],
@@ -106,23 +108,23 @@ test('search finds every Settings section by its name, and by the words people t
   ] as const;
   for (const [word, name] of words) {
     await box.fill(word);
-    await expect(palette(page).getByRole('option', { name }), word).toBeVisible();
+    await expect(palette(page).getByRole('option', { name: found(name) }), word).toBeVisible();
   }
   // the old names still lead there
   for (const [old, name] of [['Platform', 'Settings · Machine and updates'], ['Storage', 'Settings · Disks'], ['Remote access', 'Who can open my apps · Tailscale'], ['Troubleshoot', 'Settings · Logs']] as const) {
     await box.fill(old);
-    await expect(palette(page).getByRole('option').first(), old).toContainText(name);
+    await expect(palette(page).getByRole('option').first(), old).toHaveAccessibleName(found(name));
   }
   // Enter opens it
   await box.fill('usb');
-  await expect(palette(page).getByRole('option').first()).toContainText('Settings · Disks');
+  await expect(palette(page).getByRole('option').first()).toHaveAccessibleName(found('Settings · Disks'));
   await box.press('Enter');
   await expect(page).toHaveURL(/#\/settings\/storage$/);
   // a typing mistake is not a dead end
   await page.keyboard.press('/');
   await box.fill('bakcup');
   await expect(palette(page).getByText('These are close:')).toBeVisible();
-  await expect(palette(page).getByRole('option', { name: /Settings · Backups/ })).toBeVisible();
+  await expect(palette(page).getByRole('option', { name: found('Settings · Backups') })).toBeVisible();
   await box.fill('zzzzzz');
   await palette(page).getByRole('link', { name: 'Help' }).click();
   await expect(page.getByRole('link', { name: 'Ask a question' })).toBeVisible();
@@ -135,7 +137,7 @@ test('a phone has the search too', async ({ page }) => {
   await page.goto('/#/settings');
   await page.getByRole('button', { name: 'Search apps and settings' }).click();
   await palette(page).getByLabel('Search everything').fill('wifi');
-  await palette(page).getByRole('option', { name: /Who can open my apps · At home/ }).click();
+  await palette(page).getByRole('option', { name: found('Who can open my apps · At home') }).click();
   await expect(page.getByRole('heading', { name: 'At home', level: 1 })).toBeVisible();
 });
 
@@ -271,14 +273,14 @@ test('the finished-work panel covers no app: a column on a wide screen, one line
   }
   await page.setViewportSize({ width: 390, height: 700 });
   await expect(tray.getByRole('heading', { name: /restarted$/ })).toHaveCount(0);
-  await expect(tray.getByRole('button', { name: /^Queue · 1 done/ })).toBeVisible();
+  await expect(tray.getByRole('button', { name: /^Finished · 1$/ })).toBeVisible();
   expect((await tray.boundingBox())!.height).toBeLessThan(60);
   for (const route of ['home', 'store']) {
     await page.goto(`/#/${route}`);
     await expect(page.locator('.icon-tile, .store-wrap').first()).toBeVisible();
     expect(await covered(), route).toEqual([]);
   }
-  await tray.getByRole('button', { name: /^Queue · / }).click();
+  await tray.getByRole('button', { name: /^Finished · / }).click();
   await expect(tray.getByRole('heading', { name: /restarted$/ })).toBeVisible();
   await tray.getByRole('button', { name: 'Clear finished' }).click();
   await expect(tray).toHaveCount(0);

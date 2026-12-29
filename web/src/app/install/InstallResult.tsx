@@ -9,7 +9,7 @@ import { shortUrl } from '../reach-text';
 import { RecoveryButtons } from '../Recovery';
 import { InfoRow, RowGroup } from '../rows';
 import type { Console } from '../store';
-import { loginsShownOnce, type OnceGroup } from './install-result';
+import { loginsShownOnce, nothingLeft, type OnceGroup } from './install-result';
 
 // How an install goes, and what a person needs when it is done: the address, the first login, or what failed and the
 // next step. The queue at the bottom right says the same for every operation; this window can be closed at any time.
@@ -36,8 +36,7 @@ export function InstallResult({ c, packageId, instanceId, onClose }: { c: Consol
       live = false;
     };
   }, [done, instanceId]);
-  // cancelled or cleared from the queue: nothing is left to say here
-  const gone = op === null || op.state === 'cancelled' || (found === null && !c.queue.active.some(mine));
+  const gone = nothingLeft(op, found);
   useEffect(() => {
     if (gone) onClose();
   }, [gone]);
