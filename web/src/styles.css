@@ -701,6 +701,8 @@ pre.code {
 }
 .tile p {
   margin: 0;
+  /* a word longer than the space beside the buttons breaks instead of running under them */
+  overflow-wrap: anywhere;
 }
 .instance.failed,
 .instance.needs_action {
@@ -3445,8 +3447,8 @@ input.narrow {
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 4px; cursor: pointer; white-space: nowrap; }
 @media (max-width: 760px) {
   /* all five tabs fit a phone: nothing is cut off at the edge (#61) */
-  .tabs { gap: 4px; justify-content: space-between; }
-  .tab { font-size: 13px; }
+  .tabs { gap: 2px; justify-content: space-between; }
+  .tab { font-size: 13px; padding: 0 2px; }
 }
 .tab:hover { color: var(--fg); }
 .tab.on { color: var(--fg); border-bottom-color: var(--accent); }
