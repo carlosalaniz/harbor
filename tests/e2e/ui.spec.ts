@@ -1481,7 +1481,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(when.getByRole('button', { name: /^How far back you can go/ })).toContainText('1 month');
   // the app list: memos can be backed up, and is off until it is switched on
-  const row = page.getByRole('region', { name: 'Apps' }).getByRole('button', { name: /^memos/ });
+  const row = page.getByRole('region', { name: 'Apps' }).getByRole('button', { name: /^Memos/ }); // the name on Home
   const showAll = page.getByRole('button', { name: /^Show all \d+/ });
   if (await showAll.count()) await showAll.click();
   await expect(row).toContainText('Not backed up');
@@ -1572,7 +1572,7 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
   }).toPass({ timeout: 30_000 });
   await appWindow(page).getByRole('button', { name: 'Close dialog', exact: true }).click();
   await openRow(page, 'Backups');
-  const row = page.getByRole('region', { name: 'Apps' }).getByRole('button', { name: /^jellyfin/ });
+  const row = page.getByRole('region', { name: 'Apps' }).getByRole('button', { name: /^Jellyfin/ });
   await expect(row).toContainText(/Not in the backup: .*Media e2e/);
   await expect(page.locator('.sub-lead')).toContainText('except your own folder');
 });

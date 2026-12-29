@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import type { FoundAppDto, HostStorageDto, StorageUsageDto } from '../../../../../src/contracts/api';
 import { api } from '../../../api';
-import { AppIcon, Dialog, FolderPicker, InstanceIcon } from '../../components';
+import { AppIcon, Dialog, FolderPicker, InstanceIcon, appLabel } from '../../components';
 import { diskRows, needsFormat, type DiskRow } from '../../disk-text';
 import { FormatDriveDialog } from '../../FormatDriveDialog';
 import { fmtBytes } from '../../format';
@@ -397,7 +397,7 @@ export function Storage({ c }: { c: Console }) {
         {usage && used.length === 0 && <InfoRow label="Nothing yet" sub="No app keeps data here yet." />}
         {shown.map((a) => {
           const inst = c.data.instances.find((i) => i.id === a.instanceId);
-          return <InfoRow key={a.instanceId} label={a.name} {...(inst ? { icon: <InstanceIcon inst={inst} size={34} /> } : {})} sub={allApps && a.volumes.length > 1 ? a.volumes.map((v) => `${v.id} ${fmtBytes(v.sizeBytes)}`).join(' · ') : undefined} value={fmtBytes(a.totalBytes)} />;
+          return <InfoRow key={a.instanceId} label={inst ? appLabel(inst, c.data.instances) : a.name} {...(inst ? { icon: <InstanceIcon inst={inst} size={34} /> } : {})} sub={allApps && a.volumes.length > 1 ? a.volumes.map((v) => `${v.id} ${fmtBytes(v.sizeBytes)}`).join(' · ') : undefined} value={fmtBytes(a.totalBytes)} />;
         })}
         {!allApps && used.length > 0 && <GoRow label={shown.length < used.length ? `Show all ${used.length}` : 'Show the parts of each app'} onGo={() => setAllApps(true)} />}
         {usage && usage.unownedBytes > 0 && <InfoRow label="Other Docker volumes" sub="Not made by Harbor" value={fmtBytes(usage.unownedBytes)} />}

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import type { BackupPolicyDto, BackupRunDto } from '../../../../../src/contracts/api';
+import type { BackupPolicyDto, BackupRunDto, InstanceSummary } from '../../../../../src/contracts/api';
 import { api } from '../../../api';
 import { KEEP_PRESETS, WEEKDAYS, browserTimeZone, cadenceText, clockText, keepPresetOf, keepSentence, policyIn, runLabel, type KeepPreset } from '../../backup-text';
-import { Dialog, Pill, TimePicker } from '../../components';
+import { Dialog, Pill, TimePicker, appLabel } from '../../components';
 import { fmtBytes } from '../../format';
 import { ChoiceRows, InfoRow } from '../../rows';
 import { whenText } from '../../settings-values';
@@ -144,7 +144,12 @@ export function HowFarBack(props: PolicyPageProps) {
 }
 
 const KIND: Record<BackupRunDto['kind'], string> = { backup: 'Backup', restore: 'Restore', prune: 'Cleanup', check: 'Check' };
-export function LastRuns({ runs, policy, onBack }: { runs: BackupRunDto[]; policy: BackupPolicyDto; onBack: () => void }) {
+export function LastRuns({ runs, policy, instances, onBack }: { runs: BackupRunDto[]; policy: BackupPolicyDto; instances: InstanceSummary[]; onBack: () => void }) {
+  // the name on Home; an app that is gone keeps the name of its run
+  const nameOf = (r: BackupRunDto) => {
+    const inst = instances.find((i) => i.id === r.instanceId);
+    return inst ? appLabel(inst, instances) : r.instanceName;
+  };
   return (
     <Dialog title="What ran lately" onClose={onBack}>
       {runs.length === 0 ? (
@@ -154,7 +159,7 @@ export function LastRuns({ runs, policy, onBack }: { runs: BackupRunDto[]; polic
           {runs.map((r) => (
             <InfoRow
               key={r.id}
-              label={r.kind === 'backup' ? (r.instanceName ?? 'An app') : r.kind === 'restore' && r.instanceName ? `${KIND.restore}: ${r.instanceName}` : KIND[r.kind]}
+              label={r.kind === 'backup' ? (nameOf(r) ?? 'An app') : r.kind === 'restore' && nameOf(r) ? `${KIND.restore}: ${nameOf(r)}` : KIND[r.kind]}
               sub={[whenText(r.startedAt), r.downtimeSeconds ? `paused ${r.downtimeSeconds}s` : null, r.bytesAdded ? `${fmtBytes(r.bytesAdded)} sent` : null, r.message].filter(Boolean).join(' · ')}
             >
               <Pill tone={runTone(r.state)}>{runLabel(r)}</Pill>

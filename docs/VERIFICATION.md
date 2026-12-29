@@ -1372,6 +1372,21 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, the test machine self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `test-machine.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, the test machine self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on the test machine came back running and healthy after both updates. |
 
+## 0.59.0 (decisions 351–363)
+
+A release of the console, plus the connection settings of a space. **Nothing of it ran on a real server, a real phone, Safari,
+Firefox or with a screen reader before the release.** The space connection (decision 355) is proven with fakes only.
+
+| Check | Result |
+|---|---|
+| `pnpm gate` on macOS (Apple Silicon, Node 24.12.0), 2026-12-29 | all groups green in 331 s: unit 2,015 + 2 skipped, integration 789 + 4 live-Docker skipped, e2e 120 |
+| `tests/integration/upgrade-jump.test.ts` with the new frozen state of 0.58.0 | a database written by 0.58.0 opens in 0.59.0; the schema stays at 14 |
+| `tests/unit/space-connection.test.ts`, `tests/integration/space-connection.test.ts` | what a space decides, what an app keeps, who restarts, and that a change which opens an app further is refused without its confirmation |
+| `tests/e2e/a11y.spec.ts` (axe, dark and light, and at phone width) | no serious finding on Home, App Store, app window, space window, Who can open my apps, every page of Settings, login and setup |
+| Pages looked at in Chromium at 1440 and 390 px, dark and light, next to the approved drawing; many at 320 px too | same layout; where the drawing said more than Harbor knows, the console says less (decision 361) |
+
+**Known limit:** Harbor 0.58 does not know the connection settings of a space. After going back to 0.58 each app follows its own setting again.
+
 ## 0.58.0 (decisions 235–350)
 
 Live on one new cloud server (Ubuntu 24.04, x86-64, 4 processors, 8 GB), 2026-12-28 and 29, real Docker. "Cut" means: the power went off

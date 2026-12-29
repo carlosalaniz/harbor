@@ -24,6 +24,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - *Backups*: where they go, when, and which apps, on one page. *Restore an app from here* is on the page of the place.
 - Backup places have plain names: *Cloud storage (S3)* and *Another computer (SFTP)*.
 - A token is ended with *Take back* (was *Revoke*).
+- *Backups* and *Disks* show an app by its name on Home, also when you renamed it.
 - Fixed: *Copy* inside a window did nothing when Harbor was opened over plain http.
 
 **Home**

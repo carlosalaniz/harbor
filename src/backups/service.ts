@@ -841,7 +841,7 @@ export class BackupService {
     const reason = this.ineligible(inst);
     if (reason) throw new HarborError('INVALID_STATE', reason.message, { nextAction: reason.next });
     const p = this.appPolicy(instanceId);
-    if (!p.targets.length) throw new HarborError('INVALID_REQUEST', `${inst.name} has no place to back up to`, { nextAction: 'Pick one in the app\'s Backups tab.' });
+    if (!p.targets.length) throw new HarborError('INVALID_REQUEST', `${inst.name} has no place to back up to`, { nextAction: 'Pick one in the settings of the app, under Backups.' });
     this.enqueue(instanceId, 'manual');
     return this.appBackupsSync(inst);
   }

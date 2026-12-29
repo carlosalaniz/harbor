@@ -4,7 +4,7 @@
 files, notes, media, passwords and more. You install, open, update and back up apps in the browser. You do not need to
 know Docker.
 
-![Harbor's Home page with eight apps](docs/assets/screenshots/home.png)
+![Harbor's Home page: two spaces and eight apps](docs/assets/screenshots/home.png)
 
 Harbor is a **beta** for one administrator. Try it on a machine that you can reinstall, and keep a second copy of
 everything you care about.

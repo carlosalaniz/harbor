@@ -1,5 +1,5 @@
 // The copy a finished restore kept aside (`<home>.before-restore-…`, decision 153). The person deletes it from the
-// Backups tab, or it goes with the app when that is uninstalled completely. A move leaves it where it is.
+// Backups page, or it goes with the app when that is uninstalled completely. A move leaves it where it is.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { HarborError } from '../errors.js';
@@ -27,7 +27,7 @@ export function keptCopyPurgeLines(ctx: Ctx, instanceId: string): { changes: str
 /** For the review of Move. */
 export function keptCopyMoveWarnings(ctx: Ctx, instanceId: string): string[] {
   const kept = keptCopy(ctx, instanceId);
-  return kept?.there ? [`${WHAT[0]!.toUpperCase()}${WHAT.slice(1)} is not moved: it stays at ${kept.path} until you delete it in the Backups tab.`] : [];
+  return kept?.there ? [`${WHAT[0]!.toUpperCase()}${WHAT.slice(1)} is not moved: it stays at ${kept.path} until you delete it in the settings of the app, under Backups.`] : [];
 }
 
 /** Uninstall completely. Returns what to tell the person when the copy is still there; the rest of the app goes anyway. */

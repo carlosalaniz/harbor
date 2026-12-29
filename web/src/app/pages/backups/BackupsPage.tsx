@@ -3,7 +3,7 @@ import type { BackupsOverviewDto, InstanceSummary } from '../../../../../src/con
 import { api } from '../../../api';
 import type { AppPage } from '../../app-rows';
 import { BACKUP_PHASES, appNote, appState, backupsLead, browserTimeZone, cadenceText, keepText, placeState, plural, policyIn, runTotal, sortBackupApps } from '../../backup-text';
-import { Dialog, InPage, InstanceIcon, RecoveryCard } from '../../components';
+import { Dialog, InPage, InstanceIcon, RecoveryCard, appLabel } from '../../components';
 import { fmtBytes } from '../../format';
 import { GoRow, InfoRow, RowGroup, SwitchRow } from '../../rows';
 import type { Console } from '../../store';
@@ -140,7 +140,7 @@ export function BackupsPage({ c, onApp, ...head }: { c: Console; onApp: (i: Inst
     }
     if (view.page === 'often') return <HowOften policy={o.policy} onBack={() => go(null)} onSaved={() => finish('Saved.')} />;
     if (view.page === 'far') return <HowFarBack policy={o.policy} onBack={() => go(null)} onSaved={() => finish('Saved.')} />;
-    if (view.page === 'runs') return <LastRuns runs={o.recent} policy={o.policy} onBack={() => go(null)} />;
+    if (view.page === 'runs') return <LastRuns instances={c.data.instances} runs={o.recent} policy={o.policy} onBack={() => go(null)} />;
     if (!target) return <Dialog title="This place is gone" onClose={() => go(null)}><p>Somebody removed it.</p></Dialog>;
     if (view.page === 'place')
       return (
@@ -231,7 +231,7 @@ export function BackupsPage({ c, onApp, ...head }: { c: Console; onApp: (i: Inst
           {shown.map((a) => {
             const s = appState(a, live.get(a.instanceId), o.policy.paused);
             const inst = c.data.instances.find((i) => i.id === a.instanceId);
-            const row = { label: a.name, sub: appNote(a), value: s.text };
+            const row = { label: inst ? appLabel(inst, c.data.instances) : a.name, sub: appNote(a), value: s.text };
             return inst ? <GoRow key={a.instanceId} {...row} id={`app-${a.instanceId}`} warn={s.warn} icon={<InstanceIcon inst={inst} size={34} />} onGo={() => onApp(inst, 'backups')} /> : <InfoRow key={a.instanceId} {...row} />;
           })}
           {shown.length < sorted.length && <GoRow label={`Show all ${sorted.length}`} onGo={() => setAll(true)} />}

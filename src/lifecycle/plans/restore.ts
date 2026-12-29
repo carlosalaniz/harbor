@@ -31,7 +31,7 @@ export function restorePlan(ctx: Ctx, service: PlanHost, inst: InstanceRow, runI
   const home = service.keys.homeRow(inst.id);
   if (!home) throw new HarborError('INVALID_STATE', `${inst.name} is not encrypted, so it has no backups`);
   if (inst.installState === 'installed' && service.lostFolder(inst)) throw new HarborError('DATA_MISSING', `${inst.name} needs its drive back before it can be restored`);
-  if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy from the app\'s Backups tab first (or keep it by moving it elsewhere yourself).' });
+  if (backups.previous(inst.id) && existsSync(backups.previous(inst.id)!.path)) throw new HarborError('INVALID_STATE', `${inst.name} still keeps the copy from before its last restore`, { nextAction: 'Delete that copy in the settings of the app, under Backups, first (or keep it by moving it elsewhere yourself).' });
   // After `harbor recovery import` on a new machine the app is known but its home is not there: it is made again from
   // the backup, but only where Harbor may put one (never under the mount point of a drive that is not plugged in).
   const lost = again || !existsSync(home.name);
@@ -50,7 +50,7 @@ export function restorePlan(ctx: Ctx, service: PlanHost, inst: InstanceRow, runI
     secrets: inst.secrets.map((s) => ({ id: s.id })),
     changes: [
       `Stop ${pkgName} ("${inst.name}") and delete its containers`,
-      lost ? `Its data is not on this machine (${home.name} does not exist): nothing to keep aside` : `Keep its current data aside at ${home.name}.before-restore-… (delete it later from the Backups tab)`,
+      lost ? `Its data is not on this machine (${home.name} does not exist): nothing to keep aside` : `Keep its current data aside at ${home.name}.before-restore-… (delete it later in the settings of the app, under Backups)`,
       `Create a fresh sealed home at ${home.name} with the same key and restore the data of ${point.snapshot.time} from ${point.target.name} into it`,
       `Put back its secrets, settings and release as they were then, start it and check it answers (same name, ports, addresses and links)`,
     ],
@@ -71,7 +71,7 @@ export async function restoreAppPlan(ctx: Ctx, service: PlanHost, req: { targetI
   const backups = ctx.backups;
   if (!backups) throw new HarborError('UNSUPPORTED_CAPABILITY', 'backups are not available on this machine');
   const existing = repo.instance(req.instanceId);
-  if (existing && !existing.purgedAt) throw new HarborError('NAME_CONFLICT', 'that app is already on this machine', { nextAction: 'Restore it from its own Backups tab instead.' });
+  if (existing && !existing.purgedAt) throw new HarborError('NAME_CONFLICT', 'that app is already on this machine', { nextAction: 'Restore it in its own settings, under Backups.' });
   // An app fully uninstalled here keeps its row for history: the restored copy gets a fresh identity.
   const instanceId = existing ? ids.uuid() : req.instanceId;
   if (!ctx.machineKey.unlocked) throw new HarborError('MACHINE_KEY_LOCKED', 'Harbor restarted since your last login, so its key for encrypted apps is locked', { nextAction: 'Type your password to unlock this machine\'s key (the console asks; or run harbor account unlock), then try again.' });
