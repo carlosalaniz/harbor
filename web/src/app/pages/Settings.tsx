@@ -400,7 +400,7 @@ function Machine({ c, go }: { c: Console; go: (s: SectionId) => void }) {
           <span className="row">
             <Pill tone={tempTone}>
               <span className="dot" aria-hidden="true" />
-              {temp === null ? 'Not reported by this machine' : temp < 70 ? 'Optimal' : temp < 85 ? 'Warm' : 'Hot'}
+              {temp === null ? 'Not reported' : temp < 70 ? 'Optimal' : temp < 85 ? 'Warm' : 'Hot'}
             </Pill>
           </span>
         </div>

@@ -3457,6 +3457,8 @@ button.vital:hover {
   .icon-label {
     font-size: 12px;
     letter-spacing: -0.03em; /* "Vaultwarden" on one line with a wide font too */
+    max-width: calc(100% + 6px); /* into the gap: "Audiobookshelf" */
+    margin-inline: -3px;
   }
   .icon-status {
     font-size: 11px;
@@ -4678,5 +4680,11 @@ html {
     justify-content: center;
     width: 100%;
     min-height: 44px;
+  }
+}
+/* small phones: four icons in a row still, and long names whole */
+@media (max-width: 380px) {
+  .icon-label {
+    font-size: 11px;
   }
 }
