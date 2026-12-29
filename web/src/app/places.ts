@@ -24,7 +24,7 @@ export const ACCESS: { id: AccessId; label: string; blurb: string; finds: string
   { id: 'home', label: 'At home', blurb: 'Secure addresses on your home network', finds: ['Network', 'Wi-Fi', 'LAN and home network', 'HTTPS at home', 'Certificate for your devices', 'Not secure warning', 'Padlock', 'IP address', 'Router', 'harbor.local'] },
   { id: 'tailscale', label: 'Tailscale', blurb: 'Your apps on your own devices, anywhere', finds: ['Remote access', 'Tailnet', 'Every app on Tailscale', 'Harbor on Tailscale', 'From your phone', 'Mobile', 'Away from home', 'Outside the house', 'Connect a laptop', 'Auth key'] },
   { id: 'internet', label: 'Internet', blurb: 'Your domains, for apps everybody can open', finds: ['Public addresses', 'Domain', 'DNS', 'HTTPS certificate for a domain', "Let's Encrypt", 'Open ports and port forwarding', 'Website address', 'Caddy proxy', 'Public IP'] },
-  { id: 'allowed', label: 'Allowed addresses', blurb: 'Who may come in from the internet', finds: ['Block visitors', 'Firewall', 'IP allow list', 'Access Guard', 'Countries', 'Attackers', 'Security'] },
+  { id: 'allowed', label: 'Who may come in', blurb: 'Everybody on the internet, or only the addresses on your list', finds: ['Allowed addresses', 'Block visitors', 'Firewall', 'IP allow list', 'Access Guard', 'Countries', 'Attackers', 'Security'] },
 ];
 
 // the groups of the Settings list; `side` is its column on a wide screen

@@ -45,7 +45,7 @@ export async function approve(page: Page, label: string | RegExp) {
   await dlg.getByRole('button', { name: label }).click();
 }
 // Tray titles are human sentences; map the operation kind to the wording that proves success.
-const DONE_RE: Record<string, RegExp> = { Update: /is up to date$/, Install: /is ready$/, Start: /is running again$/, Stop: /is stopped$/, Remove: /was removed \(data kept\)$/, Reinstall: /is back$/, Purge: /was uninstalled completely$/, Expose: /is published$/, Unexpose: /address withdrawn$/, Restart: /restarted$/, Restore: /is restored$/ };
+const DONE_RE: Record<string, RegExp> = { Update: /is up to date$/, Install: /is ready$/, Start: /is running again$/, Stop: /is stopped$/, Remove: /was removed \(data kept\)$/, Reinstall: /is back$/, Purge: /was uninstalled completely$/, Expose: /has its new address$/, Unexpose: /address removed$/, Restart: /restarted$/, Restore: /is restored$/ };
 // Every operation the console accepts on this page (POST /v1/operations answers with it), in order. login() starts it.
 const acceptedOps = new WeakMap<Page, { ids: string[]; waited: number }>();
 function trackOperations(page: Page) {
