@@ -7,7 +7,7 @@ import { GuideLink, Technical } from '../help';
 import { lazyPage } from '../lazy-page';
 import { SECTIONS, type SectionId } from '../places';
 import { toolFacts, toolStatus } from '../tool-text';
-import type { InstanceSummary, LinkDto } from '../../../../src/contracts/api';
+import type { LinkDto } from '../../../../src/contracts/api';
 import type { AppearanceDto, DomainsDto, FoundAppDto, HostStorageDto, InstanceLogsDto, LogsDto, NotificationChannelDto, PlatformToolDto, SecurityDto, SelfUpdateStatusDto, SessionInfoDto, StorageUsageDto, SystemHostDto, WallpaperSource } from '../../../../src/contracts/api';
 import { ApiError, api, isNoAnswer } from '../../api';
 import { FormatDriveDialog } from '../FormatDriveDialog';
@@ -16,7 +16,6 @@ import { Network } from './Network';
 import { Vpn } from './Vpn';
 import { Guard } from './Guard';
 import { Help } from './Help';
-import { Reach } from './Reach';
 import { BackupsSettings } from './Backups';
 import { Mark, PencilIcon } from '../icons';
 import { fmtBytes, fmtUptime } from '../format';
@@ -28,13 +27,13 @@ import { gpuMachineText } from '../gpu-text';
 import type { Console } from '../store';
 import { DEFAULT_SURFACES_OPACITY, WALLPAPERS, applySurfacesOpacity, applyTheme, applyWallpaper, hasExplicitWallpaper, readSurfacesOpacity, readTheme, readWallpaper, syncWallpaperPicture, type Theme, type Wallpaper } from '../theme';
 import { updateLine } from '../self-update-text.js';
+import { EveryAppOnTailscale } from '../TailnetApps';
 
 type Section = SectionId; // names, blurbs and search words: ../places.ts (#62)
 // One guide link under each section where people get stuck
 const SECTION_GUIDE: Partial<Record<Section, [GuideTopic, string]>> = {
   overview: ['update', 'How updates work'],
   account: ['password', 'If you forgot your password'],
-  reach: ['publishing', 'All the ways to reach an app'],
   network: ['settings', 'Secure addresses and certificates'],
   vpn: ['vpn', 'VPN and offline apps'],
   links: ['links', 'How apps talk to each other'],
@@ -143,12 +142,6 @@ const SECTION_ICON: Record<Section, ReactNode> = {
       <path d="M4.5 10.5h7" />
     </svg>
   ),
-  reach: (
-    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4Z" />
-      <circle cx="8" cy="8" r="1.8" />
-    </svg>
-  ),
   help: (
     <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="8" cy="8" r="5.5" />
@@ -180,7 +173,7 @@ function usePhone(): boolean {
   return phone;
 }
 
-export function Settings({ c, initialSection, onSection, onOpenApp }: { c: Console; initialSection?: string; onSection?: (s: string | null) => void; onOpenApp: (i: InstanceSummary) => void }) {
+export function Settings({ c, initialSection, onSection }: { c: Console; initialSection?: string; onSection?: (s: string | null) => void }) {
   const phone = usePhone();
   const known = (s: string | undefined): s is Section => SECTIONS.some((x) => x.id === s);
   const section: Section | null = known(initialSection) ? initialSection : phone ? null : 'overview';
@@ -231,7 +224,6 @@ export function Settings({ c, initialSection, onSection, onOpenApp }: { c: Conso
           )}
           {section === 'overview' && <Overview c={c} go={setSection} />}
           {section === 'account' && <Account />}
-          {section === 'reach' && <Reach c={c} onOpenApp={onOpenApp} />}
           {section === 'network' && <Network c={c} />}
           {section === 'vpn' && <Vpn c={c} />}
           {section === 'links' && <InternalNetworks />}
@@ -1222,10 +1214,7 @@ function RemoteAccess({ c }: { c: Console }) {
                 Expose Harbor UI on tailnet
               </button>
             )}
-            <p className="muted small">
-              Which apps are on Tailscale is on the <a href="#/publishing">Publishing</a> page.
-            </p>
-            <p className="muted small">Without it, tick the apps you want above, or publish one from the Publishing page. Harbor itself is never published on the public internet.</p>
+            <p className="muted small">Your apps have addresses of their own: choose them below. Harbor itself is never published on the public internet.</p>
             <details>
               <summary className="muted small">Disconnect</summary>
               <p className="muted small">Logs this machine out of the tailnet and withdraws all tailnet addresses. Apps keep running locally.</p>
@@ -1240,6 +1229,9 @@ function RemoteAccess({ c }: { c: Console }) {
             {msg}
           </p>
         )}
+      </section>
+      <section className="card" aria-label="Your apps on Tailscale">
+        <EveryAppOnTailscale c={c} />
       </section>
     </>
   );
@@ -1365,7 +1357,7 @@ function PublicAddresses({ c }: { c: Console }) {
           <span className="step">3</span> Publish the app
         </h2>
         <p className="muted small">
-          Once a domain says <em>Points here</em>, open <a href="#/publishing">Publishing</a>, pick the app, choose <em>Public</em> and select the domain. Apps without their own login get a generated password in front of them unless you opt out. The address shows as <em>pending</em> for a minute while the certificate is issued, then <em>active</em>.
+          Once a domain says <em>Points here</em>, open the app's page from <a href="#/publishing">Who can open my apps</a> → <em>Change</em>, then <em>Add an address…</em> → <em>A domain of yours…</em>. Harbor offers a password in front of an app without a login of its own. The address says <em>Being set up</em> for a minute while it gets its certificate.
         </p>
       </section>
     </>

@@ -75,7 +75,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
     for (const x of bulk.plans) {
       try {
         c.accepted((await api.submit(x.plan.id, newIdempotencyKey())).operation);
-        // ticked by hand: no longer "kept off" either, so the drawer's On Tailscale switch agrees with this list
+        // ticked by hand: no longer "kept off" either, so the app page's On Tailscale switch agrees with this list
         if (x.on && p?.except.includes(x.plan.instanceId)) await api.setTailnetAllIncluded(x.plan.instanceId, true);
       } catch (e) {
         errors.push(`${x.name}: ${e instanceof ApiError ? e.message : String(e)}`);
@@ -111,7 +111,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
       <div className="row between wrap">
         <div>
           <h2 id="ra-all-h">Every app on Tailscale</h2>
-          <p className="muted small">Give every app its own address on your tailnet, new installs included. Any device on your tailnet can reach them. Keep one off with the On Tailscale switch in its drawer.</p>
+          <p className="muted small">Give every app its own address on your tailnet, new installs included. Any device on your tailnet can reach them. Keep one off with the Tailscale switch on the app's page (Access).</p>
         </div>
         <label className="row">
           <input
@@ -134,7 +134,8 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
         </p>
       )}
       {p.enabled && <p className="muted small">Turning this off keeps every address it gave. To take one app off the tailnet, untick it below and apply.</p>}
-      {p.apps.length > 0 && (
+      {/* before Tailscale is ready there is nothing to choose, except to take an address away */}
+      {p.apps.length > 0 && (canPublish || p.apps.some(has)) && (
         <div className="stack">
           <div className="row between wrap">
             <h3 id="ra-apps-h">Apps on Tailscale</h3>
@@ -258,7 +259,7 @@ export function EveryAppOnTailscale({ c }: { c: Console }) {
           )}
           {keptOff.length > 0 && (
             <p className="muted small">
-              Kept off (you withdrew their address, or switched them off in their drawer): {keptOff.map((a) => a.name).join(', ')}. Switch one back on in its drawer to include it.
+              Kept off (you withdrew their address, or switched them off on the app's page): {keptOff.map((a) => a.name).join(', ')}. Switch one back on, on the app's page, to include it.
             </p>
           )}
           <p className="muted small">New installs get theirs once they run, before you have created their account: create it right away. Their main address does not change. Turning this off later never withdraws an address.</p>

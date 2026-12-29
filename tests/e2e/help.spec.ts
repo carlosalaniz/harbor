@@ -223,18 +223,43 @@ test('the finished-work panel covers no app: a column on a wide screen, one line
   await expect(tray).toHaveCount(0);
 });
 
-test('who can reach my apps: Harbor, every app and every way in on one page', async ({ page }) => {
+test('who can open my apps: the three ways in, every app in one table, and a search by app or address', async ({ page }) => {
   await login(page);
-  await page.goto('/#/publishing');
-  await page.getByRole('link', { name: 'Who can reach my apps?' }).click();
-  await expect(page).toHaveURL(/#\/settings\/reach$/);
-  const ways = page.getByRole('region', { name: 'Ways in' });
-  for (const way of ['Your home network', 'Tailscale', 'The internet']) await expect(ways.getByText(way, { exact: true })).toBeVisible();
-  const rows = page.locator('.reach-row');
-  await expect(rows.first()).toContainText('Always asks for your Harbor password');
-  await expect(rows.filter({ hasText: 'Uptime Kuma' }).first()).toContainText(/Only you, on this machine|This machine|Your home network/);
-  await rows.filter({ hasText: 'Uptime Kuma' }).first().getByRole('button', { name: /^Change / }).click();
-  await expect(page.getByRole('dialog').getByRole('tab', { name: 'Access' })).toBeVisible();
+  // the old address leads here, and Back does not fall into it again
+  await page.goto('/#/settings/reach');
+  await expect(page).toHaveURL(/#\/publishing$/);
+  await expect(page.getByRole('heading', { name: 'Who can open my apps', level: 1 })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' })).toHaveAttribute('aria-current', 'page');
+  const ways = page.getByRole('list', { name: 'Ways in' });
+  for (const way of ['Home network', 'Tailscale', 'Internet']) await expect(ways.getByRole('heading', { name: way, exact: true })).toBeVisible();
+  await expect(page.getByText('It always asks for your Harbor password, and it is never on the internet.')).toBeVisible();
+  const table = page.getByRole('table', { name: 'Who can open my apps' });
+  for (const h of ['App', 'Home', 'Tailscale', 'Internet', 'Asks for']) await expect(table.getByRole('columnheader', { name: h, exact: true })).toBeVisible();
+  const rows = table.locator('tbody').getByRole('row');
+  const all = await rows.count();
+  expect(all).toBeGreaterThan(1);
+  await expect(page.getByRole('status').filter({ hasText: /^\d+ apps/ })).toContainText(`${all} apps`);
+  // by name
+  const find = page.getByRole('searchbox', { name: 'Find an app or an address' });
+  await find.fill('uptime');
+  const kuma = rows.filter({ hasText: 'Uptime Kuma' }).first();
+  await expect(kuma).toBeVisible();
+  for (const text of await rows.allInnerTexts()) expect(text).toContain('Uptime Kuma');
+  // by address: a pasted one finds its app
+  await kuma.getByRole('button', { name: /^(Change|Fix) / }).click();
+  const app = page.getByRole('dialog');
+  const address = (await app.locator('.address-card a').first().getAttribute('href'))!;
+  await app.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await find.fill(address);
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Uptime Kuma');
+  await find.fill('no-such-app.example.com');
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByText('No app and no address matches “no-such-app.example.com”.')).toBeVisible();
+  await page.getByRole('button', { name: 'Show all apps' }).click();
+  await expect(rows).toHaveCount(all);
+  await rows.filter({ hasText: 'Uptime Kuma' }).first().getByRole('button', { name: /^(Change|Fix) Uptime Kuma/ }).click();
+  await expect(page.getByRole('dialog').getByRole('tab', { name: 'Access', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('plain status first: the technical facts wait behind a click', async ({ page }) => {

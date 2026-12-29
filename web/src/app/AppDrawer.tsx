@@ -13,6 +13,7 @@ import { appActionGates, appQueueLine } from './queue';
 import { SettingsDialog } from './settings-fields';
 import { UPDATE_NOTE, UpdateWait, updateWaits } from './update-backup';
 import { settingText } from './setting-draft';
+import { addressProblem, shortUrl } from './reach-text';
 import { tabKeys } from './tab-keys';
 
 // Decision 198: the app page. A fixed header (status, Open, Start/Stop/Restart), one slot above the tabs for what
@@ -71,8 +72,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const endpointTitle = (id: string, primary: boolean) => (primary ? 'Main page' : `${id.charAt(0).toUpperCase()}${id.slice(1).replace(/-/g, ' ')} page`);
 const placeName = (via: string, url: string) => (via === 'tailnet' ? 'Tailscale' : via === 'public' ? 'Domain' : /\/\/(localhost|127\.)/.test(url) ? 'This machine' : 'Home network');
 
-export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPublish, onCustomize, onChanged, instances = [], catalog = [], space = null, spaceLabel = null }: { inst: InstanceSummary; exposures: ExposureDto[]; ops?: OperationDto[]; onClose: () => void; onAction: (a: Action) => void; onPublish: (mode: 'domain' | 'proxy' | 'manage') => void; onCustomize: () => void; onChanged?: (i: InstanceSummary) => void; instances?: InstanceSummary[]; catalog?: CatalogItemDto[]; space?: ReactNode; spaceLabel?: string | null }) {
-  const [tab, setTab] = useState<Tab>('overview');
+export function AppDrawer({ inst, startTab = 'overview', exposures, ops = [], onClose, onAction, onPublish, onCustomize, onChanged, instances = [], catalog = [], space = null, spaceLabel = null }: { inst: InstanceSummary; startTab?: Tab; exposures: ExposureDto[]; ops?: OperationDto[]; onClose: () => void; onAction: (a: Action) => void; onPublish: (mode: 'domain' | 'proxy' | 'manage') => void; onCustomize: () => void; onChanged?: (i: InstanceSummary) => void; instances?: InstanceSummary[]; catalog?: CatalogItemDto[]; space?: ReactNode; spaceLabel?: string | null }) {
+  const [tab, setTab] = useState<Tab>(startTab);
   const [relink, setRelink] = useState<Record<string, string>>({});
   const upd = inst.updateAvailable;
   const [detail, setDetail] = useState<InstanceDetail | null>(null);
@@ -88,7 +89,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
   const [usage, setUsage] = useState<StorageUsageDto | null>(null);
   useEffect(() => {
     let live = true;
-    setTab('overview');
+    setTab(startTab);
     api.tailnetAll().then(
       (p) => live && setTailnetAll(p),
       () => live && setTailnetAll(null),
@@ -174,7 +175,7 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
             <a href={e.url} target="_blank" rel="noopener noreferrer">
               {e.url}
             </a>
-            {e.state !== 'active' && <Pill tone={e.state === 'degraded' ? 'warn' : 'busy'}>{e.state}</Pill>}
+            {e.state !== 'active' && <Pill tone={e.state === 'degraded' ? 'warn' : 'busy'}>{e.state === 'degraded' ? 'Not working' : e.state === 'pending' ? 'Being set up' : 'Being removed'}</Pill>}
             {ep.primary === 'public' && e.url === ep.urls.public && <span className="muted small">main</span>}
             <Copy text={e.url} />
           </div>
@@ -406,7 +407,9 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               sub={
                 login.on
                   ? `${login.locked === 'required' ? 'This app always uses it. ' : ''}Asked at every address${login.endpoints.length > 1 ? `, on all ${login.endpoints.length} of its pages` : ''}.${login.open.length ? ` ${login.open.join(', ')} stays open for its own clients.` : ''}`
-                  : 'Anyone who reaches its addresses can open it.'
+                  : login.ownLogin
+                    ? 'Harbor asks for nothing; the app asks for its own login.'
+                    : 'Anyone who reaches its addresses can open it.'
               }
             >
               {login.locked === null && login.on && (
@@ -460,6 +463,20 @@ export function AppDrawer({ inst, exposures, ops = [], onClose, onAction, onPubl
               </div>
             </div>
           </div>
+          {exposures.map((e) => {
+            // where "Fix" on Who can open my apps leads: what is wrong with the address, and what to do
+            const p = addressProblem(e);
+            return (
+              p && (
+                <p key={e.id} className="small address-problem">
+                  <strong className="warn">
+                    {shortUrl(e.url)}: {p.what}.
+                  </strong>{' '}
+                  {p.todo}
+                </p>
+              )
+            );
+          })}
           <div className="address-card">
             {inst.endpoints.map((ep) => (
               <div key={ep.id} className="address-group">

@@ -114,7 +114,7 @@ export async function exposurePlan(ctx: Ctx, service: PlanHost, req: Extract<Pla
     // decision 177: withdrawing it by hand keeps the every-app policy from publishing it again
     // (on or off: a withdrawal by hand is remembered, so turning the policy on later does not undo it)
     if (e.via === 'tailnet' && endpointId === meta.primaryEndpoint && actor !== TAILNET_POLICY_ACTOR) {
-      base.notes = [service.tailnetAll.setting().enabled ? 'Every app on Tailscale is on: withdrawing this one keeps it off the tailnet from now on (turn its "On Tailscale" switch back on in its drawer to undo).' : 'Withdrawing it by hand also keeps it off the tailnet if you turn on Every app on Tailscale later (its "On Tailscale" switch in its drawer undoes that).'];
+      base.notes = [service.tailnetAll.setting().enabled ? `Every app on Tailscale is on: withdrawing this one keeps it off the tailnet from now on (turn its "On Tailscale" switch back on, on the app's page, to undo).` : `Withdrawing it by hand also keeps it off the tailnet if you turn on Every app on Tailscale later (its "On Tailscale" switch on the app's page undoes that).`];
     }
     const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'unexpose', instanceId: inst.id, proposal: base, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
     repo.insertPlan(plan);

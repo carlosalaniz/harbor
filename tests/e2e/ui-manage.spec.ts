@@ -493,7 +493,7 @@ test('decision 177: every app on Tailscale — the switch asks first, lists the 
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Publishing' }).click();
+  await page.goto('/#/settings/remote');
   await expect(page.getByRole('heading', { name: 'Every app on Tailscale' })).toBeVisible();
   const toggle = page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true });
   await expect(toggle).not.toBeChecked();
@@ -513,7 +513,7 @@ test('decision 177: every app on Tailscale — the switch asks first, lists the 
   await expect(sw).toBeChecked();
   await page.keyboard.press('Escape');
   // turning it off asks nothing and withdraws nothing
-  await page.getByRole('link', { name: 'Publishing' }).click();
+  await page.goto('/#/settings/remote');
   await page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: 'Give every app a Tailscale address', exact: true })).not.toBeChecked();
 });
@@ -632,7 +632,7 @@ network:
 test('decision 186: Apps on Tailscale — select all, review, apply; select none withdraws; Also on Tailscale at install', async ({ page }) => {
   test.setTimeout(240_000); // one operation per app, twice, then an install
   await login(page);
-  await page.getByRole('link', { name: 'Publishing' }).click();
+  await page.goto('/#/settings/remote');
   await expect(page.getByRole('heading', { name: 'Apps on Tailscale', exact: true })).toBeVisible();
   const list = page.getByRole('list', { name: 'Apps on Tailscale', exact: true });
   const boxes = list.getByRole('checkbox');
@@ -672,7 +672,7 @@ test('decision 186: Apps on Tailscale — select all, review, apply; select none
   await approve(page, 'Install');
   await expect(page.locator('aside.tray').getByRole('heading', { name: /^Excalidraw \(excalidraw-\d+\) is ready$/ }).first()).toBeVisible({ timeout: 30_000 });
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Publishing' }).click();
+  await page.goto('/#/settings/remote');
   await expect.poll(links, { timeout: 60_000 }).toBe(1);
 });
 

@@ -20,6 +20,7 @@ import type {
   SettingDto,
   UiExposureDto,
 } from '../../../src/contracts/api';
+import { manyApps, manyExposures, manyInstances, manySystem } from './many-apps';
 
 const now = () => new Date().toISOString();
 const GiB = 1024 * 1024 * 1024;
@@ -229,7 +230,7 @@ export function mockInstances(): InstanceSummary[] {
     // decision 205: normal priority and no limits, on a 20-thread machine with 32 GiB
     limits: { priority: 'normal' as const, cpus: null, memoryMiB: null, package: { priority: 'normal' as const, cpus: null, memoryMiB: null }, chosen: { priority: false, cpus: false, memoryMiB: false }, host: { cpus: 20, memoryMiB: 32768 } },
   };
-  return [
+  const list: InstanceSummary[] = [
     {
       ...base,
       id: 'inst-nextcloud',
@@ -381,6 +382,7 @@ export function mockInstances(): InstanceSummary[] {
       operationId: 'op-mock-q-install',
     },
   ];
+  return manyApps() ? manyInstances(list[1]!) : list;
 }
 
 // Decision 183: the queue — a running install, then two waiting items in run order: an Update queued by the owner
@@ -401,7 +403,7 @@ function devModeParam(): string | null {
 
 export function mockSystem(): SystemDto {
   const t = now();
-  return {
+  const system: SystemDto = {
     version: '0.9.0',
     profile: 'local-preview',
     deviceName: 'homelab',
@@ -418,6 +420,7 @@ export function mockSystem(): SystemDto {
     // decision 193: ?devmode=on previews the banner
     developerMode: { enabled: devModeParam() === 'on', since: devModeParam() === 'on' ? t : null, untrustedApps: [] },
   };
+  return manyApps() ? manySystem(system) : system;
 }
 
 export function mockMetrics(): SystemMetricsDto {
@@ -512,7 +515,7 @@ export function mockTools(): PlatformToolDto[] {
 
 export function mockExposures(): { items: ExposureDto[]; ui: UiExposureDto | null } {
   return {
-    items: [
+    items: manyApps() ? manyExposures() : [
       {
         id: 'exp-nextcloud',
         instanceId: 'inst-nextcloud',

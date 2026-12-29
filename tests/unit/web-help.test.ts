@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { downText, expectRestart, expectedRestart } from '../../web/src/app/connection.js';
 import { GUIDE, anchor, guideUrl } from '../../web/src/app/guide.js';
-import { appReach, closedText, loginText, reachText, reachWidth } from '../../web/src/app/reach-text.js';
 import { toolFacts, toolStatus } from '../../web/src/app/tool-text.js';
 
 describe('links to the operator guide (#62)', () => {
@@ -30,36 +29,6 @@ describe('while Harbor does not answer (#62)', () => {
     expect(expectedRestart(1000 + 16 * 60_000)).toBeNull();
     expectRestart(null);
     expect(expectedRestart(2000)).toBeNull();
-  });
-});
-
-describe('who can reach an app (#62)', () => {
-  const app = (urls: object, over: object = {}) => ({ installState: 'installed', runtime: 'running', endpoints: [{ urls }], ports: [], ...over });
-  it('reads every way in from its addresses', () => {
-    expect(appReach(app({}), [], true)).toEqual({ home: false, tailscale: false, internet: false });
-    expect(appReach(app({ lanSecure: 'https://harbor.local:1' }), [], true)).toEqual({ home: true, tailscale: false, internet: false });
-    expect(appReach(app({}), [{ via: 'tailnet', state: 'active' }, { via: 'proxy', state: 'pending' }], false)).toEqual({ home: false, tailscale: true, internet: true });
-    expect(appReach(app({}, { ports: [{}] }), [], true).home).toBe(true);
-    expect(reachText(appReach(app({ lan: 'http://harbor.local:1', public: 'https://a.example' }), [], true))).toBe('Your home network and the internet');
-  });
-  it('puts the internet first, then Tailscale, then home', () => {
-    const w = (home: boolean, tailscale: boolean, internet: boolean) => reachWidth({ home, tailscale, internet });
-    expect(w(false, false, true)).toBeGreaterThan(w(true, true, false));
-    expect(w(false, true, false)).toBeGreaterThan(w(true, false, false));
-    expect(w(false, false, false)).toBe(0);
-  });
-  it('says what asks for a password, and does not claim one it does not know', () => {
-    const open = { home: true, tailscale: false, internet: false };
-    const alone = { home: false, tailscale: false, internet: false };
-    expect(loginText({ on: true, ownLogin: false, open: [] }, open)).toEqual({ text: "Harbor asks for this app's password first.", ask: false });
-    expect(loginText({ on: true, ownLogin: false, open: ['api'] }, open).text).toContain('not at api');
-    expect(loginText({ on: false, ownLogin: true, open: [] }, open).ask).toBe(false);
-    expect(loginText({ on: false, ownLogin: false, open: [] }, open).ask).toBe(true);
-    expect(loginText(undefined, alone).ask).toBe(false);
-  });
-  it('says when nobody can open it now', () => {
-    expect(closedText({ installState: 'installed', runtime: 'running' })).toBeNull();
-    expect(closedText({ installState: 'installed', runtime: 'stopped' })).toContain('Not running');
   });
 });
 

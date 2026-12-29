@@ -72,7 +72,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await login(page);
       await expect(page.locator('.icon-tile.instance').first()).toBeVisible();
       await scan(page, 'home');
-      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Publishing'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
+      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Who can open my apps'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
         await scan(page, route);
@@ -295,7 +295,7 @@ test('each page has its own title and one h1; a slow first request shows Harbor,
   await expect(page).toHaveTitle('Log in · Harbor');
   await page.unroute('**/v1/setup');
   await login(page);
-  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Publishing · .*Harbor$/], ['platform', /^Platform · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/]] as const) {
+  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Who can open my apps · .*Harbor$/], ['platform', /^Platform · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/]] as const) {
     await page.goto(`/#/${route}`);
     await expect(page).toHaveTitle(title);
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
@@ -355,6 +355,29 @@ test('on a phone all five app tabs are on screen', async ({ page }) => {
     if (wide) await wideFont(page);
     for (const name of ['Overview', 'Access', 'Network', 'Settings', 'Data']) await expect(tabs.getByRole('tab', { name, exact: true })).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate("(() => { const el = document.querySelector('.tabs'); return el.scrollWidth <= el.clientWidth; })()")).toBe(true);
+  }
+});
+
+test('who can open my apps: a table on a laptop, cards on a phone, nothing cut off or sideways with a wide font', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/publishing');
+  const table = page.getByRole('table', { name: 'Who can open my apps' });
+  const row = table.locator('tbody').getByRole('row').filter({ hasText: APP }).first();
+  await expect(row).toBeVisible();
+  for (const wide of [false, true]) {
+    if (wide) await wideFont(page);
+    for (const width of [360, 820, 1100, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const where = `${width}${wide ? ', wide font' : ''}`;
+      expect(await page.evaluate('document.documentElement.scrollWidth - innerWidth'), where).toBeLessThanOrEqual(0);
+      // no cell runs over its own edge, and the button is whole
+      expect(await page.evaluate(`[...document.querySelectorAll('.who-table tbody th, .who-table tbody td')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)`), where).toEqual([]);
+      // a name is a name, not a column of letters
+      expect(await row.locator('strong').evaluate((el) => (el as unknown as { getClientRects(): { length: number } }).getClientRects().length), where).toBeLessThanOrEqual(2);
+      // drawn as cards or not, it is a table for a screen reader
+      await expect(row.getByRole('rowheader')).toContainText(APP);
+      await expect(row.getByRole('cell')).toHaveCount(5);
+    }
   }
 });
 

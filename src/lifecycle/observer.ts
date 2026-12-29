@@ -249,7 +249,7 @@ export class Observer {
       this.ctx.notifier.notify({ kind: 'app-part-failing', severity: 'warning', ...partFailingNotice(label, parts.failing), instanceId: inst.id, dedupeKey: partKey });
       this.ctx.notifier.resolve(degraded);
     } else if (runtime === 'stopped' || needsPassphrase || (readiness === 'unhealthy' && !parts.trouble)) {
-      this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${label} is not answering`, body: needsPassphrase ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? 'Its containers are not running. Open the app drawer to start it or check its logs.' : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: degraded });
+      this.ctx.notifier.notify({ kind: 'app-degraded', severity: 'warning', title: `${label} is not answering`, body: needsPassphrase ? 'It is locked. Open it in Harbor and type its passphrase to start it.' : runtime === 'stopped' ? "Its containers are not running. Open the app's page to start it or check its logs." : 'Its containers run but the app does not answer its health check. Check its logs under Troubleshoot.', instanceId: inst.id, dedupeKey: degraded });
     } else if (!parts.trouble) this.ctx.notifier.resolve(degraded);
   }
 

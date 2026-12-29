@@ -1155,56 +1155,214 @@ label.small {
 .addresses a {
   word-break: break-all;
 }
-/* decision 189: Publishing groups addresses; public rows = icon · name / addresses · Manage */
-.pub-row {
+/* Who can open my apps: three ways in, then one table of every app. On a narrow page each row is a card; the page is
+   measured, not the screen, because the sidebar takes its part. */
+.who {
+  container: who / inline-size;
   display: grid;
-  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto;
-  gap: 8px 16px;
-  align-items: center;
+  gap: 16px;
 }
-.pub-name {
-  display: inline-flex;
-  gap: 10px;
-  align-items: center;
+.who > * {
+  margin: 0;
   min-width: 0;
 }
-.pub-addrs {
+.content .who h1.page-h {
+  font-size: 20px;
+}
+.who-ways {
+  list-style: none;
+  padding: 0;
   display: grid;
-  gap: 2px;
-  min-width: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
 }
-.pub-head {
-  align-items: baseline;
-}
-.pub-state {
-  margin: 2px 0 4px;
-}
-.pub-addr a,
-.pub-compact a {
+.who-way {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card-2);
   overflow-wrap: anywhere;
 }
-.pub-compact {
-  gap: 0;
+.who-way > * {
+  margin: 0;
+}
+.who-way h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.who-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+}
+.who-dot.on {
+  border: 0;
+  background: var(--ok);
+}
+.who-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.who-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.who-find .search {
+  flex: 0 1 360px;
+  min-width: 0;
+}
+.who-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
   font-size: 14px;
 }
-.pub-compact > li {
-  padding: 6px 0;
-  flex-wrap: nowrap;
+.who-table th,
+.who-table td {
+  padding: 10px 8px;
+  text-align: left;
+  vertical-align: middle;
+  font-weight: inherit;
+  overflow-wrap: anywhere;
 }
-.pub-compact > li > :first-child {
+.who-table thead th {
+  padding-block: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.who-table tbody tr {
+  border-top: 1px solid var(--line);
+}
+.who-table thead th:nth-child(1) {
+  width: 25%;
+}
+.who-table thead th:nth-child(2) {
+  width: 8%;
+}
+.who-table thead th:nth-child(3) {
+  width: 12%;
+}
+.who-table thead th:nth-child(5) {
+  width: 17%;
+}
+.who-table thead th:nth-child(6) {
+  width: 94px;
+}
+.who-table .block {
+  display: block;
+}
+.who-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.who-name > :last-child {
   min-width: 0;
 }
-.pub-base {
-  overflow-wrap: anywhere;
+.who-table a.who-yes {
+  display: inline-flex;
+  padding: 6px;
+  margin: -6px;
+  border-radius: 8px;
+}
+.who-table a.who-yes:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.who-table .who-yes {
+  display: inline-flex;
+  vertical-align: middle;
+}
+.who-cell {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.who-table .who-act {
   text-align: right;
 }
-@media (max-width: 640px) {
-  .pub-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+.who-link {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.who-link a {
+  min-width: 0;
+}
+.address-problem {
+  margin: 0 0 8px;
+}
+@container who (max-width: 700px) {
+  .who-ways {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
-  .pub-addrs {
+  .who-find .search {
+    flex-basis: 100%;
+  }
+  .who-table,
+  .who-table tbody {
+    display: grid;
+    gap: 10px;
+  }
+  .who-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .who-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+    gap: 8px 12px;
+    align-items: center;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .who-table tbody th,
+  .who-table tbody td {
+    padding: 0;
+  }
+  .who-table .who-app {
+    grid-column: 1 / 3;
+  }
+  .who-table tbody td[data-label] {
     grid-column: 1 / -1;
-    grid-row: 2;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: baseline;
+  }
+  /* Home and Tailscale share a line */
+  .who-table tbody td[data-label='Home'] {
+    grid-column: 1;
+    align-items: center;
+  }
+  .who-table tbody td[data-label='Tailscale'] {
+    grid-column: 2 / -1;
+    align-items: center;
+  }
+  .who-table tbody td[data-label]::before {
+    content: attr(data-label);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .who-table .who-act {
+    grid-column: 3;
+    grid-row: 1;
   }
 }
 /* decision 164: screenshots as a scrolling strip; one tap enlarges inside the dialog */
@@ -3910,49 +4068,6 @@ fieldset.gh-step legend {
 .help-topics li {
   border: 0;
   padding: 4px 0;
-}
-.reach-hint {
-  margin: 0;
-}
-.ways dd > span:not(.pill) {
-  margin-left: 4px;
-}
-.reach-row {
-  display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(0, 2.4fr) auto;
-  gap: 4px 16px;
-  align-items: start;
-  padding: 12px 0;
-}
-.reach-app {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.reach-what {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.reach-who {
-  font-weight: 600;
-}
-.reach-urls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 760px) {
-  .reach-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .reach-what {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
 }
 .store-empty {
   display: grid;

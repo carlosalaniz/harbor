@@ -11,7 +11,7 @@ import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
 import { NotificationActions } from './app/NotificationActions';
 import { Platform } from './app/pages/Platform';
-import { Publishing } from './app/pages/Publishing';
+import { WhoCanOpen } from './app/pages/WhoCanOpen';
 import { Store } from './app/pages/Store';
 import { DownBanner } from './app/DownBanner';
 import { GuideLink } from './app/help';
@@ -339,8 +339,8 @@ const NAV: { route: Route; label: string; short: string; icon: (active: boolean)
   },
   {
     route: { page: 'publishing' },
-    label: 'Publishing',
-    short: 'Publish',
+    label: 'Who can open my apps',
+    short: 'Access',
     icon: (active) => (
       <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <circle cx="10" cy="10" r="6.5" />
@@ -403,7 +403,13 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
     setStoreMode(mode);
     setStoreItemRaw(item);
   }, []);
-  const [drawer, setDrawer] = useState<InstanceSummary | null>(null);
+  const [drawer, setDrawerRaw] = useState<InstanceSummary | null>(null);
+  // the tab an app page opens on: Who can open my apps leads to Access, everything else to Overview
+  const [drawerTab, setDrawerTab] = useState<'overview' | 'access'>('overview');
+  const setDrawer = useCallback((i: InstanceSummary | null, tab: 'overview' | 'access' = 'overview') => {
+    setDrawerTab(tab);
+    setDrawerRaw(i);
+  }, []);
   const [publishing, setPublishing] = useState<InstanceSummary | null>(null);
   const [publishMode, setPublishMode] = useState<PublishMode>('domain');
   const [palette, setPalette] = useState(false);
@@ -524,7 +530,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
         </div>
       </nav>
       <main id="main" tabIndex={-1} className={`content ${page === 'settings' ? 'settings-page' : ''}`}>
-        {(page === 'publishing' || page === 'platform') && <h1 className="visually-hidden">{PAGE_NAME[page]}</h1>}
+        {page === 'platform' && <h1 className="visually-hidden">{PAGE_NAME[page]}</h1>}
         <DownBanner c={c} />
         {/* phones have no sidebar, so the search sits on top of the page; the Store has its own (#62) */}
         {page !== 'store' && !(route.page === 'settings' && route.section) && (
@@ -547,7 +553,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             </button>
           </p>
         )}
-        {page === 'home' && <Home c={c} onOpenApp={setDrawer} onGoStore={() => go({ page: 'store' })} onPick={setStoreItem} />}
+        {page === 'home' && <Home c={c} onOpenApp={(i) => setDrawer(i)} onGoStore={() => go({ page: 'store' })} onPick={setStoreItem} />}
         {page === 'store' && (
           <Store
             c={c}
@@ -561,16 +567,10 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             onUpload={() => setUploading(true)}
           />
         )}
-        {page === 'publishing' && <Publishing
-            c={c}
-            onPublish={(i, mode = 'domain') => {
-              setPublishMode(mode);
-              setPublishing(i);
-            }}
-          />}
+        {page === 'publishing' && <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'access')} />}
         {page === 'platform' && <Platform c={c} />}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}
-        {page === 'settings' && <Settings c={c} initialSection={route.page === 'settings' ? route.section : undefined} onOpenApp={setDrawer} onSection={(s) => go(s ? { page: 'settings', section: s } : { page: 'settings' })} />}
+        {page === 'settings' && <Settings c={c} initialSection={route.page === 'settings' ? route.section : undefined} onSection={(s) => go(s ? { page: 'settings', section: s } : { page: 'settings' })} />}
       </main>
 
       {uploading && (
@@ -619,6 +619,7 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
       {liveDrawer && !c.pending && !publishing && (
         <AppDrawer
           inst={liveDrawer}
+          startTab={drawerTab}
           space={<SpaceCard c={c} inst={liveDrawer} />}
           spaceLabel={spaceLabel(c.data.spaces, liveDrawer.id)}
           exposures={c.data.exposures.filter((e) => e.instanceId === liveDrawer.id)}

@@ -214,7 +214,7 @@ endpoints:
                                  # addresses to copy, no Open button (decision 141). Put it on ui.primaryEndpoint.
     # login: required            # optional (Harbor 0.41.0, decision 194; set release.minHarbor: "0.41.0"): Harbor's
                                  # app login in front of this endpoint. required = on from the install (password
-                                 # generated, shown once, changeable in the drawer; the operator cannot turn it off):
+                                 # generated, shown once, changeable on the app's page; the operator cannot turn it off):
                                  # for an app with no login of its own that must never be open. never = the operator
                                  # cannot turn it on: the app's own clients send their own Authorization header (sync
                                  # clients, WebDAV, mobile apps). Absent = the operator's switch; since Harbor 0.58.0 it
@@ -613,7 +613,7 @@ storage only for what is real data.
 
 ## 5. Updates
 
-**Update** (app drawer, the Home *updates* card, or `harbor update <name>`) keeps the instance name,
+**Update** (the app's page, the Home *updates* card, or `harbor update <name>`) keeps the instance name,
 ports, published addresses, data volumes, your folders and secrets. It stops and deletes the current
 containers, stores the new release, creates volumes/secrets/ports the new release adds (volumes the new
 release dropped are kept, never deleted, and used again if a later release declares them again; in an encrypted
@@ -810,7 +810,7 @@ the LAN, so Harbor does it on the host with avahi. Declare `release.minHarbor: "
 ### Internet access (`network.internet`, Harbor 0.36.0)
 
 Harbor can run any app **Direct**, **Through the VPN** or **Offline** (decision 184; the operator chooses per app
-in its drawer, and Settings → VPN can send every app through the VPN). A package may say which one it should start
+on the app's page, and Settings → VPN can send every app through the VPN). A package may say which one it should start
 with (decision 185), and declares `release.minHarbor: "0.36.0"`:
 
 - `offline` for an app that never needs the internet (a notes app, a local-only tool). It stays reachable the usual
