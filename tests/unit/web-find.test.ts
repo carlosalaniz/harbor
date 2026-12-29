@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ACCESS, PAGES, SECTIONS } from '../../web/src/app/places.js';
-import { distance, match, near } from '../../web/src/app/search.js';
+import { distance, inGroups, match, near } from '../../web/src/app/search.js';
 
 // #62: one table names every page and Settings section; what the search finds is read from it.
 const settings = readFileSync('web/src/app/pages/Settings.tsx', 'utf8');
@@ -121,5 +121,23 @@ describe('nothing matches', () => {
     expect(distance('immich', 'imich', 2)).toBe(1);
     expect(distance('plxe', 'plex', 2)).toBe(1);
     expect(distance('abc', 'abcdefgh', 2)).toBe(3);
+  });
+});
+
+describe('results in groups', () => {
+  const order = ['apps', 'store', 'pages'] as const;
+  const hit = (group: (typeof order)[number], rank: number, item: string) => ({ group, rank, item });
+  it('the group with the best result comes first, the best first inside it', () => {
+    expect(inGroups([hit('store', 2, 's2'), hit('pages', 0, 'p0'), hit('store', 1, 's1'), hit('apps', 1, 'a1')], order, 20)).toEqual([
+      { group: 'pages', items: ['p0'] },
+      { group: 'apps', items: ['a1'] },
+      { group: 'store', items: ['s1', 's2'] },
+    ]);
+  });
+  it('equal groups keep the given order, an empty group is left out, and each has its own limit', () => {
+    expect(inGroups([hit('pages', 1, 'p'), hit('apps', 1, 'a'), hit('apps', 1, 'b'), hit('apps', 1, 'c')], order, 2)).toEqual([
+      { group: 'apps', items: ['a', 'b'] },
+      { group: 'pages', items: ['p'] },
+    ]);
   });
 });

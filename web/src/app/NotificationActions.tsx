@@ -43,9 +43,9 @@ export function NotificationActions({ c, item, onOpenApp, onDone }: { c: Console
     }
   };
   return (
-    <div className="notif-actions row wrap">
-      {item.actions.map((a, i) => (
-        <button key={`${a.do}-${a.label}`} className={`btn small ${i === 0 ? 'primary' : 'ghost'}`} disabled={busy} onClick={() => void run(a)} aria-label={`${a.label}: ${item.title}`}>
+    <div className="notif-actions">
+      {item.actions.map((a) => (
+        <button key={`${a.do}-${a.label}`} className={`btn small`} disabled={busy} onClick={() => void run(a)} aria-label={`${a.label}: ${item.title}`}>
           {a.label}
         </button>
       ))}

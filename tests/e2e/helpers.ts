@@ -8,7 +8,7 @@ export async function login(page: Page) {
   trackOperations(page);
   await page.goto('/#/home');
   await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
-  await page.getByLabel('Username', { exact: true }).fill(ADMIN.username);
+  await page.getByLabel('Login name', { exact: true }).fill(ADMIN.username);
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password);
   // the box is checked by default: untick for the ephemeral in-memory session
   // the other tests rely on (reload asks for the password again).
@@ -62,12 +62,12 @@ function trackOperations(page: Page) {
     );
   });
 }
-// Decision 183: finished items stay in the tray until dismissed (values shown once stay even after Clear finished), so
+// Decision 183: finished items stay in the panel at the bottom right (what runs is a card in the menu) until dismissed (values shown once stay even after Clear finished), so
 // the wait is for the result of the operation it follows: the last one accepted since the previous wait, by its id
 // (FinishedItem's data-op). No older result, shown-once leftovers included, can satisfy it. Then plain ones are cleared.
 export async function clearTray(page: Page) {
   const clear = page.locator('aside.tray').getByRole('button', { name: 'Clear finished', exact: true });
-  await expect.poll(async () => (await page.locator('aside.tray section.tray-item:not(.done)').count()) === 0, { timeout: 60_000 }).toBe(true);
+  await expect.poll(async () => (await page.locator('.queue-card').count()) === 0, { timeout: 60_000 }).toBe(true);
   if (await clear.count()) await clear.click();
   // every operation accepted so far has finished: trayDone waits for the next one only
   const t = acceptedOps.get(page);

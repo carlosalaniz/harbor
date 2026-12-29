@@ -66,10 +66,12 @@ export function hasShownOnce(op: Pick<OperationDto, 'result'>): boolean {
   return Boolean(r['credentials'] || (Array.isArray(r['shownOnce']) && r['shownOnce'].length) || r['recoveryKey'] || r['installationRecoveryKey']);
 }
 
-// "Queue · 1 running, 2 waiting"
-export function queueSummary(running: number, waiting: number, finished: number): string {
-  const parts = [running ? `${running} running` : '', waiting ? `${waiting} waiting` : '', finished ? `${finished} done` : ''].filter(Boolean);
-  return `Queue · ${parts.join(', ') || 'empty'}`;
+// The line on top of what finished: "Finished · 3", "1 needs you", "1 needs you · 2 done"
+export function finishedSummary(finished: Pick<OperationDto, 'state'>[]): string {
+  const bad = finished.filter((f) => f.state === 'failed' || f.state === 'needs_action').length;
+  if (!bad) return `Finished · ${finished.length}`;
+  const well = finished.length - bad;
+  return `${bad === 1 ? '1 needs' : `${bad} need`} you${well ? ` · ${well} done` : ''}`;
 }
 
 // The name the tray and the queue review use for an app ("Immich", "Immich (immich-2)", or its own display name).

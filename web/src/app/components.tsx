@@ -203,10 +203,10 @@ export function OpenCopy({ inst, name, onManage, primary = true }: { inst: Insta
   );
 }
 
-export function EventList({ events }: { events: OperationDto['events'] }) {
+export function EventList({ events, max = 8 }: { events: OperationDto['events']; max?: number }) {
   return (
     <ol className="events">
-      {events.slice(-8).map((e) => (
+      {events.slice(-max).map((e) => (
         <li key={e.cursor}>
           <span className="muted small">{fmtTime(e.at)}</span> <code>{e.phase}</code> {e.message}
         </li>
@@ -215,31 +215,25 @@ export function EventList({ events }: { events: OperationDto['events'] }) {
   );
 }
 
+// navigator.clipboard needs a secure context; on http://harbor.local fall back to the selection trick
+export function copyText(text: string): void {
+  if (navigator.clipboard && window.isSecureContext) return void navigator.clipboard.writeText(text);
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+  } finally {
+    ta.remove();
+  }
+}
 export function Copy({ text }: { text: string }) {
   return (
-    <button
-      className="btn ghost icon"
-      aria-label={`Copy ${text}`}
-      title="Copy"
-      onClick={() => {
-        // navigator.clipboard needs a secure context; on http://harbor.local fall back to the selection trick
-        if (navigator.clipboard && window.isSecureContext) void navigator.clipboard.writeText(text);
-        else {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          ta.setAttribute('readonly', '');
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          try {
-            document.execCommand('copy');
-          } finally {
-            ta.remove();
-          }
-        }
-      }}
-    >
+    <button className="btn ghost icon" aria-label={`Copy ${text}`} title="Copy" onClick={() => copyText(text)}>
       ⧉
     </button>
   );

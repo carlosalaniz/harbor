@@ -5,10 +5,10 @@ test('first-run wizard: name the machine, create the account with the setup code
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Welcome. This is your own cloud.' })).toBeVisible();
   await expect(page).toHaveTitle('Set up Harbor');
-  await page.getByLabel('Device name').fill('Attic box');
+  await page.getByLabel('Name', { exact: true }).fill('Attic box');
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible();
-  await page.getByLabel('Username', { exact: true }).fill('carlos');
+  await page.getByLabel('Login name', { exact: true }).fill('carlos');
   await page.getByLabel('Password', { exact: true }).fill('first-run-FIXTURE-password');
   await page.getByLabel('Password again').fill('first-run-FIXTURE-password');
   await page.getByLabel('Setup code').fill('000000');
@@ -16,26 +16,26 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(page.getByRole('alert')).toContainText('wrong setup code');
   await page.getByLabel('Setup code').fill('424 242');
   await page.getByRole('button', { name: 'Create account' }).click();
-  // The Harbor recovery key: 12 words, shown exactly once, gated on "I wrote it down".
-  await expect(page.getByRole('heading', { name: 'Your recovery key' })).toBeVisible();
-  const card = page.getByRole('alert');
-  await expect(card).toContainText('Your Harbor recovery key.');
-  await expect(card).toContainText('opens every app this Harbor encrypts');
-  await expect(page.getByText('together with a backup')).toBeVisible();
-  await expect(card.locator('code')).toHaveText(/^(\S+ ){11}\S+$/);
-  const words = (await card.locator('code').textContent())!;
+  // The Harbor recovery key: 12 words, shown exactly once, gated on "I wrote them down".
+  const wordsStep = page.getByRole('heading', { name: 'Write down these 12 words' });
+  await expect(wordsStep).toBeFocused(); // a new step: the keyboard starts at its name
+  await expect(page.getByText('With a backup, they open your apps on a new machine.')).toBeVisible();
+  await expect(page.getByText('The words alone are not a backup')).toBeVisible();
+  const list = page.getByRole('list', { name: 'Your 12 words' }).locator('b');
+  await expect(list).toHaveText(Array(12).fill(/^[a-z]+$/));
+  const words = (await list.allTextContents()).join(' ');
   // #44: a reload here must not lose them. They are in no storage and no address; the next login shows the step again.
   await page.reload();
   expect(await page.evaluate('JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, history.state])')).not.toContain(words.split(' ').slice(0, 2).join(' '));
   const logIn = async () => {
-    await page.getByLabel('Username', { exact: true }).fill('carlos');
+    await page.getByLabel('Login name', { exact: true }).fill('carlos');
     await page.getByLabel('Password', { exact: true }).fill('first-run-FIXTURE-password');
-    await page.getByLabel('Stay logged in on this browser for 30 days').uncheck();
+    await page.getByLabel('Stay logged in for 30 days').uncheck();
     await page.getByRole('button', { name: 'Log in' }).click();
   };
   await logIn();
-  await expect(page.getByRole('heading', { name: 'Your recovery key' })).toBeVisible();
-  await expect(card.locator('code')).toHaveText(words);
+  await expect(wordsStep).toBeVisible();
+  await expect(list).toHaveText(words.split(' '));
   // Later: Home reminds, and shows them for the password
   await page.getByRole('button', { name: 'Later' }).click();
   const reminder = page.getByRole('region', { name: 'If this machine dies' });
@@ -46,22 +46,23 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(page.getByRole('alert')).toContainText('password is wrong');
   await page.getByLabel('Password to show the recovery words').fill('first-run-FIXTURE-password');
   await page.getByRole('button', { name: 'Show the words' }).click();
-  await expect(card.locator('code')).toHaveText(words);
+  await expect(page.getByRole('alert').locator('code')).toHaveText(words);
   await page.getByRole('button', { name: 'Close dialog' }).click();
-  // the next login shows the step once more; Done ends it
+  // the next login shows the step once more; Continue ends it
   await page.reload();
   await logIn();
-  const done = page.getByRole('button', { name: 'Dismiss recovery key' });
+  const done = page.getByRole('button', { name: 'Continue' });
   await expect(done).toBeDisabled();
-  await page.getByLabel('I wrote down the recovery key').check();
+  await page.getByLabel('I wrote them down').check();
   await done.click();
   await expect(page.getByRole('heading', { name: 'Make it yours' })).toBeVisible();
   // #64: flat Harbor is preselected, and the choice is the daemon's, not only this browser's
-  await expect(page.getByRole('option', { name: 'Wallpaper Harbor' })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('option', { name: 'Wallpaper Picture of the day' }).click();
-  await expect(page.getByText('Harbor will download a new picture from Wikimedia Commons every day.')).toBeVisible();
-  await page.getByRole('option', { name: 'Wallpaper Harbor' }).click();
-  await expect(page.getByText('With flat Harbor, no picture is downloaded.')).toBeVisible();
+  const plain = page.getByRole('radio', { name: 'Plain Harbor' });
+  await expect(plain).toBeChecked();
+  await expect(page.getByText('Pictures come from Wikimedia Commons. It sees the internet address of your home. With Plain Harbor, nothing is downloaded.')).toBeVisible();
+  await page.getByRole('radio', { name: 'A new picture every day' }).check();
+  await expect(plain).not.toBeChecked();
+  await plain.check();
   const saved = page.waitForRequest((r) => r.url().endsWith('/v1/appearance/rotation') && r.method() === 'PUT');
   await page.getByRole('button', { name: 'Open Harbor' }).click();
   expect((await saved).postDataJSON()).toEqual({ enabled: false });
@@ -73,7 +74,7 @@ test('first-run wizard: name the machine, create the account with the setup code
   await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
   const st = await page.request.get('/v1/setup');
   expect((await st.json()).needed).toBe(false);
-  await page.getByLabel('Username', { exact: true }).fill('carlos');
+  await page.getByLabel('Login name', { exact: true }).fill('carlos');
   await page.getByLabel('Password', { exact: true }).fill('first-run-FIXTURE-password');
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
@@ -117,7 +118,7 @@ test('after a password reset: Home asks for the 12 words, Settings takes them on
     await route.fulfill({ json: { apps: [{ instanceId: 'a', name: 'Memos', state: 'ready' }, { instanceId: 'b', name: 'Notes', state: 'own-passphrase' }], places: [{ targetId: 'c', name: 'NAS', state: 'unreachable' }] } });
   });
   await page.goto('/');
-  await page.getByLabel('Username', { exact: true }).fill('carlos');
+  await page.getByLabel('Login name', { exact: true }).fill('carlos');
   await page.getByLabel('Password', { exact: true }).fill('first-run-FIXTURE-password');
   await page.getByRole('button', { name: 'Log in' }).click();
   const reminder = page.getByRole('region', { name: 'If this machine dies' });
