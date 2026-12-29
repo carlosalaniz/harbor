@@ -269,6 +269,11 @@ export function stricterInternet(a: InternetMode, b: InternetMode): InternetMode
   return STRICTNESS[a] >= STRICTNESS[b] ? a : b;
 }
 
+// Does the app reach more than before? (offline -> VPN -> direct)
+export function opensInternet(from: InternetMode, to: InternetMode): boolean {
+  return STRICTNESS[to] < STRICTNESS[from];
+}
+
 export function isInternetMode(v: unknown): v is InternetMode {
   return v === 'direct' || v === 'vpn' || v === 'offline';
 }

@@ -1121,8 +1121,8 @@ bottom bar as the *Alerts* tab, with the unread count on it.
   | **Open with Tailscale** | what you set on each app | *On*: every app gets a Tailscale address. *Off*: none has one |
 
   - Harbor first says which apps change, which ones restart for a few seconds, and which ones cannot follow and why. It
-    asks for a yes when an app would leave the VPN or *No internet* and go direct, or when your Tailscale devices could
-    open an app they cannot open now.
+    asks for a yes when an app would reach more of the internet than now (from *No internet* to the VPN, or to
+    direct), or when your Tailscale devices could open an app they cannot open now.
   - While the space decides, the app's page says so, and the setting cannot be changed there (`SPACE_DECIDES`). Your own
     choice for the app is kept. It comes back when you set the space to *Each app chooses*, take the app out, or delete the
     space.

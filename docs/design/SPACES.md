@@ -100,7 +100,7 @@ the app's own ones are published again (the main one as the main one; the port c
 **A change.** `POST /v1/spaces/preview` takes the body of the change plus `id` (or `remove: true`) and answers a
 `SpaceEffectDto`: the apps that change, which restart, which cannot follow and why, warnings, and the confirmations needed.
 The answer of the change carries the same as `effect`. Moving an app in or out by drag (`PATCH` with `apps`) is the same
-change. `confirmDirect` is needed when an app leaves the VPN or offline for direct, `confirmTailnet` when an app gets a
+change. `confirmInternet` is needed when an app reaches more of the internet than now (offline to VPN, VPN or offline to direct), `confirmTailnet` when an app gets a
 tailnet address; `DELETE` takes both as query parameters. Without them: 409 `PERMISSION_REQUIRED`, naming the apps.
 
 **The order.** One change at a time: store the space, load the firewall rules, then queue one restart per running app that

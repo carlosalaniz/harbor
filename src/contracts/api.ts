@@ -156,11 +156,11 @@ export interface SpaceEffectStayDto {
   reason: string; // "it may only reach the internet through the VPN"
   nextAction: string;
 }
-export type SpaceConfirm = 'confirmShared' | 'confirmDirect' | 'confirmTailnet';
+export type SpaceConfirm = 'confirmShared' | 'confirmInternet' | 'confirmTailnet';
 export interface SpaceEffectDto {
   apps: SpaceEffectAppDto[]; // the apps that change; empty = nothing changes for them
   cannotFollow: SpaceEffectStayDto[]; // the apps of the space that keep something else, and why
-  // the flags the change needs, set to true: confirmDirect = an app leaves the VPN or offline for direct;
+  // the flags the change needs, set to true: confirmInternet = an app reaches more of the internet than now (offline to VPN, VPN or offline to direct);
   // confirmTailnet = an app becomes reachable from the devices on the tailnet; confirmShared = the shared network
   confirm: SpaceConfirm[];
   warnings: string[];

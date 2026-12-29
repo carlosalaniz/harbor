@@ -25,12 +25,12 @@ export function spaceRoutes(app: FastifyInstance, deps: ApiDeps, { requireAuth }
       internet: { enum: [null, 'direct', 'vpn', 'offline'] },
       tailnet: { enum: [null, 'on', 'off'] },
       confirmShared: { type: 'boolean' },
-      confirmDirect: { type: 'boolean' },
+      confirmInternet: { type: 'boolean' },
       confirmTailnet: { type: 'boolean' },
       ...more,
     },
   });
-  const CONNECTION = '`internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer\'s `effect` lists the apps that changed. `confirmDirect: true` when an app leaves the VPN or offline for direct, `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).';
+  const CONNECTION = '`internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer\'s `effect` lists the apps that changed. `confirmInternet: true` when an app reaches more of the internet than now (offline to VPN, VPN or offline to direct), `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).';
   app.get('/v1/spaces', { preHandler: requireAuth, schema: { description: 'Spaces: named groups of apps, whether each shares a private network, and (when shared) the names its apps reach each other by.' } }, async () => spaces().list());
   app.post(
     '/v1/spaces',
@@ -50,8 +50,8 @@ export function spaceRoutes(app: FastifyInstance, deps: ApiDeps, { requireAuth }
     { preHandler: requireAuth, schema: { description: 'Rename a space, set its apps (the full list) or switch its shared network (turning it on needs `confirmShared: true`). Apps whose network changes are attached or detached live, one queued operation each. ' + CONNECTION, params: SPACE_ID, body: spaceBody([]) } },
     async (req) => spaces().update((req.params as { id: string }).id, req.body as SpaceChange),
   );
-  app.delete('/v1/spaces/:id', { preHandler: requireAuth, schema: { description: 'Delete a space. Its apps stay installed; a shared network is detached from them and deleted, and each app goes back to its own internet access and Tailscale choice (`confirmDirect` and `confirmTailnet` as for a change).', params: SPACE_ID, querystring: { type: 'object', additionalProperties: false, properties: { confirmDirect: { enum: ['true', 'false'] }, confirmTailnet: { enum: ['true', 'false'] } } } } }, async (req) => {
-    const q = req.query as { confirmDirect?: string; confirmTailnet?: string };
-    return spaces().remove((req.params as { id: string }).id, { confirmDirect: q.confirmDirect === 'true', confirmTailnet: q.confirmTailnet === 'true' });
+  app.delete('/v1/spaces/:id', { preHandler: requireAuth, schema: { description: 'Delete a space. Its apps stay installed; a shared network is detached from them and deleted, and each app goes back to its own internet access and Tailscale choice (`confirmInternet` and `confirmTailnet` as for a change).', params: SPACE_ID, querystring: { type: 'object', additionalProperties: false, properties: { confirmInternet: { enum: ['true', 'false'] }, confirmTailnet: { enum: ['true', 'false'] } } } } }, async (req) => {
+    const q = req.query as { confirmInternet?: string; confirmTailnet?: string };
+    return spaces().remove((req.params as { id: string }).id, { confirmInternet: q.confirmInternet === 'true', confirmTailnet: q.confirmTailnet === 'true' });
   });
 }

@@ -1,6 +1,7 @@
 import { HarborError } from '../errors.js';
 import path from 'node:path';
 import type { InternetMode, SpaceAddressDto, SpaceConfirm, SpaceDto, SpaceEffectAppDto, SpaceEffectDto, SpaceEffectStayDto, SpacesDto, SpaceTailnet } from '../contracts/api.js';
+import { opensInternet } from '../egress/rules.js';
 import { restartsToFollow } from '../egress/service.js';
 import { embedsAddress, internetStays, type OwnAddress } from '../planner/space-connection.js';
 import type { InstanceRow } from '../state/repo.js';
@@ -28,7 +29,14 @@ function refuseUnconfirmed(effect: SpaceEffectDto, given: SpaceConfirms): void {
   const names = (pick: (a: SpaceEffectAppDto) => boolean) => effect.apps.filter(pick).map((a) => a.name).join(', ');
   const why: Record<SpaceConfirm, () => string> = {
     confirmShared: () => `sharing a network needs your confirmation: ${SHARED_WARNING}`,
-    confirmDirect: () => `these apps would go straight to the internet, and no longer through the VPN or offline: ${names((a) => a.internet?.to === 'direct')}`,
+    confirmInternet: () =>
+      [
+        [names((a) => a.internet?.to === 'direct'), 'these apps would go straight to the internet, and no longer through the VPN or offline'],
+        [names((a) => a.internet?.from === 'offline' && a.internet.to === 'vpn'), 'these apps have no internet now and would reach it through the VPN'],
+      ]
+        .filter(([apps]) => apps)
+        .map(([apps, what]) => `${what}: ${apps}`)
+        .join('; '),
     confirmTailnet: () => `every device on your tailnet could open these apps: ${names((a) => a.tailnet?.to === true)}`,
   };
   throw new HarborError('PERMISSION_REQUIRED', missing.map((m) => why[m]()).join('; '), { nextAction: `Send the same change with ${missing.map((m) => `${m}: true`).join(' and ')} (CLI: --yes; API: ${missing.join(', ')}).` });
@@ -36,7 +44,7 @@ function refuseUnconfirmed(effect: SpaceEffectDto, given: SpaceConfirms): void {
 
 export interface SpaceConfirms {
   confirmShared?: boolean;
-  confirmDirect?: boolean;
+  confirmInternet?: boolean;
   confirmTailnet?: boolean;
 }
 export interface SpaceChange extends SpaceConfirms {
@@ -219,7 +227,7 @@ export class SpacesService {
       if (n0 !== n1) app.network = { from: n0 !== null, to: n1 !== null };
       if (app.internet || app.tailnet || app.network) apps.push(app);
     }
-    if (apps.some((a) => a.internet?.to === 'direct')) confirm.push('confirmDirect');
+    if (apps.some((a) => a.internet && opensInternet(a.internet.from, a.internet.to))) confirm.push('confirmInternet');
     const noVpn = apps.filter((a) => a.internet?.to === 'vpn');
     const warnings = noVpn.length && !egress?.setting().tunnel ? [`No VPN is set up: ${noVpn.map((a) => a.name).join(', ')} ${noVpn.length === 1 ? 'has' : 'have'} no internet until you add one in Settings → VPN.`] : [];
     return { apps, cannotFollow, confirm, warnings };

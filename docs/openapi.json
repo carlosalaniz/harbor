@@ -7578,7 +7578,7 @@
               "type": "string",
               "enum": [
                 "confirmShared",
-                "confirmDirect",
+                "confirmInternet",
                 "confirmTailnet"
               ]
             }
@@ -24855,7 +24855,7 @@
           "Spaces"
         ],
         "summary": "Make a space",
-        "description": "Make a space. `apps` leave any other space. `shared: true` needs `confirmShared: true`: every service of every member, databases included, can reach every other one. `internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer's `effect` lists the apps that changed. `confirmDirect: true` when an app leaves the VPN or offline for direct, `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).",
+        "description": "Make a space. `apps` leave any other space. `shared: true` needs `confirmShared: true`: every service of every member, databases included, can reach every other one. `internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer's `effect` lists the apps that changed. `confirmInternet: true` when an app reaches more of the internet than now (offline to VPN, VPN or offline to direct), `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).",
         "requestBody": {
           "required": true,
           "content": {
@@ -24901,7 +24901,7 @@
                   "confirmShared": {
                     "type": "boolean"
                   },
-                  "confirmDirect": {
+                  "confirmInternet": {
                     "type": "boolean"
                   },
                   "confirmTailnet": {
@@ -25047,7 +25047,7 @@
                   "confirmShared": {
                     "type": "boolean"
                   },
-                  "confirmDirect": {
+                  "confirmInternet": {
                     "type": "boolean"
                   },
                   "confirmTailnet": {
@@ -25156,7 +25156,7 @@
           "Spaces"
         ],
         "summary": "Change a space's name, apps, shared network or connection settings",
-        "description": "Rename a space, set its apps (the full list) or switch its shared network (turning it on needs `confirmShared: true`). Apps whose network changes are attached or detached live, one queued operation each. `internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer's `effect` lists the apps that changed. `confirmDirect: true` when an app leaves the VPN or offline for direct, `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).",
+        "description": "Rename a space, set its apps (the full list) or switch its shared network (turning it on needs `confirmShared: true`). Apps whose network changes are attached or detached live, one queued operation each. `internet` (direct, vpn, offline) and `tailnet` (on, off) count for every app of the space, now and later; null = each app chooses. The answer's `effect` lists the apps that changed. `confirmInternet: true` when an app reaches more of the internet than now (offline to VPN, VPN or offline to direct), `confirmTailnet: true` when an app becomes reachable from the tailnet (preview says which).",
         "requestBody": {
           "required": true,
           "content": {
@@ -25200,7 +25200,7 @@
                   "confirmShared": {
                     "type": "boolean"
                   },
-                  "confirmDirect": {
+                  "confirmInternet": {
                     "type": "boolean"
                   },
                   "confirmTailnet": {
@@ -25311,7 +25311,7 @@
           "Spaces"
         ],
         "summary": "Delete a space; its apps stay",
-        "description": "Delete a space. Its apps stay installed; a shared network is detached from them and deleted, and each app goes back to its own internet access and Tailscale choice (`confirmDirect` and `confirmTailnet` as for a change).",
+        "description": "Delete a space. Its apps stay installed; a shared network is detached from them and deleted, and each app goes back to its own internet access and Tailscale choice (`confirmInternet` and `confirmTailnet` as for a change).",
         "parameters": [
           {
             "schema": {
@@ -25321,7 +25321,7 @@
               ]
             },
             "in": "query",
-            "name": "confirmDirect",
+            "name": "confirmInternet",
             "required": false
           },
           {

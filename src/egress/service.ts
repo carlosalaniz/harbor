@@ -60,11 +60,11 @@ export class EgressService {
   private lastError: { message: string; at: string } | null = null;
   private appliedAt: string | null = null;
   private rx: { bytes: number | null; changedAt: number } | null = null;
-  // the host rules may not match the stored choices: the observer retries a forced sync until one loads
   // switches that are loading their rules right now: their restarts wait for them
   private moving = 0;
   // the restart queued for an app by this daemon run
   private readonly restartOps = new Map<string, string>();
+  // the host rules may not match the stored choices: the observer retries a forced sync until one loads
   private resync: { due: number; attempts: number; running: boolean } | null = null;
 
   constructor(

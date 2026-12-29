@@ -124,10 +124,10 @@ describe('the connection settings of a space', () => {
   it('back to direct is named and needs a yes; an app that requires the VPN stays on it', async () => {
     const e = await h.api.expectError(409, 'PERMISSION_REQUIRED', 'PATCH', `/v1/spaces/${work.id}`, { internet: 'direct' });
     expect(e.error.message).toContain('no longer through the VPN or offline: plain');
-    expect(e.error.nextAction).toContain('confirmDirect: true');
+    expect(e.error.nextAction).toContain('confirmInternet: true');
     expect(await mode('plain')).toBe('vpn');
     const said = await change(work.id, { internet: 'direct' });
-    expect(said.confirm).toEqual(['confirmDirect']);
+    expect(said.confirm).toEqual(['confirmInternet']);
     expect(said.cannotFollow.map((c) => [c.name, c.internet])).toEqual([['quiet', 'offline'], ['lookup', 'vpn']]);
     expect(modes()).toEqual({ quiet: 'offline', lookup: 'vpn' });
     expect(dnsOf('plain')).toBeNull();
@@ -150,6 +150,8 @@ describe('the connection settings of a space', () => {
     const members = [ids['plain'], ids['quiet'], ids['lookup']];
     const joins = await change(work.id, { apps: [...members, ids['urlapp']] });
     expect(joins.apps).toEqual([{ instanceId: ids['urlapp'], name: 'urlapp', internet: { from: 'offline', to: 'vpn' }, restarts: true }]);
+    // an app without internet gets some: that opens it up too
+    expect(joins.confirm).toEqual(['confirmInternet']);
     expect((await app('urlapp')).internet).toMatchObject({ mode: 'vpn', choice: 'offline' });
     const leaves = await change(work.id, { apps: members });
     expect(leaves).toMatchObject({ apps: [{ name: 'urlapp', internet: { from: 'vpn', to: 'offline' } }], confirm: [] });
@@ -173,7 +175,7 @@ describe('the connection settings of a space', () => {
     await until('no restart owed', async () => repo().setting<{ restarts?: object }>('vpn')!.restarts === undefined);
     const before = opIds();
     egress.failWith = 'nft: could not process rule';
-    await h.api.expectError(500, 'OPERATION_FAILED', 'PATCH', `/v1/spaces/${work.id}`, { internet: 'vpn' });
+    await h.api.expectError(500, 'OPERATION_FAILED', 'PATCH', `/v1/spaces/${work.id}`, { internet: 'vpn', confirmInternet: true });
     egress.failWith = null;
     expect((await spaces())[0]!.internet).toBe('offline');
     expect(await mode('plain')).toBe('offline');
@@ -191,7 +193,7 @@ describe('the connection settings of a space', () => {
     // what the switch wrote stays: keep it from being cleared by the process that "died"
     const eg = h.daemon.ctx.egress as unknown as { queueRestarts: () => void };
     eg.queueRestarts = () => undefined;
-    await patch(work.id, { internet: 'vpn' });
+    await patch(work.id, { internet: 'vpn', confirmInternet: true });
     expect(repo().setting<{ restarts?: object }>('vpn')!.restarts).toEqual({ [ids['plain']!]: 'space-policy', [ids['lookup']!]: 'space-policy' });
     expect(dnsOf('plain')).toEqual([OFFLINE_DNS_ADDRESS]);
     svc.queueAction = real;
@@ -218,11 +220,11 @@ describe('the connection settings of a space', () => {
     await idle();
   });
 
-  it('deleting the space gives every app its own choice back, and asks before one goes direct', async () => {
+  it('deleting the space gives every app its own choice back, and asks before one opens up', async () => {
     const said = await preview({ id: work.id, remove: true });
     expect(said.apps.map((a) => [a.name, a.internet])).toEqual([['plain', { from: 'offline', to: 'direct' }], ['lookup', { from: 'offline', to: 'vpn' }]]);
     await h.api.expectError(409, 'PERMISSION_REQUIRED', 'DELETE', `/v1/spaces/${work.id}`);
-    const left = await h.api.expect<SpacesDto>(200, 'DELETE', `/v1/spaces/${work.id}?confirmDirect=true`);
+    const left = await h.api.expect<SpacesDto>(200, 'DELETE', `/v1/spaces/${work.id}?confirmInternet=true`);
     expect(left).toEqual({ items: [], effect: said });
     await idle();
     expect(modes()).toEqual({ quiet: 'offline', lookup: 'vpn', urlapp: 'offline' });
