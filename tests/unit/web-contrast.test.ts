@@ -32,6 +32,21 @@ describe.each(Object.entries(themes))('colour contrast, %s', (_name, t) => {
   });
 });
 
+// decision 364: every page except Home shows the picture blurred under a veil of the page's own colour. A white sky in dark
+// and a night picture in light are the worst cases: text on the bare page stays readable over those too.
+it.each([
+  ['dark', blocks[0]![1]!, '#ffffff'],
+  ['light (system)', blocks[1]![1]!, '#000000'],
+  ['light (chosen)', blocks[2]![1]!, '#000000'],
+] as const)('text on a page with a picture behind it is readable over any picture, %s', (theme, body, worst) => {
+  const veil = Number(/--veil:\s*([0-9.]+)/.exec(body)?.[1]);
+  const t = themes[theme];
+  const channel = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16);
+  const under = '#' + [1, 3, 5].map((i) => Math.round(channel(t['bg']!, i) * veil + channel(worst, i) * (1 - veil)).toString(16).padStart(2, '0')).join('');
+  for (const name of ['fg', 'muted', 'accent', 'ok', 'warn', 'bad', 'info']) expect(contrast(t[name]!, under), `${name} on ${under}`).toBeGreaterThanOrEqual(4.5);
+  expect(veil).toBeLessThan(1); // the picture still gives the page its colours
+});
+
 it('both light blocks carry the same colours', () => {
   expect(themes['light (system)']).toEqual(themes['light (chosen)']);
 });

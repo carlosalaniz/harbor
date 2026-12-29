@@ -1040,6 +1040,9 @@ test('rotating wallpapers: off until switched on, a picture with credit appears,
   // the page paints the daemon's picture
   expect(await page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--wallpaper-url')")).toContain('/v1/appearance/wallpaper?v=');
   expect(await page.evaluate("document.documentElement.dataset.wallpaper")).toBe('photo');
+  // decision 364: sharp on Home only; behind the words of every other page it is blurred, under a veil
+  const behind = () => page.evaluate(`(() => { const s = getComputedStyle(document.querySelector('.shell'), '::before'); return s.content === 'none' ? 'sharp' : s.filter.includes('blur') && s.backgroundImage.includes('/v1/appearance/wallpaper') ? 'blurred' : 'wrong'; })()`);
+  expect(await behind()).toBe('blurred');
   // Reddit needs credentials: choosing it turns rotation off until a key is saved
   await from.click();
   await page.getByRole('radio', { name: /Reddit/ }).check();
@@ -1053,11 +1056,16 @@ test('rotating wallpapers: off until switched on, a picture with credit appears,
   // home shows the credit line
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.wallpaper-credit')).toContainText('u/demo_user');
+  expect(await behind()).toBe('sharp');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'App Store' }).click();
+  await expect(page.getByRole('heading', { name: 'App Store', exact: true })).toBeVisible();
+  expect(await behind()).toBe('blurred');
   // off again: presets return
   await page.goto('/#/settings/appearance');
   await getNew.uncheck();
   await expect(page.getByRole('button', { name: 'Next picture' })).toHaveCount(0);
   await expect(page.getByRole('radio', { name: 'Plain Harbor' })).toBeChecked();
+  expect(await behind()).toBe('sharp'); // no picture, nothing to blur
 });
 
 test('your own app: upload a package zip, it appears under Your own apps, installs; a higher revision offers an Update that keeps the address', async ({ page }) => {

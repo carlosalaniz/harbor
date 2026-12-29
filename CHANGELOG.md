@@ -3,6 +3,12 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.59.1 (2026-12-29)
+
+- With a picture as background, the words on the App Store, Settings and the other pages were hard to read. The picture is
+  sharp on Home now, and blurred and faint behind every other page.
+- Fixed: after changing where new pictures come from, the new picture showed only after a reload.
+
 ## 0.59.0 (2026-12-29)
 
 **Menu and Settings**
