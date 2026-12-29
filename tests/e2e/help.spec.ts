@@ -326,12 +326,11 @@ test('who can open my apps: the three ways in, every app in one table, and a sea
 test('plain status first: the technical facts wait behind a click', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/overview');
-  const proxy = page.locator('.tool.proxy');
-  await expect(proxy).toBeVisible();
-  await expect(proxy.locator('details')).not.toHaveAttribute('open');
+  const proxy = page.getByRole('region', { name: 'Tools behind Harbor' }).getByRole('link', { name: /^Internet addresses/ });
+  await expect(proxy).toContainText('Works');
   await expect(page.getByText(/^(managed|observed|Checked)/).first()).toBeHidden();
-  await proxy.getByText('Technical details').click();
-  await expect(proxy.getByText('Checked')).toBeVisible();
+  await page.getByText('Technical details', { exact: true }).click();
+  await expect(page.getByText('Checked', { exact: true }).first()).toBeVisible();
   await page.goto('/#/publishing/home');
   await expect(page.getByText('Other devices in your home cannot open Harbor yet')).toBeVisible();
   await expect(page.getByText(/bootstrap --yes --lan/)).toBeHidden();

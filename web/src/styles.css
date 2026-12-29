@@ -302,11 +302,6 @@ pre.code {
   height: 28px;
   color: var(--muted);
 }
-.btn.ghost.icon.rename {
-  display: inline-flex;
-  align-items: center;
-  color: var(--muted);
-}
 .update-dot {
   display: inline-grid;
   place-items: center;
@@ -1398,20 +1393,7 @@ label.small {
 .note {
   margin: 4px 0 0;
 }
-
-/* numbers of this machine (Settings → Machine and updates) */
-.meter-label {
-  color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.meter-value {
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-}
+/* how full something is */
 .bar {
   height: 6px;
   border-radius: 999px;
@@ -2385,7 +2367,7 @@ progress {
 :root[data-wallpaper='harbor'] body {
   background-image: var(--ground);
 }
-/* decision 357: without a picture the surfaces let the ground through, as much as Look → Readability says */
+/* decision 357: without a picture the surfaces let the ground through, as much as Look → Easier to read over pictures says */
 :root[data-wallpaper='harbor'] {
   --card: color-mix(in srgb, var(--card-solid) calc((var(--surfaces-opacity) - var(--sheer)) * 100%), transparent);
 }
@@ -2447,52 +2429,6 @@ progress {
   background: var(--wallpaper-url, var(--card-2));
   background-size: cover;
   background-position: center;
-}
-
-/* rotation controls */
-.rotation-body {
-  margin-top: 10px;
-}
-.sources {
-  display: grid;
-  gap: 6px;
-}
-.source {
-  display: grid;
-  grid-template-columns: 20px 1fr;
-  gap: 10px;
-  align-items: start;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.source.active {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.source input {
-  margin: 3px 0 0;
-  min-height: 0;
-}
-.source > span {
-  display: grid;
-}
-.source-name {
-  font-weight: 600;
-}
-.reddit-box {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.reddit-box ol.steps {
-  margin: 6px 0 10px;
-}
-.reddit-box .pill {
-  margin-left: 6px;
-  vertical-align: middle;
 }
 .row > label.small.row {
   gap: 8px;
@@ -2650,19 +2586,10 @@ button.set-row:disabled {
   display: grid;
   gap: 10px;
 }
-.disks .disk {
-  display: grid;
-  gap: 6px;
-  padding: 10px 0;
-}
 .path {
   word-break: break-all;
 }
-
 /* Machine and updates */
-.tools-more {
-  margin: 16px 0 6px;
-}
 .machine-power {
   display: grid;
   justify-items: start;
@@ -2670,36 +2597,6 @@ button.set-row:disabled {
 }
 .machine-power p {
   margin: 0;
-}
-.vitals {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-}
-.vital {
-  display: grid;
-  gap: 6px;
-  align-content: start;
-  text-align: left;
-  font: inherit;
-  color: var(--fg);
-  cursor: default;
-}
-button.vital {
-  cursor: pointer;
-  transition: transform 0.18s var(--ease), border-color 0.18s var(--ease);
-}
-button.vital:hover {
-  transform: translateY(-2px);
-  border-color: var(--line-strong);
-}
-.vital .meter-value {
-  font-size: 20px;
-}
-.vital .meter-label {
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 13px;
 }
 
 /* ---- customize dialog ---- */
@@ -3178,19 +3075,6 @@ button.vital:hover {
   overflow-wrap: anywhere;
 }
 
-/* ---- auto-update toggles ---- */
-.auto-upd {
-  margin-top: 10px;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  cursor: pointer;
-}
-.auto-upd input {
-  margin-top: 2px;
-  flex: none;
-}
-
 /* ---- notifications page ---- */
 .bell-list {
   margin-top: 8px;
@@ -3279,47 +3163,9 @@ button.vital:hover {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.opacity-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 8px;
-}
-.opacity-row input[type='range'] {
-  flex: 1;
-  min-width: 120px;
-  accent-color: var(--accent);
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
 .bell-list li.read .bell-text strong {
   font-weight: 400;
   color: var(--muted);
-}
-/* ---- danger zone, steps, domains ---- */
-.danger-zone {
-  margin-top: 14px;
-  border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
-  border-radius: 12px;
-  padding: 6px 12px 10px;
-}
-.danger-zone summary {
-  color: var(--bad);
-  font-weight: 600;
-}
-.danger-zone .stack,
-.danger-zone label {
-  margin-top: 8px;
-}
-.danger-zone label.small {
-  display: grid;
-  gap: 6px;
-}
-.danger-zone label.small code {
-  display: inline;
-  padding: 1px 6px;
 }
 .btn.ghost.danger {
   color: var(--bad);
@@ -3386,18 +3232,12 @@ button.vital:hover {
   .content {
     padding: 14px 14px 160px;
   }
-  .meter-value {
-    font-size: 15px;
-  }
   .facts-list > li {
     grid-template-columns: 1fr;
     gap: 2px;
   }
   .grid {
     grid-template-columns: 1fr 1fr;
-  }
-  .grid.tools {
-    grid-template-columns: 1fr;
   }
   .tile {
     grid-template-columns: 1fr;
@@ -3683,13 +3523,6 @@ pre.code.wrap {
   font-size: 22px;
   letter-spacing: -0.02em;
 }
-.harbor-update .notes {
-  max-height: 200px;
-  overflow: auto;
-}
-.attention-soft {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-}
 .default-login {
   margin: 10px 0;
   padding: 10px 14px;
@@ -3703,19 +3536,7 @@ pre.code.wrap {
 .default-login p {
   margin: 0;
 }
-
 /* ---- backups (decisions 149–154) ---- */
-.backup-apps li {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
-}
-.places .place {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
-}
-.place-types li {
-  padding: 8px 0;
-}
 .place-type {
   display: grid;
   gap: 4px;
@@ -3732,19 +3553,6 @@ pre.code.wrap {
 .place-type:hover,
 .place-type:focus-visible {
   border-color: var(--accent, currentColor);
-}
-.warn-text {
-  color: var(--warn, inherit);
-}
-
-.danger-zone.quiet {
-  border: 0;
-  padding: 0;
-  margin-top: 6px;
-}
-.danger-zone.quiet[open] {
-  border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
-  padding: 6px 12px 10px;
 }
 fieldset.retention {
   border: 0;
@@ -3905,48 +3713,7 @@ input.narrow {
   display: grid;
   gap: 2px;
 }
-
-/* Settings → Backups (decision 228): status line, total progress, one row per app */
-.bk-status .places .place {
-  justify-items: stretch;
-  padding: 8px 0;
-}
-.bk-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-.bk-headline {
-  flex: 1 1 260px;
-  min-width: 0;
-  margin: 0;
-}
-.bk-headline strong {
-  font-size: 16px;
-}
-.bk-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  font-weight: 700;
-}
-.bk-icon.tone-ok {
-  color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 16%, transparent);
-}
-.bk-icon.tone-busy {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-.bk-icon.tone-warn {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-}
+/* how far a backup is (decision 228) */
 .bk-total {
   display: flex;
   align-items: center;
@@ -3961,10 +3728,6 @@ input.narrow {
   background: color-mix(in srgb, var(--fg) 12%, transparent);
   overflow: hidden;
 }
-.bk-bar.big {
-  height: 10px;
-  border-radius: 5px;
-}
 .bk-bar > span {
   display: block;
   height: 100%;
@@ -3976,81 +3739,6 @@ input.narrow {
   .bk-bar > span {
     transition: none;
   }
-}
-.bk-num {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.backup-apps li.bk-app {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  min-height: 40px;
-}
-.bk-name {
-  flex: 0 1 200px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bk-state {
-  flex: 1 1 220px;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.bk-state .ok-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.bk-note {
-  flex: 1 0 100%;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.bk-act {
-  flex: none;
-  margin-left: auto;
-  display: flex;
-  justify-content: flex-end;
-}
-.bk-policy fieldset {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-.bk-policy legend {
-  font-weight: 600;
-  padding: 0;
-  margin-bottom: 8px;
-}
-.bk-keep {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
-}
-.bk-keep-btn {
-  display: grid;
-  gap: 2px;
-  text-align: left;
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line-strong);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  cursor: pointer;
-}
-.bk-keep-btn.active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 /* time of day: hour : minute AM/PM (decision 232) */
@@ -4217,9 +3905,6 @@ fieldset.gh-step legend {
   border: 1px solid var(--warn);
   color: var(--fg);
   box-shadow: var(--shadow-sm);
-}
-.tile.tool .pill {
-  justify-self: start;
 }
 .tray-item p {
   overflow-wrap: anywhere; /* a long folder name in an error */

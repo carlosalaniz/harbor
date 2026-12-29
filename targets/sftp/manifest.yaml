@@ -2,11 +2,11 @@ apiVersion: harbor/v1alpha1
 kind: BackupTarget
 metadata:
   id: sftp
-  name: SFTP server
-  description: Any machine you can reach over SSH, a NAS, a friend's server or a rented box. Harbor logs in with a key of its own.
+  name: Another computer (SFTP)
+  description: Any machine you can reach over SSH. A NAS, a friend's server or a rented box. Harbor logs in with a key of its own.
   status: stable
 release:
-  revision: "1"
+  revision: "2"
 transport: sftp
 fields:
   - id: host

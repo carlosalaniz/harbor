@@ -1,6 +1,8 @@
 // Settings → Backups in words and numbers (decision 228). PURE: no React, no fetch.
-import type { BackupActivityDto, BackupAppDto, BackupPolicyDto, BackupRetentionDto, BackupRunDto, BackupsOverviewDto, HostStorageDto } from '../../../src/contracts/api.js';
+import { assertNever } from '../../../src/assert-never.js';
+import type { BackupActivityDto, BackupAppDto, BackupPolicyDto, BackupRetentionDto, BackupRunDto, BackupsOverviewDto, BackupTargetDto, HostStorageDto } from '../../../src/contracts/api.js';
 import { moveWindow } from '../../../src/backups/schedule.js';
+import { whenText } from './settings-values.js';
 
 // The retention choices, in words (decision 228). Custom keeps whatever numbers the operator typed.
 export type KeepPreset = 'week' | 'month' | 'half' | 'custom';
@@ -75,6 +77,98 @@ export function failingHeadline(states: readonly BackupRunDto['state'][]): strin
 // Nothing on this machine is backed up: apps are installed and none is switched on with a place to go to.
 export function nothingBackedUp(o: Pick<BackupsOverviewDto, 'available' | 'apps'>): boolean {
   return o.available && o.apps.length > 0 && !o.apps.some((a) => a.policy.enabled && a.policy.targets.length > 0);
+}
+
+// ---- the rows of Settings → Backups: a state in words, and the dot that says the same
+export interface RowState {
+  text: string;
+  warn?: boolean; // a person should look
+}
+export type StateDot = 'ok' | 'warn' | 'bad' | 'off';
+
+/** "today at 03:00", "tomorrow at 03:00", "Jan 3 at 03:00" */
+export function soonText(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const days = Math.round((day(d) - day(now)) / 86_400_000);
+  const date = days === 0 ? 'today' : days === 1 ? 'tomorrow' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${date} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+}
+const low = (s: string) => s.replace(/^(Today|Yesterday)/, (x) => x.toLowerCase());
+
+export function placeState(t: Pick<BackupTargetDto, 'repo' | 'app'>): RowState & { dot: StateDot } {
+  if (t.app && !t.app.running) return { dot: 'bad', text: 'Stopped', warn: true };
+  switch (t.repo) {
+    case 'ready':
+      return { dot: 'ok', text: 'Works' };
+    case 'foreign':
+      return { dot: 'warn', text: "Another Harbor's backups", warn: true };
+    case 'unreachable':
+      return { dot: 'bad', text: 'Does not answer', warn: true };
+    case 'unknown':
+      return { dot: 'off', text: 'Not tested' };
+    default:
+      return assertNever(t.repo, 'backup place state');
+  }
+}
+
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export function clockText(window: string): string {
+  const [h, m] = window.split(':').map(Number) as [number, number];
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+/** "Every night, 03:00"; p is in the viewer's own zone (policyIn). */
+export function cadenceText(p: Pick<BackupPolicyDto, 'paused' | 'cadence' | 'weekday' | 'window'>): string {
+  if (p.paused) return 'Only when I ask';
+  return `${p.cadence === 'weekly' ? `Every ${WEEKDAYS[p.weekday]}` : 'Every night'}, ${clockText(p.window)}`;
+}
+export function keepText(r: BackupRetentionDto): string {
+  return KEEP_PRESETS.find((k) => k.id === keepPresetOf(r))?.label ?? 'My own numbers';
+}
+
+const isOn = (a: Pick<BackupAppDto, 'eligible' | 'policy'>) => a.eligible && a.policy.enabled;
+const didFail = (a: Pick<BackupAppDto, 'lastRun'>) => a.lastRun?.state === 'failed' || a.lastRun?.state === 'partial';
+
+/** The end of an app's row: when its last backup was, or why there is none. */
+export function appState(a: BackupAppDto, live: BackupActivityDto | undefined, paused: boolean, now = new Date()): RowState {
+  if (live) return { text: live.phase === 'queued' ? 'Waiting its turn' : live.phase === 'cold' ? 'Paused for the last pass' : `Copying, ${live.percent ?? 0}%` };
+  if (!isOn(a)) return { text: 'Not backed up', warn: true };
+  const last = a.lastRun;
+  if (last?.state === 'running') return { text: 'Running' };
+  if (last && last.state !== 'succeeded') return { text: runLabel(last), warn: true };
+  if (a.lastSuccessAt) return { text: whenText(a.lastSuccessAt, now) };
+  return { text: paused || !a.nextAt ? 'No backup yet' : `First one ${soonText(a.nextAt, now)}`, warn: true };
+}
+/** Under an app's name: only what a person should know. */
+export function appNote(a: BackupAppDto): string | null {
+  if (!a.eligible) return a.reason ? a.reason.split('. ')[0]! : null;
+  if (!a.policy.enabled) return null;
+  return [didFail(a) || a.lastRun?.state === 'skipped' ? a.lastRun!.message : null, notIncludedText(a)].filter(Boolean).join(' ') || null;
+}
+/** Apps that need a look first, then the ones that are backed up, then the rest. */
+export function sortBackupApps(apps: readonly BackupAppDto[]): BackupAppDto[] {
+  const rank = (a: BackupAppDto) => (isOn(a) ? (didFail(a) ? 0 : 1) : a.eligible ? 2 : 3);
+  return [...apps].sort((x, y) => rank(x) - rank(y)); // the sort is stable
+}
+
+/** The line under the name of the page: how the backups stand, and when the next one starts. */
+export function backupsLead(o: Pick<BackupsOverviewDto, 'targets' | 'apps' | 'policy' | 'activity'>, now = new Date()): RowState {
+  const live = o.activity.filter((a) => BACKUP_PHASES.has(a.phase));
+  if (live.length) return { text: `Backing up ${(live.find((a) => a.phase !== 'queued') ?? live[0]!).name}. Apps keep running until their last pass.` };
+  if (!o.targets.length) return { text: 'Nothing is backed up yet. Start with a place: a disk, cloud storage or another computer.', warn: true };
+  const on = o.apps.filter(isOn);
+  if (!on.length) return { text: 'No app is backed up yet. Turn it on for every app, or open one app below.', warn: true };
+  const nextAt = on.flatMap((a) => (a.nextAt ? [a.nextAt] : [])).sort()[0];
+  const next = o.policy.paused ? 'Nothing starts by itself.' : nextAt ? `The next one starts ${soonText(nextAt, now)}.` : '';
+  const say = (...parts: string[]) => parts.filter(Boolean).join(' ');
+  const failing = on.filter(didFail);
+  if (failing.length) return { text: say(`${failingHeadline(failing.map((a) => a.lastRun!.state))}: ${failing.map((a) => a.name).join(', ')}.`, next), warn: true };
+  const never = on.filter((a) => !a.lastSuccessAt);
+  if (never.length) return { text: say(`No backup yet of ${never.map((a) => a.name).join(', ')}.`, next), warn: true };
+  const lastAt = on.map((a) => a.lastSuccessAt!).sort().at(-1)!;
+  const all = on.length === o.apps.length;
+  const who = all ? (on.length > 1 ? `All ${on.length} apps are` : `${on[0]!.name} is`) : `${on.length} of ${o.apps.length} apps ${on.length === 1 ? 'is' : 'are'}`;
+  return { text: say(`${who} backed up${upToDateText(on).slice('Up to date'.length)}.`, `Last: ${low(whenText(lastAt, now))}.`, next) };
 }
 
 // ---- a folder on a mounted drive, for places whose package asks for one (type: folder)
