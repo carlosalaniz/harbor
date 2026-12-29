@@ -12,7 +12,10 @@ import { engineOrThrow, type OpRun } from '../op-run.js';
 import { readSecrets, generateLogin } from './secrets.js';
 import { renderAndValidate } from './render.js';
 import { runAfterStartHook, checkReadiness } from './ready.js';
-import { upAndRecord } from './containers.js';
+import { createStopped, upAndRecord } from './containers.js';
+import { spaceTailnetText } from '../../planner/space-connection.js';
+import { spaceDecides, spaceRule } from '../space-members.js';
+import { TAILNET_POLICY_ACTOR } from '../tailnet-all.js';
 import { basicSecretIdFor, caddyRoutesFromState, caddyLanConsole, caddyLanHttps } from '../caddy-routes.js';
 
 // The addresses of an app: publish, withdraw, bring back after Remove, and choose the main one.
@@ -46,6 +49,11 @@ export async function restoreExposures(run: OpRun, op: OperationRow, inst: Insta
     const label = exposureUrl(x);
     try {
       if (!alloc) throw new Error(`endpoint ${x.endpointId} no longer exists`);
+      const space = x.via === 'tailnet' ? spaceRule(run.ctx, inst.id) : null;
+      if (space?.tailnet === 'off') {
+        run.event(op, 'publishing', `${label} stays off: ${spaceTailnetText(space.name, 'off')} (it comes back when the space no longer decides)`);
+        continue;
+      }
       let port = x.port;
       if (x.via === 'tailnet') {
         tailnetUp ??= await run.ctx.tailscale.status().then((st) => st?.ready === true, () => false);
@@ -100,6 +108,9 @@ export async function expose(run: AddressRun, op: OperationRow, plan: PlanRow, i
   const { repo, ids } = run.ctx;
   const x = plan.proposal.exposure;
   if (!x) throw new HarborError('STATE_CHANGED', 'plan carries no exposure');
+  // decision 355: the space may have changed since the review
+  const space = x.via === 'tailnet' ? spaceRule(run.ctx, inst.id) : null;
+  if (space?.tailnet === 'off') throw spaceDecides(space, inst.name, 'tailnet');
   run.phase(op, 'applying', 'publishing', `publishing ${exposureUrl(x)} via ${x.via}`);
   const alloc = inst.endpoints.find((a) => a.id === x.endpointId);
   if (!alloc) throw new HarborError('STATE_CHANGED', `endpoint ${x.endpointId} is not allocated`);
@@ -160,6 +171,7 @@ export async function expose(run: AddressRun, op: OperationRow, plan: PlanRow, i
     repo.updateExposure(exposureId, { state: 'degraded', observedAt: now, note: `not reachable yet: ${last.error ?? `HTTP ${last.status}`}. ${x.via === 'proxy' ? 'Check your proxy forwards this hostname to this machine (from inside your network the domain may not loop back; try it from outside).' : x.via === 'public' ? 'Check the DNS record and that ports 80/443 reach this host; Harbor keeps re-checking.' : 'Check tailnet HTTPS certificates; Harbor keeps re-checking.'}` });
     run.event(op, 'checking', `${check.url} not reachable yet (${last.error ?? `HTTP ${last.status}`}); exposure recorded as degraded and re-checked periodically`);
   }
+  if (x.via === 'tailnet' && plan.actor !== TAILNET_POLICY_ACTOR) run.ctx.service.tailnetAll.operatorChanged(inst.id, x.endpointId, true, x.makePrimary);
   await run.hookAfterAddressChange(op, inst);
   // Credentials appear once, in this operation's result; they are never in DTOs or logs afterwards.
   run.opResult = { exposureId, url, exposureState: last.ok ? 'active' : 'degraded', ...(credentials ? { credentials, credentialsLabel: `Basic-auth login for ${url}` } : {}) };
@@ -259,6 +271,11 @@ async function applyPrimary(run: AddressRun, op: OperationRow, inst: InstanceRow
   const values = readSecrets(pkg, dirs.secrets, sink);
   const file = await renderAndValidate(run, op, pkg, identity, inst, dirs.runtime, values, primary);
   const inv = { projectDir: dirs.runtime, projectName: identity.project, file };
+  if (inst.desired !== 'running') {
+    run.event(op, 'reconfiguring', `${inst.name} is stopped: its containers are created again with the new address, not started`);
+    await createStopped(run, op, inv, identity, inst);
+    return;
+  }
   run.event(op, 'reconfiguring', 'recreating containers whose configuration changed (same volumes, secrets and ports)');
   repo.updateInstance(inst.id, { runtime: 'starting' });
   const containers = await upAndRecord(run, op, inv, identity, inst);

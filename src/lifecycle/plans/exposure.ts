@@ -8,6 +8,7 @@ import { exposureUrl, mainPublicExposure } from '../../exposure/urls.js';
 import { retainedExposures } from '../retained-exposures.js';
 import { instanceDir, loadReleaseSnapshot, readLoginChoices } from '../instance-dir.js';
 import { TAILNET_POLICY_ACTOR } from '../tailnet-all.js';
+import { spaceDecides, spaceRule } from '../space-members.js';
 import type { PlanHost } from './host.js';
 import { exposureTarget } from './address.js';
 import { generatedLogin } from './login.js';
@@ -87,6 +88,11 @@ export async function exposurePlan(ctx: Ctx, service: PlanHost, req: Extract<Pla
     const plan: Omit<PlanRow, 'consumedOperationId'> = { id: ids.uuid(), actor, kind: 'reconfigure', instanceId: inst.id, proposal: base, expectedGeneration: inst.generation, createdAt: rfc3339(now), expiresAt };
     repo.insertPlan(plan);
     return service.plan(plan.id);
+  }
+  // decision 355: while the app's space decides about Tailscale, only Harbor's policy publishes or withdraws against it
+  if (req.via === 'tailnet' && actor !== TAILNET_POLICY_ACTOR) {
+    const space = spaceRule(ctx, inst.id);
+    if (space?.tailnet === (req.kind === 'expose' ? 'off' : 'on')) throw spaceDecides(space, inst.name, 'tailnet');
   }
   const endpointId = req.endpointId ?? meta.primaryEndpoint;
   const alloc = inst.endpoints.find((e) => e.id === endpointId);

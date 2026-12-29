@@ -63,7 +63,7 @@ export async function retryInstallPlan(ctx: Ctx, service: PlanHost, inst: Instan
   const links = retryLinks(ctx, service, manifest, inst, identity, orig);
   // a restore brings its settings, internet choice and login back itself
   const overrides = readSettingOverrides(config.stateDir, inst.id);
-  const internet = orig.restore ? null : plannedInstallInternet(manifest, inst.name, orig.internet?.choice ?? undefined, internetContext(ctx));
+  const internet = orig.restore ? null : plannedInstallInternet(manifest, inst.name, orig.internet?.choice ?? undefined, internetContext(ctx, inst.id));
   const warnings: string[] = [];
   let exposure: PlanProposal['exposure'];
   if (orig.exposure) {

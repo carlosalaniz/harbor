@@ -1124,9 +1124,31 @@ bottom bar as the *Alerts* tab, with the unread count on it.
 - Harbor refuses a shared space where two apps would answer to one name, or where an app's name equals a service
   name inside another app (e.g. an app called `db`): put that app in another space or keep the space unshared.
 - Turning sharing on or off, or moving an app, attaches or detaches the running containers live (nothing restarts).
+- **One connection setting for the whole space** (since 0.59.0). A space can decide two more things for all its apps, and
+  for every app you add later:
+
+  | Setting | Each app chooses (the default) | The space decides |
+  |---|---|---|
+  | **Way out to the internet** | what you set on each app | *Direct*, *Through the VPN* or *No internet* |
+  | **Open with Tailscale** | what you set on each app | *On*: every app gets a Tailscale address. *Off*: none has one |
+
+  - Harbor first says which apps change, which ones restart for a few seconds, and which ones cannot follow and why. It
+    asks for a yes when an app would reach more of the internet than now (from *No internet* to the VPN, or to
+    direct), or when your Tailscale devices could open an app they cannot open now.
+  - While the space decides, the app's page says so, and the setting cannot be changed there (`SPACE_DECIDES`). Your own
+    choice for the app is kept. It comes back when you set the space to *Each app chooses*, take the app out, or delete the
+    space.
+  - The stricter setting wins. *Send every app through the VPN* also covers a space that says *Direct*. An app that only
+    works through the VPN is never direct. An app that comes without internet access stays without it. To change that, take
+    it out of the space, choose on its page, and put it back.
+  - *Open with Tailscale: Off* also takes down a Tailscale address that is the app's main address. It comes back as the main
+    address later, but its port number can be a new one.
+  - Domains stay a choice per app. Whether apps open at home is one switch for the whole Harbor.
 - CLI: `harbor spaces`, `harbor spaces create Productivity --app erpnext --app open-webui`,
   `harbor spaces add|remove <space> <app…>`, `harbor spaces share <space>` (asks; `--yes` skips the question),
-  `harbor spaces unshare <space>`, `harbor spaces rename <space> <name>`, `harbor spaces delete <space>`.
+  `harbor spaces unshare <space>`, `harbor spaces rename <space> <name>`, `harbor spaces delete <space>`,
+  `harbor spaces internet <space> each|direct|vpn|offline`, `harbor spaces tailscale <space> each|on|off`. They say what
+  changes and ask when an app restarts or opens up; `--yes` skips the question.
 
 Two things still need root on the machine, once: installing Tailscale (`bootstrap --with-tailscale`) and the public proxy (`bootstrap --with-public-proxy`). Settings shows the exact command when they are missing.
 
@@ -1475,6 +1497,8 @@ Every app has an **Internet access** choice (decision 184):
   **Internet** row has the same choice (*Change*).
 - **Send every app through the VPN** (Settings → VPN → Apps): every app set to Direct goes through the VPN too;
   offline apps stay offline. There are no exceptions while it is on.
+- **All apps of a space**: a [space](#spaces-group-apps-optionally-on-one-shared-network-since-0460) can decide for its apps
+  (since 0.59.0).
 - **Kill switch**: an app that goes through the VPN never falls back to direct. While the VPN is not connected (or
   none is set up) it has no internet, and the bell says so after 5 minutes. Its DNS lookups go to the VPN's DNS
   server, through the tunnel, whatever resolver the app uses. Your own network (a NAS, a printer, the router) stays
@@ -1691,6 +1715,9 @@ Every app on Tailscale** (decisions 177, 197):
   install, or switch it off on the app's page while it installs.
 - **Keep one app off**: open the app → **Access** → switch **On Tailscale** off. If it has an address, the review
   withdraws it, and Harbor keeps the app off from then on. Switch it back on to let Harbor publish it again.
+- **A space can decide** (since 0.59.0) that its apps open with Tailscale, or never do, whatever this switch says. See
+  [Spaces](#spaces-group-apps-optionally-on-one-shared-network-since-0460). When Harbor cannot take an address down, a
+  notification says that the app still opens, and Harbor tries again every 5 minutes.
 - **If one fails** (no free port, Tailscale refused it), Harbor tries **once per start** of Harbor, shows
   it as *failed* in Remote access with the reason, and leaves one notification for that app. *Try again*
   in Remote access lets Harbor try once more at its next check (within seconds, once no other operation
@@ -1788,6 +1815,7 @@ internet:
 |---|---|
 | `PORT_CONFLICT` at plan/submit | Another listener or a retained instance holds the port. `ss -ltnp`, or remove/reinstall retained instances. Harbor never stops the other listener. |
 | `NAME_CONFLICT` | Pick another `--name`. |
+| `SPACE_DECIDES` | The app's space decides this setting. Change it on the space, set the space to *Each app chooses*, or take the app out of it. |
 | `PLAN_EXPIRED` (410) | Plans live 15 minutes. Create a new one. |
 | `PLAN_STALE` (409) | A newer app catalog (or a new upload of the package) arrived between the review and the moment Harbor started the change. Nothing was changed: the app runs as before (an install leaves nothing behind). Review the plan again; it now shows the new version. |
 | `IDEMPOTENCY_CONFLICT` | The key was used for another request, or the plan was already submitted; poll the returned operation id. |

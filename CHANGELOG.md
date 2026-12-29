@@ -33,8 +33,17 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - *Stop following…* (it was *Forget*) now asks first. The app and its data stay.
 - *+ Your own app* opens on GitHub. The page of your repositories is there before you add the first one.
 
+**Spaces**
+
+- A space can decide how all its apps reach the internet (direct, through the VPN, or not at all) and whether they open with
+  Tailscale. Apps you add later follow too. *Each app chooses* stays the default.
+- Harbor says first which apps change and which ones restart, and asks before an app gets more open.
+- Each app keeps its own choice underneath. It comes back when the space no longer decides.
+- New commands: `harbor spaces internet` and `harbor spaces tailscale`.
+
 **Also**
 
+- Taking down or changing the main address of a stopped app no longer starts that app.
 - **New space** asks for the name first, then the apps. A search box finds apps when you have many, the apps you chose
   stay on top, and the shared network is under *Advanced*.
 

@@ -30,6 +30,7 @@
   "SECRET_MISSING": {"exit":3,"http":409},
   "SETTING_INVALID": {"exit":2,"http":400},
   "SOURCE_REFUSED": {"exit":5,"http":422},
+  "SPACE_DECIDES": {"exit":3,"http":409},
   "STATE_CHANGED": {"exit":3,"http":409},
   "STATE_UNAVAILABLE": {"exit":4,"http":503},
   "TOKEN_NOT_ALLOWED": {"exit":5,"http":403},

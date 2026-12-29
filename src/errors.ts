@@ -13,6 +13,7 @@ export type ErrorCode =
   | 'DATA_MISSING'
   | 'SECRET_MISSING'
   | 'PERMISSION_REQUIRED'
+  | 'SPACE_DECIDES'
   | 'UNTRUSTED_SOURCE'
   | 'SOURCE_REFUSED'
   | 'KERNEL_MODULE_MISSING'
@@ -59,6 +60,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   DATA_MISSING: 409,
   SECRET_MISSING: 409,
   PERMISSION_REQUIRED: 409,
+  SPACE_DECIDES: 409,
   UNTRUSTED_SOURCE: 403,
   // 422, not 401/403: the console logs out on 401, and this is the repository refusing, not Harbor
   SOURCE_REFUSED: 422,
@@ -106,6 +108,7 @@ const EXIT_CODE: Record<ErrorCode, number> = {
   DATA_MISSING: 3,
   SECRET_MISSING: 3,
   PERMISSION_REQUIRED: 3,
+  SPACE_DECIDES: 3,
   UNTRUSTED_SOURCE: 3,
   SOURCE_REFUSED: 5,
   KERNEL_MODULE_MISSING: 4,
@@ -200,6 +203,7 @@ function defaultNextAction(code: ErrorCode): string {
     case 'DATA_MISSING': return 'Retained data is missing or replaced; investigate before continuing. Nothing was recreated.';
     case 'SECRET_MISSING': return 'A retained secret file is missing; restore it from your own backup. Nothing was regenerated.';
     case 'PERMISSION_REQUIRED': return 'Review the permissions the plan lists and approve with them accepted.';
+    case 'SPACE_DECIDES': return 'Change it on the space, set the space to Each app chooses, or take the app out of the space.';
     case 'UNTRUSTED_SOURCE': return 'Install it from the official app catalog, or turn on developer mode (Settings → Advanced access) if you trust where this package comes from.';
     case 'SOURCE_REFUSED': return 'Give Harbor an access token that can read this repository (harbor sources token <app> --token-stdin; API: token), then check again.';
     case 'KERNEL_MODULE_MISSING': return 'Install the kernel module package for the running kernel (sudo apt install linux-modules-extra-$(uname -r)), then try again.';

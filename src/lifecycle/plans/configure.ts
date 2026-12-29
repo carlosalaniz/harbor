@@ -13,6 +13,7 @@ import type { Ctx } from '../context.js';
 import { instanceDir, loadReleaseSnapshot, readResourceChoice, readSettingOverrides } from '../instance-dir.js';
 import type { PlanHost } from './host.js';
 import { internetContext } from './internet.js';
+import { spaceDecides, spaceRule } from '../space-members.js';
 import { resolveLinks, linkChanges } from './links.js';
 import { plannedLogin } from './login.js';
 
@@ -31,6 +32,8 @@ export async function configurePlan(ctx: Ctx, service: PlanHost, req: Extract<Pl
   // decision 180: setting values are checked here (they are not secret: the plan lists them as changes)
   const settingPlan = req.settings ? plannedConfigureSettings(pkg.manifest, readSettingOverrides(ctx.config.stateDir, inst.id), req.settings) : null;
   // decision 184: internet access (rules + the resolver rendered into its containers: a running app is re-created)
+  const space = req.internet !== undefined ? spaceRule(ctx, inst.id) : null;
+  if (space?.internet) throw spaceDecides(space, inst.name, 'internet');
   const access = ctx.egress?.access(inst);
   const internetPlan = req.internet !== undefined ? plannedConfigureInternet(packageInternet(pkg.manifest), access?.choice ?? null, req.internet, inst.name, { ...internetContext(ctx), running: inst.desired === 'running', requireVpn: packageRequiresVpn(pkg.manifest), unreadable: access?.unreadable === 'choice' }) : null;
   const loginPlan = req.login ? plannedLogin(ctx, pkg.manifest, inst, req.login) : null;

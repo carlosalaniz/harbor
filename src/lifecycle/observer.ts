@@ -23,6 +23,7 @@ import { HOME_NEXT_ACTION } from '../storage/home-layout.js';
 import { HomeWatch } from './home-guard.js';
 import { linkNameDrift } from './link-members.js';
 import { checkTailnetKey } from './tailnet-key.js';
+import { spaceRule } from './space-members.js';
 import type { LinkRow } from '../state/repo.js';
 import { appsLockedNotice, sealedHomeState, waitsForLogin } from './locked-apps.js';
 import { driveUnplugged, HOME_PURPOSE, HOME_ROLE, homeProblem, lostDriveNotice, realHost, setWaitingForDrive, waitingForDrive } from './drive-guard.js';
@@ -748,6 +749,8 @@ export class Observer {
     for (const e of tailnet) {
       const inst = this.ctx.repo.instance(e.instanceId);
       if (!inst || inst.activeOperationId) continue;
+      // decision 355: its space keeps it off Tailscale and the policy is about to withdraw this one: never serve it again
+      if (spaceRule(this.ctx, inst.id)?.tailnet === 'off') continue;
       const alloc = inst.endpoints.find((x) => x.id === e.endpointId);
       // decision 196: through the loopback relay; addresses published before 0.42.0 are moved onto it just below
       const target = tailnetServeTarget(alloc?.hostPort ?? e.port);

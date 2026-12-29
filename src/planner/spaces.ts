@@ -1,4 +1,6 @@
 import { LABELS, PRODUCT } from '../naming.js';
+import type { InternetMode, SpaceTailnet } from '../contracts/api.js';
+import { isInternetMode } from '../egress/rules.js';
 
 // Spaces (decision 202): pure naming and conflict rules. A space with `shared` on puts every container of its
 // apps on one internal network, under only the names Harbor gives (the runner attaches them, never Compose):
@@ -16,6 +18,19 @@ export interface SpaceDoc {
   name: string;
   shared: boolean;
   apps: string[]; // instance ids, in the order they were added
+  // decision 355: what counts for every app of the space; null (absent in the stored doc) = each app chooses
+  internet: InternetMode | null;
+  tailnet: SpaceTailnet | null;
+}
+// As stored: a doc from before 0.59.0 has neither.
+export type StoredSpace = Omit<SpaceDoc, 'internet' | 'tailnet'> & { internet?: unknown; tailnet?: unknown };
+
+// A value this Harbor does not know (written by a newer one) is never read as open.
+export function spaceInternetOf(v: unknown): InternetMode | null {
+  return v === null || v === undefined ? null : isInternetMode(v) ? v : 'offline';
+}
+export function spaceTailnetOf(v: unknown): SpaceTailnet | null {
+  return v === null || v === undefined ? null : v === 'on' ? 'on' : 'off';
 }
 
 export interface SpaceMember {
@@ -92,10 +107,12 @@ export function checkSpaceName(name: string): string | null {
 
 // Normalise a stored doc: drop apps that no longer exist and apps listed twice (an app is in at most one space; the
 // first space that lists it keeps it).
-export function normaliseSpaces(items: readonly SpaceDoc[], exists: (instanceId: string) => boolean): SpaceDoc[] {
+export function normaliseSpaces(items: readonly StoredSpace[], exists: (instanceId: string) => boolean): SpaceDoc[] {
   const seen = new Set<string>();
   return items.map((s) => ({
     ...s,
+    internet: spaceInternetOf(s.internet),
+    tailnet: spaceTailnetOf(s.tailnet),
     apps: s.apps.filter((a) => {
       if (!exists(a) || seen.has(a)) return false;
       seen.add(a);
