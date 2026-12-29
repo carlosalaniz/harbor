@@ -14,6 +14,15 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - *Every app on Tailscale*, *Apps on Tailscale* and Harbor's own Tailscale address are together in Settings → Remote access.
 - To add a domain: **Change** → *Add an address…*.
 
+**Your repositories** (App Store)
+
+- One row per app, with its state in plain words, one choice for new commits (*Ask me* or *Install by itself*) and one
+  **⋯** menu for everything else. A search box appears when the list is long.
+- Apps that still use a pasted token can be switched to your GitHub sign-in, all at once. An app that GitHub refuses keeps
+  its token and is named. Tokens still work, also for other git hosts.
+- *Stop following…* (it was *Forget*) now asks first. The app and its data stay.
+- *+ Your own app* opens on GitHub. The page of your repositories is there before you add the first one.
+
 ## Unreleased (0.58.0)
 
 **Look at these before you update**

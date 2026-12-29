@@ -82,7 +82,7 @@ export class PackageSources {
       try {
         b = unwrapSecretForMachine(wrapped, mk);
       } catch {
-        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Token.');
+        throw credentialLost('the access token of this repository', 'Type a token again: harbor sources token <app> --token-stdin, or App Store → Your repositories → Change the sign-in.');
       }
       try {
         return { token: b.toString('utf8') };
@@ -227,7 +227,7 @@ export class PackageSources {
     validateGitSourceInput(s.url, ref, s.subpath);
     if (ref === s.ref) return this.sourceDto(s);
     if (this.ctx.repo.packageSources().some((o) => o.id !== id && o.url === s.url && o.ref === ref && (o.subpath ?? null) === (s.subpath ?? null))) {
-      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Forget that source first, or keep this one on its branch.' });
+      throw new HarborError('NAME_CONFLICT', `branch ${ref} of this repository is already another source`, { nextAction: 'Stop following that one first, or keep this one on its branch.' });
     }
     const auth = this.sourceAuth(id);
     const head = await this.ctx.git.head(s.url, ref, auth);

@@ -2631,34 +2631,216 @@ button.vital:hover {
   padding: 0 5px;
 }
 
-/* ---- git sources on the Store page ---- */
-.git-sources {
-  margin-top: 18px;
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
+/* ---- App Store → Your repositories ---- */
+.repos {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  container-type: inline-size;
 }
-.git-sources h2 {
-  margin: 0 0 8px;
-  font-size: 15px;
+.repos-title {
+  flex: 1 1 280px;
+  min-width: 0;
 }
-.git-sources li {
-  padding: 6px 0;
+.repos-title h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
 }
-.git-sources label.row {
-  gap: 6px;
-  align-items: center;
+.repos-title h2:focus {
+  outline: none;
 }
-/* decision 211: the token form opens under its source, full width */
-.git-sources .source-token {
-  flex-basis: 100%;
-  gap: 8px;
-  align-items: flex-end;
-  padding: 8px 0 4px;
+.repos-title p,
+.repos-said,
+.repos-banner p,
+.repos form.stack > p,
+.repos-result p {
+  margin: 0;
 }
-.git-sources .source-token label {
+.repos-banner {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.repos-banner > div:first-child {
+  flex: 1 1 260px;
+}
+.repos-result {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.repos-result ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.repo-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.repo-table th {
+  text-align: left;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 12px 8px 0;
+}
+.repo-table td {
+  padding: 12px 12px 12px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.repo-table td:last-child {
+  padding-right: 0;
+}
+.repo-table td > .small {
+  display: block;
+}
+.repo-app > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.repo-app .appicon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+.btn.ghost.repo-name {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  justify-content: flex-start;
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: none;
+  text-align: left;
+  white-space: normal;
+}
+.btn.ghost.repo-name:hover {
+  text-decoration: underline;
+}
+.repo-app {
+  width: 24%;
+}
+.repo-state .dot {
+  margin-right: 3px;
+}
+.repo-state {
+  width: 26%;
+}
+.repo-auto {
+  width: 150px;
+}
+.repo-auto select {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.repo-do {
+  text-align: right;
+  white-space: nowrap;
+}
+.repo-do .btn {
+  vertical-align: middle;
+}
+.repo-do .menu-wrap {
+  display: inline-block;
+  margin-left: 8px;
+}
+.more-btn {
+  min-width: 40px;
+  justify-content: center;
+}
+.menu-pop.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.repo-choice {
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.repo-choice .small {
+  display: block;
+  font-weight: 400;
+}
+.menu-pop [role='menuitem']:not(.danger) {
+  color: var(--fg);
+}
+/* a phone, or whatever room the sidebar and the tray leave: one card per repository */
+@container (max-width: 860px) {
+  .repos .search {
+    flex: 1 1 200px;
+  }
+  .repo-table,
+  .repo-table tbody {
+    display: grid;
+    gap: 12px;
+  }
+  .repo-table thead {
+    display: none;
+  }
+  .repo-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+    align-items: center;
+    padding: 14px;
+    border-radius: var(--radius);
+    background: var(--card-2);
+  }
+  .repo-table td {
+    padding: 0;
+    border: 0;
+    width: auto;
+  }
+  .repo-follows,
+  .repo-state {
+    grid-column: 1 / -1;
+  }
+  .repo-do {
+    grid-area: 1 / 2;
+  }
+  .repo-auto {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+  }
+  .repo-auto::before {
+    content: 'New commits';
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .repo-auto select {
+    width: auto;
+  }
+}
+/* a wide card: what it follows and its state side by side */
+@container (min-width: 520px) and (max-width: 860px) {
+  .repo-table tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .repo-follows {
+    grid-column: 1;
+  }
+  .repo-state {
+    grid-column: 2;
+  }
 }
 
 /* ---- the official catalog line at the bottom of the Store (decision 158) ---- */

@@ -22,7 +22,7 @@ a cloud relay for remote access (Harbor's remote path is the tailnet), hidden "e
 ```
 Sidebar (desktop) / bottom tabs (phone)
 ├── Home        system strip · installed apps grid (tiles) · attention list (needs action / degraded)
-├── App Store   search · category chips · cards (icon, name, tagline) · install page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · sections *Apps / Backup places / Your repositories* · catalog line + refresh icon under the title (decision 164)
+├── App Store   search · category chips · cards (icon, name, tagline) · install page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · sections *Apps / Backup places / Your repositories* (a table, one "⋯" menu per row; cards when it is narrow) · catalog line + refresh icon under the title (decision 164)
 ├── Who can open my apps  three cards (home network, Tailscale, internet) · search by app or address · one table: app, Home, Tailscale, Internet, Asks for, Change/Fix, problems first (`#/publishing`; replaces the groups of decision 189 and Settings → Who can reach my apps)
 ├── Platform    Docker, Cockpit, Portainer, Tailscale, Proxy cards with real state, links and the exact next step
 └── Settings    session, version, installation id, access instructions (SSH forward line), theme
