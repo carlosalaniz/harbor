@@ -66,6 +66,8 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 
 **Spaces**
 
+- *Space settings*, a button in the open folder: the name, the apps, one connection for all of them, and *Delete this
+  space*. **−** takes an app out, *Add apps* puts more in.
 - A space can decide how all its apps reach the internet (direct, through the VPN, or not at all) and whether they open with
   Tailscale. Apps you add later follow too. *Each app chooses* stays the default.
 - Harbor says first which apps change and which ones restart, and asks before an app gets more open.

@@ -233,7 +233,7 @@ describe('the connection settings of a space', () => {
 
   it('no VPN set up: the preview says what that means', async () => {
     await h.api.expect(200, 'DELETE', '/v1/vpn');
-    expect((await preview({ name: 'x', apps: [ids['plain']], internet: 'vpn' })).warnings).toEqual(['No VPN is set up: plain has no internet until you add one in Settings → VPN and private links.']);
+    expect((await preview({ name: 'x', apps: [ids['plain']], internet: 'vpn' })).warnings).toEqual(['No VPN is set up: an app that goes through it has no internet until you add one in Settings → VPN and private links.']);
     expect(await spaces()).toEqual([]);
   });
 });

@@ -6,7 +6,8 @@ import { CheckPassphrasePanel, MovePanel, PassphrasePanel, RevealSecretsDialog, 
 import { fmtBytes, fmtTime, updateLine } from '../format';
 import { InfoRow, RowGroup, SwitchRow } from '../rows';
 import { useSpaceMove, spaceOf } from '../space-move';
-import { SpaceDialog } from '../Spaces';
+import { NewSpaceDialog } from '../Spaces';
+import { SpaceWindow } from '../SpaceWindow';
 import type { Action, Console } from '../store';
 import { UPDATE_NOTE, UpdateWait, updateWaits } from '../update-backup';
 
@@ -265,8 +266,8 @@ export function SpacePage({ c, inst, name, onBack }: PageProps & { c: Console; n
       )}
       <div className="row end window-do">
         {space && (
-          <button className="btn" onClick={() => setEditing(true)} aria-label={`Edit space ${space.name}`}>
-            Edit {space.name}…
+          <button className="btn" onClick={() => setEditing(true)}>
+            Settings of {space.name}…
           </button>
         )}
         <button className="btn" onClick={() => setMaking(true)}>
@@ -313,7 +314,8 @@ export function SpacePage({ c, inst, name, onBack }: PageProps & { c: Console; n
         </section>
       )}
       {question}
-      {(editing || making) && <SpaceDialog c={c} space={making ? null : space} {...(making ? { startWith: [inst.id] } : {})} onClose={() => (setEditing(false), setMaking(false))} />}
+      {editing && space && <SpaceWindow c={c} space={space} from={name} onBack={() => setEditing(false)} onClose={() => setEditing(false)} />}
+      {making && <NewSpaceDialog c={c} startWith={[inst.id]} onClose={() => setMaking(false)} />}
     </Dialog>
   );
 }

@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, openRow, test } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
-import { ADMIN, aboutInStore, addOwnApp, approve, clearTray, dismissRecovery, folderTile, homeMenu, installFromStore, login, openFolder, storeTile, appPage, appSettings, appWindow, trayDone, withoutPassword } from './helpers.js';
+import { ADMIN, aboutInStore, addOwnApp, approve, clearTray, deleteSpace, dismissRecovery, folderTile, homeMenu, installFromStore, login, openFolder, storeTile, appPage, appSettings, appWindow, trayDone, withoutPassword } from './helpers.js';
 import { fakeControl, PORT_2 } from './halves.js';
 
 // Half 2 of the console's tests (halves.ts): permissions and options of an app, the queue, Tailscale and the VPN,
@@ -889,10 +889,7 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   await expect(app).toHaveCount(0);
   await expect(group).toBeVisible();
   // delete: the apps stay installed and go back to the main grid
-  await group.getByRole('button', { name: 'Edit space Productivity', exact: true }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit Productivity' });
-  await edit.getByRole('button', { name: 'Delete space', exact: true }).click();
-  await edit.getByRole('button', { name: 'Delete Productivity? Apps stay installed', exact: true }).click();
+  await deleteSpace(page, group, 'Productivity');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(tile).toHaveCount(0);
   await expect(loose).toHaveCount(before);
@@ -946,17 +943,16 @@ test('0.59.0: New space — a name, then the apps with a search box; Back keeps 
   await expect(first.getByRole('button', { name: 'Next: choose apps', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
   // rename, then delete
-  await openFolder(page, 'Evenings');
-  await page.getByRole('button', { name: 'Edit space Evenings', exact: true }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit Evenings' });
-  await edit.getByRole('button', { name: 'Rename', exact: true }).click();
-  await edit.getByLabel('Name of the space', { exact: true }).fill('Weekends');
-  await edit.getByRole('button', { name: 'Done', exact: true }).click();
-  await edit.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Weekends', exact: true })).toBeVisible(); // the open folder has its new name
-  await page.getByRole('button', { name: 'Edit space Weekends', exact: true }).click();
-  await page.getByRole('button', { name: 'Delete space', exact: true }).click();
-  await page.getByRole('button', { name: 'Delete Weekends? Apps stay installed', exact: true }).click();
+  const folder = await openFolder(page, 'Evenings');
+  await folder.getByRole('button', { name: 'Space settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+  await settings.locator('[data-row="name"]').click();
+  await settings.getByLabel('Name of the space', { exact: true }).fill('Weekends');
+  await settings.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(settings.locator('[data-row="name"]')).toContainText('Weekends');
+  await expect(settings.locator('[data-row="name"]')).toBeFocused();
+  await settings.getByRole('button', { name: 'Back to Weekends' }).click(); // the open folder has its new name
+  await deleteSpace(page, page.getByRole('dialog', { name: 'Weekends', exact: true }), 'Weekends');
   await expect(folderTile(page, 'Weekends')).toHaveCount(0);
 });
 
@@ -1002,6 +998,7 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
   const inSpace = page.getByRole('list', { name: 'Apps in Dragged' }).locator('.icon-tile.instance');
   // into the space
   const name = (await loose.first().getAttribute('data-instance'))!;
+  const title = (await loose.first().locator('.icon-label').textContent())!;
   await drag(loose.first(), tileOf);
   await expect(tileOf.getByRole('button')).toHaveAccessibleName('Dragged, 1 app');
   await openFolder(page, 'Dragged');
@@ -1031,18 +1028,19 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
   await expect(open.getByText(/No apps here yet/)).toBeVisible();
   await expect(page.locator(`.icons[aria-label="Installed apps"] .icon-tile[data-instance="${name}"]`)).toHaveCount(1);
   // a shared space: the drop asks, Cancel leaves the app where it was, Move puts it in
-  await open.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
-  const edit = page.getByRole('dialog', { name: 'Edit Dragged' });
-  await edit.getByText('Advanced: let these apps talk to each other', { exact: true }).click();
-  await edit.getByRole('checkbox', { name: /Share a network/ }).check();
-  await edit.getByRole('checkbox', { name: 'I understand, share the network', exact: true }).check();
-  await edit.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(edit).toBeHidden();
+  await open.getByRole('button', { name: 'Space settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+  await settings.getByRole('checkbox', { name: 'Talk to each other', exact: true }).click();
+  await expect(settings.getByRole('note')).toContainText('databases included'); // the warning comes before the button
+  await settings.getByRole('button', { name: 'Let these apps talk to each other', exact: true }).click();
+  await expect(settings.getByRole('checkbox', { name: 'Talk to each other', exact: true })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(open).toHaveCount(0);
   const tile = page.locator(`.icons[aria-label="Installed apps"] .icon-tile[data-instance="${name}"]`);
   await drag(tile, tileOf);
-  const ask = page.getByRole('dialog', { name: `Move ${name} into Dragged?` });
+  const ask = page.getByRole('dialog', { name: `Move ${title} into Dragged?` });
   await expect(ask.getByRole('note')).toContainText('databases included');
   await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(ask).toBeHidden();
@@ -1053,10 +1051,83 @@ test('decision 210: drag an app onto a space and back out; a drop into a shared 
   await openFolder(page, 'Dragged');
   await expect(inSpace).toHaveCount(1);
   // clean up: the app goes back to the main grid
-  await open.getByRole('button', { name: 'Edit space Dragged', exact: true }).click();
-  await edit.getByRole('button', { name: 'Delete space', exact: true }).click();
-  await edit.getByRole('button', { name: 'Delete Dragged? Apps stay installed', exact: true }).click();
+  await deleteSpace(page, open, 'Dragged');
   await expect(tileOf).toHaveCount(0);
+});
+
+test('decision 359: space settings — apps in and out, one internet setting for all, and what a change does is said before it is made', async ({ page }) => {
+  await login(page);
+  const loose = page.locator('.icons[aria-label="Installed apps"] .icon-tile.instance');
+  await expect.poll(() => loose.count()).toBeGreaterThanOrEqual(2);
+  const id = (await loose.nth(0).getAttribute('data-instance'))!;
+  const [one, two] = [(await loose.nth(0).locator('.icon-label').textContent())!, (await loose.nth(1).locator('.icon-label').textContent())!];
+  await homeMenu(page, 'New space');
+  await page.getByLabel('Name of the space', { exact: true }).fill('Quiet');
+  await page.getByRole('button', { name: 'Next: choose apps', exact: true }).click();
+  await page.getByRole('button', { name: 'Create space', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const folder = await openFolder(page, 'Quiet');
+  // Add app in the folder opens the settings on the list of apps
+  await folder.getByRole('button', { name: 'Add app', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+  const save = settings.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled(); // nothing chosen yet
+  await settings.getByRole('group', { name: 'Apps' }).locator('label', { hasText: one }).first().click();
+  await settings.getByRole('group', { name: 'Apps' }).locator('label', { hasText: two }).first().click();
+  await save.click();
+  const apps = settings.getByRole('list', { name: 'Apps in Quiet' });
+  await expect(apps.getByRole('button', { name: / out of Quiet$/ })).toHaveCount(2);
+  // one setting for all: it names the apps and what happens to them before the button does it
+  const wayOut = settings.locator('[data-row="internet"]');
+  await expect(wayOut).toContainText('Each app chooses');
+  await wayOut.click();
+  const use = settings.getByRole('button', { name: 'Take this space offline', exact: true });
+  await settings.getByRole('radio', { name: 'Offline', exact: true }).check();
+  const effect = settings.getByRole('list', { name: 'What changes' });
+  await expect(effect).toContainText('2 apps change and restart for a few seconds');
+  await expect(effect).toContainText(one);
+  await use.click();
+  await expect(wayOut).toContainText('Offline');
+  await expect(wayOut).toBeFocused();
+  // the app says who decides
+  await settings.getByRole('button', { name: 'Back to Quiet' }).click();
+  await expect(settings).toHaveCount(0);
+  await expect(folder).toBeVisible();
+  const app = await appSettings(page, id);
+  await expect(app.locator('[data-row="wayout"]')).toContainText('Offline');
+  await app.locator('[data-row="wayout"]').click();
+  await expect(app).toContainText('The space Quiet decides this for all its apps.');
+  await app.getByRole('button', { name: 'Close dialog' }).click();
+  // taking an app out opens it to the internet again: that is a question
+  await folder.getByRole('button', { name: 'Space settings', exact: true }).click();
+  await apps.getByRole('button', { name: `Take ${one} out of Quiet`, exact: true }).click();
+  await expect(settings.getByRole('heading', { name: `Take ${one} out of Quiet?`, exact: true })).toBeVisible();
+  await expect(effect).toContainText('More of the internet than now');
+  await settings.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(apps.getByRole('button', { name: / out of Quiet$/ })).toHaveCount(2);
+  await apps.getByRole('button', { name: `Take ${one} out of Quiet`, exact: true }).click();
+  await settings.getByRole('button', { name: `Take out ${one}`, exact: true }).click();
+  await expect(apps.getByRole('button', { name: / out of Quiet$/ })).toHaveCount(1);
+  // so is dragging or moving it in from Home: the menu of its icon asks the same
+  await settings.getByRole('button', { name: 'Close dialog' }).click(); // the cross closes both windows
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.locator(`.icon-tile[data-instance="${id}"]`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /^Move to a space/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Quiet', exact: true }).click();
+  const ask = page.getByRole('dialog', { name: `Move ${one} into Quiet?`, exact: true });
+  await expect(ask.getByRole('list', { name: 'What changes' })).toContainText(`1 app changes and restarts for a few seconds: ${one}`);
+  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(folderTile(page, 'Quiet').getByRole('button')).toHaveAccessibleName('Quiet, 1 app');
+  // the same for Tailscale
+  await openFolder(page, 'Quiet');
+  await folder.getByRole('button', { name: 'Space settings', exact: true }).click();
+  await settings.locator('[data-row="tailnet"]').click();
+  await settings.getByRole('radio', { name: 'Off', exact: true }).check();
+  await settings.getByRole('button', { name: 'Keep this space off Tailscale', exact: true }).click();
+  await expect(settings.locator('[data-row="tailnet"]')).toContainText('Off');
+  await page.keyboard.press('Escape');
+  await deleteSpace(page, folder, 'Quiet');
+  await expect(folderTile(page, 'Quiet')).toHaveCount(0);
 });
 
 test('Home with many apps: folders first, one button for what needs you, and the first icons are on the screen', async ({ page }) => {
