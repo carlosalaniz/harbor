@@ -1010,7 +1010,7 @@ label.small {
   transition: transform 0.2s var(--ease);
 }
 .switch input:checked + .switch-track {
-  background: var(--ok);
+  background: var(--accent-fill);
 }
 .switch input:checked + .switch-track::after {
   transform: translateX(16px);

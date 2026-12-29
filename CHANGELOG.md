@@ -12,7 +12,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - Settings is one list. Each row opens its own page, and *‹ Settings* goes back. The grey words say how it is now: the last
   backup, the free space, the version.
 - *Platform* is now part of Settings → Machine and updates, next to updates, *Restart* and *Shut down*.
-- Everything about reaching your apps is under *Who can open my apps*: At home, Tailscale, Internet, Allowed addresses.
+- Everything about reaching your apps is under *Who can open my apps*: At home, Tailscale and Internet.
 - New names: *Disks* (was Storage), *Look* (Appearance), *Logs* (Troubleshoot), *Terminal and commands* (Advanced access),
   *Messages to your phone* (Notifications in Settings). *Recovery key*, *Scripts and AI agents* and *Developer mode* have
   their own row. The search finds the old names, and old addresses lead to the new pages.
@@ -45,7 +45,10 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 - A search box finds an app by its name, its domain or any other address.
 - Problems come first, in plain words (*The domain does not point here*). **Fix** opens the app's page, which says what to do.
 - *Every app on Tailscale*, *Apps on Tailscale* and Harbor's own Tailscale address are together in Who can open my apps → Tailscale.
-- To add a domain: **Change** → *Add an address…*.
+- To add a domain: **Change** → *Add an address…*. The words are now *Add an address* and *Remove the address*, everywhere.
+- The pages *At home*, *Tailscale*, *Internet* and *Who may come in* (was *Allowed addresses*) are new. Click a domain to see
+  if it works, which DNS record it needs and which app it opens.
+- Harbor asks before it disconnects from Tailscale, because you may be using it at that moment.
 
 **App Store**
 
