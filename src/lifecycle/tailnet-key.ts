@@ -16,7 +16,7 @@ export async function checkTailnetKey(ctx: Ctx): Promise<void> {
     kind: 'tailnet-key-expiring',
     severity: left > 0 ? 'warning' : 'error',
     title: left > 0 ? `Tailscale signs this machine out on ${day}` : `Tailscale signed this machine out on ${day}`,
-    body: `${left > 0 ? 'After that, ' : ''}Harbor and your apps do not answer at their Tailscale addresses until this machine is signed in again. ${left > 0 ? 'To avoid it, open the Tailscale admin console, find this machine and choose Disable key expiry.' : 'Sign in again in Settings → Remote access.'}`,
+    body: `${left > 0 ? 'After that, ' : ''}Harbor and your apps do not answer at their Tailscale addresses until this machine is signed in again. ${left > 0 ? 'To avoid it, open the Tailscale admin console, find this machine and choose Disable key expiry.' : 'Sign in again in Who can open my apps → Tailscale.'}`,
     dedupeKey: KEY,
   });
 }

@@ -11,7 +11,7 @@ export interface PlainError {
 
 const DISK_FULL: { when: RegExp; say: PlainError } = {
   when: /no space left on device|ENOSPC|disk quota exceeded/i,
-  say: { message: 'The disk is full.', fix: 'Free some space (Settings → Storage shows what uses it).' },
+  say: { message: 'The disk is full.', fix: 'Free some space (Settings → Disks shows what uses it).' },
 };
 const RULES: { when: RegExp; say: PlainError }[] = [
   DISK_FULL,

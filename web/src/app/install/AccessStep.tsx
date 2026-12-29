@@ -52,7 +52,7 @@ export function AccessStep({ item, sectionId, addr, mainChoices, mainSel, setMai
           {reachLine ? <p className="muted small url">{reachLine}</p> : null}
           {addr && !addr.tailnet ? (
             <p className="muted small">
-              Tailscale is not connected. <a href="#/settings/remote" onClick={onClose}>Connect it</a> to reach your apps from anywhere.
+              Tailscale is not connected. <a href="#/publishing/tailscale" onClick={onClose}>Connect it</a> to reach your apps from anywhere.
             </p>
           ) : null}
         </div>
@@ -68,10 +68,10 @@ export function AccessStep({ item, sectionId, addr, mainChoices, mainSel, setMai
             {item.name} needs HTTPS: browsers block what it needs on a plain http:// address. Set up secure addresses on this machine, or connect Tailscale. Then come back and install it.
           </p>
           <p className="row wrap">
-            <a className="btn small" href="#/settings/network" onClick={onClose}>
+            <a className="btn small" href="#/publishing/home" onClick={onClose}>
               Set up secure addresses
             </a>
-            <a className="btn small ghost" href="#/settings/remote" onClick={onClose}>
+            <a className="btn small ghost" href="#/publishing/tailscale" onClick={onClose}>
               Connect Tailscale
             </a>
           </p>

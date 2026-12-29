@@ -10,7 +10,7 @@ New here? Start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the dev loops, w
 A self-hosted application manager ("a private cloud for humans", Umbrel/HexOS-like but simpler):
 one Ubuntu 24.04 x86-64 machine, one administrator, apps installed from a catalog of **data-only
 packages** (manifest + Compose subset pinned by image digest), a React console (launcher home screen,
-App Store, Who can open my apps, Platform, Settings), and a `harbor` CLI against the same local API.
+App Store, Who can open my apps, Notifications, Settings), and a `harbor` CLI against the same local API.
 The official apps live in their own repo, **carlosalaniz/harbor-apps** (decision 158): its CI publishes
 a catalog bundle as a GitHub release; the daemon downloads it over HTTPS, checks its signature (`catalog.json.sig`,
 Harbor's release key, decision 168) and its integrity, and swaps it in at runtime, and every Harbor release tarball

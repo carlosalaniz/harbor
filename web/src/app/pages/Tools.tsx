@@ -35,7 +35,8 @@ const BLURB: Record<string, string> = {
   portainer: 'Docker console with full Docker authority. Has its own admin account.',
 };
 
-export function Platform({ c }: { c: Console }) {
+// The tools behind Harbor, part of Settings → Machine and updates (until 0.58 a page of its own, Platform)
+export function Tools({ c }: { c: Console }) {
   const { data } = c;
   const [advanced, setAdvanced] = useState<boolean>(() => readAdvancedAck());
   const ack = () => {
@@ -50,73 +51,64 @@ export function Platform({ c }: { c: Console }) {
   const core = tools.filter((t) => t.id === 'tailscale' || t.id === 'proxy');
   const extra = tools.filter((t) => t.id === 'cockpit' || t.id === 'portainer');
   return (
-    <>
-      <section className="card" aria-labelledby="sys-h">
-        <h2 id="sys-h">Harbor</h2>
-        {data.system ? (
+    <section className="card" aria-labelledby="tools-h">
+      <h2 id="tools-h">Tools behind Harbor</h2>
+      {data.system ? (
+        <dl className="kv">
+          <dt>Docker Engine</dt>
+          <dd>
+            <Pill tone={data.system.docker.available ? 'ok' : 'bad'}>{data.system.docker.available ? 'Running' : 'Not answering'}</Pill>{' '}
+            <span className="muted small">{data.system.docker.available ? 'It runs your apps.' : 'Your apps cannot start or stop until it answers.'}</span>
+          </dd>
+          <dt>Queue</dt>
+          <dd>{queueLine(c)}</dd>
+        </dl>
+      ) : (
+        <p className="muted">Loading…</p>
+      )}
+      {data.system && (
+        <Technical>
           <dl className="kv">
-            <dt>Version</dt>
-            <dd>{data.system.version}</dd>
-            <dt>Docker Engine</dt>
+            <dt>Docker version</dt>
+            <dd>{data.system.docker.version ?? '—'}</dd>
+            {data.system.docker.error && (
+              <>
+                <dt>Docker said</dt>
+                <dd>{data.system.docker.error}</dd>
+              </>
+            )}
+            <dt>Checked</dt>
+            <dd>{fmtTime(data.system.docker.observedAt)}</dd>
+            <dt>Profile</dt>
+            <dd>{data.system.profile}</dd>
+            <dt>Installation</dt>
             <dd>
-              <Pill tone={data.system.docker.available ? 'ok' : 'bad'}>{data.system.docker.available ? 'Running' : 'Not answering'}</Pill>{' '}
-              <span className="muted small">{data.system.docker.available ? 'It runs your apps.' : 'Your apps cannot start or stop until it answers.'}</span>
+              <code>{data.system.installationId}</code>
             </dd>
-            <dt>Queue</dt>
-            <dd>{queueLine(c)}</dd>
           </dl>
-        ) : (
-          <p className="muted">Loading…</p>
-        )}
-        {data.system && (
-          <Technical>
-            <dl className="kv">
-              <dt>Docker version</dt>
-              <dd>{data.system.docker.version ?? '—'}</dd>
-              {data.system.docker.error && (
-                <>
-                  <dt>Docker said</dt>
-                  <dd>{data.system.docker.error}</dd>
-                </>
-              )}
-              <dt>Checked</dt>
-              <dd>{fmtTime(data.system.docker.observedAt)}</dd>
-              <dt>Profile</dt>
-              <dd>{data.system.profile}</dd>
-              <dt>Installation</dt>
-              <dd>
-                <code>{data.system.installationId}</code>
-              </dd>
-            </dl>
-          </Technical>
-        )}
-      </section>
-      <section className="card" aria-labelledby="tools-h">
-        <h2 id="tools-h">Platform tools</h2>
+        </Technical>
+      )}
+      <ul className="grid tools">
+        {core.map((t) => (
+          <ToolCard key={t.id} t={t} />
+        ))}
+      </ul>
+      <h3 className="tools-more">System pages for experts</h3>
+      {!advanced ? (
+        <p className="muted small">
+          Cockpit and Portainer show everything on this machine, and can change it.{' '}
+          <button className="btn" onClick={ack}>
+            Show them
+          </button>
+        </p>
+      ) : (
         <ul className="grid tools">
-          {core.map((t) => (
+          {extra.map((t) => (
             <ToolCard key={t.id} t={t} />
           ))}
         </ul>
-      </section>
-      <section className="card" aria-labelledby="adv-h">
-        <h2 id="adv-h">Advanced tools</h2>
-        {!advanced ? (
-          <p className="muted small">
-            Cockpit and Portainer are system consoles for advanced users.{' '}
-            <button className="btn" onClick={ack}>
-              Show advanced tools
-            </button>
-          </p>
-        ) : (
-          <ul className="grid tools">
-            {extra.map((t) => (
-              <ToolCard key={t.id} t={t} />
-            ))}
-          </ul>
-        )}
-      </section>
-    </>
+      )}
+    </section>
   );
 }
 

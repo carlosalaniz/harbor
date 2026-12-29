@@ -25,7 +25,7 @@ v0.9.0 unless a feature is explicitly cut; widgets are the designated cut if the
   cache — `system df` is expensive; never in the observer loop.
 - Volumes are matched to instances through recorded resources; the response groups
   `{ instanceId, name, volumes: [{ id, sizeBytes }], totalBytes }` plus an unowned remainder.
-- UI: Settings → Storage lists per-app usage under the existing folders section; the app drawer
+- UI: Settings → Disks lists per-app usage under the existing folders section; the app drawer
   shows the app's total.
 
 ## 3. Notifications engine
@@ -45,7 +45,7 @@ v0.9.0 unless a feature is explicitly cut; widgets are the designated cut if the
   when secret set), **email** (`{ smtp: { host, port, secure, user?, pass? }, from, to }` — minimal
   SMTP client, no dependency). Deliveries are per-channel fire-and-forget with one retry; failures
   become a console-only notification (never a loop). Severity filter per channel (`min: 'warning'`).
-- UI: bell in the top bar with unread count; panel lists notifications (mark read, clear); Settings →
+- UI (as built then; since 0.59 one entry in the main menu, no bell): bell in the top bar with unread count; panel lists notifications (mark read, clear); Settings →
   Notifications section configures channels with a "send a test" button. The Home attention list
   stays (live conditions), the bell holds the event history.
 

@@ -45,7 +45,7 @@ export function networkRoutes(app: FastifyInstance, { service }: ApiDeps, { requ
         reply.header('cache-control', 'no-store');
         return reply.send(pem);
       } catch {
-        throw new HarborError('NOT_FOUND', 'LAN HTTPS has not been turned on yet', { nextAction: 'Turn on Secure addresses in Settings → Network first.' });
+        throw new HarborError('NOT_FOUND', 'LAN HTTPS has not been turned on yet', { nextAction: 'Turn on Secure addresses in Who can open my apps → At home first.' });
       }
     },
   );

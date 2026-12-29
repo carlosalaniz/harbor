@@ -109,7 +109,7 @@ export class FakeCryptoProvider implements CryptoProvider {
   // Flip to simulate a host that cannot seal (unit tests for the hard failure).
   failWith: string | null = null;
   private fail(): void {
-    if (this.failWith) throw new HarborError('OPERATION_FAILED', this.failWith, { nextAction: 'Format the drive as ext4 in Settings → Storage (Harbor enables encryption at format time), then try again.' });
+    if (this.failWith) throw new HarborError('OPERATION_FAILED', this.failWith, { nextAction: 'Format the drive as ext4 in Settings → Disks (Harbor enables encryption at format time), then try again.' });
   }
   async sealApp(ref: AppHomeRef, _masterKeyHex: string, _protectorName: string): Promise<void> {
     this.calls.push({ op: 'sealApp', home: ref.home });

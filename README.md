@@ -83,7 +83,7 @@ The pictures show example data.
 - **Harbor has no telemetry today.** It checks GitHub for new versions of Harbor and its apps. Tailscale, Docker images
   and the apps themselves make their own connections. [PRIVACY.md](docs/PRIVACY.md) lists every service Harbor calls and
   how to turn each one off.
-- **Plain `http://` on your home network is not private.** Turn on *Secure addresses* in Settings → Network
+- **Plain `http://` on your home network is not private.** Turn on *Secure addresses* in Who can open my apps → At home
   ([how](docs/OPERATOR_GUIDE.md#2a-the-one-line-installer-recommended)).
 - **Limits:** [what Harbor protects and what it does not](SECURITY.md). Report a security problem there, never in
   a public issue.

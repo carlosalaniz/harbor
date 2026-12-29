@@ -23,7 +23,7 @@ const quoted = (name: string) => `“${name}”`;
 export function internetStays(facts: InternetFacts, asked: InternetMode, mode: InternetMode): { reason: string; nextAction: string } | null {
   if (mode === asked) return null;
   if (mode === 'vpn' && facts.requireVpn) return { reason: 'it may only reach the internet through the VPN', nextAction: 'Choose Through the VPN or No internet for the space, or take the app out of it.' };
-  if (mode === 'vpn' && facts.allApps) return { reason: 'every app goes through the VPN', nextAction: 'Turn off Send every app through the VPN (Settings → VPN) first.' };
+  if (mode === 'vpn' && facts.allApps) return { reason: 'every app goes through the VPN', nextAction: 'Turn off Send every app through the VPN (Settings → VPN and private links) first.' };
   return { reason: `it comes set to ${internetLabel(mode)}`, nextAction: "Take the app out of the space, choose its internet access on the app's page, then put it back." };
 }
 

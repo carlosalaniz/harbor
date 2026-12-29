@@ -6,7 +6,7 @@ import { HomeNotice } from '../HomeNotice';
 
 // Decision 122: drives that need the operator — mounted by the desktop where Harbor cannot write, or
 // plugged in but not mounted. One quick fix per drive, a dismiss (until the condition changes) and a
-// link to Settings → Storage. Self-polling: the console store does not carry host storage.
+// link to Settings → Disks. Self-polling: the console store does not carry host storage.
 export function DrivesNotice() {
   const [devices, setDevices] = useState<HostStorageDto['devices']>([]);
   const [busy, setBusy] = useState<string | null>(null);

@@ -12,7 +12,7 @@ export interface InternetShape {
 
 export const INTERNET_CHOICES: { mode: InternetMode; label: string; hint: string }[] = [
   { mode: 'direct', label: 'Direct', hint: 'It reaches the internet straight from this machine.' },
-  { mode: 'vpn', label: 'Through the VPN', hint: 'Everything it opens goes through the VPN (Settings → VPN). While the VPN is not connected, it has no internet.' },
+  { mode: 'vpn', label: 'Through the VPN', hint: 'Everything it opens goes through the VPN (Settings → VPN and private links). While the VPN is not connected, it has no internet.' },
   { mode: 'offline', label: 'Offline', hint: 'It opens no connection at all: not the internet, not your network, not other apps. You can still open it as usual.' },
 ];
 

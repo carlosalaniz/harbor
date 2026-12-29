@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { ACCESS, SECTIONS } from '../../web/src/app/places.js';
 import { expect, test } from './fixtures.js';
 import { SETUP_PORT } from './halves.js';
 
@@ -72,7 +73,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await login(page);
       await expect(page.locator('.icon-tile.instance').first()).toBeVisible();
       await scan(page, 'home');
-      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Who can open my apps'], ['platform', 'Platform'], ['notifications', 'Notifications']] as const) {
+      for (const [route, name] of [['store', 'App Store'], ['publishing', 'Who can open my apps'], ['notifications', 'Notifications'], ['settings', 'Settings']] as const) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeAttached();
         await scan(page, route);
@@ -160,7 +161,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
       await asks.getByRole('button', { name: /^No thanks/ }).click();
       await expect(asks).toHaveCount(0);
-      await page.goto('/#/settings/account');
+      await page.goto('/#/settings/scripts');
       const card = page.getByRole('region', { name: 'Scripts and AI agents' });
       await card.getByRole('button', { name: 'Make a token' }).click();
       await scan(page, 'make a token');
@@ -169,21 +170,17 @@ for (const scheme of ['light', 'dark'] as const) {
       await scan(page, 'revoke a token');
       await page.getByRole('dialog').getByRole('button', { name: 'Revoke token' }).click();
       await expect(card.getByText(`A11y ${scheme}`)).toHaveCount(0);
-      await scan(page, 'settings, account');
+      await scan(page, 'settings, scripts');
     });
 
-    test(`no serious finding in Settings (${scheme})`, async ({ page }) => {
+    test(`no serious finding on any page under Settings and Who can open my apps (${scheme})`, async ({ page }) => {
       await login(page);
-      await page.goto('/#/settings');
-      const nav = page.getByRole('navigation', { name: 'Settings sections' });
-      await expect(nav).toBeVisible(); // Settings loads when opened (#62)
-      const n = await nav.getByRole('button').count();
-      expect(n).toBeGreaterThan(10);
-      for (let i = 0; i < n; i++) {
-        const button = nav.getByRole('button').nth(i);
-        await button.click();
-        await expect(page.locator('.settings-body section').first()).toBeVisible();
-        await scan(page, `settings, ${(await button.innerText()).split('\n')[0]}`);
+      for (const [under, rows] of [['settings', SECTIONS.filter((s) => s.id !== 'developer')], ['publishing', ACCESS]] as const) {
+        for (const row of rows) {
+          await page.goto(`/#/${under}/${row.id}`);
+          await expect(page.getByRole('heading', { level: 1, name: row.label, exact: true })).toBeVisible();
+          await scan(page, `${under}, ${row.label}`);
+        }
       }
     });
 
@@ -191,7 +188,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 390, height: 844 });
       await login(page);
       await scan(page, 'home');
-      for (const route of ['store', 'publishing', 'platform', 'notifications', 'settings', 'settings/storage', `app/${instanceId}`]) {
+      for (const route of ['store', 'publishing', 'publishing/home', 'notifications', 'settings', 'settings/overview', 'settings/storage', `app/${instanceId}`]) {
         await page.goto(`/#/${route}`);
         await expect(page.getByRole('heading', { level: 1 }).first()).toBeAttached();
         await scan(page, route);
@@ -300,7 +297,7 @@ test('spoken names start with what the button shows; lists are lists', async ({ 
   await page.goto('/#/store');
   await expect(page.locator('.store-wrap').first()).toBeVisible();
   expect(await page.locator('li li.tile').count()).toBe(0);
-  for (const route of ['home', 'store', 'publishing', 'settings/overview', 'settings/storage', 'settings/account', `app/${instanceId}`]) {
+  for (const route of ['home', 'store', 'publishing', 'settings', 'settings/overview', 'settings/storage', 'settings/account', `app/${instanceId}`]) {
     await page.goto(`/#/${route}`);
     await expect(page.locator('main')).toBeVisible();
     // a monogram or emoji icon is a drawing (aria-hidden), but this experimental rule reads its letter as part of the label
@@ -323,25 +320,25 @@ test('each page has its own title and one h1; a slow first request shows Harbor,
   await expect(page).toHaveTitle('Log in · Harbor');
   await page.unroute('**/v1/setup');
   await login(page);
-  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Who can open my apps · .*Harbor$/], ['platform', /^Platform · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/]] as const) {
+  for (const [route, title] of [['home', /^(?!.*(Store|Settings)).*Harbor$/], ['store', /^App Store · .*Harbor$/], ['publishing', /^Who can open my apps · .*Harbor$/], ['publishing/internet', /^Internet · .*Harbor$/], ['notifications', /^Notifications · .*Harbor$/], ['settings', /^Settings · .*Harbor$/], ['settings/storage', /^Disks · .*Harbor$/]] as const) {
     await page.goto(`/#/${route}`);
     await expect(page).toHaveTitle(title);
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   }
 });
 
-test('a tablet opens Settings as a list, then the section on its own with a way back', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
+test('Settings by keyboard: Enter opens a row, the focus lands on the name of the page, and the way back returns to the row', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings');
-  const list = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(list).toBeVisible();
-  await expect(page.locator('.settings-body')).toHaveCount(0);
-  await list.getByRole('button', { name: /^Storage/ }).click();
-  await expect(list).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Disks' })).toBeInViewport();
-  await page.getByRole('button', { name: 'Back to all settings' }).click();
-  await expect(list).toBeVisible();
+  const row = page.locator('a.set-row[data-row="storage"]');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  const name = page.getByRole('heading', { level: 1, name: 'Disks', exact: true });
+  await expect(name).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('link', { name: 'Settings', exact: true }).and(page.locator('.sub-back'))).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(row).toBeFocused();
 });
 
 // Each system brings its own font, and the usual one of Linux is much wider than that of a Mac. Verdana is as wide (and
@@ -497,7 +494,7 @@ test('a restart while an app is being changed is refused by name, and the person
   });
   await login(page);
   await page.goto('/#/settings/overview');
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('button', { name: 'Restart…', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /^Restart/ }).click();
   await expect(page.getByText('board is being updated.')).toBeVisible();
   await page.getByRole('button', { name: 'Restart anyway' }).click();

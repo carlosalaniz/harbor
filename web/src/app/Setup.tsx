@@ -36,7 +36,7 @@ export function SetupWizard({ status, onDone, resume }: { status: SetupStatusDto
       await api.setRotation({ enabled: picture });
       onDone();
     } catch (err) {
-      setError(`Your look could not be saved: ${err instanceof ApiError ? err.message : String(err)}. You can choose it later in Settings → Appearance.`);
+      setError(`Your look could not be saved: ${err instanceof ApiError ? err.message : String(err)}. You can choose it later in Settings → Look.`);
     } finally {
       setBusy(false);
     }
@@ -173,7 +173,7 @@ export function SetupWizard({ status, onDone, resume }: { status: SetupStatusDto
         {step === 3 && (
           <div className="stack">
             <h2 id="setup-h">Make it yours</h2>
-            <p className="muted small">Pick a background. Light or dark, and your own picture, are in Settings → Appearance.</p>
+            <p className="muted small">Pick a background. Light or dark, and your own picture, are in Settings → Look.</p>
             <ul className="wallpapers" role="listbox" aria-label="Wallpaper">
               {WALLPAPERS.map((w) => (
                 <li key={w} role="none">
@@ -200,7 +200,7 @@ export function SetupWizard({ status, onDone, resume }: { status: SetupStatusDto
                 {error}
               </p>
             )}
-            {status.tailscale?.installed && !status.tailscale.loggedIn && <p className="muted small">Want to reach this Harbor from anywhere? Settings → Remote access connects it to your Tailscale network in two clicks.</p>}
+            {status.tailscale?.installed && !status.tailscale.loggedIn && <p className="muted small">Want to reach this Harbor from anywhere? Who can open my apps → Tailscale connects it to your Tailscale network in two clicks.</p>}
             <div className="row end">
               <button className="btn primary" onClick={() => void finish()} disabled={busy} aria-label="Open Harbor">
                 {busy ? (picture ? 'Getting a picture…' : 'Opening…') : 'Open Harbor'}

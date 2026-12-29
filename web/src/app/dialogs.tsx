@@ -116,7 +116,7 @@ export function InternetDialog({ inst, title, onClose, onReview }: { inst: Insta
           ))}
         </fieldset>
         {inst.internet.requireVpn && <p className="muted small">This app only goes on the internet through your VPN: Direct is not offered.</p>}
-        {inst.internet.allApps && (pick === 'direct' || (pick === 'default' && def === 'direct')) && <p className="notice small">Every app goes through the VPN right now (Settings → VPN), so this one does too.</p>}
+        {inst.internet.allApps && (pick === 'direct' || (pick === 'default' && def === 'direct')) && <p className="notice small">Every app goes through the VPN right now (Settings → VPN and private links), so this one does too.</p>}
         <div className="row end">
           <button type="button" className="btn" onClick={onClose}>
             Cancel

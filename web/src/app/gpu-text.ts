@@ -1,5 +1,5 @@
 // Decision 179: the graphics card, in the console's plain words. Pure (no DOM; its one import, assertNever, has none
-// either), so unit tests import it directly. machine = what this machine offers (Settings → Overview); app = whether the app's containers
+// either), so unit tests import it directly. machine = what this machine offers (Settings → Machine and updates); app = whether the app's containers
 // have it (the app page's "Graphics card:" line); review = the install/update review.
 // Decision 181: the NVIDIA driver checks (Harbor only checks; the operator installs drivers) and the running driver's
 // version next to a working NVIDIA card. NVIDIA_DRIVER_TOO_OLD comes with kind nvidia: the card is used, with a note.

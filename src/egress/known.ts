@@ -32,5 +32,5 @@ export function unreadableText(what: Unreadable, name: string, mode: InternetMod
   const kept = mode === 'direct' ? 'it keeps the internet access it had (direct)' : mode === 'vpn' ? 'it only reaches the internet through the VPN' : 'it is kept offline';
   return what === 'choice'
     ? { title: `Harbor cannot read the settings of ${name}`, body: `The file that keeps your internet choice for ${name} is damaged or cannot be read. Until you choose again, ${kept}. Open ${name} → Internet → Change and pick how it may reach the internet. Check its other settings too.` }
-    : { title: `Harbor cannot read its copy of the package of ${name}`, body: `That copy says how ${name} may reach the internet. Until Harbor can read it, ${kept}. The disk Harbor runs from may have a problem: Settings → Troubleshoot shows Harbor's log. Harbor goes on by itself once the file can be read.` };
+    : { title: `Harbor cannot read its copy of the package of ${name}`, body: `That copy says how ${name} may reach the internet. Until Harbor can read it, ${kept}. The disk Harbor runs from may have a problem: Settings → Logs shows Harbor's log. Harbor goes on by itself once the file can be read.` };
 }

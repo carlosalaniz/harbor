@@ -256,7 +256,7 @@ describe('internet access in plans', () => {
     const vpn = plannedInstallInternet({}, 'app', 'vpn', { allApps: false, vpnReady: false });
     expect(vpn.internet).toMatchObject({ to: 'vpn', choice: 'vpn' });
     expect(vpn.changes).toEqual(['Internet access: Through the VPN (your choice); nothing it opens leaves this machine outside the tunnel']);
-    expect(vpn.warnings).toEqual(['No VPN is set up: app has no internet until you add one in Settings → VPN.']);
+    expect(vpn.warnings).toEqual(['No VPN is set up: app has no internet until you add one in Settings → VPN and private links.']);
     expect(plannedInstallInternet({}, 'app', undefined, { allApps: true, vpnReady: true }).changes[0]).toContain('(every app goes through the VPN)');
   });
   it('configure: from → to, nothing when unchanged, default follows the package again', () => {

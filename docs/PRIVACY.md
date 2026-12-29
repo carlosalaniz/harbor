@@ -36,7 +36,7 @@ checks the same packages again.
 
 | To | When | Sent | How to turn it off |
 |---|---|---|---|
-| **Wallpapers**: Wikimedia (`api.wikimedia.org`, `upload.wikimedia.org`, `thumb.wikimedia.org`), or Bing (`www.bing.com`), or Reddit (`www.reddit.com`, `oauth.reddit.com`, `i.redd.it`, `preview.redd.it`) | After you chose a picture of the day: once a day, or as often as you set. A new Harbor uses its own flat look and asks nobody | Wikimedia, Bing: nothing more. Reddit: your own Reddit app's ID and secret, and the subreddit names | Settings → Appearance, or `harbor wallpaper set --off` |
+| **Wallpapers**: Wikimedia (`api.wikimedia.org`, `upload.wikimedia.org`, `thumb.wikimedia.org`), or Bing (`www.bing.com`), or Reddit (`www.reddit.com`, `oauth.reddit.com`, `i.redd.it`, `preview.redd.it`) | After you chose a picture of the day: once a day, or as often as you set. A new Harbor uses its own flat look and asks nobody | Wikimedia, Bing: nothing more. Reddit: your own Reddit app's ID and secret, and the subreddit names | Settings → Look, or `harbor wallpaper set --off` |
 | **App images**: the registry each app names (`docker.io`, `ghcr.io` and others) | Installing or updating an app. When you add your own app, Harbor also asks the registry which version a tag means | The image name | Do not install it |
 | **Your own app from a repository**: the Git server you gave | When you add it, then every 15 minutes: is there a new commit? | The access token, if you gave one | Remove the repository |
 | **GitHub account**: `github.com`, `api.github.com`, and `getharbor.app` for the sign-in | When you sign in, list your repositories or check them. The account's token is also used for the 15-minute check above | GitHub: the token. getharbor.app: see [below](#getharborapp) | Remove the account; `github: null` hides the sign-in |
@@ -44,10 +44,10 @@ checks the same packages again.
 | **DNS**: the DNS server of this machine | Looking up any name in this list; your own domains are looked up when you check them and when Access Guard updates its list | The name | |
 | **Public address (HTTPS)**: Let's Encrypt, or the certificate authority Caddy falls back to | When you publish an app on your domain, and to renew its certificate | The domain name. **Certificates are public: anyone can find the name in certificate logs** | Remove the public address |
 | **Your published addresses** | Every few seconds, to show whether they work. For a public address the request can go through your router | Nothing more | Remove the address |
-| **Tailnet**: Tailscale | After you log in to Tailscale | See Tailscale's privacy policy | Settings → Network, or `sudo tailscale logout` |
-| **Notifications**: the ntfy server (`ntfy.sh` or yours), webhook or mail server you set | When something happens that you asked to hear about | The title and text, which can name apps and drives. Webhook and mail: also this machine's name | Settings → Notifications |
+| **Tailnet**: Tailscale | After you log in to Tailscale | See Tailscale's privacy policy | Who can open my apps → At home, or `sudo tailscale logout` |
+| **Notifications**: the ntfy server (`ntfy.sh` or yours), webhook or mail server you set | When something happens that you asked to hear about | The title and text, which can name apps and drives. Webhook and mail: also this machine's name | Settings → Messages to your phone |
 | **Backups**: the place you added | At every backup, check and restore | Your data, encrypted on this machine before it leaves. Visible to the place: sizes, times, and in the key file the names of the machine and its system account | Remove the place |
-| **VPN**: the server in your WireGuard file | While the VPN is on | The traffic of the apps you send through it. If the file names no DNS server, those apps ask Quad9 (`9.9.9.9`) through the VPN | Settings → VPN |
+| **VPN**: the server in your WireGuard file | While the VPN is on | The traffic of the apps you send through it. If the file names no DNS server, those apps ask Quad9 (`9.9.9.9`) through the VPN | Settings → VPN and private links |
 | **Access Guard, country of an address**: `download.db-ip.com` | The first look-up downloads a list of countries and networks; a look-up downloads it again when it is older than 35 days | Nothing: the address is looked up on this machine | Do not use look-up |
 | **Access Guard, *Ask online***: `ipinfo.io`, `api.abuseipdb.com` | Only when you press it, and only with the IP Lookup app installed | The address you look up, and your key if you set one | Remove the IP Lookup app |
 
@@ -58,7 +58,7 @@ devices find them. These announcements do not leave the network.
 
 The page in your browser talks only to your Harbor; the browser is told to refuse anything else (Content Security
 Policy). Links to GitHub, app websites or Tailscale open only when you click them. A link to the guide names your Harbor
-version, so that GitHub shows the guide for it. *Settings → Help* also has the guide as plain text from your own machine.
+version, so that GitHub shows the guide for it. *Settings → Help and guide* also has the guide as plain text from your own machine.
 
 ## getharbor.app
 

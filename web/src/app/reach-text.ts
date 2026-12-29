@@ -45,13 +45,13 @@ export function addressProblem(a: Pick<AddressLike, 'via' | 'state' | 'note'>): 
   const why = (a.note ?? '').replace(/^not reachable( yet)?: /, '').split('. ')[0]!; // the rest is advice, not the error
   const later = ' Harbor keeps checking.';
   const http = /\bHTTP (\d{3})\b/.exec(why);
-  if (http) return { what: `Answers with an error (${http[1]})`, todo: `Something answers at this address, but not the app's page. ${a.via === 'proxy' ? 'Check where your proxy sends this name.' : 'Restart the app, or read its log in Settings → Troubleshoot.'}${later}` };
+  if (http) return { what: `Answers with an error (${http[1]})`, todo: `Something answers at this address, but not the app's page. ${a.via === 'proxy' ? 'Check where your proxy sends this name.' : 'Restart the app, or read its log in Settings → Logs.'}${later}` };
   if (/ENOTFOUND|EAI_AGAIN|ENODATA/.test(why)) {
     if (a.via === 'tailnet') return { what: 'Its name is not found', todo: `Turn on MagicDNS in your Tailscale account.${later}` };
-    return { what: 'The domain does not point here', todo: `Make a DNS record for it. Settings → Public addresses shows this machine's public address.${later}` };
+    return { what: 'The domain does not point here', todo: `Make a DNS record for it. Who can open my apps → Internet shows this machine's public address.${later}` };
   }
   if (/cert|ssl|tls|self.signed/i.test(why)) return { what: 'Its certificate is not ready', todo: `${a.via === 'proxy' ? 'Your proxy keeps the certificate: look there.' : a.via === 'tailnet' ? 'Turn on HTTPS in your Tailscale account.' : 'Ports 80 and 443 of your router must go to this machine.'}${later}` };
-  return { what: 'Does not answer', todo: `${a.via === 'proxy' ? 'Check that your proxy sends this name to this machine.' : a.via === 'tailnet' ? 'Check Tailscale in Settings → Remote access.' : 'Check that the domain points here, and that ports 80 and 443 of your router go to this machine.'}${later}` };
+  return { what: 'Does not answer', todo: `${a.via === 'proxy' ? 'Check that your proxy sends this name to this machine.' : a.via === 'tailnet' ? 'Check Tailscale in Who can open my apps → Tailscale.' : 'Check that the domain points here, and that ports 80 and 443 of your router go to this machine.'}${later}` };
 }
 
 export interface AddressLine {

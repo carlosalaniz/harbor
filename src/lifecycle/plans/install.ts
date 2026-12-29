@@ -94,7 +94,7 @@ export async function installPlan(ctx: Ctx, service: PlanHost, req: Extract<Plan
     if (repo.exposureByAddress(req.main.via, t.hostname, t.port)) throw new HarborError('NAME_CONFLICT', `${exposureUrl({ via: req.main.via, hostname: t.hostname, port: t.port })} is already used by another app`);
     mainExposure = { endpointId: mainEndpoint.id, via: req.main.via, hostname: t.hostname, port: t.port, protection: t.protection, makePrimary: true };
   } else if (requiresHttps(pkg) && ctx.config.lan.enabled && !service.httpsEnabled()) {
-    throw new HarborError('INVALID_STATE', `${pkg.manifest.metadata.name} needs HTTPS: browsers block what it needs on a plain http:// address`, { nextAction: 'Turn on secure addresses in Settings → Network, or install it with Tailscale or one of your domains as its main address.' });
+    throw new HarborError('INVALID_STATE', `${pkg.manifest.metadata.name} needs HTTPS: browsers block what it needs on a plain http:// address`, { nextAction: 'Turn on secure addresses in Who can open my apps → At home, or install it with Tailscale or one of your domains as its main address.' });
   }
   // decision 186: Also on Tailscale; a tailnet main address already is one
   const alsoTailnet = mainExposure?.via === 'tailnet' ? undefined : req.tailnet;
@@ -159,7 +159,7 @@ export async function installPlan(ctx: Ctx, service: PlanHost, req: Extract<Plan
       ...(location ? [] : [NOT_ENCRYPTED_WARNING]),
       // an app's backup holds its home only; a folder of the operator's own is theirs to back up
       ...storage.filter((s) => s.hostPath).map((s) => `Your folder ${s.hostPath} is not part of Harbor's backups. Back it up yourself.`),
-      ...(location && recoveryWordsNeeded(repo) ? ['The Harbor password was reset, and Harbor does not have your 12 recovery words since then. They open this app only after you type them once in Settings → Account → Recovery key.'] : []),
+      ...(location && recoveryWordsNeeded(repo) ? ['The Harbor password was reset, and Harbor does not have your 12 recovery words since then. They open this app only after you type them once in Settings → Recovery key.'] : []),
       // decision 177: the policy publishes it as soon as it answers, before anyone has created its account
       ...(tailnet.publishes && mainExposure?.via !== 'tailnet' && !gatedHere(mainEndpoint.id) && (own === 'first-visitor' || pkg.manifest.defaultCredentials) ? [`${alsoTailnet ? 'Also on Tailscale' : 'Every app on Tailscale is on'}: ${appName}'s ${own === 'first-visitor' ? 'first-run page (the first visitor creates the account)' : 'default login'} is reachable from every device on your tailnet once it runs. ${own === 'first-visitor' ? 'Create its account' : 'Change that login'} right after install, or switch its Tailscale address off on the app's page while it installs.`] : []),
     ],

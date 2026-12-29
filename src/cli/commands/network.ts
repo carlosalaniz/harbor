@@ -1,4 +1,4 @@
-// `harbor network …`: secure addresses on the home network (Settings → Network).
+// `harbor network …`: secure addresses on the home network (Who can open my apps → At home).
 import type { Command } from 'commander';
 import type { CliDeps } from '../context.js';
 import { HarborError } from '../../errors.js';
@@ -16,7 +16,7 @@ export function registerNetwork(program: Command, { client, out }: CliDeps): voi
         return;
       }
       const s = await client().post<{ enabled: boolean; url: string | null; fingerprint: string | null }>('/v1/network/https', { enabled: state === 'on' }, {}, 'PUT');
-      out(s, () => (s.enabled ? `Secure addresses on: ${s.url}\nTrust the certificate once per device (Settings → Network shows how).` : 'Secure addresses off; plain HTTP stays.'));
+      out(s, () => (s.enabled ? `Secure addresses on: ${s.url}\nTrust the certificate once per device (Who can open my apps → At home shows how).` : 'Secure addresses off; plain HTTP stays.'));
     });
   // Decision 167: HTTPS only. The CLI talks to the daemon on this machine, which the lock-out guard always allows.
   networkCmd

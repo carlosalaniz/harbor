@@ -1,4 +1,4 @@
-// Settings → Allowed addresses (Access Guard, decision 207): only addresses on the list reach the apps published on the
+// Who can open my apps → Allowed addresses (Access Guard, decision 207): only addresses on the list reach the apps published on the
 // internet; everyone else is dropped before a connection opens. The list, what is never dropped, the addresses that were
 // dropped (packet counts, tags, where they are) and, with an IP lookup app installed (decision 209), an online check.
 import { useCallback, useEffect, useState } from 'react';
@@ -80,8 +80,7 @@ export function Guard() {
 
   if (!g) {
     return (
-      <section className="card" aria-labelledby="guard-h">
-        <h2 id="guard-h">Allowed addresses</h2>
+      <section className="card" aria-labelledby="page-h">
         {error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}
       </section>
     );
@@ -91,8 +90,7 @@ export function Guard() {
   const shown = showAll ? dropped : dropped.slice(0, 25);
   return (
     <>
-      <section className="card" aria-labelledby="guard-h">
-        <h2 id="guard-h">Allowed addresses</h2>
+      <section className="card" aria-labelledby="page-h">
         <p className="muted small">
           Choose who can reach the apps you publish on the internet. With the list on, a connection from any other address is dropped before it opens: no page, no login screen, no answer at all. Your own network, the tailnet and
           this machine always get in.
@@ -117,7 +115,7 @@ export function Guard() {
               {g.enabled ? 'Guarding' : 'Published on the internet'}: {g.publicApps.map((p) => p.hostname).join(', ')}
             </>
           ) : (
-            <span className="muted">No app is published on the internet yet (Settings → Public addresses). The list applies as soon as one is.</span>
+            <span className="muted">No app is published on the internet yet (Who can open my apps → Internet). The list applies as soon as one is.</span>
           )}
         </p>
         {g.state === 'failed' && (
@@ -167,7 +165,7 @@ export function Guard() {
             ))}
           </ul>
         )}
-        <p className="muted small">On a phone? Reach your apps through the tailnet (Settings → Remote access). Mobile carriers change your address too often to allow.</p>
+        <p className="muted small">On a phone? Reach your apps through the tailnet (Who can open my apps → Tailscale). Mobile carriers change your address too often to allow.</p>
       </section>
 
       <section className="card" aria-labelledby="guard-drop-h">

@@ -226,7 +226,7 @@ export class EgressService {
       kind: OUT_OF_SYNC_KEY,
       severity: 'error',
       title: 'The internet rules of your apps could not be reloaded',
-      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than the app's page says until they load. Harbor retries on its own; Settings → VPN shows the rules' state.`,
+      body: `Harbor put an app's internet access back after a failed change, but the host could not load the rules for it (${reason.slice(0, 200)}). An app may reach more, or less, of the internet than the app's page says until they load. Harbor retries on its own; Settings → VPN and private links shows the rules' state.`,
       instanceId,
       dedupeKey: OUT_OF_SYNC_KEY,
     });
@@ -453,7 +453,7 @@ export class EgressService {
         kind: 'vpn-down',
         severity: 'warning',
         title: s.tunnel ? 'The VPN is not connected' : 'No VPN is set up',
-        body: `${n === 1 ? `${users[0]!.displayName ?? users[0]!.name} goes` : `${n} apps go`} through the VPN and ${n === 1 ? 'has' : 'have'} no internet until it is back. Check Settings → VPN.`,
+        body: `${n === 1 ? `${users[0]!.displayName ?? users[0]!.name} goes` : `${n} apps go`} through the VPN and ${n === 1 ? 'has' : 'have'} no internet until it is back. Check Settings → VPN and private links.`,
         dedupeKey: 'vpn-down',
       });
     } else this.ctx.notifier.resolve('vpn-down');

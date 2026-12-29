@@ -599,7 +599,7 @@ export class ApplicationService {
     if (!bad.length) return;
     const list = bad.map((p) => `${p.service} ${p.permission}`).join(', ');
     throw new HarborError('UNTRUSTED_SOURCE', `${what} asks for ${list}, which only apps from the official app catalog may have`, {
-      nextAction: 'Install it from the App Store instead, or, if you trust where this package comes from, turn on developer mode (Settings → Advanced access; CLI: harbor developer-mode on) and try again.',
+      nextAction: 'Install it from the App Store instead, or, if you trust where this package comes from, turn on developer mode (Settings → Developer mode; CLI: harbor developer-mode on) and try again.',
     });
   }
   // Decision 190: the machine key is not in memory (the daemon restarted since the last password),
@@ -764,7 +764,7 @@ export class ApplicationService {
     else this.ctx.repo.deleteSetting('device.name');
     return this.system();
   }
-  // Troubleshoot: the daemon's own log (journal on a systemd host, in-memory otherwise) and app container logs.
+  // Settings → Logs: the daemon's own log (journal on a systemd host, in-memory otherwise) and app container logs.
   async harborLogs(lines: number): Promise<LogsDto> {
     const fromJournal = this.ctx.config.docker.mode === 'socket' ? await journalTail('harbor', lines) : null;
     if (fromJournal) return { source: 'journal', lines: fromJournal };
@@ -953,7 +953,7 @@ export class ApplicationService {
     });
   }
 
-  // Settings → Internal networks: every link of every app on this machine.
+  // Settings → VPN and private links: every link of every app on this machine.
   linksList(): LinkDto[] {
     const out: LinkDto[] = [];
     for (const i of this.ctx.repo.listInstances()) {
@@ -1952,9 +1952,9 @@ export function notificationLink(kind: string): string | null {
   if (kind.startsWith('backup-')) return '#/settings/backups';
   if (kind === 'disk-pressure') return '#/settings/storage';
   if (kind === 'exposure-degraded') return '#/publishing';
-  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/settings/remote';
+  if (kind === 'tailnet-all-failed' || kind === 'tailnet-key-expiring') return '#/publishing/tailscale';
   if (kind === 'delivery-failed') return '#/settings/notifications';
-  if (kind === 'harbor-update') return '#/settings';
+  if (kind === 'harbor-update') return '#/settings/overview';
   return null;
 }
 
@@ -1978,7 +1978,7 @@ export function notificationActions(kind: string, instanceId: string | null): No
   const route = (label: string, to: string): NotificationActionDto => ({ label, do: 'route', route: to });
   const app = (label: string, d: NotificationActionDto['do']): NotificationActionDto[] => (instanceId ? [{ label, do: d, route: null }] : []);
   // a stored kind this build does not produce (an older or newer Harbor's)
-  if (!isNotificationKind(kind)) return kind.startsWith('device-') ? [route('Open Storage', '#/settings/storage')] : [];
+  if (!isNotificationKind(kind)) return kind.startsWith('device-') ? [route('Open Disks', '#/settings/storage')] : [];
   switch (kind) {
     case 'harbor-update':
       return [{ label: 'Install now', do: 'update-harbor', route: null }];
@@ -2009,19 +2009,19 @@ export function notificationActions(kind: string, instanceId: string | null): No
     case 'exposure-degraded':
       return [...app('Open app', 'open-app'), route('Who can open my apps', '#/publishing')];
     case 'tailnet-all-failed':
-      return [route('Open Remote access', '#/settings/remote'), ...app('Open app', 'open-app')];
+      return [route('Open Tailscale settings', '#/publishing/tailscale'), ...app('Open app', 'open-app')];
     case 'tailnet-key-expiring':
-      return [route('Open Remote access', '#/settings/remote')];
+      return [route('Open Tailscale settings', '#/publishing/tailscale')];
     case 'delivery-failed':
       return [route('Check channels', '#/settings/notifications')];
     case 'disk-pressure':
-      return [route('See storage', '#/settings/storage')];
+      return [route('See disks', '#/settings/storage')];
     case 'storage-missing':
-      return [...app('Open app', 'open-app'), route('Open Storage', '#/settings/storage')];
+      return [...app('Open app', 'open-app'), route('Open Disks', '#/settings/storage')];
     case 'drive-attention':
     case 'device-inserted':
     case 'device-mount-failed':
-      return [route('Open Storage', '#/settings/storage')];
+      return [route('Open Disks', '#/settings/storage')];
     // no call to action yet: the body says where to go
     case 'apps-locked':
     case 'source-refused':

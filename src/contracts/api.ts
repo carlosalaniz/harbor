@@ -446,7 +446,7 @@ export interface AppLinkDto {
   url: string | null; // what the app's variable receives in url format (http://<alias>:<port>); null without a provider
   note: string | null;
 }
-// Settings → Internal networks: every link on this machine.
+// Settings → VPN and private links: every link on this machine.
 export interface LinkDto extends AppLinkDto {
   consumer: { instanceId: string; name: string };
 }
@@ -881,7 +881,7 @@ export interface SystemMetricsDto {
 export interface SystemDto {
   version: string;
   profile: 'local-preview';
-  deviceName: string | null; // operator-chosen name for this machine (Settings → Overview); null = use the hostname
+  deviceName: string | null; // operator-chosen name for this machine (Settings → Machine and updates); null = use the hostname
   hostname: string;
   lan: { enabled: boolean; url: string | null }; // http://<hostname>.local[:port] when LAN mode is on
   // LAN HTTPS (decision 109): off by default; when on, the console answers at

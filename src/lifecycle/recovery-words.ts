@@ -42,7 +42,7 @@ export function recoveryWordsNeeded(repo: Repo): boolean {
 }
 
 export function wordsNeededError(what: string): HarborError {
-  return new HarborError('INVALID_STATE', `${what} until you type your 12 recovery words once, because the Harbor password was reset`, { nextAction: 'Type them in Settings → Account → Recovery key (CLI: harbor recovery reconnect). If you lost them, make new ones there.' });
+  return new HarborError('INVALID_STATE', `${what} until you type your 12 recovery words once, because the Harbor password was reset`, { nextAction: 'Type them in Settings → Recovery key (CLI: harbor recovery reconnect). If you lost them, make new ones there.' });
 }
 
 const keyState = (card: StoredInstallationRecovery): 'words-needed' | 'unconfirmed' | 'confirmed' => (!card.wrapped ? 'words-needed' : card.confirmed ? 'confirmed' : 'unconfirmed');
@@ -69,10 +69,10 @@ export function confirmRecoveryKey(repo: Repo): void {
 /** The words again, while nobody confirmed them. The caller has just checked the password. */
 export function showRecoveryKey(ctx: Ctx): RecoveryKeyShownDto {
   const state = recoveryKeyInfo(ctx.repo)?.state;
-  if (state === 'confirmed') throw new HarborError('INVALID_STATE', 'you confirmed that you have your recovery words, so Harbor does not show them again', { nextAction: 'If the paper is lost, make new words in Settings → Account → Recovery key.' });
+  if (state === 'confirmed') throw new HarborError('INVALID_STATE', 'you confirmed that you have your recovery words, so Harbor does not show them again', { nextAction: 'If the paper is lost, make new words in Settings → Recovery key.' });
   if (state === 'words-needed') throw wordsNeededError('Harbor cannot show your recovery words');
   const words = ctx.service.installationRecoveryKey();
-  if (!words) throw new HarborError('INVALID_STATE', state ? 'Harbor cannot read its recovery key' : 'this Harbor has no recovery key yet; it makes one with the first encrypted app', { nextAction: state ? 'Make new words in Settings → Account → Recovery key.' : 'Install an app with encryption on.' });
+  if (!words) throw new HarborError('INVALID_STATE', state ? 'Harbor cannot read its recovery key' : 'this Harbor has no recovery key yet; it makes one with the first encrypted app', { nextAction: state ? 'Make new words in Settings → Recovery key.' : 'Install an app with encryption on.' });
   return { recoveryKey: words };
 }
 
@@ -149,7 +149,7 @@ export async function reconnectRecoveryKey(ctx: Ctx, text: string, onWrong: () =
     for (const h of homes) opens.set(h.inst.id, await opensWithInstallationCard(h.home.name, words).catch(() => null));
     if (![...opens.values()].includes(true) && !((await ctx.backups?.wordsOpenAPlace(words)) ?? false)) {
       onWrong();
-      throw new HarborError('INVALID_REQUEST', 'these 12 words open no app and no backup place that Harbor can reach now', { nextAction: 'Check the words. If your apps or backups are on a drive, connect the drive first. If you lost the words, make new ones in Settings → Account.' });
+      throw new HarborError('INVALID_REQUEST', 'these 12 words open no app and no backup place that Harbor can reach now', { nextAction: 'Check the words. If your apps or backups are on a drive, connect the drive first. If you lost the words, make new ones in Settings → Recovery key.' });
     }
     repo.setSetting(INSTALLATION_RECOVERY_SETTING, { ...sealInstallationRecovery(words, machineKey, ctx.clock.now()), createdAt: card.createdAt, confirmed: true });
 

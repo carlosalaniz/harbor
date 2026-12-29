@@ -264,7 +264,7 @@ describe('an app that requires the VPN (decision 208) and answers lookups (decis
     const none = await fail('POST', '/v1/plans', { kind: 'install', packageId: 'lookup' });
     expect(none.status).toBe(422);
     expect(none.body.error.message).toBe('lookup only reaches the internet through a VPN, and none is set up');
-    expect(none.body.error.nextAction).toBe('Add your VPN in Settings → VPN first, then install it again.');
+    expect(none.body.error.nextAction).toBe('Add your VPN in Settings → VPN and private links first, then install it again.');
     await h.api.expect(200, 'PUT', '/v1/vpn', { config: PROVIDER_CONF, name: 'Test VPN' });
     const direct = await fail('POST', '/v1/plans', { kind: 'install', packageId: 'lookup', internet: 'direct' });
     expect(direct.body.error.message).toBe('lookup may only reach the internet through the VPN; it cannot go direct');

@@ -249,8 +249,7 @@ export function BackupsSettings({ c }: { c: Console }) {
   return (
     <>
       {card && <RecoveryCard harbor words={card} title="Your Harbor recovery key" note="Write these 12 words down and keep them away from this machine. They open every app this Harbor encrypts, and every backup it makes, on any machine." onDismiss={() => setCard(null)} />}
-      <section className="card bk-status" aria-labelledby="bk-places-h">
-        <h2 id="bk-places-h">Backups</h2>
+      <section className="card bk-status" aria-labelledby="page-h">
         <div className="bk-head">
           <span className={`bk-icon tone-${tone}`} aria-hidden="true">
             {tone === 'ok' ? <CheckIcon size={18} /> : tone === 'busy' ? '↑' : '!'}

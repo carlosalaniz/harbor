@@ -65,7 +65,7 @@ export function requestGuards(app: FastifyInstance, { config, tools, sessions, t
       const client = clientOf(req).id;
       const proxiedFor = client.startsWith('via-proxy:') ? client.slice('via-proxy:'.length) : null;
       if (cameOverTailnet(tailnetView(), { socket: req.socket, host, lanName: !allowedHosts.has(host), proxiedFor })) {
-        throw new HarborError('FORBIDDEN_ORIGIN', 'Harbor is not open to your Tailscale devices', { nextAction: 'From your home network, or on the machine itself, turn on Settings → Remote access → Harbor on your tailnet. Then open the address shown there.' });
+        throw new HarborError('FORBIDDEN_ORIGIN', 'Harbor is not open to your Tailscale devices', { nextAction: 'From your home network, or on the machine itself, turn on Who can open my apps → Tailscale → Harbor on your tailnet. Then open the address shown there.' });
       }
     }
     if (!allowedHosts.has(host) && !extra.hosts.includes(host) && !lanOk(host)) {

@@ -67,7 +67,7 @@ describe('internet access under a space', () => {
   it('names each app that cannot follow, with a way out; an app that follows has none', () => {
     expect(internetStays({ choice: null, packageDefault: 'direct', allApps: false, requireVpn: false }, 'vpn', 'vpn')).toBeNull();
     expect(internetStays({ choice: null, packageDefault: 'vpn', allApps: true, requireVpn: true }, 'direct', 'vpn')).toMatchObject({ reason: 'it may only reach the internet through the VPN', nextAction: expect.stringMatching(/Through the VPN or No internet/) });
-    expect(internetStays({ choice: null, packageDefault: 'direct', allApps: true, requireVpn: false }, 'direct', 'vpn')).toMatchObject({ reason: 'every app goes through the VPN', nextAction: expect.stringMatching(/Settings → VPN/) });
+    expect(internetStays({ choice: null, packageDefault: 'direct', allApps: true, requireVpn: false }, 'direct', 'vpn')).toMatchObject({ reason: 'every app goes through the VPN', nextAction: expect.stringMatching(/Settings → VPN and private links/) });
     expect(internetStays({ choice: null, packageDefault: 'offline', allApps: false, requireVpn: false }, 'vpn', 'offline')).toMatchObject({ reason: 'it comes set to Offline', nextAction: expect.stringMatching(/out of the space/) });
   });
 

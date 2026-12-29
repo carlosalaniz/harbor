@@ -96,7 +96,7 @@ release:
 - **Acceptance**: like the other permissions (`PERMISSION_LABEL.gpu` = "Use this machine's graphics card (GPU)"), also
   when no card is found (the grant is about the package). An update that adds `gpu` stops update-all and
   auto-update with `PERMISSION_REQUIRED`. Adopting a drive app (which submits its own plan) takes the same yes:
-  `FoundAppDto.permissions` lists what its package asks for, Settings → Storage → *Adopt…* shows them with an
+  `FoundAppDto.permissions` lists what its package asks for, Settings → Disks → *Adopt…* shows them with an
   *Allow … to do this* box, `POST /v1/found-apps/adopt` takes `acceptPermissions`, `harbor adopt
   --accept-permissions`. Without it the adopt is refused (409 `PERMISSION_REQUIRED`) before anything touches the
   drive (no recovery card stamped) or this machine's records. (Building that test found adopt had never succeeded
@@ -109,7 +109,7 @@ release:
   detected.kind`): a file with Intel graphics on a machine that now offers the NVIDIA card says restart. With Intel/AMD
   graphics next to an unusable NVIDIA card, every surface names both (the review, Settings, the app page, `harbor
   inspect`, `harbor gpu`); the console wording lives in `web/src/app/gpu-text.ts` (pure, unit-tested);
-  Settings → Overview → *Graphics card* (`GET /v1/system/host` gains `gpu`, no new route); CLI: the plan's `GPU:`
+  Settings → Machine and updates → *Graphics card* (`GET /v1/system/host` gains `gpu`, no new route); CLI: the plan's `GPU:`
   line, `harbor inspect` (*graphics card:*), and `harbor gpu`.
 - **Not in v1** (docs/FUTURE.md): AMD ROCm (`/dev/kfd` + a `:rocm` image; the image is chosen by the package, so this
   needs per-host image variants), choosing a specific GPU, sharing limits.

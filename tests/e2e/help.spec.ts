@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { ACCESS, SECTIONS } from '../../web/src/app/places.js';
+import { MOVED } from '../../web/src/app/routes.js';
 import { expect, test } from './fixtures.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -37,25 +39,77 @@ test.beforeAll(async ({ request }) => {
 
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Search' });
 
+test('every row of Settings opens its own page and comes back; so does every way in', async ({ page }) => {
+  await login(page);
+  const h1 = (name: string) => page.getByRole('heading', { level: 1, name, exact: true });
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
+  await expect(h1('Settings')).toBeVisible();
+  // Developer mode is a switch in the list, every other row is a page
+  expect(await page.locator('[data-row]').evaluateAll((all) => all.map((el) => el.getAttribute('data-row')).sort())).toEqual(SECTIONS.map((s) => s.id).sort());
+  for (const s of SECTIONS.filter((x) => x.id !== 'developer')) {
+    await page.locator(`a.set-row[data-row="${s.id}"]`).click();
+    await expect(h1(s.label)).toBeVisible();
+    await expect(page.getByText('Cannot load')).toHaveCount(0);
+    await page.locator('.sub-back').click();
+    await expect(h1('Settings')).toBeVisible();
+  }
+  await page.goto('/#/publishing');
+  for (const way of ACCESS) {
+    await page.locator(`main a[href="#/publishing/${way.id}"]`).first().click();
+    await expect(h1(way.label)).toBeVisible();
+    await page.locator('.sub-back').click();
+    await expect(h1('Who can open my apps')).toBeVisible();
+  }
+});
+
+test('every old address leads to the page that has its content now, and Back does not fall into it again', async ({ page }) => {
+  await login(page);
+  const names = new Map<string, string>([['publishing', 'Who can open my apps'], ...SECTIONS.map((s) => [`settings/${s.id}`, s.label] as const), ...ACCESS.map((a) => [`publishing/${a.id}`, a.label] as const)]);
+  for (const [old, now] of Object.entries(MOVED)) {
+    await page.goto('/#/home');
+    await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
+    await page.goto(`/#/${old}`);
+    await expect(page.getByRole('heading', { level: 1, name: names.get(now)!, exact: true }), old).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`#/${now}$`));
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'Your apps' }), `back from ${old}`).toBeVisible();
+  }
+  // a section that never was is the list, not an empty page
+  await page.goto('/#/settings/no-such-thing');
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
+});
+
 test('search finds every Settings section by its name, and by the words people type', async ({ page }) => {
   await login(page);
-  await page.goto('/#/settings');
-  await expect(page.locator('.settings-label').first()).toBeVisible();
-  const names = await page.getByRole('navigation', { name: 'Settings sections' }).locator('.settings-label').allInnerTexts();
-  expect(names.length).toBeGreaterThan(14);
   await page.getByRole('button', { name: /^Search/ }).click();
   const box = palette(page).getByLabel('Search everything');
-  for (const name of names) {
-    await box.fill(name);
-    await expect(palette(page).getByRole('option', { name: `Settings · ${name}` }).first()).toBeVisible();
+  for (const name of [...SECTIONS.map((s) => `Settings · ${s.label}`), ...ACCESS.map((a) => `Who can open my apps · ${a.label}`)]) {
+    await box.fill(name.split(' · ')[1]!);
+    await expect(palette(page).getByRole('option', { name }).first()).toBeVisible();
   }
-  for (const [word, section] of [['wifi', 'Network'], ['password', 'Account'], ['https', 'Network'], ['disk', 'Storage'], ['restore', 'Backups'], ['phone', 'Remote access'], ['restart', 'Overview'], ['firewall', 'Allowed addresses'], ['email', 'Notifications']] as const) {
+  const words = [
+    ['wifi', 'Who can open my apps · At home'],
+    ['password', 'Settings · Account'],
+    ['https', 'Who can open my apps · At home'],
+    ['disk', 'Settings · Disks'],
+    ['restore', 'Settings · Backups'],
+    ['phone', 'Who can open my apps · Tailscale'],
+    ['restart', 'Settings · Machine and updates'],
+    ['firewall', 'Who can open my apps · Allowed addresses'],
+    ['email', 'Settings · Messages to your phone'],
+  ] as const;
+  for (const [word, name] of words) {
     await box.fill(word);
-    await expect(palette(page).getByRole('option', { name: `Settings · ${section}` }), word).toBeVisible();
+    await expect(palette(page).getByRole('option', { name }), word).toBeVisible();
+  }
+  // the old names still lead there
+  for (const [old, name] of [['Platform', 'Settings · Machine and updates'], ['Storage', 'Settings · Disks'], ['Remote access', 'Who can open my apps · Tailscale'], ['Troubleshoot', 'Settings · Logs']] as const) {
+    await box.fill(old);
+    await expect(palette(page).getByRole('option').first(), old).toContainText(name);
   }
   // Enter opens it
   await box.fill('usb');
-  await expect(palette(page).getByRole('option').first()).toContainText('Settings · Storage');
+  await expect(palette(page).getByRole('option').first()).toContainText('Settings · Disks');
   await box.press('Enter');
   await expect(page).toHaveURL(/#\/settings\/storage$/);
   // a typing mistake is not a dead end
@@ -75,7 +129,7 @@ test('a phone has the search too', async ({ page }) => {
   await page.goto('/#/settings');
   await page.getByRole('button', { name: 'Search apps and settings' }).click();
   await palette(page).getByLabel('Search everything').fill('wifi');
-  await palette(page).getByRole('option', { name: /Settings · Network/ }).click();
+  await palette(page).getByRole('option', { name: /Who can open my apps · At home/ }).click();
   await expect(page.getByRole('heading', { name: 'Secure addresses' })).toBeVisible();
 });
 
@@ -83,10 +137,11 @@ test('help: the guide of this version, the same guide from this machine, and whe
   await page.goto('/#/home');
   await expect(page.getByRole('link', { name: /Forgot your password/ })).toHaveAttribute('href', /OPERATOR_GUIDE\.md#if-you-forgot-your-password$/);
   await login(page);
-  const footer = page.locator('.side-foot');
-  await expect(footer).toContainText(/Harbor \d/);
-  const version = (await footer.innerText()).match(/Harbor (\S+)/)![1]!;
-  await footer.getByRole('link', { name: 'Help' }).click();
+  await page.goto('/#/settings');
+  const about = page.locator('[data-row="about"] .set-value');
+  await expect(about).toContainText(/\d+\.\d+/);
+  const version = (await about.innerText()).trim();
+  await page.locator('[data-row="help"]').click();
   await expect(page.getByRole('link', { name: 'Open the guide' })).toHaveAttribute('href', `https://github.com/carlosalaniz/harbor/blob/v${version}/docs/OPERATOR_GUIDE.md`);
   await expect(page.getByRole('link', { name: 'Report a problem with Harbor' })).toHaveAttribute('href', /issues\/new\?template=bug\.yml$/);
   const offline = await page.getByRole('link', { name: 'Read the same guide from this machine' }).getAttribute('href');
@@ -94,8 +149,8 @@ test('help: the guide of this version, the same guide from this machine, and whe
   expect(text.headers()['content-type']).toMatch(/^text\/plain/);
   expect(await text.text()).toContain('## 7. Troubleshooting');
   // the hard sections lead to their own part of it
-  for (const [section, part] of [['public', 'publishing-on-the-internet-step-by-step'], ['backups', '4g-backups-of-your-apps'], ['troubleshoot', '7-troubleshooting']] as const) {
-    await page.goto(`/#/settings/${section}`);
+  for (const [section, part] of [['publishing/internet', 'publishing-on-the-internet-step-by-step'], ['settings/backups', '4g-backups-of-your-apps'], ['settings/troubleshoot', '7-troubleshooting']] as const) {
+    await page.goto(`/#/${section}`);
     await expect(page.locator('.section-guide a')).toHaveAttribute('href', new RegExp(`/blob/v${version.replaceAll('.', '\\.')}/docs/OPERATOR_GUIDE\\.md#${part}`));
   }
 });
@@ -136,7 +191,7 @@ test('Harbor stops: the console says so, keeps the page, and recovers by itself'
     await expect(page.getByText('This opens as soon as Harbor answers.')).toBeVisible();
     await start();
     await expect(says).toHaveCount(0, { timeout: 20_000 });
-    await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings', exact: true })).toBeVisible();
   } finally {
     await stop();
     rmSync(root, { recursive: true, force: true });
@@ -159,7 +214,7 @@ test('a restart started here is called a restart; a proxy in front of a stopped 
   });
   await login(page);
   await page.goto('/#/settings/overview');
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('button', { name: 'Restart…', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restart now' }).click();
   const banner = page.locator('.down-banner');
   await expect(banner).toContainText('This machine is restarting. Trying again…', { timeout: 20_000 });
@@ -231,7 +286,7 @@ test('who can open my apps: the three ways in, every app in one table, and a sea
   await expect(page.getByRole('heading', { name: 'Who can open my apps', level: 1 })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' })).toHaveAttribute('aria-current', 'page');
   const ways = page.getByRole('list', { name: 'Ways in' });
-  for (const way of ['Home network', 'Tailscale', 'Internet']) await expect(ways.getByRole('heading', { name: way, exact: true })).toBeVisible();
+  for (const way of ['At home', 'Tailscale', 'Internet']) await expect(ways.getByRole('heading', { name: way, exact: true })).toBeVisible();
   await expect(page.getByText('It always asks for your Harbor password, and it is never on the internet.')).toBeVisible();
   const table = page.getByRole('table', { name: 'Who can open my apps' });
   for (const h of ['App', 'Home', 'Tailscale', 'Internet', 'Asks for']) await expect(table.getByRole('columnheader', { name: h, exact: true })).toBeVisible();
@@ -264,14 +319,14 @@ test('who can open my apps: the three ways in, every app in one table, and a sea
 
 test('plain status first: the technical facts wait behind a click', async ({ page }) => {
   await login(page);
-  await page.goto('/#/platform');
+  await page.goto('/#/settings/overview');
   const proxy = page.locator('.tool.proxy');
   await expect(proxy).toBeVisible();
   await expect(proxy.locator('details')).not.toHaveAttribute('open');
   await expect(page.getByText(/^(managed|observed|Checked)/).first()).toBeHidden();
   await proxy.getByText('Technical details').click();
   await expect(proxy.getByText('Checked')).toBeVisible();
-  await page.goto('/#/settings/network');
+  await page.goto('/#/publishing/home');
   await expect(page.getByText('Other devices in your home cannot open Harbor yet')).toBeVisible();
   await expect(page.getByText(/bootstrap --yes --lan/)).toBeHidden();
   await page.getByText('Show the command').click();
@@ -303,9 +358,9 @@ test('Settings and the terminal load only when opened, under the same strict con
   const home = await page.goto('/#/home');
   expect(home!.headers()['content-security-policy']).toContain("script-src 'self';");
   await login(page);
-  expect(files.filter((f) => /Settings|Terminal/.test(f))).toEqual([]);
+  expect(files.filter((f) => /Settings|WaysIn|Terminal/.test(f))).toEqual([]);
   await page.goto('/#/settings/access');
-  await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
   expect(files.some((f) => /Settings/.test(f))).toBe(true);
   expect(files.some((f) => /Terminal/.test(f))).toBe(false);
   await page.getByRole('button', { name: 'Open terminal' }).click();

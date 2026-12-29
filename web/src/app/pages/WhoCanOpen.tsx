@@ -9,7 +9,7 @@ import { UNKNOWN_LOGIN, countText, findRows, homeCard, internetCard, reachText, 
 import type { Console } from '../store';
 import { toolStatus } from '../tool-text';
 
-// The one page about who can open what (it was Publishing plus Settings → Who can reach my apps): the three ways in,
+// The one page about who can open what (until 0.58 it was two pages): the three ways in,
 // then every app in one table, problems first. It changes nothing itself: a row's button opens that app's page on its
 // Access tab. The words and the search are in ../reach-text.ts.
 
@@ -57,16 +57,12 @@ export function WhoCanOpen({ c, onChange }: { c: Console; onChange: (i: Instance
         Who can open my apps
       </h1>
       <ul className="who-ways" aria-label="Ways in">
-        <Way title="Home network" card={homeCard(lan, system.network.https.enabled)}>
-          <a href="#/settings/network">Network settings</a>
+        <Way title="At home" href="#/publishing/home" card={homeCard(lan, system.network.https.enabled)} />
+        <Way title="Tailscale" href="#/publishing/tailscale" card={tsCard}>
+          {offer > 0 && <a href="#/publishing/tailscale">{offer === 1 ? 'Add your other app…' : `Add your ${offer} other apps…`}</a>}
         </Way>
-        <Way title="Tailscale" card={tsCard}>
-          <a href="#/settings/remote">Remote access</a>
-          {offer > 0 && <a href="#/settings/remote">{offer === 1 ? 'Add your other app…' : `Add your ${offer} other apps…`}</a>}
-        </Way>
-        <Way title="Internet" card={internetCard(rows.reduce((n, r) => n + r.internet.length, 0), allowed)}>
-          <a href="#/settings/public">Domains</a>
-          <a href="#/settings/guard">Allowed addresses</a>
+        <Way title="Internet" href="#/publishing/internet" card={internetCard(rows.reduce((n, r) => n + r.internet.length, 0), allowed)}>
+          <a href="#/publishing/allowed">Allowed addresses</a>
         </Way>
       </ul>
       {rows.length === 0 ? (
@@ -114,7 +110,7 @@ export function WhoCanOpen({ c, onChange }: { c: Console; onChange: (i: Instance
         </>
       )}
       <p className="muted small">
-        Harbor itself: {reachText({ home: lan, tailscale: Boolean(uiExposure), internet: false })}. It always asks for your Harbor password, and it is never on the internet. <a href="#/settings/remote">{uiExposure ? 'Harbor on Tailscale' : 'Put Harbor on Tailscale'}</a>
+        Harbor itself: {reachText({ home: lan, tailscale: Boolean(uiExposure), internet: false })}. It always asks for your Harbor password, and it is never on the internet. <a href="#/publishing/tailscale">{uiExposure ? 'Harbor on Tailscale' : 'Put Harbor on Tailscale'}</a>
       </p>
       <p className="small who-guide">
         <GuideLink topic="publishing" version={system.version}>
@@ -125,15 +121,18 @@ export function WhoCanOpen({ c, onChange }: { c: Console; onChange: (i: Instance
   );
 }
 
-function Way({ title, card, children }: { title: string; card: WayCard; children: ReactNode }) {
+// Its name opens its page (decision 357), so a direction like “Who can open my apps → Tailscale” finds it here.
+function Way({ title, href, card, children }: { title: string; href: string; card: WayCard; children?: ReactNode }) {
   return (
     <li className="who-way">
       <h2>
         <span className={`who-dot ${card.open ? 'on' : ''}`} aria-hidden="true" />
-        {title}
+        <a href={href}>
+          {title} <span aria-hidden="true">›</span>
+        </a>
       </h2>
       <p className="muted small">{card.text}</p>
-      <p className="small who-links">{children}</p>
+      {children && <p className="small who-links">{children}</p>}
     </li>
   );
 }

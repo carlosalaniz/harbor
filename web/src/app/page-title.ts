@@ -1,17 +1,16 @@
-import type { Route } from './router';
+import { ACCESS, PAGES, SECTIONS } from './places.js';
+import type { Route } from './routes.js';
 
-// What the browser tab and a screen reader call each page (#61). Home carries only the machine's name.
-export const PAGE_NAME: Record<Route['page'], string> = {
-  home: 'Home',
-  app: 'Home', // an app page opens over Home
-  store: 'App Store',
-  publishing: 'Who can open my apps',
-  platform: 'Platform',
-  notifications: 'Notifications',
-  settings: 'Settings',
-};
+// What the browser tab and a screen reader call each page (#61). Home carries only the machine's name; an app page
+// opens over Home.
+export function pageName(r: Route): string {
+  if (r.page === 'app') return 'Home';
+  const section = r.page === 'settings' ? SECTIONS.find((s) => s.id === r.section) : r.page === 'publishing' ? ACCESS.find((a) => a.id === r.section) : undefined;
+  return (section ?? PAGES.find((p) => p.id === r.page))!.label;
+}
 
-export function pageTitle(page: Route['page'], deviceName: string | null | undefined): string {
+export function pageTitle(r: Route, deviceName: string | null | undefined): string {
   const harbor = deviceName ? `${deviceName} · Harbor` : 'Harbor';
-  return PAGE_NAME[page] === 'Home' ? harbor : `${PAGE_NAME[page]} · ${harbor}`;
+  const name = pageName(r);
+  return name === 'Home' ? harbor : `${name} · ${harbor}`;
 }

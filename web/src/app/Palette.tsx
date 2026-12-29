@@ -3,7 +3,7 @@ import type { CatalogItemDto, InstanceSummary } from '../../../src/contracts/api
 import { AppIcon, Dialog, InstanceIcon, appLabel, openUrl } from './components';
 import { plainStatus } from './format';
 import type { Route } from './router';
-import { PAGES, SECTIONS } from './places';
+import { ACCESS, PAGES, SECTIONS } from './places';
 import { match, near, plain, type Findable } from './search';
 import type { Console } from './store';
 
@@ -24,8 +24,6 @@ interface Entry {
   item: PaletteItem;
 }
 
-// one route per page of the table (a new page without a row does not compile)
-const PAGE_ROUTE: Record<Exclude<Route['page'], 'app'>, Route> = { home: { page: 'home' }, store: { page: 'store' }, publishing: { page: 'publishing' }, platform: { page: 'platform' }, notifications: { page: 'notifications' }, settings: { page: 'settings' } };
 const LIMIT = 20;
 
 export function usePaletteShortcut(open: () => void) {
@@ -73,7 +71,9 @@ export function Palette({ c, go, onOpenApp, onAbout, onClose }: { c: Console; go
         },
       });
     }
-    for (const p of PAGES) out.push({ by: { title: p.label, finds: p.finds }, item: { id: `page-${p.id}`, kind: 'page', title: p.label, subtitle: p.blurb, run: () => go(PAGE_ROUTE[p.id]) } });
+    for (const p of PAGES) out.push({ by: { title: p.label, finds: p.finds }, item: { id: `page-${p.id}`, kind: 'page', title: p.label, subtitle: p.blurb, run: () => go({ page: p.id }) } });
+    const access = PAGES.find((p) => p.id === 'publishing')!.label;
+    for (const a of ACCESS) out.push({ by: { title: `${access} ${a.label}`, finds: a.finds, text: a.blurb }, item: { id: `access-${a.id}`, kind: 'page', title: `${access} · ${a.label}`, subtitle: a.blurb, run: () => go({ page: 'publishing', section: a.id }) } });
     for (const s of SECTIONS) out.push({ by: { title: `Settings ${s.label}`, finds: s.finds, text: s.blurb }, item: { id: `setting-${s.id}`, kind: 'setting', title: `Settings · ${s.label}`, subtitle: s.blurb, run: () => go({ page: 'settings', section: s.id }) } });
     for (const item of c.data.catalog) {
       out.push({

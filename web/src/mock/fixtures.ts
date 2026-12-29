@@ -582,7 +582,7 @@ export function mockNotifications(): NotificationsDto {
         body: '/mnt/photos is 82% full. Consider freeing space.',
         instanceId: null,
         read: false, link: '#/settings/storage',
-        actions: [{ label: 'See storage', do: 'route', route: '#/settings/storage' }],
+        actions: [{ label: 'See disks', do: 'route', route: '#/settings/storage' }],
       },
       {
         id: 'ntf-3',

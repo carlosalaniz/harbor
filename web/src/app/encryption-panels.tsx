@@ -51,7 +51,7 @@ export function MovePanel({ inst, current, onMove }: { inst: InstanceSummary; cu
       {cands === null ? (
         <p className="muted small">Checking places…</p>
       ) : options.length === 0 ? (
-        <p className="muted small">No other place can hold it right now. Plug in an ext4 drive (Settings → Storage can format one).</p>
+        <p className="muted small">No other place can hold it right now. Plug in an ext4 drive (Settings → Disks can format one).</p>
       ) : (
         <div className="row wrap">
           <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label={`New place for ${inst.name}`}>

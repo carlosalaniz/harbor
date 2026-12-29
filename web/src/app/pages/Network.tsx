@@ -1,4 +1,4 @@
-// Settings → Network: the LAN HTTPS card + the trust sheet (decision 109).
+// Who can open my apps → At home: the LAN HTTPS card + the trust sheet (decision 109).
 //
 // The card is the whole trick the request asks for: a toggle, the secure
 // address once it is on, and whether THIS browser already trusts the cert —

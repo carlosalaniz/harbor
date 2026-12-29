@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { HarborError } from '../errors.js';
 import type { Logger } from '../lifecycle/context.js';
 
-// A terminal on the machine, for the console's Advanced access page. The shell runs as the Harbor
+// A terminal on the machine, for Settings → Terminal and commands. The shell runs as the Harbor
 // service account (Docker access, harbor CLI), inside the daemon's own sandbox. A tiny Python bridge
 // owns the pseudo-terminal so no native module is needed: stdin/stdout carry bytes, fd 3 carries resizes.
 const BRIDGE = String.raw`

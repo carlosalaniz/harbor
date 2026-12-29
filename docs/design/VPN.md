@@ -10,7 +10,7 @@ First shipped in 0.36.0.
 
 ## 1. What the operator sees
 
-- **Settings → VPN.** *Add VPN…* takes a WireGuard configuration file from the VPN provider (Mullvad, Proton, IVPN,
+- **Settings → VPN and private links.** *Add VPN…* takes a WireGuard configuration file from the VPN provider (Mullvad, Proton, IVPN,
   AirVPN and most others export one), pasted or uploaded. The page then shows whether it is connected (last handshake),
   the server, the tunnel address and its DNS, and a switch **Send every app through the VPN**. *Replace…* and
   *Remove…* change or drop it. The private key is never shown again.

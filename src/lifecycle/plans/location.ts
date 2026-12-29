@@ -105,7 +105,7 @@ export function resolveInstallLocation(ctx: Ctx, service: PlanHost, dir: string,
       }
     }
   }
-  if (!parent) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps`, { nextAction: 'Pick one of the install locations from Settings → Storage (or mount a drive first).' });
+  if (!parent) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps`, { nextAction: 'Pick one of the install locations from Settings → Disks (or mount a drive first).' });
   if (!parent.eligible) throw new HarborError('INVALID_REQUEST', `${norm} cannot hold apps: ${parent.reason ?? 'filesystem not supported'}`, { nextAction: parent.writable ? 'Choose a location on ext4, btrfs, xfs, zfs or apfs.' : `Run this on the machine, then try again: ${letHarborWrite(parent.dir)}` });
   // Nested layout (decision 97): the dir must be exactly
   // <candidate>/<packageId> — the package dir that will hold this app's

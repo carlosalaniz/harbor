@@ -64,7 +64,7 @@ internet ──► :443 (tcp/udp) ──► nft inet harbor_guard (input, filter
 
 | ID | Requirement | State |
 |---|---|---|
-| G1 | Settings → Allowed addresses: Everyone / Allowed list only; asks before turning on | built (host setting, like the VPN page, not a plan) |
+| G1 | Who can open my apps → Allowed addresses: Everyone / Allowed list only; asks before turning on | built (host setting, like the VPN page, not a plan) |
 | G2 | Entries: IPv4/IPv6 address or CIDR, label, tags, optional expiry | built (/8 and /16 limits) |
 | G3 | Strict default: an empty list lets nobody in | built |
 | G4 | Drop, never reject | built |

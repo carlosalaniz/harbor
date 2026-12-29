@@ -54,7 +54,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
   const retained = data.instances.filter((i) => i.installState === 'retained');
   const needs = needsYou(data.instances, data.exposures, (i) => appLabel(i, data.instances));
   const updates = active.filter((i) => i.updateAvailable && i.installState === 'installed');
-  // decision 131: helpers the operator hid stay out of the launcher (still in the Store, Platform, lists)
+  // decision 131: helpers the operator hid stay out of the launcher (still in the Store, Who can open my apps, lists)
   const shown = active.filter((i) => !i.hiddenFromHome);
   const hidden = active.filter((i) => i.hiddenFromHome);
   // decision 202: the apps of a space stand in its folder, the others in the main grid
@@ -155,7 +155,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
         {!loaded ? <p className="muted">Loading your apps…</p> : data.instances.length === 0 && <p className="muted">Your own cloud, on this machine. Add your first app to get started.</p>}
         {facts.offline ? (
           <p className="home-facts offline">
-            <a href="#/platform">
+            <a href="#/settings/overview">
               <span className="dot tone-bad" aria-hidden="true" /> Docker is offline. Apps cannot run until it is back.
             </a>
           </p>

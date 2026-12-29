@@ -6,7 +6,7 @@ import { api, askForPassword } from '../api';
 import { isMockUi } from '../mock/api';
 import { closeReasons } from './terminal-close';
 
-// A shell on the machine (Settings → Advanced access). WebSocket to the daemon; the first message carries the
+// A shell on the machine (Settings → Terminal and commands). WebSocket to the daemon; the first message carries the
 // session token, then keystrokes go up as JSON and terminal bytes come down as binary frames.
 export function Terminal({ onStatus }: { onStatus?: (s: 'connecting' | 'open' | 'closed', note?: string) => void }) {
   // Design mode has no daemon and no socket: say so instead of spinning on a dead WebSocket.

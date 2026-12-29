@@ -355,7 +355,7 @@ network:                         # optional, Harbor ≥ 0.36.0 (declare release.
   requireVpn: true               # optional, Harbor ≥ 0.48.0: ONLY the VPN (or offline); direct is never offered and
                                  # install waits for a VPN (decision 208). Not with internet: direct.
 provides:                        # optional, Harbor ≥ 0.48.0: services this app offers to Harbor itself (decision 209)
-  ipLookup:                      # Settings → Allowed addresses → Ask online calls it (see §8 "Address lookups")
+  ipLookup:                      # Who can open my apps → Allowed addresses → Ask online calls it (see §8 "Address lookups")
     endpoint: web                # a declared endpoint
     path: /v1/lookup             # Harbor sends GET <path>?ip=<address> on 127.0.0.1
   backupPlace:                   # optional, Harbor ≥ 0.54.0: the app holds Harbor's backups (decision 227, see §8 "Backup place apps")
@@ -810,7 +810,7 @@ the LAN, so Harbor does it on the host with avahi. Declare `release.minHarbor: "
 ### Internet access (`network.internet`, Harbor 0.36.0)
 
 Harbor can run any app **Direct**, **Through the VPN** or **Offline** (decision 184; the operator chooses per app
-on the app's page, and Settings → VPN can send every app through the VPN). A package may say which one it should start
+on the app's page, and Settings → VPN and private links can send every app through the VPN). A package may say which one it should start
 with (decision 185), and declares `release.minHarbor: "0.36.0"`:
 
 - `offline` for an app that never needs the internet (a notes app, a local-only tool). It stays reachable the usual
@@ -833,12 +833,12 @@ capabilities, fails there; check your app in the mode it asks for.
 must never come from the operator's own address (an app that queries third-party services about other people's
 addresses). Its default becomes `vpn` (`internet:` may still say `offline`; `direct` is refused at upload). The
 operator is never offered Direct (the API refuses it too); Offline stays allowed, since nothing leaves. Install is
-refused while no VPN is set up ("Add your VPN in Settings → VPN first"). The kill switch applies as for any VPN app.
+refused while no VPN is set up ("Add your VPN in Settings → VPN and private links first"). The kill switch applies as for any VPN app.
 Declare `release.minHarbor: "0.48.0"`.
 
 ### Address lookups (`provides.ipLookup`, Harbor 0.48.0)
 
-An app may answer Harbor's **Ask online** button in Settings → Allowed addresses (decision 209). Harbor calls the
+An app may answer Harbor's **Ask online** button in Who can open my apps → Allowed addresses (decision 209). Harbor calls the
 named endpoint on loopback, `GET http://127.0.0.1:<its port><path>?ip=<address>` (20 s timeout, no redirects,
 64 KiB at most), and expects:
 

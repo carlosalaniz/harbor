@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js';
+import { expect, openRow, test } from './fixtures.js';
 import { ADMIN, approve, dismissRecovery, homeMenu, installFromStore, login, passwordAgain, tab, trayDone } from './helpers.js';
 import { PORT } from './halves.js';
 
@@ -72,15 +72,15 @@ test('home shows the machine in one line and an empty launcher; store lists real
   await expect(page.locator('.tile.store')).toHaveCount(1);
   await expect(page.locator('.tile.store')).toContainText('BentoPDF');
 
-  await page.getByRole('link', { name: 'Platform' }).click();
-  await expect(page.getByRole('heading', { name: 'Platform tools' })).toBeVisible();
+  await openRow(page, 'Machine and updates');
+  await expect(page.getByRole('heading', { name: 'Tools behind Harbor' })).toBeVisible();
   await expect(page.getByText(/Docker Engine/)).toBeVisible();
   // Tailscale/proxy come from the fake providers (installed) so the publishing flows can be exercised.
   await expect(page.getByRole('heading', { name: 'Tailscale' })).toBeVisible();
   // Cockpit/Portainer hide behind the advanced acknowledgement; revealing them shows
   // "Not set up" with a one-click install (fake mode refuses with the root command).
   await expect(page.getByRole('heading', { name: 'Cockpit' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show advanced tools' }).click();
+  await page.getByRole('button', { name: 'Show them' }).click();
   const tools = page.locator('.tool');
   await expect(tools).toHaveCount(4);
   await expect(tools.filter({ hasText: 'Cockpit' })).toContainText('Not set up');
@@ -94,7 +94,7 @@ test('home shows the machine in one line and an empty launcher; store lists real
   await expect(page.getByText(/operating-system console/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
 
-  await page.getByRole('link', { name: 'Who can open my apps' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
   await expect(page.getByText('No apps yet.')).toBeVisible();
   await page.getByRole('link', { name: 'Put Harbor on Tailscale' }).click();
   await expect(page.getByRole('button', { name: 'Expose Harbor UI on tailnet' })).toBeVisible();
@@ -148,7 +148,7 @@ test('store app page, install with plan review, progress tray, Open link; duplic
   await expect(page.getByRole('heading', { name: /Installing Excalidraw|Excalidraw is ready/ })).toBeVisible();
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   const tiles = page.locator('.instance');
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toContainText('Running');
@@ -172,7 +172,7 @@ test('an app that needs HTTPS has a way to set it up on its install page', async
   await page.getByRole('button', { name: 'Install BentoPDF' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'BentoPDF needs HTTPS' })).toBeVisible();
   await page.getByRole('link', { name: 'Set up secure addresses' }).click();
-  await expect(page).toHaveURL(/#\/settings\/network$/);
+  await expect(page).toHaveURL(/#\/publishing\/home$/);
   await expect(page.getByRole('heading', { name: 'Secure addresses', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
@@ -323,7 +323,7 @@ test('second package installs on a distinct port; drawer shows owned resources',
   await approve(page, 'Install');
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.instance')).toHaveCount(2);
   const hrefs = () => page.getByRole('link', { name: /: open / }).evaluateAll((els) => new Set(els.map((e) => (e as { href: string }).href)).size);
   await expect.poll(hrefs).toBe(2); // the new app's link appears once it runs
@@ -355,7 +355,7 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await trayDone(page, 'Install');
   await dismissRecovery(page);
   // decision 198: Tailscale is the app's own switch
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of excalidraw-2' }).click();
   let drawer = page.getByRole('dialog');
   await tab(drawer, 'Access');
@@ -365,7 +365,7 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await expect(page.getByRole('dialog').getByRole('link', { name: /tail1234\.ts\.net/ })).toHaveCount(0);
   await approve(page, 'Publish');
   await trayDone(page, 'Expose');
-  await page.getByRole('link', { name: 'Who can open my apps' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
   // one row per app: a tick opens its Tailscale address, a dash means no
   const row = page.getByRole('row').filter({ hasText: 'excalidraw-2' });
   await expect(row.getByRole('link', { name: /on Tailscale/ })).toHaveAttribute('href', /^https:\/\/harbor-test\.tail1234\.ts\.net:/);
@@ -403,7 +403,7 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await trayDone(page, 'Expose');
   for (const host of ['draw.example.com', 'draw.example.org']) await expect(row.getByRole('link', { name: host, exact: true })).toHaveCount(1);
   // the app page lists every address
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of excalidraw-2' }).click();
   drawer = page.getByRole('dialog');
   await tab(drawer, 'Access');
@@ -414,7 +414,7 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
   await page.getByRole('dialog', { name: 'Addresses of excalidraw-2' }).getByRole('button', { name: 'Withdraw draw.example.com', exact: true }).click();
   await approve(page, 'Withdraw');
   await trayDone(page, 'Unexpose');
-  await page.getByRole('link', { name: 'Who can open my apps' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Who can open my apps' }).click();
   await expect(row).not.toContainText('draw.example.com');
   await expect(row).toContainText('draw.example.org');
   await manageAddresses();
@@ -426,7 +426,7 @@ test('publishing: the Tailscale switch of an app; Add a domain asks for its one 
 
 test('network: secure addresses card is off by default and explains LAN mode', async ({ page }) => {
   await login(page);
-  await page.goto('/#/settings/network');
+  await page.goto('/#/publishing/home');
   await expect(page.getByRole('heading', { name: 'Secure addresses' })).toBeVisible();
   await expect(page.getByLabel('Secure addresses on the home network')).not.toBeChecked();
   // e2e runs without LAN mode: the card says so and the toggle stays disabled
@@ -452,30 +452,25 @@ test('phone width: bottom tabs navigate, tiles render in two columns, dialogs op
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
 });
 
-test('notifications screen: nav destination renders, empty state, bell links to it', async ({ page }) => {
+test('notifications: one entry in the menu, which opens the page', async ({ page }) => {
   await login(page);
   // The nav has a Notifications destination that opens the full screen.
-  await page.getByRole('link', { name: 'Notifications', exact: true }).click();
+  const entry = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Notifications/ });
+  await expect(entry).toHaveCount(1);
+  await entry.click();
   await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
   // Fresh daemon: either the empty state or whatever rows the suite already produced. Rows come and go
   // with the poll (a resolved condition deletes its row), so assert "one of the two" in a single retrying
   // expectation; every row has a separate dismiss × with an accessible name.
   await expect(page.getByText('Nothing yet').or(page.getByRole('button', { name: /Dismiss notification:/ }).first())).toBeVisible();
-  // The bell's "All notifications" navigates to the same screen.
-  await page.getByRole('button', { name: /^Notifications/ }).first().click(); // bell toggle
-  const viewAll = page.getByRole('button', { name: /All notifications/ });
-  if (await viewAll.count()) {
-    await viewAll.click();
-    await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
-  }
+  await expect(page.getByRole('button', { name: /^Notifications/ })).toHaveCount(0); // it had a second one, with a panel
 });
 
 test('install page: a wrong-filesystem drive offers Format, not Mount or a passphrase', async ({ page }) => {
   await login(page);
   // order-independent: a prior run may have left the fixture formatted —
   // reset it to the vfat shape first (unmount clears the format overlay).
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  await openRow(page, 'Disks');
   await expect(page.locator('.disk', { hasText: 'USB20FD' })).toBeVisible();
   if (await page.getByRole('button', { name: 'Eject USB20FD', exact: true }).count()) {
     await page.getByRole('button', { name: 'Eject USB20FD', exact: true }).click();
@@ -569,7 +564,7 @@ test('install page: bring your own folder validates the path in the plan and mou
   await plan.getByRole('button', { name: 'Install' }).click();
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of jellyfin' }).click();
   await tab(page.getByRole('dialog'), 'Settings');
   await page.getByRole('dialog').getByRole('button', { name: 'Technical details of jellyfin' }).click();
@@ -580,15 +575,15 @@ test('install page: bring your own folder validates the path in the plan and mou
 
 test('settings: change password and back, remote access login flow, storage overview', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Settings' }).click();
-  // overview first (Umbrel-style): the machine, power, wallpaper
-  await expect(page.getByRole('heading', { level: 2 }).filter({ hasText: /^[a-zA-Z0-9.-]+$/ }).first()).toBeVisible();
+  // the machine and its power
+  await openRow(page, 'Machine and updates');
+  await expect(page.getByRole('heading', { name: 'This machine', exact: true })).toBeVisible();
   await expect(page.getByText('Running on')).toBeVisible();
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await page.getByRole('button', { name: 'Restart…', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Restart this machine?');
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   // account
-  await page.getByRole('button', { name: /Account/ }).click();
+  await openRow(page, 'Account');
   await page.getByLabel('Current password').fill(ADMIN.password);
   await page.getByLabel('New password', { exact: true }).fill('brand-new-FIXTURE-password');
   await page.getByLabel('New password (again)').fill('brand-new-FIXTURE-password');
@@ -600,7 +595,7 @@ test('settings: change password and back, remote access login flow, storage over
   await page.getByRole('button', { name: 'Change password' }).click();
   await expect(page.getByRole('status')).toContainText('Password changed');
   // remote access with the fake provider: connected → log out → login URL → key
-  await page.getByRole('button', { name: /Remote access/ }).click();
+  await page.goto('/#/publishing/tailscale');
   await expect(page.getByText(/This machine is/)).toBeVisible();
   await page.getByText('Disconnect').click();
   await page.getByRole('button', { name: 'Log out of the tailnet' }).click();
@@ -612,7 +607,7 @@ test('settings: change password and back, remote access login flow, storage over
   await page.getByRole('button', { name: 'Connect with key' }).click();
   await expect(page.getByText(/This machine is/)).toBeVisible();
   // storage
-  await page.getByRole('button', { name: /^💽/ }).or(page.getByRole('button', { name: /Storage/ })).first().click();
+  await openRow(page, 'Disks');
   await expect(page.getByRole('heading', { name: 'Harbor data folder' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Folders used by apps' })).toBeVisible();
   await expect(page.getByText('Media e2e')).toBeVisible(); // from the Jellyfin install above
@@ -620,8 +615,7 @@ test('settings: change password and back, remote access login flow, storage over
 
 test('storage: a wrong-filesystem drive offers Format first, then Eject once ext4', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  await openRow(page, 'Disks');
   // order-independent: a prior test may have left the fixture formatted —
   // ejecting restores the vfat shape (unmount clears the format overlay).
   // Wait for the drive row first: count() does not retry, so an immediate
@@ -654,7 +648,7 @@ test('storage: a wrong-filesystem drive offers Format first, then Eject once ext
   await expect(page.getByRole('button', { name: 'Format USB20FD as ext4', exact: true })).toBeVisible({ timeout: 15_000 });
 });
 
-test('drives: a desktop-mounted drive shows a line on Home (dismissable) and Settings → Storage takes it over (decision 122)', async ({ page }) => {
+test('drives: a desktop-mounted drive shows a line on Home (dismissable) and Settings → Disks takes it over (decision 122)', async ({ page }) => {
   await login(page);
   const card = page.getByRole('region', { name: /drive needs attention|drives need attention/ });
   await expect(card).toBeVisible({ timeout: 15_000 });
@@ -664,9 +658,8 @@ test('drives: a desktop-mounted drive shows a line on Home (dismissable) and Set
   await expect(card.getByRole('link', { name: 'Manage drives' })).toHaveAttribute('href', '#/settings/storage');
   await card.getByRole('button', { name: 'Dismiss the notice about PHOTOS', exact: true }).click();
   await expect(card).toHaveCount(0);
-  // The dismissal hides the card only; Settings → Storage still offers the fix.
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  // The dismissal hides the card only; Settings → Disks still offers the fix.
+  await openRow(page, 'Disks');
   const row = page.locator('.disk', { hasText: 'PHOTOS' });
   await expect(row.getByText(/Mounted by your desktop at \/media\/e2e\/PHOTOS/)).toBeVisible();
   await row.getByRole('button', { name: 'Let Harbor manage PHOTOS', exact: true }).click();
@@ -676,8 +669,7 @@ test('drives: a desktop-mounted drive shows a line on Home (dismissable) and Set
 
 test('storage: a non-ext4 drive offers Format as ext4 with typed confirmation', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  await openRow(page, 'Disks');
   // order-independent: a prior test may have left the fixture formatted —
   // ejecting restores the vfat shape (unmount clears the format overlay).
   // Wait for the drive row first: count() does not retry, so an immediate
@@ -721,7 +713,7 @@ test('full uninstall: typed confirmation, data deleted, name free again', async 
     await trayDone(page, 'Install');
     await dismissRecovery(page);
   }
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of memos' }).click();
   const d = page.getByRole('dialog');
   // The setup hint opens the app at the same address as the Open button (decision 115).
@@ -753,7 +745,7 @@ test('full uninstall: typed confirmation, data deleted, name free again', async 
 
 test('public addresses wizard: public IP, add and check a domain, use it in the publish wizard; spotlight palette', async ({ page }) => {
   await login(page);
-  await page.goto('/#/settings/public');
+  await page.goto('/#/publishing/internet');
   await expect(page.getByRole('heading', { name: /Publish an app on the internet/ })).toBeVisible();
   await expect(page.getByText('203.0.113.10').first()).toBeVisible(); // fake public IP
   await page.getByLabel('Domain name').fill('photos.example.com');
@@ -786,7 +778,7 @@ test('public addresses wizard: public IP, add and check a domain, use it in the 
   const pal = page.getByRole('dialog', { name: 'Search' });
   await expect(pal).toBeVisible();
   await pal.getByLabel('Search everything').fill('storage');
-  await expect(pal.getByRole('option', { name: /Settings · Storage/ })).toBeVisible();
+  await expect(pal.getByRole('option', { name: /Settings · Disks/ })).toBeVisible();
   await pal.getByLabel('Search everything').press('Enter');
   await expect(page.getByRole('heading', { name: 'Harbor data folder' })).toBeVisible();
   await page.keyboard.press('/');
@@ -954,7 +946,7 @@ test('rotating wallpapers: off until switched on, a picture with credit appears,
   await page.getByRole('button', { name: 'Save and use Reddit' }).click();
   await expect(page.getByRole('status')).toContainText(/Now showing .* by u\/demo_user \(r\/\w+\)/);
   // home shows the credit line
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.wallpaper-credit')).toContainText('u/demo_user');
   // off again: presets return
   await page.goto('/#/settings/appearance');
@@ -1021,7 +1013,7 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await plan.getByRole('button', { name: 'Install' }).click();
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   const tile = page.locator('.icon-tile[data-instance="hello-e2e"]');
   await expect(tile).toBeVisible();
   const href = await tile.getByRole('link', { name: 'Open hello-e2e' }).getAttribute('href');
@@ -1040,7 +1032,7 @@ ${notes ? `  releaseNotes: ${JSON.stringify(notes)}\n` : ''}`;
   await expect(card2.locator('.store-ver')).toHaveText('v1.1 → v1.2');
   await expect(card2.getByRole('button', { name: 'Update hello-e2e', exact: true })).toBeEnabled();
   await expect(card2.getByRole('link', { name: 'Open Hello E2E', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   // one small button on Home; its window says from which version to which, and updates
   await page.getByRole('button', { name: '1 update', exact: true }).click();
   const list = page.getByRole('dialog', { name: '1 update available', exact: true });
@@ -1154,7 +1146,7 @@ links:
   await review.getByRole('button', { name: 'Install', exact: true }).click();
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of gateway-e2e' }).click();
   const drawer = page.getByRole('dialog');
   await tab(drawer, 'Network');
@@ -1166,7 +1158,7 @@ links:
   await expect(drawer).not.toContainText('tok-FIXTURE-e2e-123');
   await expect(drawer.getByRole('button', { name: 'Change api-token' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Close' }).last().click();
-  await page.goto('/#/settings/links');
+  await page.goto('/#/settings/vpn');
   await expect(page.getByRole('heading', { name: 'Internal networks' })).toBeVisible();
   const list = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Internal networks' }) });
   await expect(list).toContainText('gateway-e2e');
@@ -1177,7 +1169,7 @@ links:
 test('advanced access: the terminal runs a shell and echoes; troubleshoot shows Harbor and app logs; the machine can be renamed', async ({ page }) => {
   await login(page);
   await page.goto('/#/settings/access');
-  await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Terminal', exact: true })).toBeVisible();
   await expect(page.locator('pre.code.wrap').first()).toContainText(`-L ${PORT}:127.0.0.1:${PORT}`);
   await page.getByRole('button', { name: 'Open terminal' }).click();
   await expect(page.getByText(/Connected · shell/)).toBeVisible({ timeout: 15_000 });
@@ -1190,7 +1182,7 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await expect(page.getByText(/^Closed/)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'New session' })).toBeVisible();
   // troubleshoot
-  await page.getByRole('button', { name: /Troubleshoot/ }).click();
+  await openRow(page, 'Logs');
   await expect(page.getByRole('heading', { name: 'Logs' })).toBeVisible();
   await expect(page.getByLabel('Log output')).toContainText(/"level"/, { timeout: 10_000 });
   await expect(page.getByText(/Source: daemon memory/)).toBeVisible();
@@ -1198,12 +1190,12 @@ test('advanced access: the terminal runs a shell and echoes; troubleshoot shows 
   await expect(page.getByLabel('Log output')).toContainText('== web', { timeout: 10_000 });
   await expect(page.getByLabel('Log output')).toContainText('created from nginx@sha256');
   // rename the machine
-  await page.getByRole('button', { name: /Overview/ }).click();
+  await openRow(page, 'Machine and updates');
   await page.getByRole('button', { name: 'Rename this machine' }).click();
   await page.getByLabel('Device name').fill('Test Box');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Test Box' })).toBeVisible();
-  await expect(page).toHaveTitle('Settings · Test Box · Harbor');
+  await expect(page.getByRole('region', { name: 'This machine' })).toContainText('Test Box');
+  await expect(page).toHaveTitle('Machine and updates · Test Box · Harbor');
   await expect(page.getByText('Hostname')).toBeVisible();
 });
 
@@ -1273,9 +1265,9 @@ test('two-factor login: set up with a live code, log in again with password + co
   await expect(page.getByRole('status')).toContainText('Two-factor login is off');
 });
 
-test('Harbor update card: the newest release shows on the Overview, Update asks first and reports progress; default login shows for an app that ships one', async ({ page }) => {
+test('Harbor update card: the newest release shows with the machine, Update asks first and reports progress; default login shows for an app that ships one', async ({ page }) => {
   await login(page);
-  await page.goto('/#/settings');
+  await page.goto('/#/settings/overview');
   const card = page.locator('.harbor-update');
   await expect(card).toContainText(/is available/, { timeout: 15_000 });
   await card.getByText(/What is new in/).click();
@@ -1339,7 +1331,7 @@ defaultCredentials:
   await page.getByRole('dialog').getByRole('button', { name: 'Install' }).click();
   await trayDone(page, 'Install');
   await dismissRecovery(page);
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of hello-creds' }).click();
   await expect(page.getByRole('dialog').getByRole('note')).toContainText('changeme', { timeout: 10_000 });
 });
@@ -1353,7 +1345,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
     await approve(page, 'Install');
     await trayDone(page, 'Install');
     await dismissRecovery(page);
-    await page.getByRole('link', { name: 'Home' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   }
   // #52: Home says it while nothing is backed up, and takes you there
   const reminder = page.getByRole('region', { name: 'Nothing is backed up' });
@@ -1385,7 +1377,7 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   // the app list: memos can be backed up, and is off until it is switched on
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).not.toBeChecked();
 
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: 'Details of memos', exact: true }).click();
   const drawer = page.getByRole('dialog');
   await tab(drawer, 'Data');
@@ -1415,11 +1407,10 @@ test('backups: add a place, back an encrypted app up, restore it in place, delet
   await expect(after).not.toContainText('before the last restore', { timeout: 15_000 });
   await page.keyboard.press('Escape');
   // Settings → Backups shows the app switched on, with its own Back up now
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  await openRow(page, 'Backups');
   await expect(page.getByRole('switch', { name: 'Back up memos', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: 'Back up now: memos' })).toBeVisible();
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.getByRole('button', { name: 'Details of memos', exact: true })).toBeVisible();
   await page.waitForTimeout(1000); // the card asks the server first
   await expect(page.getByRole('region', { name: 'Nothing is backed up' })).toHaveCount(0);
@@ -1439,8 +1430,7 @@ test('#51: an app that uses your own folder is never just "Up to date": the Back
     await expect(drawer.getByRole('button', { name: /^Restore jellyfin to / }).first()).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 30_000 });
   await page.keyboard.press('Escape');
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  await openRow(page, 'Backups');
   const row = page.locator('.bk-app', { hasText: 'jellyfin' });
   await expect(row).toContainText('Up to date, except your own folder');
   await expect(row).toContainText(/Not in the backup: .*Media e2e/);
@@ -1514,7 +1504,7 @@ presentation:
   await send('PUT', `/v1/instances/${inst.id}/backups`, { enabled: false, targets: [target.id] }); // on would back it up tonight, or now if that hour is here
   await upload('2');
 
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await page.getByRole('button', { name: /^\d+ updates?$/ }).click({ timeout: 20_000 });
   await page.getByRole('dialog', { name: /updates? available$/ }).getByRole('button', { name: 'Update diary-e2e', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Review update' });
@@ -1534,14 +1524,13 @@ presentation:
 test('#54: a backup place on a drive is chosen from a list, without typing a path', async ({ page }) => {
   await login(page);
   // the desktop-mounted fixture drive, once Harbor manages it, is mounted at /mnt/sdc1
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Storage Disks/ }).click();
+  await openRow(page, 'Disks');
   const disk = page.locator('.disk', { hasText: 'PHOTOS' });
   await expect(disk).toBeVisible();
   const manage = disk.getByRole('button', { name: 'Let Harbor manage PHOTOS', exact: true });
   if (await manage.count()) await manage.click();
   await expect(disk).toContainText('/mnt/sdc1', { timeout: 15_000 });
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  await openRow(page, 'Backups');
   await page.getByRole('button', { name: 'Add a place' }).click();
   const add = page.getByRole('dialog');
   await add.getByRole('button', { name: 'Choose Another disk' }).click();
@@ -1564,8 +1553,7 @@ test('#54: a backup place on a drive is chosen from a list, without typing a pat
 
 test('decision 169: an SFTP place shows the server key fingerprint and is added only after "Trust this key"', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /^Backups/ }).click();
+  await openRow(page, 'Backups');
   await page.getByRole('button', { name: 'Add a place' }).click();
   const add = page.getByRole('dialog');
   await add.getByRole('button', { name: 'Choose SFTP server' }).click();
@@ -1642,7 +1630,7 @@ test('decision 170: Store cards for 0, 1 and 2 copies; the second copy says so, 
   await expect(card).toContainText('2 installed');
   await expect(card.getByRole('link', { name: 'Open FreshRSS', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Add another copy of FreshRSS', exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
   await expect(page.locator('.icon-tile[data-instance="freshrss"] .icon-copy')).toHaveText('freshrss');
   await expect(page.locator('.icon-tile[data-instance="freshrss-2"] .icon-copy')).toHaveText('freshrss-2');
   await page.getByRole('button', { name: 'Details of freshrss-2', exact: true }).click();
@@ -1719,7 +1707,7 @@ test('decision 164: a notification brings its own button — Harbor X is availab
       : route.continue(),
   );
   await login(page);
-  await page.getByRole('link', { name: 'Notifications', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Notifications.*1 unread$/ }).click();
   await page.getByRole('button', { name: 'Install now: Harbor 9.9.9 is available' }).click();
   await expect(page).toHaveURL(/#\/settings\/overview$/);
   await expect(page.getByRole('dialog')).toContainText('verifies its checksum', { timeout: 15_000 });

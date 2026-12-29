@@ -48,6 +48,6 @@ describe('notification kinds (issue #20)', () => {
   it('every kind Harbor produces has its actions decided; a stored kind from another Harbor gets none', () => {
     for (const k of NOTIFICATION_KINDS) expect(Array.isArray(notificationActions(k, 'i1'))).toBe(true);
     expect(notificationActions('from-a-newer-harbor', 'i1')).toEqual([]);
-    expect(notificationActions('device-removed', null)).toEqual([{ label: 'Open Storage', do: 'route', route: '#/settings/storage' }]);
+    expect(notificationActions('device-removed', null)).toEqual([{ label: 'Open Disks', do: 'route', route: '#/settings/storage' }]);
   });
 });

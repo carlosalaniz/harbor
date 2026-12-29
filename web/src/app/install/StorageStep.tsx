@@ -146,7 +146,7 @@ export function StorageStep({ item, sectionId, place, setPlace, driveDir, setDri
           <p className="warn small" role="alert">
             This drive{locationFormatDrive?.fsType ? ` is ${locationFormatDrive.fsType}` : ''} — apps need ext4 (or btrfs, xfs, zfs, apfs). Formatting erases everything on it.
           </p>
-          {locationFormatDrive ? formatButton(locationFormatDrive) : <span className="muted small">Format the drive as ext4 in Settings → Storage to use it.</span>}
+          {locationFormatDrive ? formatButton(locationFormatDrive) : <span className="muted small">Format the drive as ext4 in Settings → Disks to use it.</span>}
         </div>
       )}
       {place === 'external' && !locationNeedsFormat && locationNeedsMount && (locationDrive ?? unmountedDrive) && (
@@ -201,7 +201,7 @@ export function StorageStep({ item, sectionId, place, setPlace, driveDir, setDri
                     ) : drive ? (
                       formatButton(drive)
                     ) : (
-                      <span className="muted small">(format the drive as ext4 in Settings → Storage to use it)</span>
+                      <span className="muted small">(format the drive as ext4 in Settings → Disks to use it)</span>
                     )}
                   </span>
                 )}

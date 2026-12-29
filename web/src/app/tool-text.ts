@@ -1,4 +1,4 @@
-// Platform tools in plain words (#62): what it means for the person, before any technical detail. Pure.
+// The tools behind Harbor in plain words (#62): what it means for the person, before any technical detail. Pure.
 interface ToolShape {
   id: string;
   installationState: 'installed' | 'not_installed' | 'setup_required' | 'unknown';

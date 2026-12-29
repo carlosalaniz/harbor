@@ -308,7 +308,7 @@ export class Observer {
     // Harbor's own update (manual by design, decision 70): notify only.
     const su = this.ctx.selfUpdate.status();
     if (su.available && su.latest && su.latest.version !== su.current) {
-      this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Overview. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
+      this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Machine and updates. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
     }
   }
 
@@ -356,7 +356,7 @@ export class Observer {
       const prev = new Set((JSON.parse(this.lastDevices) as string[]).map((s) => s.split(':')[0]!));
       for (const d of devices) {
         if (!prev.has(d.name)) {
-          this.ctx.notifier.notify({ kind: 'device-inserted', severity: 'info', title: `${d.label ?? d.name} connected`, body: d.mounted && d.mountpoint ? `Mounted at ${d.mountpoint}. Point an app at a folder on it from Settings → Storage.` : 'Inserted but not mounted. Mount it from Settings → Storage before pointing an app at it.', dedupeKey: `device:${d.name}` });
+          this.ctx.notifier.notify({ kind: 'device-inserted', severity: 'info', title: `${d.label ?? d.name} connected`, body: d.mounted && d.mountpoint ? `Mounted at ${d.mountpoint}. Point an app at a folder on it from Settings → Disks.` : 'Inserted but not mounted. Mount it from Settings → Disks before pointing an app at it.', dedupeKey: `device:${d.name}` });
           this.autoMount(d.name, d.mounted);
         }
       }
@@ -370,7 +370,7 @@ export class Observer {
   }
 
   // Decision 122: a drive a desktop mounted where Harbor cannot write, or one plugged in but not
-  // mounted, raises one warning (linked to Settings → Storage) after a 60 s grace — auto-mount and
+  // mounted, raises one warning (linked to Settings → Disks) after a 60 s grace — auto-mount and
   // desktop automounts settle first — and resolves when fixed, dismissed or unplugged.
   private attentionSince = new Map<string, number>();
   private notifyDriveAttention(devices: DeviceInfo[]): void {
@@ -421,7 +421,7 @@ export class Observer {
         .then(() => this.ctx.log.info(`auto-mounted ${name} on insert`, {}))
         .catch((e) => {
           this.autoMountAttempts.delete(name); // a later insert retries; same insert never loops
-          this.ctx.notifier.notify({ kind: 'device-mount-failed', severity: 'warning', title: `Could not mount ${name} automatically`, body: `${e instanceof Error ? e.message : String(e)} Mount it from Settings → Storage.`, dedupeKey: `device-mount-failed:${name}` });
+          this.ctx.notifier.notify({ kind: 'device-mount-failed', severity: 'warning', title: `Could not mount ${name} automatically`, body: `${e instanceof Error ? e.message : String(e)} Mount it from Settings → Disks.`, dedupeKey: `device-mount-failed:${name}` });
         });
     } catch (e) {
       this.ctx.log.warn(`auto-mount check failed: ${(e as Error).message}`);

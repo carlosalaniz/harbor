@@ -127,7 +127,7 @@ and memory lifetime.
    including its database — lives on the drive. The bare `<mount>/harbor-apps`
    candidate dir is Harbor-owned infrastructure (created on demand); anything
    deeper must already exist (folder picker or `mkdir -p`).
-3. **Adopt-from-drive (built, decision 92):** Settings → Storage lists found
+3. **Adopt-from-drive (built, decision 92):** Settings → Disks lists found
    apps (plaintext manifest read while locked); adopt prompts for the
    passphrase, unlocks, wraps for this machine (silent future launches),
    reuses the manifest UUID as the instance id, allocates ports fresh, roots

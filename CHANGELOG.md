@@ -1,9 +1,22 @@
 # Changelog
 
-What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Overview → *Update*
-([how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
+What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
+*Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
 ## Unreleased (0.59.0)
+
+**Menu and Settings**
+
+- The menu has five entries: Home, App Store, Who can open my apps, Notifications, Settings. Notifications is there once,
+  with the number of new ones. The search is on top.
+- Settings is one list. Each row opens its own page, and *‹ Settings* goes back. The grey words say how it is now: the last
+  backup, the free space, the version.
+- *Platform* is now part of Settings → Machine and updates, next to updates, *Restart* and *Shut down*.
+- Everything about reaching your apps is under *Who can open my apps*: At home, Tailscale, Internet, Allowed addresses.
+- New names: *Disks* (was Storage), *Look* (Appearance), *Logs* (Troubleshoot), *Terminal and commands* (Advanced access),
+  *Messages to your phone* (Notifications in Settings). *Recovery key*, *Scripts and AI agents* and *Developer mode* have
+  their own row. The search finds the old names, and old addresses lead to the new pages.
+- Calmer colours, dark and light, also on a phone.
 
 **Home**
 
@@ -21,7 +34,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
   it asks for. It replaces *Publishing* and *Settings → Who can reach my apps*; old links lead to it.
 - A search box finds an app by its name, its domain or any other address.
 - Problems come first, in plain words (*The domain does not point here*). **Fix** opens the app's page, which says what to do.
-- *Every app on Tailscale*, *Apps on Tailscale* and Harbor's own Tailscale address are together in Settings → Remote access.
+- *Every app on Tailscale*, *Apps on Tailscale* and Harbor's own Tailscale address are together in Who can open my apps → Tailscale.
 - To add a domain: **Change** → *Add an address…*.
 
 **Your repositories** (App Store)
@@ -51,7 +64,7 @@ What changed in Harbor, for the people who use it. The newest release is first. 
 
 **Look at these before you update**
 
-- You open Harbor itself over Tailscale? Turn on *Harbor on your tailnet* (Settings → Remote access) first. While it is
+- You open Harbor itself over Tailscale? Turn on *Harbor on your tailnet* (Who can open my apps → Tailscale) first. While it is
   off, Harbor now refuses Tailscale devices in LAN mode too. Your apps are not affected.
 - An app that goes through the VPN, or has no internet, can no longer send raw network packets. A `ping` inside such an app
   may stop working.

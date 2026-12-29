@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { SpaceCard, spaceLabel } from './app/Spaces';
-import type { CatalogItemDto, InstanceDetail, InstanceSummary, NotificationsDto, OperationDto } from '../../src/contracts/api';
+import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto } from '../../src/contracts/api';
 import { ApiError, api, forgetToken, hasToken, restoreRemembered } from './api';
 import { Copy, EventList, RecoveryCard, openUrl as appOpenUrl } from './app/components';
 import { EyeIcon, EyeOffIcon, Mark } from './app/icons';
@@ -9,15 +9,14 @@ import { RecoveryButtons } from './app/Recovery';
 import { CustomizeDialog, InstallWizard, PlanDialog, PublishWizard, UploadPackageDialog, type PublishMode } from './app/dialogs';
 import { Home } from './app/pages/Home';
 import { Notifications } from './app/pages/Notifications';
-import { NotificationActions } from './app/NotificationActions';
-import { Platform } from './app/pages/Platform';
 import { WhoCanOpen } from './app/pages/WhoCanOpen';
 import { Store } from './app/pages/Store';
 import { DownBanner } from './app/DownBanner';
 import { GuideLink } from './app/help';
 import { lazyPage } from './app/lazy-page';
 import { useRoute, type Route } from './app/router';
-import { PAGE_NAME, pageTitle } from './app/page-title';
+import { pageTitle } from './app/page-title';
+import { ACCESS, PAGES, SECTIONS, type PageId } from './app/places';
 import { applySurfacesOpacity, applyTheme, applyWallpaperPhoto, bootWallpaper, readSurfacesOpacity, readTheme, syncWallpaperPicture } from './app/theme';
 import { isMockUi } from './mock/api';
 import { Palette, usePaletteShortcut } from './app/Palette';
@@ -29,6 +28,7 @@ import { PHASE, VERB, hasShownOnce, isRunning, notCancellableReason, opTitle, qu
 
 // #62: Settings (with the QR code maker) loads when it is opened, not with Home
 const Settings = lazyPage(() => import('./app/pages/Settings').then((m) => m.Settings));
+const WaysIn = lazyPage(() => import('./app/pages/WaysIn').then((m) => m.WaysIn));
 
 // setup-words: the setup wizard's recovery step again, after a reload (the words are in memory only)
 type View = { kind: 'login' } | { kind: 'console' } | { kind: 'setup-words'; words: string; status: SetupStatusDto };
@@ -312,78 +312,41 @@ function UnlockForm({ onDone, onAuthLost }: { onDone: () => void; onAuthLost: (m
   );
 }
 
-const NAV: { route: Route; label: string; short: string; icon: (active: boolean) => ReactNode }[] = [
-  {
-    route: { page: 'home' },
-    label: 'Home',
-    short: 'Home',
-    icon: (active) => (
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M3.5 10.5 10 4l6.5 6.5" />
-        <path d="M5.5 9.5V16h9V9.5" />
-      </svg>
-    ),
-  },
-  {
-    route: { page: 'store' },
-    label: 'App Store',
-    short: 'Store',
-    icon: (active) => (
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.5" />
-        <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.5" />
-        <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.5" />
-        <rect x="11" y="11" width="5.5" height="5.5" rx="1.5" />
-      </svg>
-    ),
-  },
-  {
-    route: { page: 'publishing' },
-    label: 'Who can open my apps',
-    short: 'Access',
-    icon: (active) => (
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="10" cy="10" r="6.5" />
-        <path d="M3.5 10h13M10 3.5c-4.5 4.2-4.5 8.8 0 13 4.5-4.2 4.5-8.8 0-13Z" />
-      </svg>
-    ),
-  },
-  {
-    route: { page: 'platform' },
-    label: 'Platform',
-    short: 'Platform',
-    icon: (active) => (
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="10" cy="10" r="2.6" />
-        <path d="M10 2.8v2.4M10 14.8v2.4M2.8 10h2.4M14.8 10h2.4M5 5l1.7 1.7M13.3 13.3 15 15M15 5l-1.7 1.7M6.7 13.3 5 15" />
-      </svg>
-    ),
-  },
-  {
-    route: { page: 'notifications' },
-    label: 'Notifications',
-    short: 'Alerts',
-    icon: (active) => (
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M10 3.5c-3 0-4.8 2-4.8 5v2.6L3.8 13h12.4l-1.4-1.9V8.5c0-3-1.8-5-4.8-5Z" />
-        <path d="M8.3 15.5c.3 1 1 1.5 1.7 1.5s1.4-.5 1.7-1.5" />
-      </svg>
-    ),
-  },
-  {
-    route: { page: 'settings' },
-    label: 'Settings',
-    short: 'Settings',
-    icon: (active) => (
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M4 6.5h12M4 10h12M4 13.5h12" />
-        <circle cx="8" cy="6.5" r="1.8" fill="var(--bg-2)" />
-        <circle cx="13" cy="10" r="1.8" fill="var(--bg-2)" />
-        <circle cx="7" cy="13.5" r="1.8" fill="var(--bg-2)" />
-      </svg>
-    ),
-  },
-];
+// the icon of each page in the menu; names and order: places.ts
+const NAV_ICON: Record<PageId, (active: boolean) => ReactNode> = {
+  home: (active) => (
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 10.5 10 4l6.5 6.5" />
+      <path d="M5.5 9.5V16h9V9.5" />
+    </svg>
+  ),
+  store: (active) => (
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.5" />
+      <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.5" />
+      <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.5" />
+      <rect x="11" y="11" width="5.5" height="5.5" rx="1.5" />
+    </svg>
+  ),
+  publishing: (active) => (
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="10" cy="10" r="6.5" />
+      <path d="M3.5 10h13M10 3.5c-4.5 4.2-4.5 8.8 0 13 4.5-4.2 4.5-8.8 0-13Z" />
+    </svg>
+  ),
+  notifications: (active) => (
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 3.5c-3 0-4.8 2-4.8 5v2.6L3.8 13h12.4l-1.4-1.9V8.5c0-3-1.8-5-4.8-5Z" />
+      <path d="M8.3 15.5c.3 1 1 1.5 1.7 1.5s1.4-.5 1.7-1.5" />
+    </svg>
+  ),
+  settings: (active) => (
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={active ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 7h7.2M14.3 7h2.2M3.5 13h2.2M9.3 13h7.2" />
+      <path d="M12.5 5.2v3.6M7.5 11.2v3.6" />
+    </svg>
+  ),
+};
 
 const SearchIcon = () => (
   <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
@@ -420,8 +383,8 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
 
   // the browser tab carries the page and the machine's name
   useEffect(() => {
-    document.title = pageTitle(route.page, c.data.system?.deviceName);
-  }, [route.page, c.data.system?.deviceName]);
+    document.title = pageTitle(route, c.data.system?.deviceName);
+  }, [route, c.data.system?.deviceName]);
 
   // The wallpaper picture follows the daemon (uploaded or rotating); the version busts the cache when it changes.
   const wp = c.data.appearance?.wallpaper;
@@ -446,6 +409,10 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
   const livePublishing = publishing ? (c.data.instances.find((i) => i.id === publishing.id) ?? publishing) : null;
 
   const page = route.page === 'app' ? 'home' : route.page;
+  // a page one step below Settings or Who can open my apps (decision 357)
+  const wayIn = route.page === 'publishing' ? ACCESS.find((a) => a.id === route.section) : undefined;
+  const below = Boolean(wayIn) || (route.page === 'settings' && SECTIONS.some((x) => x.id === route.section && x.id !== 'developer'));
+  const unread = c.data.notifications?.unread ?? 0;
   const mock = isMockUi();
   const trayShown = c.queue.active.length > 0 || c.finished.length > 0;
   // Decision 190: Harbor restarted since the last password, so encrypted apps and backups wait for it. A remembered
@@ -476,14 +443,14 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <span>
             <strong>Developer mode is on.</strong> Apps you upload or add from git can ask for full control of this machine.
           </span>
-          <button className="btn ghost small" onClick={() => go({ page: 'settings', section: 'access' })}>
+          <button className="btn ghost small" onClick={() => go({ page: 'settings', section: 'developer' })}>
             Turn it off…
           </button>
         </p>
       )}
       {mock && (
         <p className="mock-banner" role="status">
-          Design mode — fixtures only, nothing runs. <a href="#/store">Store</a> · <a href="#/settings/appearance">Appearance</a> · <a href="#/settings">Settings</a>
+          Design mode — fixtures only, nothing runs. <a href="#/store">Store</a> · <a href="#/settings/appearance">Look</a> · <a href="#/settings">Settings</a>
         </p>
       )}
       <nav className="sidebar" aria-label="Main">
@@ -499,21 +466,24 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
           <kbd aria-hidden="true">⌘K</kbd>
         </button>
         <ul>
-          {NAV.map((n) => {
-            const active = page === n.route.page;
+          {PAGES.map((p) => {
+            const active = page === p.id;
             return (
-              <li key={n.route.page}>
-                <a href={`#/${n.route.page}`} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>
+              <li key={p.id}>
+                <a href={`#/${p.id}`} className={active ? 'active' : ''} aria-current={active ? (below ? 'true' : 'page') : undefined}>
                   <span className="nav-icon" aria-hidden="true">
-                    {n.icon(active)}
+                    {NAV_ICON[p.id](active)}
                   </span>
-                  <span className="nav-long">{n.label}</span>
+                  <span className="nav-long">
+                    {p.label}
+                    {p.id === 'notifications' && unread > 0 && <span className="visually-hidden">: {unread} unread</span>}
+                  </span>
                   <span className="nav-short" aria-hidden="true">
-                    {n.short}
+                    {p.short}
                   </span>
-                  {n.route.page === 'notifications' && (c.data.notifications?.unread ?? 0) > 0 && (
+                  {p.id === 'notifications' && unread > 0 && (
                     <span className="badge nav-badge" aria-hidden="true">
-                      {c.data.notifications!.unread > 99 ? '99+' : c.data.notifications!.unread}
+                      {unread > 99 ? '99+' : unread}
                     </span>
                   )}
                 </a>
@@ -521,19 +491,11 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             );
           })}
         </ul>
-        <NotificationBell c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} onViewAll={() => go({ page: 'notifications' })} />
-        <div className="side-foot">
-          <span className="muted small">{c.data.system ? `Harbor ${c.data.system.version}` : ''}</span>
-          <a className="small side-help" href="#/settings/help">
-            Help
-          </a>
-        </div>
       </nav>
-      <main id="main" tabIndex={-1} className={`content ${page === 'settings' ? 'settings-page' : ''}`}>
-        {page === 'platform' && <h1 className="visually-hidden">{PAGE_NAME[page]}</h1>}
+      <main id="main" tabIndex={-1} className={`content ${below ? 'below' : page === 'settings' ? 'set-page' : ''}`}>
         <DownBanner c={c} />
         {/* phones have no sidebar, so the search sits on top of the page; the Store has its own (#62) */}
-        {page !== 'store' && !(route.page === 'settings' && route.section) && (
+        {page !== 'store' && !below && (
           <button className="btn phone-search" onClick={openPalette}>
             <SearchIcon />
             <span>Search apps and settings</span>
@@ -567,10 +529,9 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
             onUpload={() => setUploading(true)}
           />
         )}
-        {page === 'publishing' && <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'access')} />}
-        {page === 'platform' && <Platform c={c} />}
+        {page === 'publishing' && (wayIn ? <WaysIn c={c} section={wayIn.id} title={wayIn.label} /> : <WhoCanOpen c={c} onChange={(i) => setDrawer(i, 'access')} />)}
         {page === 'notifications' && <Notifications c={c} onOpenApp={(id) => setDrawer(c.data.instances.find((i) => i.id === id) ?? null)} />}
-        {page === 'settings' && <Settings c={c} initialSection={route.page === 'settings' ? route.section : undefined} onSection={(s) => go(s ? { page: 'settings', section: s } : { page: 'settings' })} />}
+        {route.page === 'settings' && <Settings c={c} section={route.section} onSection={(section) => go({ page: 'settings', section })} />}
       </main>
 
       {uploading && (
@@ -680,110 +641,6 @@ function ConsoleShell({ onAuthLost }: { onAuthLost: (msg?: string) => void }) {
       )}
       <PlanDialog c={c} />
       <Tray c={c} />
-    </div>
-  );
-}
-
-// Bell + panel: a quick preview of recent conditions and events. The full list lives on the
-// Notifications screen (decision 114); "View all" navigates there.
-function NotificationBell({ c, onOpenApp, onViewAll }: { c: ReturnType<typeof useConsole>; onOpenApp: (instanceId: string) => void; onViewAll: () => void }) {
-  const [open, setOpen] = useState(false);
-  const n = c.data.notifications;
-  const unread = n?.unread ?? 0;
-  const panelRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
-  const markRead = (id: string) => api.markNotificationRead(id).then((res) => c.patchData((d) => ({ ...d, notifications: res }))).catch(() => {});
-  const markAll = () => api.markAllNotificationsRead().then((res) => c.patchData((d) => ({ ...d, notifications: res }))).catch(() => {});
-  const dismiss = (id: string) => api.dismissNotification(id).then((res) => c.patchData((d) => ({ ...d, notifications: res }))).catch(() => {});
-  const dismissAll = () => api.dismissAllNotifications().then((res) => c.patchData((d) => ({ ...d, notifications: res }))).catch(() => {});
-  const openItem = (item: NonNullable<NotificationsDto['items']>[number]) => {
-    if (!item.read) void markRead(item.id);
-    if (item.instanceId) {
-      onOpenApp(item.instanceId);
-      setOpen(false);
-    } else if (item.link) {
-      // decision 122: e.g. a drive warning opens Settings → Storage, where it is fixed
-      location.hash = item.link;
-      setOpen(false);
-    }
-  };
-  return (
-    <div className="bell-wrap bell-bottom" ref={panelRef}>
-      <button className="btn ghost bell-btn" onClick={() => setOpen((v) => !v)} aria-label={unread ? `Notifications: ${unread} unread` : 'Notifications'} aria-expanded={open} title="Notifications">
-        <span className="nav-icon" aria-hidden="true">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={open || unread > 0 ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M10 3.5c-3 0-4.8 2-4.8 5v2.6L3.8 13h12.4l-1.4-1.9V8.5c0-3-1.8-5-4.8-5Z" />
-            <path d="M8.3 15.5c.3 1 1 1.5 1.7 1.5s1.4-.5 1.7-1.5" />
-          </svg>
-        </span>
-        <span>Notifications</span>{' '}
-        {unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
-      </button>
-      {open && (
-        <div className="bell-panel card" role="dialog" aria-label="Notifications">
-          <div className="row between">
-            <strong>Notifications</strong>
-            <span className="row" style={{ gap: 4 }}>
-              {unread > 0 && (
-                <button className="btn ghost small" onClick={() => void markAll()}>
-                  Mark all read
-                </button>
-              )}
-              {n && n.items.length > 0 && (
-                <button className="btn ghost small" onClick={() => void dismissAll()}>
-                  Dismiss all
-                </button>
-              )}
-            </span>
-          </div>
-          {(!n || n.items.length === 0) && <p className="muted small">Nothing yet. Updates, warnings and failures appear here.</p>}
-          <ul className="plain bell-list">
-            {n?.items.slice(0, 30).map((item) => (
-              <li key={item.id} className={item.read ? 'read' : 'unread'}>
-                <div className="bell-row">
-                  <button className="bell-item" onClick={() => openItem(item)}>
-                    <span className={`dot tone-${item.severity === 'error' ? 'bad' : item.severity === 'warning' ? 'warn' : 'ok'}`} aria-hidden="true" />
-                    <span className="bell-text">
-                      <strong>{item.title}</strong>
-                      <span className="muted small">{item.body}</span>
-                      <span className="muted small">{new Date(item.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                    </span>
-                  </button>
-                  <button className="bell-dismiss" aria-label={`Dismiss notification: ${item.title}`} title="Dismiss" onClick={() => void dismiss(item.id)}>
-                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                      <path d="M4 4l8 8M12 4l-8 8" />
-                    </svg>
-                  </button>
-                </div>
-                <NotificationActions c={c} item={item} onOpenApp={onOpenApp} onDone={() => setOpen(false)} />
-              </li>
-            ))}
-          </ul>
-          {n && n.items.length > 0 && (
-            <button
-              className="btn ghost small bell-viewall"
-              onClick={() => {
-                setOpen(false);
-                onViewAll();
-              }}
-            >
-              All notifications{n.items.length > 30 ? ` (${n.items.length})` : ''}
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -1003,7 +860,7 @@ function HttpsBanner({ c, go }: { c: Console; go: (r: Route) => void }) {
         {state.url}
       </a>{' '}
       with no warning once this browser trusts the certificate.{' '}
-      <button className="btn ghost small" onClick={() => go({ page: 'settings', section: 'network' })}>
+      <button className="btn ghost small" onClick={() => go({ page: 'publishing', section: 'home' })}>
         How to trust it…
       </button>{' '}
       <button className="btn ghost icon" onClick={() => setDismissed(true)} aria-label="Dismiss">

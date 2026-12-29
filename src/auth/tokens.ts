@@ -72,7 +72,7 @@ export class TokenService {
     const given = hashOf(token);
     let found: ApiTokenRow | null = null;
     for (const t of this.repo.apiTokens()) if (timingSafeEqual(Buffer.from(t.tokenHash, 'hex'), given)) found = t;
-    const nextAction = 'Make a new token in Harbor (Settings → Account → Scripts and AI agents, or harbor tokens create).';
+    const nextAction = 'Make a new token in Harbor (Settings → Scripts and AI agents, or harbor tokens create).';
     if (!found) throw new HarborError('UNAUTHENTICATED', 'this API token is not valid', { nextAction });
     if (this.expired(found)) throw new HarborError('UNAUTHENTICATED', `the API token ${found.name} has ended`, { nextAction });
     // once a minute is enough to know whether it is in use; never fails the request

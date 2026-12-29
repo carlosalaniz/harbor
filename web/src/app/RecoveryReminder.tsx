@@ -68,7 +68,7 @@ export function RecoveryReminder({ status, onChanged }: { status: RecoveryStatus
           quiet
           actions={
             needed ? (
-              <a className="btn primary small" href="#/settings/account">
+              <a className="btn primary small" href="#/settings/recovery">
                 Type them
               </a>
             ) : (

@@ -1,5 +1,5 @@
 // In LAN mode Harbor listens on every interface. Over Tailscale the console still follows its own switch
-// (Settings → Remote access → Harbor on your tailnet). The Tailscale interface is made up: 100.64.0.10 and ::1.
+// (Who can open my apps → Tailscale → Harbor on your tailnet). The Tailscale interface is made up: 100.64.0.10 and ::1.
 import { request } from 'node:http';
 import type * as NodeOs from 'node:os';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';

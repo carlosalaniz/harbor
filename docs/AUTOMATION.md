@@ -28,7 +28,7 @@ This one can also make changes on its own:
 harbor tokens create my-script --can read,plan,operate --days 90 --file ~/harbor-script.token
 ```
 
-Without a terminal: Settings → Account → *Scripts and AI agents*.
+Without a terminal: Settings → *Scripts and AI agents*.
 
 | Right | The program can |
 |---|---|

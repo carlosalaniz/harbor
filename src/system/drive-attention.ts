@@ -17,7 +17,7 @@ export interface HarborMountRecord {
   mountpoint: string | null;
 }
 
-// Filesystems that can hold apps (the same list Settings → Storage offers Mount for).
+// Filesystems that can hold apps (the same list Settings → Disks offers Mount for).
 const APP_FS = new Set(['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'zfs', 'f2fs']);
 
 // Harbor-side states during which nothing is wrong yet: an operation is still running.
@@ -28,7 +28,7 @@ export function classifyDrive(d: DriveFacts, harbor: HarborMountRecord | null, w
     // A blank drive (no filesystem) is the Format flow's job, not an alert; an eject done in Harbor is
     // intentional; an operation in flight will settle on its own.
     if (!d.fsType) return { mountedBy: null, attention: null };
-    // FAT/exFAT/NTFS cannot hold apps: Settings → Storage leads with Format for those, not Mount.
+    // FAT/exFAT/NTFS cannot hold apps: Settings → Disks leads with Format for those, not Mount.
     if (!APP_FS.has(d.fsType.toLowerCase())) return { mountedBy: null, attention: null };
     if (harbor?.state === 'unmounted' || (harbor?.state && IN_FLIGHT.has(harbor.state))) return { mountedBy: null, attention: null };
     return { mountedBy: null, attention: 'unmounted' };
@@ -45,6 +45,6 @@ export function driveKey(d: { name: string; uuid: string | null }): string {
 
 export function driveAttentionText(label: string, attention: Exclude<DriveAttention, null>, mountpoint: string | null): { title: string; body: string } {
   return attention === 'foreign'
-    ? { title: `${label} is mounted by your desktop`, body: `It is open at ${mountpoint ?? 'another place'}, where Harbor cannot write, so apps cannot use it. Let Harbor manage it (Home or Settings → Storage): Harbor remounts it as its own and your desktop leaves it alone.` }
-    : { title: `${label} is plugged in but not mounted`, body: 'Apps cannot use it until it is mounted. Mount it from Home or Settings → Storage.' };
+    ? { title: `${label} is mounted by your desktop`, body: `It is open at ${mountpoint ?? 'another place'}, where Harbor cannot write, so apps cannot use it. Let Harbor manage it (Home or Settings → Disks): Harbor remounts it as its own and your desktop leaves it alone.` }
+    : { title: `${label} is plugged in but not mounted`, body: 'Apps cannot use it until it is mounted. Mount it from Home or Settings → Disks.' };
 }

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures.js';
+import { expect, openRow, test } from './fixtures.js';
 
 // A daemon with no administrator: the console shows the first-run wizard instead of the login form.
 test('first-run wizard: name the machine, create the account with the setup code, pick a look, land in the console', async ({ page }) => {
@@ -78,9 +78,8 @@ test('first-run wizard: name the machine, create the account with the setup code
   await page.getByRole('button', { name: 'Log in' }).click();
   await expect(page.getByRole('heading', { name: 'Your apps' })).toBeVisible();
   // …and it is never shown again: Settings says only when it was issued.
-  await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: /Account/ }).click();
-  const rec = page.locator('section', { has: page.getByRole('heading', { name: 'Recovery key' }) });
+  await openRow(page, 'Recovery key');
+  const rec = page.getByRole('region', { name: 'Recovery key' });
   await expect(rec).toContainText('Issued');
   await expect(rec.locator('code')).toHaveCount(0);
   await expect(rec.getByRole('button', { name: 'Replace the recovery key' })).toBeVisible();
@@ -124,7 +123,7 @@ test('after a password reset: Home asks for the 12 words, Settings takes them on
   const reminder = page.getByRole('region', { name: 'If this machine dies' });
   await expect(reminder).toContainText('Type your 12 recovery words.');
   await reminder.getByRole('link', { name: 'Type them' }).click();
-  const rec = page.locator('section', { has: page.getByRole('heading', { name: 'Recovery key' }) });
+  const rec = page.getByRole('region', { name: 'Recovery key' });
   await expect(rec.getByRole('button', { name: 'Replace the recovery key' })).toHaveText('I lost them: make new words…');
   await expect(rec.getByRole('button', { name: 'Check a recovery key' })).toHaveCount(0);
   await rec.getByLabel('Your 12 recovery words').fill('one two three');

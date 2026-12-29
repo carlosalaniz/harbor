@@ -20,7 +20,7 @@ export interface InternetPlan {
 }
 
 function warningsFor(name: string, to: InternetMode, vpnReady: boolean): string[] {
-  return to === 'vpn' && !vpnReady ? [`No VPN is set up: ${name} has no internet until you add one in Settings → VPN.`] : [];
+  return to === 'vpn' && !vpnReady ? [`No VPN is set up: ${name} has no internet until you add one in Settings → VPN and private links.`] : [];
 }
 
 function why(choice: InternetMode | null, packageDefault: InternetMode, requireVpn: boolean, { allApps, space }: InternetContext, to: InternetMode): string {
@@ -52,7 +52,7 @@ export function plannedInstallInternet(manifest: Pick<Manifest, 'network'>, name
   const to = effectiveInternet(choice, packageDefault, ctx.allApps, required, ctx.space?.internet);
   // decision 208: such an app is only installed once there is a VPN for it (offline needs none)
   if (required && to === 'vpn' && !ctx.vpnReady) {
-    throw new HarborError('INVALID_REQUEST', `${name} only reaches the internet through a VPN, and none is set up`, { nextAction: 'Add your VPN in Settings → VPN first, then install it again.' });
+    throw new HarborError('INVALID_REQUEST', `${name} only reaches the internet through a VPN, and none is set up`, { nextAction: 'Add your VPN in Settings → VPN and private links first, then install it again.' });
   }
   return {
     internet: { from: null, to, choice, packageDefault, vpnReady: ctx.vpnReady },

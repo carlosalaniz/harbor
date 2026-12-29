@@ -5,7 +5,7 @@ import { Copy, Dialog } from './components';
 import { HomeNotice } from './HomeNotice';
 import type { Console } from './store';
 
-// Issue #71: tokens for scripts and AI agents (Settings → Account), and on Home the changes they asked for.
+// Issue #71: tokens for scripts and AI agents (Settings → Scripts and AI agents), and on Home the changes they asked for.
 
 const problemOf = (e: unknown): string => (e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
 const date = (iso: string): string => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -29,8 +29,7 @@ export function TokensCard() {
   }, []);
   useEffect(load, [load]);
   return (
-    <section className="card" aria-labelledby="tokens-h">
-      <h2 id="tokens-h">Scripts and AI agents</h2>
+    <section className="card" aria-labelledby="page-h">
       <p className="muted small">Let a program use Harbor for you without giving it your password. You make a token, a long secret text, and give it to the program. You choose what it may do and when it ends, and you can take it back at any time. A new Harbor password ends every token.</p>
       {error && (
         <p className="error" role="alert">

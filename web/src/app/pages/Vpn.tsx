@@ -1,4 +1,4 @@
-// Settings → VPN (decision 184): the apps' WireGuard tunnel. Add it from the provider's file (pasted or uploaded),
+// Settings → VPN and private links (decision 184): the apps' WireGuard tunnel. Add it from the provider's file (pasted or uploaded),
 // see whether it is connected, send every app through it, replace or remove it. The file goes up once; nothing secret
 // comes back. Each app's own choice (Direct, Through the VPN, Offline) lives in its drawer.
 import { useCallback, useEffect, useState } from 'react';

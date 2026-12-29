@@ -113,7 +113,7 @@ describe('app addresses: hook, restart, HTTPS main address', () => {
     expect(items.find((i) => i.id === 'hostapp')!.requiresHttps).toBe(false);
     const err = await h.api.expectError(409, 'INVALID_STATE', 'POST', '/v1/plans', { kind: 'install', packageId: 'secureapp' });
     expect(err.error.message).toMatch(/needs HTTPS/);
-    expect(err.error.nextAction).toMatch(/Settings → Network/);
+    expect(err.error.nextAction).toMatch(/Who can open my apps → At home/);
   });
 
   it('offers only the main addresses that exist, and installs with the tailnet as main address in one operation', async () => {

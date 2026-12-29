@@ -55,7 +55,7 @@ export function registerAppearance(program: Command, { client, out }: CliDeps): 
     .option('--glyph <glyph>', 'one emoji or up to two letters for the icon')
     .option('--color <hex>', 'icon colour, e.g. #3366ff (with --glyph)')
     .option('--reset', 'back to the package name and icon', false)
-    .option('--hide', 'do not show the app on Home (it stays in the Store, Platform and `harbor list`)')
+    .option('--hide', 'do not show the app on Home (it stays in the Store, Who can open my apps and `harbor list`)')
     .option('--show', 'show the app on Home again')
     .action(async (ref: string, opts: { name?: string; glyph?: string; color?: string; reset: boolean; hide?: boolean; show?: boolean }) => {
       if (opts.hide && opts.show) throw new HarborError('INVALID_REQUEST', '--hide and --show cannot be combined');

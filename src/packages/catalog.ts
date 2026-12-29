@@ -61,7 +61,7 @@ export function loadPackageDir(dir: string, id: string, label = id, opts: Catalo
   };
   const doc = parseRestrictedYaml(raw.manifest, `${label}/manifest.yaml`);
   const needs = missingHarbor(peekMinHarbor(doc), opts.harborVersion);
-  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Overview) to ${needs} or newer, then install ${id}.`);
+  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Machine and updates) to ${needs} or newer, then install ${id}.`);
   const manifest = validateManifestShape(doc, `${label}/manifest.yaml`);
   const compose = validateComposeSource(parseRestrictedYaml(raw.compose, `${label}/compose.yaml`), `${label}/compose.yaml`);
   validateManifestReferences(manifest, compose, `${label}/manifest.yaml`);
@@ -107,7 +107,7 @@ export function loadPackage(catalogDir: string, id: string, expectedRevision?: s
   const entry = index.packages[id];
   if (!entry) throw new HarborError('NOT_FOUND', `unknown package ${id}`);
   const needs = requiredHarbor(entry, opts);
-  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Overview) to ${needs} or newer, then install ${id}.`);
+  if (needs) throw needsHarborError(needs, `Update Harbor (Settings → Machine and updates) to ${needs} or newer, then install ${id}.`);
   const dir = containedPath(catalogDir, entry.dir);
   const pkg = loadPackageDir(dir, id, id, opts);
   if (pkg.revision !== entry.revision) throw new HarborError('INVALID_PACKAGE', `${id}: manifest revision ${pkg.revision} does not match catalog index ${entry.revision}`);

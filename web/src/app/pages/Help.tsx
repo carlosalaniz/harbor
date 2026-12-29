@@ -14,7 +14,7 @@ const TOPICS: [GuideTopic, string][] = [
   ['own', 'Add your own app'],
 ];
 
-// Settings → Help (#62): the one place for the guide and for asking.
+// Settings → Help and guide (#62): the one place for the guide and for asking.
 export function Help({ c }: { c: Console }) {
   const version = c.data.system?.version;
   return (
@@ -48,7 +48,7 @@ export function Help({ c }: { c: Console }) {
         <h2 id="help-fix-h">Something is not working</h2>
         <ol className="steps">
           <li>
-            Look at <a href="#/settings/troubleshoot">Troubleshoot</a>: the logs of Harbor and of each app say what went wrong.
+            Look at the <a href="#/settings/troubleshoot">Logs</a>: the logs of Harbor and of each app say what went wrong.
           </li>
           <li>
             Find the message in the guide:{' '}

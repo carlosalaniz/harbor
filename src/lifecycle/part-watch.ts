@@ -52,6 +52,6 @@ export function partFailingNotice(app: string, parts: string[]): { title: string
   const one = parts.length === 1;
   return {
     title: `A part of ${app} is not working`,
-    body: `${named} ${one ? 'is' : 'are'} down or ${one ? 'keeps' : 'keep'} restarting, so ${app} may not work. Open ${app}, press Stop and then Start. If it happens again, look at the log of ${named} under Troubleshoot.`,
+    body: `${named} ${one ? 'is' : 'are'} down or ${one ? 'keeps' : 'keep'} restarting, so ${app} may not work. Open ${app}, press Stop and then Start. If it happens again, look at the log of ${named} in Settings → Logs.`,
   };
 }

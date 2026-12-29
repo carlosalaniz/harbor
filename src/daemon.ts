@@ -139,7 +139,7 @@ export function findDockerBinary(): string | null {
 }
 
 export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrides = {}): Promise<Daemon> {
-  // stderr honours the configured level; the Troubleshoot buffer always keeps info and above
+  // stderr honours the configured level; the buffer of Settings → Logs always keeps info and above
   const logBuffer = new LogBuffer();
   const bufferLevel: LogLevel = LOG_ORDER[config.logLevel] > LOG_ORDER.info ? 'info' : config.logLevel;
   const log = overrides.log ?? jsonLogger(bufferLevel, (line, lvl) => {
