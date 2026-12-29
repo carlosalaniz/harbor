@@ -6,7 +6,7 @@ import { GuideLink } from './help';
 // The keyboard follows: opening it puts the focus on its name, so Tab goes on into the page instead of starting over at
 // the menu. Not on the first page of a visit: there the browser's own order is right.
 let visited = false;
-export function SubPage({ title, back, guide, version, children }: { title: string; back: [href: string, label: string]; guide?: [GuideTopic, string]; version?: string; children: ReactNode }) {
+export function SubPage({ title, lead, action, back, guide, version, children }: { title: string; lead?: ReactNode; action?: ReactNode; back: [href: string, label: string]; guide?: [GuideTopic, string]; version?: string; children: ReactNode }) {
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -23,6 +23,8 @@ export function SubPage({ title, back, guide, version, children }: { title: stri
         <h1 id="page-h" ref={h} tabIndex={-1}>
           {title}
         </h1>
+        {lead && <p className="sub-lead muted">{lead}</p>}
+        {action && <div className="sub-do">{action}</div>}
       </header>
       {children}
       {guide && (

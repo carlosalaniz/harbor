@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AppBackupsDto, CatalogItemDto, ExposureDto, InstanceDetail, InstanceSummary, OperationDto, StorageUsageDto, TailnetAllDto } from '../../../../src/contracts/api';
 import { assertNever } from '../../../../src/assert-never';
 import { api } from '../../api';
 import { appRows, homeUrlOf, type AppPage, type AppRow, type AppRows } from '../app-rows';
-import { Dialog, InPage, InstanceIcon, StatusPill, appLabel, openUrl } from '../components';
+import { Dialog, InstanceIcon, StatusPill, appLabel, openUrl } from '../components';
 import { CustomizeDialog, DefaultLogin, InternetDialog, ResourcesDialog, UnlockForm } from '../dialogs';
 import { updateLine } from '../format';
 import { gpuAppText } from '../gpu-text';
@@ -16,6 +16,7 @@ import { SettingsDialog } from '../settings-fields';
 import { spaceOf } from '../space-move';
 import type { Action, Console } from '../store';
 import { UpdateWait, updateWaits } from '../update-backup';
+import { PageWindow } from '../window';
 import { OpenPage, pageOf } from './OpenPage';
 import { EncryptedPage, LinksPage, PasswordsPage, RemovePage, SpacePage, StoredPage, TechnicalPage, UpdatesPage } from './pages';
 
@@ -67,8 +68,6 @@ export function AppWindow({ c, inst, startPage, exposures, onClose, onAction, on
   useEffect(() => setAutoUpdate(inst.autoUpdate), [inst.autoUpdate]);
   const [hidden, setHidden] = useState(inst.hiddenFromHome);
   useEffect(() => setHidden(inst.hiddenFromHome), [inst.hiddenFromHome]);
-  const panel = useRef<HTMLDivElement>(null);
-  const cameFrom = useRef<string | null>(null); // the row a page was opened from: the focus goes back there
 
   const reload = () => api.instance(inst.id).then(setDetail, (e: Error) => setError(e.message));
   useEffect(() => {
@@ -127,20 +126,7 @@ export function AppWindow({ c, inst, startPage, exposures, onClose, onAction, on
     canRemove: gate.remove || gate.purge,
   });
 
-  const go = (to: AppPage, from: string | null) => {
-    cameFrom.current = from;
-    setPage(to);
-  };
   const back = () => setPage(null);
-  // A page starts at its top; the list comes back where it was, on the row that was opened.
-  const seen = useRef(page);
-  useLayoutEffect(() => {
-    if (seen.current === page) return;
-    seen.current = page;
-    if (page !== null) return void panel.current?.scrollTo({ top: 0 });
-    const row = cameFrom.current ? panel.current?.querySelector<HTMLElement>(`[data-row="${cameFrom.current}"]`) : null;
-    (row ?? panel.current?.querySelector<HTMLElement>('h2'))?.focus();
-  }, [page]);
 
   const setOnTailnet = (on: boolean) => {
     if (!tailnet) return;
@@ -223,7 +209,7 @@ export function AppWindow({ c, inst, startPage, exposures, onClose, onAction, on
         />
       );
     if (!r.page) return <InfoRow key={r.id} label={r.label} sub={r.sub} />;
-    return <GoRow key={r.id} id={r.id} label={r.label} sub={r.sub} value={r.value} warn={r.warn} danger={r.danger} onGo={() => go(r.page!, r.id)} />;
+    return <GoRow key={r.id} id={r.id} label={r.label} sub={r.sub} value={r.value} warn={r.warn} danger={r.danger} onGo={() => setPage(r.page!)} />;
   };
   const column = (side: AppRows['side']) => (
     <div>
@@ -281,61 +267,49 @@ export function AppWindow({ c, inst, startPage, exposures, onClose, onAction, on
   );
 
   return (
-    <Dialog title={name} bare="app-window" onClose={onClose} onOutside={() => onList && onClose()}>
-      <div
-        className="app-window-panel"
-        ref={panel}
-        onKeyDown={(e) => {
-          // Esc goes one step back; only on the list it closes the window. A window on top of this one keeps its own Esc.
-          if (e.key !== 'Escape' || onList || (e.target as Element).closest('dialog') !== panel.current?.closest('dialog')) return;
-          e.preventDefault();
-          back();
-        }}
-      >
-        <button className="btn ghost icon app-window-close" onClick={onClose} aria-label="Close dialog">
-          ×
-        </button>
-        {!onList ? (
-          <InPage.Provider value={name}>
-            {error && <p className="error">{error}</p>}
-            {pageBody()}
-          </InPage.Provider>
-        ) : (
-          <>
-            {head}
-            {retained ? (
-              <>
-                <p className="muted">{inst.recovery ? 'Removed before its install finished. Try again goes on with what is there.' : 'Removed, with its data kept. Put it back and it is exactly as it was.'}</p>
-                <div className="row wrap">
-                  <RecoveryButtons inst={inst} onAction={onAction} />
-                  {inst.hasRetainedData && !inst.recovery && (
-                    <button className="btn primary" onClick={() => onAction({ kind: 'reinstall', instance: inst })} aria-label={`Reinstall ${inst.name}`}>
-                      Reinstall
-                    </button>
-                  )}
-                  {gate.purge && (
-                    <button className="btn danger" data-row="remove" onClick={() => go('remove', 'remove')} aria-label={`Delete data of ${inst.name}`}>
-                      Delete data…
-                    </button>
-                  )}
-                </div>
-                {error && <p className="error">{error}</p>}
-              </>
-            ) : (
-              <>
-                <Blockers inst={inst} name={name} detail={detail} canUpdate={gate.update} onAction={onAction} onReload={() => void reload()} onRefresh={() => void c.refresh()} onError={setError} />
-                {error && <p className="error">{error}</p>}
-                {detail && <SetupCard inst={inst} detail={detail} />}
-                <div className="set-columns">
-                  {column('left')}
-                  {column('right')}
-                </div>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </Dialog>
+    <PageWindow
+      title={name}
+      page={page}
+      onBack={back}
+      onClose={onClose}
+      list={
+        <>
+          {head}
+          {retained ? (
+            <>
+              <p className="muted">{inst.recovery ? 'Removed before its install finished. Try again goes on with what is there.' : 'Removed, with its data kept. Put it back and it is exactly as it was.'}</p>
+              <div className="row wrap">
+                <RecoveryButtons inst={inst} onAction={onAction} />
+                {inst.hasRetainedData && !inst.recovery && (
+                  <button className="btn primary" onClick={() => onAction({ kind: 'reinstall', instance: inst })} aria-label={`Reinstall ${inst.name}`}>
+                    Reinstall
+                  </button>
+                )}
+                {gate.purge && (
+                  <button className="btn danger" data-row="remove" onClick={() => setPage('remove')} aria-label={`Delete data of ${inst.name}`}>
+                    Delete data…
+                  </button>
+                )}
+              </div>
+              {error && <p className="error">{error}</p>}
+            </>
+          ) : (
+            <>
+              <Blockers inst={inst} name={name} detail={detail} canUpdate={gate.update} onAction={onAction} onReload={() => void reload()} onRefresh={() => void c.refresh()} onError={setError} />
+              {error && <p className="error">{error}</p>}
+              {detail && <SetupCard inst={inst} detail={detail} />}
+              <div className="set-columns">
+                {column('left')}
+                {column('right')}
+              </div>
+            </>
+          )}
+        </>
+      }
+    >
+      {error && <p className="error">{error}</p>}
+      {pageBody()}
+    </PageWindow>
   );
 }
 
