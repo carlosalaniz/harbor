@@ -3,7 +3,6 @@ import type { InstanceSummary, SpaceDto } from '../../../../src/contracts/api';
 import { Dialog, InstanceIcon, Pill } from '../components';
 import { FOLDER_MINIS, folderSays } from '../home-text';
 import type { Reorder } from '../reorder';
-import { SHARED_WARNING } from '../Spaces';
 import type { Console } from '../store';
 import { AppIconTile } from './AppIconTile';
 import type { IconMenuActions } from './IconMenu';
@@ -27,8 +26,8 @@ export function FolderTile({ space, apps, onOpen, reorder }: { space: SpaceDto; 
 }
 
 // An open folder: its apps, over the page. Esc and a click outside close it. An app dragged out of this window leaves
-// the space; on the keyboard, the icon's menu or Edit takes it out.
-export function FolderWindow({ c, space, apps, error, onClose, onEdit, actions, reorder }: { c: Console; space: SpaceDto; apps: InstanceSummary[]; error: string | null; onClose: () => void; onEdit: () => void; actions: IconMenuActions; reorder: Reorder }) {
+// the space; on the keyboard, the icon's menu or the space's settings take it out.
+export function FolderWindow({ c, space, apps, error, onClose, onSettings, onAdd, actions, reorder }: { c: Console; space: SpaceDto; apps: InstanceSummary[]; error: string | null; onClose: () => void; onSettings: () => void; onAdd: () => void; actions: IconMenuActions; reorder: Reorder }) {
   const { panelRef, arranging, dragging, dropTarget } = reorder;
   const leaving = dragging !== null && dropTarget !== null;
   // opening a dialog puts the focus on its first button: the apps are what it was opened for
@@ -45,8 +44,8 @@ export function FolderWindow({ c, space, apps, error, onClose, onEdit, actions, 
                 Done
               </button>
             )}
-            <button className="btn" onClick={onEdit} aria-label={`Edit space ${space.name}`}>
-              Edit
+            <button className="btn" onClick={onSettings}>
+              Space settings
             </button>
             <button className="btn ghost icon" onClick={onClose} aria-label={`Close ${space.name}`}>
               ×
@@ -58,49 +57,25 @@ export function FolderWindow({ c, space, apps, error, onClose, onEdit, actions, 
             {error}
           </p>
         )}
-        {apps.length ? (
-          <ul className="icons" aria-label={`Apps in ${space.name}`}>
-            {apps.map((i) => (
-              <AppIconTile key={i.id} c={c} inst={i} actions={actions} reorder={reorder} />
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">No apps here yet. Choose them with Edit, or drag an app onto this space on Home.</p>
-        )}
+        {apps.length === 0 && <p className="muted">No apps here yet. Add one, or drag an app onto this space on Home.</p>}
+        <ul className="icons" aria-label={`Apps in ${space.name}`}>
+          {apps.map((i) => (
+            <AppIconTile key={i.id} c={c} inst={i} actions={actions} reorder={reorder} />
+          ))}
+          <li className="icon-tile add">
+            <button className="icon-btn" onClick={onAdd}>
+              <span className="appicon large add-glyph" aria-hidden="true">
+                +
+              </span>
+              <span className="icon-label">Add app</span>
+            </button>
+          </li>
+        </ul>
         {(arranging || dragging) && apps.length > 0 && (
           <p className="folder-hint small" role="status">
             {leaving ? 'Let go to take it out of this space.' : 'Drag an app out of this window to take it out of the space.'}
           </p>
         )}
-      </div>
-    </Dialog>
-  );
-}
-
-// Decision 210: dropping an app into a shared space puts it on that network, so the drop asks first, in the same words
-// the space dialog uses when sharing is turned on.
-export function SharedMoveDialog({ app, space, onCancel, onConfirm }: { app: string; space: SpaceDto; onCancel: () => void; onConfirm: () => void }) {
-  if (!space) return null;
-  const others = space.apps.filter((a) => a.name !== app).map((a) => a.name);
-  return (
-    <Dialog title={`Move ${app} into ${space.name}?`} onClose={onCancel}>
-      <div className="stack">
-        <p>
-          {space.name} shares a network{others.length ? ` with ${others.join(', ')}` : ''}. {app} joins it now, without a restart.
-        </p>
-        <div className="card warn-box" role="note">
-          <p className="small">
-            <strong>Not isolated.</strong> {SHARED_WARNING}
-          </p>
-        </div>
-        <div className="row end">
-          <button type="button" className="btn" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="btn primary" onClick={onConfirm}>
-            Move into {space.name}
-          </button>
-        </div>
       </div>
     </Dialog>
   );
