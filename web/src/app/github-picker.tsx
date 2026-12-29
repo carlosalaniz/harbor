@@ -4,18 +4,17 @@ import type {
   GithubAccountsDto,
   GithubCheckDto,
   GithubRepoDto,
-  GithubSignInDto,
 } from "../../../src/contracts/api";
-import { ApiError, api } from "../api";
+import { api } from "../api";
 import { Combobox } from "./combobox";
-import { Copy, Pill } from "./components";
+import { Pill } from "./components";
 import { onGithubDone } from "./github-done";
-
-type Problem = { message: string; next?: string };
-const problemOf = (e: unknown): Problem =>
-  e instanceof ApiError
-    ? { message: e.message, ...(e.nextAction ? { next: e.nextAction } : {}) }
-    : { message: String(e) };
+import {
+  GithubSignInSteps,
+  type Problem,
+  problemOf,
+  useGithubSignIn,
+} from "./github-sign-in";
 
 // Decision 226: add your own app from GitHub. 1 account (or add one with a device code) → 2 repository → 3 branch →
 // 4 Harbor checks the branch for a harbor/ folder → 5 redeploy on commit → 6 Next: Harbor imports it and the install
@@ -27,7 +26,6 @@ export function GithubPicker({
 }) {
   const [accounts, setAccounts] = useState<GithubAccountsDto | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
-  const [signIn, setSignIn] = useState<GithubSignInDto | null>(null);
   const [repos, setRepos] = useState<GithubRepoDto[] | null>(null);
   const [repo, setRepo] = useState("");
   const [onlyApps, setOnlyApps] = useState(true);
@@ -40,6 +38,10 @@ export function GithubPicker({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<Problem | null>(null);
   const [reload, setReload] = useState(0);
+  const signIn = useGithubSignIn((account) => {
+    setAccountId(account.id);
+    setReload((n) => n + 1);
+  }, setError);
 
   // 1. accounts
   useEffect(() => {
@@ -60,30 +62,6 @@ export function GithubPicker({
       live = false;
     };
   }, [reload]);
-
-  // the device sign-in: ask Harbor every interval until GitHub says yes or no
-  useEffect(() => {
-    if (!signIn || signIn.state !== "pending") return;
-    const t = setTimeout(
-      () => {
-        api.githubSignInState(signIn.id).then(
-          (s) => {
-            setSignIn(s);
-            if (s.state === "done" && s.account) {
-              setAccountId(s.account.id);
-              setReload((n) => n + 1);
-            }
-          },
-          (e) => {
-            setSignIn(null);
-            setError(problemOf(e));
-          },
-        );
-      },
-      Math.max(1, signIn.intervalSeconds) * 1000,
-    );
-    return () => clearTimeout(t);
-  }, [signIn]);
 
   // back from GitHub (installing the app, choosing repositories): read the list again
   useEffect(() => {
@@ -171,33 +149,6 @@ export function GithubPicker({
     };
   }, [accountId, repo, branch, reload]);
 
-  // decision 226: GitHub's own sign-in page in a new tab, finished at getharbor.app. The tab is opened inside the
-  // click (popup blockers allow nothing later) and pointed at GitHub once Harbor has opened the relay session. If the
-  // relay cannot be reached, the device code is used instead.
-  const startSignIn = async (method?: "relay" | "device") => {
-    setError(null);
-    setBusy("sign-in");
-    const tab = method === "device" ? null : window.open("", "_blank");
-    try {
-      let s: GithubSignInDto;
-      try {
-        s = await api.githubSignIn(method);
-      } catch (e) {
-        if (method === "device") throw e;
-        s = await api.githubSignIn("device");
-      }
-      if (s.authorizeUrl && tab) {
-        tab.opener = null;
-        tab.location.href = s.authorizeUrl;
-      } else tab?.close();
-      setSignIn(s);
-    } catch (e) {
-      tab?.close();
-      setError(problemOf(e));
-    } finally {
-      setBusy(null);
-    }
-  };
   // the tab opens inside the click; the link then carries the way back to this Harbor
   const openInstall = async (fallback: string) => {
     const tab = window.open("", "_blank");
@@ -208,11 +159,6 @@ export function GithubPicker({
     );
     tab.opener = null;
     tab.location.href = url;
-  };
-  const cancelSignIn = () => {
-    if (signIn?.state === "pending")
-      void api.cancelGithubSignIn(signIn.id).catch(() => undefined);
-    setSignIn(null);
   };
   const removeAccount = async (id: string) => {
     setError(null);
@@ -299,13 +245,13 @@ export function GithubPicker({
                 )}
               </div>
             ))}
-            {!signIn && (
+            {!signIn.flow && (
               <button
                 className="btn"
-                onClick={() => void startSignIn()}
-                disabled={busy === "sign-in"}
+                onClick={() => void signIn.start()}
+                disabled={signIn.busy}
               >
-                {busy === "sign-in"
+                {signIn.busy
                   ? "Asking GitHub…"
                   : accounts.items.length
                     ? "Add account"
@@ -314,17 +260,7 @@ export function GithubPicker({
             )}
           </div>
         )}
-        {signIn && (
-          <DeviceCode
-            s={signIn}
-            onCancel={cancelSignIn}
-            onRetry={() => void startSignIn()}
-            onCode={() => {
-              cancelSignIn();
-              void startSignIn("device");
-            }}
-          />
-        )}
+        <GithubSignInSteps signIn={signIn} />
       </fieldset>
 
       {accountId && (
@@ -519,112 +455,5 @@ function AppLine({ a }: { a: GithubCheckDto["apps"][number] }) {
       {a.version ? ` ${a.version}` : ""}
       {where}
     </span>
-  );
-}
-
-function DeviceCode({
-  s,
-  onCancel,
-  onRetry,
-  onCode,
-}: {
-  s: GithubSignInDto;
-  onCancel: () => void;
-  onRetry: () => void;
-  onCode: () => void;
-}) {
-  if (s.state === "done")
-    return <p className="small">Signed in as {s.account?.login}.</p>;
-  if (s.state !== "pending")
-    return (
-      <div className="error small" role="alert">
-        <p>
-          {s.state === "denied"
-            ? "The sign-in was cancelled on GitHub."
-            : s.state === "expired"
-              ? "The sign-in expired before it was finished."
-              : (s.error ?? "The GitHub sign-in failed.")}
-        </p>
-        <div className="row">
-          <button className="btn" onClick={onRetry}>
-            Try again
-          </button>
-          <button className="btn ghost" onClick={onCancel}>
-            Close
-          </button>
-        </div>
-      </div>
-    );
-  if (s.method === "relay")
-    return (
-      <div className="gh-device" role="status">
-        <p className="small">
-          Finish on GitHub, in the tab that just opened: approve Harbor App
-          Manager, then press Connect.
-        </p>
-        {s.matchCode && (
-          <>
-            <p className="small">
-              Before you press Connect, check that the page shows this code. If
-              it does not, close it.
-            </p>
-            <div className="row">
-              <code className="gh-code" aria-label="Code to compare">
-                {s.matchCode}
-              </code>
-            </div>
-          </>
-        )}
-        <div className="row">
-          {s.authorizeUrl && (
-            <a
-              className="btn"
-              href={s.authorizeUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open GitHub again ↗
-            </a>
-          )}
-          <button className="btn ghost" onClick={onCode}>
-            Use a code instead
-          </button>
-          <button className="btn ghost" onClick={onCancel}>
-            Cancel
-          </button>
-        </div>
-        <p className="muted small">
-          Waiting for GitHub… In a browser signed in to several GitHub accounts,
-          switch to the one you want first.
-        </p>
-      </div>
-    );
-  return (
-    <div className="gh-device" role="status">
-      <p className="small">On GitHub, type this code:</p>
-      <div className="row">
-        <code className="gh-code" aria-label="Sign-in code">
-          {s.userCode}
-        </code>
-        <Copy text={s.userCode ?? ""} />
-      </div>
-      <div className="row">
-        <a
-          className="btn primary"
-          href={s.verificationUri ?? "https://github.com/login/device"}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Open GitHub ↗
-        </a>
-        <button className="btn ghost" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-      <p className="muted small">
-        Waiting for GitHub… In a browser signed in to several GitHub accounts,
-        switch to the one you want first.
-      </p>
-    </div>
   );
 }

@@ -6,7 +6,7 @@ export type SectionId = 'overview' | 'account' | 'reach' | 'network' | 'vpn' | '
 
 export const PAGES: { id: PageId; label: string; blurb: string; finds: string[] }[] = [
   { id: 'home', label: 'Home', blurb: 'Your apps', finds: ['My apps', 'Launcher', 'Arrange apps', 'Spaces and groups'] },
-  { id: 'store', label: 'App Store', blurb: 'Find and install apps', finds: ['Install an app', 'Add an app', 'Catalog', 'Download', 'Your own app from GitHub', 'Upload a package'] },
+  { id: 'store', label: 'App Store', blurb: 'Find and install apps', finds: ['Install an app', 'Add an app', 'Catalog', 'Download', 'Your own app from GitHub', 'Your repositories', 'Upload a package'] },
   { id: 'publishing', label: 'Publishing', blurb: 'Addresses outside your home', finds: ['Publish an app', 'Share an app', 'Links and addresses', 'Domain of an app'] },
   { id: 'platform', label: 'Platform', blurb: 'The tools under your apps', finds: ['Docker', 'Cockpit', 'Portainer', 'System tools', 'Queue'] },
   { id: 'notifications', label: 'Notifications', blurb: 'What happened', finds: ['Alerts', 'Warnings', 'Messages'] },

@@ -1,5 +1,8 @@
+import { ApiError } from '../api';
+import { MOCK_LOGIN, mockRepoApps, mockRepoInstances, mockReposMode, mockSources } from './repos';
 import { mockTokens } from './tokens';
 import type {
+  PackageSourceDto,
   AppearanceDto,
   CatalogItemDto,
   DomainsDto,
@@ -72,6 +75,13 @@ export const isMockUi = (): boolean => {
 const beat = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 
 let instances = mockInstances();
+instances = [...instances, ...mockRepoInstances(instances.find((i) => i.packageId === 'jellyfin')!)];
+let sources = mockSources();
+const editSource = async (id: string, change: Partial<PackageSourceDto>): Promise<PackageSourceDto> => {
+  await beat(300);
+  sources = sources.map((s) => (s.id === id ? { ...s, ...change } : s));
+  return sources.find((s) => s.id === id)!;
+};
 // decision 202: spaces. "AI tooling" shares a network (open-webui + ollama); ?spaces=none starts without any.
 let mockSpaces: { id: string; name: string; shared: boolean; apps: string[] }[] =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('spaces') === 'none'
@@ -347,7 +357,7 @@ function bkOverview(): BackupsOverviewDto {
   return { available: true, reason: null, engine: 'fake', keyReady: true, policy: bkPolicy, packages: BK_PACKAGES, targets: bkTargets.map((t) => ({ ...t, usedBy: apps.filter((a) => a.policy.targets.includes(t.id)).map((a) => ({ instanceId: a.instanceId, name: a.name })) })), apps, activity: bkActivity(), recent: apps.flatMap((a) => (a.lastRun ? [a.lastRun] : [])) };
 }
 
-const mockGithub = { looks: 0, accounts: [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }] as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
+const mockGithub = { looks: 0, accounts: (mockReposMode() === 'signin' ? [] : mockReposMode() === 'many' ? [{ id: 'gh-example', login: MOCK_LOGIN, addedAt: '2026-12-21T10:00:00Z', usedBy: ['tide-table'] }] : [{ id: 'gh-carlos', login: 'carlosalaniz', addedAt: '2026-12-21T10:00:00Z', usedBy: ['dritmo'] }]) as { id: string; login: string; addedAt: string; usedBy: string[] }[] };
 
 export const mockApi = {
   async login(): Promise<{ token: string; expiresAt: string; device: string }> {
@@ -380,7 +390,8 @@ export const mockApi = {
   catalog: async (): Promise<CatalogItemDto[]> => {
     const taken = new Set(instances.map((i) => i.name));
     const next = (id: string) => (taken.has(id) ? `${id}-${[...Array(998).keys()].map((n) => n + 2).find((n) => !taken.has(`${id}-${n}`))}` : id);
-    return mockCatalog().map((item) => ({ ...item, proposedName: next(item.id) }));
+    const apps = mockCatalog();
+    return [...apps, ...mockRepoApps(apps[0]!)].map((item) => ({ ...item, proposedName: next(item.id) }));
   },
   packageReadme: async (id: string) => ({ id, revision: '1', text: `# ${id}\n\n**There is no sign-in**: anyone who can open the address can use it.\n\n- Website: https://${id}.example.org\n\n## First start\n\n1. Open it.\n2. Pick a folder in \`Settings\`.\n` }),
   catalogStatus: async () => mockCatalogStatus(),
@@ -757,7 +768,7 @@ export const mockApi = {
     await beat(100);
     delete instances.find((x) => x.id === id)?.updateAfterBackup;
   },
-  packageSources: async () => [],
+  packageSources: async () => sources,
   // decision 226: one signed-in account; a new sign-in finishes on the third look
   githubAccounts: async () => ({ items: mockGithub.accounts, installUrl: 'https://github.com/apps/harbor-app-manager/installations/new' }),
   removeGithubAccount: async (id: string): Promise<void> => {
@@ -798,29 +809,26 @@ export const mockApi = {
     if (branch === 'next') return { apps: [{ folder: '', id: 'dritmo', name: 'Dritmo', version: '0.9.0', problem: 'manifest.yaml, line 7, column 1: release.revision is missing' }], truncated: false };
     return { apps: [{ folder: '', id: repo.split('/')[1]!, name: repo.endsWith('dritmo') ? 'Dritmo' : 'Swatch Lab', version: '1.2.0', problem: null }, ...(repo.endsWith('dritmo') ? [{ folder: 'tools/admin', id: 'dritmo-admin', name: 'Dritmo Admin', version: '0.1.0', problem: null }] : [])], truncated: false };
   },
-  setSourceAccount: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
+  setSourceAccount: async (id: string, accountId: string | null) => {
+    const account = mockGithub.accounts.find((a) => a.id === accountId) ?? null;
+    // one repository says no, so the "not switched" answer can be seen
+    if (account && id === 'src-choir-notes') {
+      await beat(300);
+      throw new ApiError(422, 'SOURCE_REFUSED', 'the repository refused the token', '');
+    }
+    return editSource(id, { account: account && { id: account.id, login: account.login }, hasToken: false, note: null });
   },
   addPackageSource: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
+    throw new Error('Design mode: adding an app needs a real Harbor.');
   },
-  checkPackageSource: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  setSourceAutoRedeploy: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  setSourceToken: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  setSourceRef: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  clearSourceToken: async () => {
-    throw new Error('Design mode: git sources are read-only here.');
-  },
-  removePackageSource: async (): Promise<void> => {
+  checkPackageSource: async (id: string) => editSource(id, { checkedAt: new Date().toISOString() }),
+  setSourceAutoRedeploy: async (id: string, on: boolean) => editSource(id, { autoRedeploy: on }),
+  setSourceToken: async (id: string) => editSource(id, { hasToken: true, account: null, note: null }),
+  setSourceRef: async (id: string, ref: string) => editSource(id, { ref }),
+  clearSourceToken: async (id: string) => editSource(id, { hasToken: false }),
+  removePackageSource: async (id: string): Promise<void> => {
     await beat(150);
+    sources = sources.filter((s) => s.id !== id);
   },
   folders: async (path: string) => ({ path, parent: path === '/' ? null : '/', writable: true, entries: [{ name: 'Photos', path: `${path.replace(/\/$/, '')}/Photos`, writable: true }] }),
   createFolder: async (parent: string, name: string) => {

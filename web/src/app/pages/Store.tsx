@@ -5,7 +5,7 @@ import type {
   InstanceSummary,
   PackageSourceDto,
 } from "../../../../src/contracts/api";
-import { ApiError, api } from "../../api";
+import { api } from "../../api";
 import { StoreCard, copiesOf } from "../components";
 import { StoreEmpty } from "../StoreEmpty";
 import { categoryLabel, fmtAgo } from "../format";
@@ -14,6 +14,7 @@ import { searchCatalog, splitRecommended } from "../store-search";
 import type { Console } from "../store";
 import { tabKeys } from "../tab-keys";
 import { BackupPlaces } from "./Backups";
+import { Repositories } from "./Repos";
 
 type StoreTab = "apps" | "places" | "sources";
 
@@ -35,9 +36,17 @@ export function Store({
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("all");
   const [tab, setTab] = useState<StoreTab>("apps");
-  const [sources, setSources] = useState<PackageSourceDto[]>([]);
+  const [sources, setSources] = useState<PackageSourceDto[] | null>(null);
+  const [sourcesFailed, setSourcesFailed] = useState<string | null>(null);
   const loadSources = () =>
-    api.packageSources().then(setSources, () => setSources([]));
+    api.packageSources().then(
+      (r) => {
+        setSources(r);
+        setSourcesFailed(null);
+      },
+      (e: unknown) =>
+        setSourcesFailed(e instanceof Error ? e.message : String(e)),
+    );
   useEffect(() => {
     const t = setInterval(() => void loadSources(), 30_000);
     return () => clearInterval(t);
@@ -88,11 +97,8 @@ export function Store({
   const tabs: { id: StoreTab; label: string }[] = [
     { id: "apps", label: "Apps" },
     { id: "places", label: "Backup places" },
-    ...(sources.length
-      ? [{ id: "sources" as const, label: "Your repositories" }]
-      : []),
+    { id: "sources", label: "Your repositories" },
   ];
-  const shown = tab === "sources" && !sources.length ? "apps" : tab;
   return (
     <section className="card" aria-labelledby="store-h">
       <div className="row between wrap store-head">
@@ -101,7 +107,7 @@ export function Store({
           <CatalogLine onLoaded={c.refresh} />
         </div>
         <div className="row wrap">
-          {shown === "apps" && (
+          {tab === "apps" && (
             <input
               className="search"
               type="search"
@@ -111,13 +117,16 @@ export function Store({
               onChange={(e) => setQ(e.target.value)}
             />
           )}
-          <button
-            className="btn"
-            onClick={onUpload}
-            aria-label="Add your own app"
-          >
-            + Your own app
-          </button>
+          {/* the repositories have an "Add" of their own, which opens the same window */}
+          {tab !== "sources" && (
+            <button
+              className="btn"
+              onClick={onUpload}
+              aria-label="Add your own app"
+            >
+              + Your own app
+            </button>
+          )}
         </div>
       </div>
       {/* decision 164: backup places (and your git repositories) are their own menus, not a footer */}
@@ -125,15 +134,15 @@ export function Store({
         {tabs.map((t) => (
           <button
             key={t.id}
-            className={`seg-btn ${shown === t.id ? "active" : ""}`}
-            aria-pressed={shown === t.id}
+            className={`seg-btn ${tab === t.id ? "active" : ""}`}
+            aria-pressed={tab === t.id}
             onClick={() => setTab(t.id)}
           >
             {t.label}
           </button>
         ))}
       </div>
-      {shown === "apps" && (
+      {tab === "apps" && (
         <>
           <div
             className="row wrap chips"
@@ -196,243 +205,18 @@ export function Store({
           )}
         </>
       )}
-      {shown === "places" && <BackupPlaces />}
-      {shown === "sources" && (
-        <GitSources sources={sources} reload={loadSources} />
+      {tab === "places" && <BackupPlaces />}
+      {tab === "sources" && (
+        <Repositories
+          c={c}
+          sources={sources}
+          failed={sourcesFailed}
+          reload={loadSources}
+          onAdd={onUpload}
+          onOpen={onOpen}
+          onManage={onManage}
+        />
       )}
-    </section>
-  );
-}
-
-// Repositories Harbor watches as app sources (decision 80): check now, toggle redeploy, forget.
-function GitSources({
-  sources,
-  reload,
-}: {
-  sources: PackageSourceDto[];
-  reload: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; next?: string } | null>(
-    null,
-  );
-  // decision 211: the source whose token form is open, and what is typed in it (sent once, never shown again)
-  const [tokenFor, setTokenFor] = useState<string | null>(null);
-  const [token, setToken] = useState("");
-  // decision 222: one source's branch form open at a time
-  const [branchFor, setBranchFor] = useState<string | null>(null);
-  const [branch, setBranch] = useState("");
-  const load = reload;
-  const act = async (
-    id: string,
-    fn: () => Promise<unknown>,
-  ): Promise<boolean> => {
-    setBusy(id);
-    setError(null);
-    try {
-      await fn();
-      await load();
-      return true;
-    } catch (e) {
-      setError(
-        e instanceof ApiError
-          ? {
-              message: e.message,
-              ...(e.nextAction ? { next: e.nextAction } : {}),
-            }
-          : { message: e instanceof Error ? e.message : String(e) },
-      );
-      return false;
-    } finally {
-      setBusy(null);
-    }
-  };
-  const closeToken = () => {
-    setTokenFor(null);
-    setToken("");
-  };
-  const closeBranch = () => {
-    setBranchFor(null);
-    setBranch("");
-  };
-  return (
-    <section aria-labelledby="sources-h" className="git-sources">
-      <h2 id="sources-h">Apps from your repositories</h2>
-      <p className="muted small">
-        Harbor watches each branch; a new commit becomes an update.
-      </p>
-      {error && (
-        <div className="error small" role="alert">
-          <p>{error.message}</p>
-          {error.next && <p className="muted">{error.next}</p>}
-        </div>
-      )}
-      <ul className="plain">
-        {sources.map((s) => (
-          <li key={s.id} className="row between wrap">
-            <span>
-              <strong>{s.packageId}</strong>{" "}
-              <span className="muted small">
-                {s.url.replace(/^https:\/\//, "")} · {s.ref}
-                {s.subpath ? ` · ${s.subpath}` : ""} · at{" "}
-                {s.pinnedCommit?.slice(0, 12) ?? "—"}
-                {s.account ? ` · GitHub ${s.account.login}` : ""}
-                {s.hasToken ? " · private (token stored)" : ""}
-                {s.note ? ` · ⚠ ${s.note}` : ""}
-              </span>
-            </span>
-            <span className="row wrap">
-              <label
-                className="row small muted"
-                title="New pushes to the branch deploy themselves; a failed deployment rolls back"
-              >
-                <input
-                  type="checkbox"
-                  checked={s.autoRedeploy}
-                  disabled={busy === s.id}
-                  onChange={(e) =>
-                    void act(s.id, () =>
-                      api.setSourceAutoRedeploy(s.id, e.target.checked),
-                    )
-                  }
-                  aria-label={`Redeploy ${s.packageId} on commit`}
-                />
-                on commit
-              </label>
-              <button
-                className="btn small"
-                disabled={busy === s.id}
-                onClick={() =>
-                  void act(s.id, () => api.checkPackageSource(s.id))
-                }
-              >
-                Check now
-              </button>
-              <button
-                className="btn small"
-                disabled={busy === s.id}
-                aria-expanded={branchFor === s.id}
-                onClick={() =>
-                  branchFor === s.id
-                    ? closeBranch()
-                    : (setBranchFor(s.id), setBranch(s.ref))
-                }
-                aria-label={`Branch for ${s.packageId}`}
-              >
-                Branch
-              </button>
-              {!s.account && (
-                <button
-                  className="btn small"
-                  disabled={busy === s.id}
-                  aria-expanded={tokenFor === s.id}
-                  onClick={() =>
-                    tokenFor === s.id
-                      ? closeToken()
-                      : (setTokenFor(s.id), setToken(""))
-                  }
-                  aria-label={`Access token for ${s.packageId}`}
-                >
-                  Token
-                </button>
-              )}
-              <button
-                className="btn ghost small"
-                disabled={busy === s.id}
-                onClick={() =>
-                  void act(s.id, () => api.removePackageSource(s.id))
-                }
-                title="The app and its package stay; only the repository link goes"
-              >
-                Forget
-              </button>
-            </span>
-            {branchFor === s.id && (
-              <form
-                className="row wrap source-token"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void act(s.id, () =>
-                    api.setSourceRef(s.id, branch.trim()),
-                  ).then((ok) => ok && closeBranch());
-                }}
-              >
-                <label className="small">
-                  Branch
-                  <input
-                    value={branch}
-                    onChange={(e) => setBranch(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label={`Branch of ${s.packageId}`}
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="btn primary small"
-                  disabled={
-                    busy === s.id || !branch.trim() || branch.trim() === s.ref
-                  }
-                >
-                  Follow branch
-                </button>
-                <span className="muted small">
-                  {s.hasToken ? "The stored token is kept. " : ""}Harbor fetches
-                  the branch first; a newer commit shows as an update.
-                </span>
-              </form>
-            )}
-            {tokenFor === s.id && (
-              <form
-                className="row wrap source-token"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void act(s.id, () =>
-                    api.setSourceToken(s.id, token.trim()),
-                  ).then((ok) => ok && closeToken());
-                }}
-              >
-                <label className="small">
-                  {s.hasToken ? "New access token" : "Access token"}
-                  <input
-                    type="password"
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label={`New access token for ${s.packageId}`}
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="btn primary small"
-                  disabled={busy === s.id || token.trim().length < 8}
-                >
-                  Save token
-                </button>
-                {s.hasToken && (
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    disabled={busy === s.id}
-                    onClick={() =>
-                      void act(s.id, () => api.clearSourceToken(s.id)).then(
-                        (ok) => ok && closeToken(),
-                      )
-                    }
-                  >
-                    Remove token
-                  </button>
-                )}
-                <span className="muted small">
-                  Harbor tries it on the branch before keeping it. GitHub: a
-                  fine-grained token for this repository, Contents: read-only.
-                </span>
-              </form>
-            )}
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

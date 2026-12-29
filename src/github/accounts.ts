@@ -148,7 +148,7 @@ export class GithubAccounts {
   remove(id: string): void {
     const a = this.account(id);
     const used = this.dto(a).usedBy;
-    if (used.length) throw new HarborError('INVALID_STATE', `${a.login} is still used by ${used.join(', ')}`, { nextAction: 'Forget those repositories first (App Store → Your repositories), or move them to another account.' });
+    if (used.length) throw new HarborError('INVALID_STATE', `${a.login} is still used by ${used.join(', ')}`, { nextAction: 'Give those repositories another sign-in first, or stop following them (App Store → Your repositories).' });
     this.save(this.stored().filter((x) => x.id !== id));
     this.deps.log.info('github account removed', { login: a.login });
   }

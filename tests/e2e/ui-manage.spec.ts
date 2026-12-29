@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.js';
 import { writeFileSync } from 'node:fs';
 import { ADMIN, approve, clearTray, dismissRecovery, installFromStore, login, tab, trayDone, withoutPassword } from './helpers.js';
@@ -7,6 +7,17 @@ import { fakeControl, PORT_2 } from './halves.js';
 // Half 2 of the console's tests (halves.ts): permissions and options of an app, the queue, Tailscale and the VPN,
 // passwords, spaces, limits, who may connect, your own repositories. In order, on a daemon of its own that starts empty.
 test.describe.configure({ mode: 'serial' });
+
+// App Store → Your repositories: a row of the table, and what its "⋯" menu does
+const openRepos = async (page: Page) => {
+  await page.goto('/#/store');
+  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
+};
+const repoRow = (page: Page, name: string) => page.locator('.repo-table tbody tr').filter({ has: page.getByRole('button', { name, exact: true }) });
+const repoMenu = async (row: Locator, action: string) => {
+  await row.getByRole('button', { name: /^More for / }).click();
+  await row.getByRole('menuitem', { name: action, exact: true }).click();
+};
 
 test('a VPN-style app: the review lists its UDP port and permissions; Install waits for the permission box; the drawer shows the port to forward (decision 163)', async ({ page }) => {
   const { writeZip } = await import('../../src/packages/zip.js');
@@ -57,6 +68,7 @@ ui:
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'tunnel-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'tunnel-e2e' }) });
   await expect(dlg).toContainText('Tunnel E2E is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
@@ -120,6 +132,7 @@ ui:
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'gpu-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'gpu-e2e' }) });
   await expect(dlg).toContainText('GPU E2E is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
@@ -208,6 +221,7 @@ settings:
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await dlg.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await dlg.getByLabel('Package zip file').setInputFiles({ name: 'tuning-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'tuning-e2e' }) });
   await expect(dlg).toContainText('Tuning E2E is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
@@ -575,6 +589,7 @@ network:
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const up = page.getByRole('dialog', { name: 'Your own app' });
+  await up.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await up.getByLabel('Package zip file').setInputFiles({ name: 'quiet-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'quiet-e2e' }) });
   await expect(up).toContainText('Quiet E2E is in your App Store');
   await up.getByRole('button', { name: 'Done' }).click();
@@ -735,6 +750,7 @@ ui:
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const up = page.getByRole('dialog', { name: 'Your own app' });
+  await up.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await up.getByLabel('Package zip file').setInputFiles({ name: 'gate-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }, { folder: 'gate-e2e' }) });
   await expect(up).toContainText('Gate E2E is in your App Store');
   await up.getByRole('button', { name: 'Done' }).click();
@@ -822,6 +838,7 @@ secrets:
   await page.getByRole('link', { name: 'App Store' }).click();
   await page.getByRole('button', { name: 'Add your own app' }).click();
   const up = page.getByRole('dialog', { name: 'Your own app' });
+  await up.getByRole('radio', { name: 'Package zip', exact: true }).click();
   await up.getByLabel('Package zip file').setInputFiles({ name: 'reveal-e2e.zip', mimeType: 'application/zip', buffer: writeZip({ 'manifest.yaml': manifest, 'compose.yaml': 'services:\n  web:\n    image: nginx:1.27-alpine\n' }) });
   await expect(up).toContainText('Reveal E2E is in your App Store');
   await up.getByRole('button', { name: 'Done' }).click();
@@ -1054,37 +1071,70 @@ test('decision 211: a private repository — the sign-in refusal, a wrong token 
   await add.click();
   await expect(dlg).toContainText('Private Notes is in your App Store');
   await dlg.getByRole('button', { name: 'Done' }).click();
-  // Your repositories: marked private, the token never shown
-  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
-  const row = page.locator('.git-sources li').filter({ hasText: 'private-notes' });
-  await expect(row).toContainText('private (token stored)');
+  // Your repositories: how Harbor signs in is said, the token never shown
+  await openRepos(page);
+  const row = repoRow(page, 'Private Notes');
+  await expect(row).toContainText('example/private-notes · main');
+  await expect(row).toContainText('Pasted token');
+  await expect(row).toContainText('Not installed');
   await expect(page.locator('body')).not.toContainText(token);
   // replace: a wrong one is refused and kept out, the right one is accepted
-  await row.getByRole('button', { name: 'Access token for private-notes', exact: true }).click();
-  await row.getByLabel('New access token for private-notes', { exact: true }).fill('tok-FIXTURE-wrong-1111');
-  await row.getByRole('button', { name: 'Save token', exact: true }).click();
-  await expect(page.locator('.git-sources [role="alert"]')).toContainText('the repository refused the token');
-  await row.getByLabel('New access token for private-notes', { exact: true }).fill(token);
-  await row.getByRole('button', { name: 'Save token', exact: true }).click();
-  await expect(row.getByRole('button', { name: 'Save token', exact: true })).toBeHidden();
-  await expect(page.locator('.git-sources [role="alert"]')).toHaveCount(0);
+  await repoMenu(row, 'Change the sign-in…');
+  let win = page.getByRole('dialog', { name: 'Change the sign-in of Private Notes' });
+  await expect(win.getByRole('radio', { name: 'Pasted token', exact: true })).toBeChecked();
+  await expect(win.getByLabel('Access token', { exact: true })).toHaveValue('');
+  await expect(win.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await win.getByLabel('Access token', { exact: true }).fill('tok-FIXTURE-wrong-1111');
+  await win.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(win.getByRole('alert')).toContainText('the repository refused the token');
+  await win.getByLabel('Access token', { exact: true }).fill(token);
+  await win.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(win).toBeHidden();
+  await expect(page.locator('.repos')).toContainText('Harbor reads Private Notes with the new token.');
   // decision 222: follow another branch; the token stays
-  await row.getByRole('button', { name: 'Branch for private-notes', exact: true }).click();
-  await row.getByLabel('Branch of private-notes', { exact: true }).fill('missing');
-  await row.getByRole('button', { name: 'Follow branch', exact: true }).click();
-  await expect(page.locator('.git-sources [role="alert"]')).toContainText('branch missing not found');
-  await row.getByLabel('Branch of private-notes', { exact: true }).fill('next');
-  await row.getByRole('button', { name: 'Follow branch', exact: true }).click();
-  await expect(row.getByRole('button', { name: 'Follow branch', exact: true })).toBeHidden();
-  await expect(row).toContainText('· next ·');
-  await expect(row).toContainText('8888888888');
-  await expect(row).toContainText('private (token stored)');
-  // remove the token: the row is no longer private; then forget the source
-  await row.getByRole('button', { name: 'Access token for private-notes', exact: true }).click();
-  await row.getByRole('button', { name: 'Remove token', exact: true }).click();
-  await expect(row).not.toContainText('private (token stored)');
-  await row.getByRole('button', { name: 'Forget', exact: true }).click();
-  await expect(page.locator('.git-sources li').filter({ hasText: 'private-notes' })).toHaveCount(0);
+  await repoMenu(row, 'Change the branch…');
+  win = page.getByRole('dialog', { name: 'Change the branch of Private Notes' });
+  const follow = win.getByRole('button', { name: 'Follow this branch', exact: true });
+  await expect(follow).toBeDisabled();
+  await win.getByLabel('Branch', { exact: true }).fill('missing');
+  await follow.click();
+  await expect(win.getByRole('alert')).toContainText('branch missing not found');
+  await win.getByLabel('Branch', { exact: true }).fill('next');
+  await follow.click();
+  await expect(win).toBeHidden();
+  await expect(row).toContainText('example/private-notes · next');
+  await expect(row).toContainText('Commit 8888888');
+  await expect(row).toContainText('Pasted token');
+  // "Install by itself" is a choice of the row, and it is kept
+  const commits = row.getByRole('combobox', { name: 'New commits of Private Notes', exact: true });
+  await expect(commits).toHaveValue('ask');
+  await commits.selectOption('auto');
+  await expect(row).toContainText('Goes back if it fails');
+  await page.goto('/#/home');
+  await expect(page.locator('.repos')).toHaveCount(0);
+  await openRepos(page); // read again from Harbor
+  await expect(commits).toHaveValue('auto');
+  // the token removed: a private repository says at once that it cannot be read
+  await repoMenu(row, 'Change the sign-in…');
+  win = page.getByRole('dialog', { name: 'Change the sign-in of Private Notes' });
+  await win.getByRole('radio', { name: 'No sign-in', exact: true }).check();
+  await win.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(win).toBeHidden();
+  await expect(row).toContainText('No sign-in');
+  await expect(row).toContainText('Harbor cannot read it');
+  await expect(row).toContainText('The repository asked for a sign-in');
+  // FRICTION #6: it asks first, and Cancel changes nothing
+  await repoMenu(row, 'Stop following…');
+  win = page.getByRole('dialog', { name: 'Stop following Private Notes?' });
+  await expect(win).toContainText('The app stays in your App Store.');
+  await win.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(win).toBeHidden();
+  await expect(row).toBeVisible();
+  await repoMenu(row, 'Stop following…');
+  await win.getByRole('button', { name: 'Stop following', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('.repos')).toContainText('No app from a repository yet');
+  await expect(page.getByRole('heading', { name: 'Apps from your repositories' })).toBeFocused();
 });
 
 // Decision 226: add your own app from GitHub: sign in (GitHub's page through the relay, or a device code), pick repository and branch, Harbor checks the
@@ -1142,10 +1192,90 @@ test('your own app from GitHub: account, repository, branch, check, then the ins
   await expect(wiz).toContainText('Private Notes');
   await wiz.getByRole('button', { name: 'Close dialog' }).first().click();
   // the source reads through the account
-  await page.getByRole('group', { name: 'Store sections' }).getByRole('button', { name: 'Your repositories' }).click();
-  const row = page.locator('.git-sources li').filter({ hasText: 'private-notes' });
-  await expect(row).toContainText('octo-demo');
-  await row.getByRole('button', { name: 'Forget', exact: true }).click();
+  await openRepos(page);
+  const row = repoRow(page, 'Private Notes');
+  await expect(row).toContainText('GitHub sign-in (octo-demo)');
+  await expect(row.getByRole('combobox', { name: 'New commits of Private Notes', exact: true })).toHaveValue('auto');
+  await repoMenu(row, 'Stop following…');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop following', exact: true }).click();
+  await expect(row).toHaveCount(0);
+});
+
+// FRICTION #5: the test above signed in to GitHub; an app that still uses a pasted token is offered the switch.
+test('your repositories: a pasted token is switched to the GitHub sign-in, a refused one stays, and the menu works by keyboard', async ({ page }) => {
+  await login(page);
+  await openRepos(page);
+  // the first one can be added from here, and the window opens on GitHub
+  await page.locator('.repos').getByRole('button', { name: '+ Add from GitHub', exact: true }).click();
+  const dlg = page.getByRole('dialog', { name: 'Your own app' });
+  await expect(dlg.getByRole('radio', { name: 'GitHub', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(dlg.getByRole('radiogroup', { name: 'How to add the app' }).getByRole('radio')).toHaveText(['GitHub', 'Other git host', 'Package zip']);
+  await dlg.getByRole('radio', { name: 'Other git host' }).click();
+  await dlg.getByLabel('Repository URL', { exact: true }).fill('https://github.com/example/private-notes');
+  await dlg.getByLabel('Branch', { exact: true }).fill('next');
+  await dlg.getByLabel('Access token', { exact: true }).fill('tok-FIXTURE-demo-private-notes');
+  await dlg.getByRole('button', { name: 'Add from the repository', exact: true }).click();
+  await dlg.getByRole('button', { name: 'Done' }).click();
+  const row = repoRow(page, 'Private Notes');
+  await expect(row).toContainText('Pasted token');
+
+  // the menu by keyboard: arrows go round, Escape closes, the focus comes back
+  const more = row.getByRole('button', { name: 'More for Private Notes', exact: true });
+  const item = (name: string) => page.getByRole('menuitem', { name, exact: true });
+  await more.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(item('Check for a new commit')).toBeFocused();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('ArrowUp');
+  await expect(item('Stop following…')).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await expect(item('Change the branch…')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  const stop = page.getByRole('dialog', { name: 'Stop following Private Notes?' });
+  await expect(stop).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(stop).toBeHidden();
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.repos')).toContainText('Private Notes: no new commit.');
+
+  // GitHub refuses the account: the app is named and keeps its token
+  const banner = page.getByRole('group', { name: 'Pasted tokens' });
+  await expect(banner).toContainText('1 app still uses a pasted token.');
+  await expect(banner).toContainText('octo-demo');
+  await page.route('**/v1/package-sources/*/account', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SOURCE_REFUSED', message: 'the repository refused the token', nextAction: 'x' } }) }));
+  await banner.getByRole('button', { name: 'Switch it', exact: true }).click();
+  await expect(page.locator('.repos-result')).toContainText('Private Notes: GitHub does not let octo-demo read this repository');
+  await expect(row).toContainText('Pasted token');
+  await page.unroute('**/v1/package-sources/*/account');
+  // and now it works
+  await banner.getByRole('button', { name: 'Switch it', exact: true }).click();
+  await expect(row).toContainText('GitHub sign-in (octo-demo)');
+  await expect(page.locator('.repos-result')).toContainText('Harbor now reads Private Notes with your GitHub sign-in.');
+  await expect(banner).toHaveCount(0);
+
+  // no serious axe finding, with the menu open
+  await more.click();
+  const { AxeBuilder } = await import('@axe-core/playwright');
+  const axe = await new AxeBuilder({ page }).include('.repos').analyze();
+  expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  // on a phone each repository is a card and nothing is wider than the screen; the menu stays on it
+  await page.setViewportSize({ width: 360, height: 740 });
+  await more.click();
+  for (const name of ['Check for a new commit', 'Change the branch…', 'Change the sign-in…', 'Stop following…']) await expect(item(name)).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')).toBe(true);
+  await page.keyboard.press('Escape');
+  await repoMenu(row, 'Stop following…');
+  await stop.getByRole('button', { name: 'Stop following', exact: true }).click();
   await expect(row).toHaveCount(0);
 });
 
