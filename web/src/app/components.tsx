@@ -6,14 +6,37 @@ import { api } from '../api';
 import { FormatDriveDialog } from './FormatDriveDialog';
 import { fmtBytes, fmtTime, monogram, plainStatus, updateLine } from './format';
 import { from12, minuteChoices, to12, uses12h, withHour24, withMinute } from './time-text';
+import { bringsOwnTile, PLATE_PX } from './icon-plate';
 
 export { copiesOf, copyName };
+
+const plates = new Map<string, boolean>(); // by address: an icon is looked at once
+// Does this loaded icon need the white plate? When the browser does not let us look, yes.
+function needsPlate(img: HTMLImageElement, src: string): boolean {
+  const before = plates.get(src);
+  if (before !== undefined) return before;
+  let needs = true;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = PLATE_PX;
+    const at = canvas.getContext('2d', { willReadFrequently: true });
+    if (at) {
+      at.drawImage(img, 0, 0, PLATE_PX, PLATE_PX);
+      needs = !bringsOwnTile(at.getImageData(0, 0, PLATE_PX, PLATE_PX).data, PLATE_PX);
+    }
+  } catch {
+    // a picture of another site, or no canvas
+  }
+  plates.set(src, needs);
+  return needs;
+}
 
 export type CustomIcon = InstanceSummary['customIcon'];
 export function AppIcon({ packageId, icon, name, size = 44, custom = null }: { packageId: string; icon: string | null; name: string; size?: number; custom?: CustomIcon }) {
   const cls = size >= 64 ? 'appicon large' : size <= 28 ? 'appicon small' : 'appicon';
   // a picture that fails to load (asset gone, icon file missing) falls back to the monogram instead of a broken image
   const [broken, setBroken] = useState<string | null>(null);
+  const [plate, setPlate] = useState<{ src: string; needs: boolean } | null>(null);
   const src = custom?.kind === 'image' ? custom.url : icon ? `/v1/catalog/${packageId}/asset/${icon}` : null;
   if (custom?.kind === 'glyph')
     return (
@@ -21,7 +44,11 @@ export function AppIcon({ packageId, icon, name, size = 44, custom = null }: { p
         {custom.glyph}
       </span>
     );
-  if (src && broken !== src) return <img className={cls} src={src} alt="" width={size} height={size} draggable={false} onError={() => setBroken(src)} />;
+  if (src && broken !== src) {
+    const needs = plates.get(src) ?? (plate?.src === src ? plate.needs : undefined);
+    const look = needs === undefined ? '' : needs ? 'on-plate' : 'own-tile';
+    return <img className={`${cls} ${look}`} src={src} alt="" width={size} height={size} draggable={false} onLoad={(e) => setPlate({ src, needs: needsPlate(e.currentTarget, src) })} onError={() => setBroken(src)} />;
+  }
   return (
     <span className={`${cls} monogram`} aria-hidden="true">
       {monogram(name)}

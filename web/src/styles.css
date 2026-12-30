@@ -598,6 +598,11 @@ pre.code {
   background: var(--card-solid);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08) inset;
 }
+.appicon.own-tile,
+.icon-btn .appicon.own-tile {
+  background: none; /* it shows around the edge of an icon that brings its own tile */
+  box-shadow: none;
+}
 .appicon.large {
   width: 72px;
   height: 72px;
@@ -1581,9 +1586,10 @@ progress {
   filter: grayscale(1);
   opacity: 0.7;
 }
-/* many icons are made for a light page: a white plate keeps them readable in the dark */
-.icon-btn img.appicon,
-.need-list img.appicon {
+/* many icons are see-through and made for a light page: a white plate keeps them readable in the dark (icon-plate.ts says
+   which). An icon that brings its own tile gets nothing behind it, or that shows around its edge */
+.icon-btn img.appicon.on-plate,
+.need-list img.appicon.on-plate {
   background: #ffffff;
 }
 .icon-tile.installing .appicon,
@@ -3821,7 +3827,7 @@ html {
   letter-spacing: 0;
   color: var(--fg);
 }
-.app-window-head img.appicon {
+.app-window-head img.appicon.on-plate {
   background: #ffffff; /* the plate the icon has on Home */
 }
 .row-do .set-value {
