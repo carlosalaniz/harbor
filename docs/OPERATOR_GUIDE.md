@@ -1107,8 +1107,10 @@ answering → **Open app**, a channel that failed → **Check channels**.
 
 **Reading Home** (since 0.59.0):
 
-- **Under your name**: how busy the processor and the memory are, and the free space. Click the line for more
-  (Settings → Machine and updates). When Docker is offline, the line says so instead.
+- **Under your name**: how busy the processor and the memory are, and the free space of every disk: the system disk, other
+  disks in the machine, connected drives and network shares. Yellow is *Filling up* (over 75%), red is *Almost full* (over
+  90%). With many disks you see the fullest ones and a link to the others. Click a number for more. When Docker is offline,
+  it says so here. On a phone, the arrow beside your name folds the numbers away; they are back when you reload the page.
 - **_3 apps need you_** shows only when something is wrong: an app that failed or does not answer, a missing drive, an
   address that does not work. It opens a list that says what is wrong, with a button to the right place. **_2 updates_**
   opens the list of updates, with *Update* and *Update all*.

@@ -1,4 +1,5 @@
-import type { ExposureDto, InstanceSummary, SystemMetricsDto } from '../../../src/contracts/api.js';
+import type { ExposureDto, HostStorageDto, InstanceSummary, SystemMetricsDto } from '../../../src/contracts/api.js';
+import { fullness } from './disk-text.js';
 import { fmtBytes, plainStatus } from './format.js';
 import { addressProblem, shortUrl } from './reach-text.js';
 
@@ -6,17 +7,48 @@ import { addressProblem, shortUrl } from './reach-text.js';
 
 type App = Pick<InstanceSummary, 'id' | 'links' | 'installState' | 'readiness' | 'runtime' | 'needsDrive'> & Parameters<typeof plainStatus>[0];
 
-// ---- the line under the greeting
-export type Facts = { offline: true } | { offline: false; text: string | null }; // null: not measured yet
+// ---- the panel under the greeting: how busy the machine is, and the free space of every disk (decision 366)
+export interface Fact {
+  key: string;
+  name: string;
+  value: string; // "25%", "71 GiB free"
+  of: string; // "of 233 GiB"; empty for a percentage
+  note: string; // what the colour says, in words
+  tone: 'ok' | 'warn' | 'bad';
+  used: number; // percent, for the bar
+  href: string;
+}
+export interface MachineFacts {
+  offline: boolean; // Docker does not answer
+  facts: Fact[]; // empty: not measured yet
+  more: number; // disks that are not on Home
+}
+/** Disks on Home besides the system disk. The others are behind a link. */
+const HOME_DISKS = 3;
 
 const pct = (used: number, total: number): number => (total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0);
+const busy = (key: string, name: string, used: number): Fact => ({ key, name, value: `${used}%`, of: '', note: '', tone: 'ok', used, href: '#/settings/overview' });
+function disk(key: string, name: string, totalBytes: number, usedBytes: number): Fact {
+  const used = pct(usedBytes, totalBytes);
+  const { dot, text } = fullness(used);
+  return { key, name, value: `${fmtBytes(Math.max(0, totalBytes - usedBytes))} free`, of: `of ${fmtBytes(totalBytes)}`, note: text, tone: dot, used, href: '#/settings/storage' };
+}
 
-export function machineFacts(m: SystemMetricsDto | null, dockerAvailable: boolean | null): Facts {
-  if (m ? !m.docker.available : dockerAvailable === false) return { offline: true };
-  if (!m) return { offline: false, text: null };
-  const parts = [`Processor ${pct(m.cpu.load1, m.cpu.cores)}%`, `Memory ${pct(m.memory.usedBytes, m.memory.totalBytes)}%`];
-  if (m.disk) parts.push(`${fmtBytes(m.disk.totalBytes - m.disk.usedBytes)} free`);
-  return { offline: false, text: parts.join(' · ') };
+export function machineFacts(m: SystemMetricsDto | null, dockerAvailable: boolean | null, storage: Pick<HostStorageDto, 'mounts' | 'devices'> | null): MachineFacts {
+  const offline = m ? !m.docker.available : dockerAvailable === false;
+  if (!m) return { offline, facts: [], more: 0 };
+  const facts = [busy('cpu', 'Processor', pct(m.cpu.load1, m.cpu.cores)), busy('memory', 'Memory', pct(m.memory.usedBytes, m.memory.totalBytes))];
+  if (m.disk) facts.push(disk('/', 'System disk', m.disk.totalBytes, m.disk.usedBytes));
+  // internal disks, USB drives and network shares alike; one that is not mounted has no free space to show
+  const others = (storage?.mounts ?? []).flatMap((x) => {
+    if (x.mountpoint === '/' || !x.totalBytes || x.usedBytes === null) return [];
+    const drive = storage!.devices.find((d) => d.mounted && d.mountpoint === x.mountpoint);
+    const name = drive?.label ?? x.label.replace(/^(?:Drive|Network share) "(.*)"$/, '$1');
+    return [disk(x.mountpoint, name, x.totalBytes, x.usedBytes)];
+  });
+  // no room for all: the fullest ones, in the order they came
+  const shown = new Set(others.slice().sort((a, b) => b.used - a.used).slice(0, HOME_DISKS));
+  return { offline, facts: [...facts, ...others.filter((d) => shown.has(d))], more: others.length - shown.size };
 }
 
 // ---- the apps that need the operator

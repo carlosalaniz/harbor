@@ -1,3 +1,4 @@
+import type { HostStorageDto } from '../../src/contracts/api.js';
 import { expect, openRow, test } from './fixtures.js';
 import { ADMIN, aboutInStore, addOwnApp, approve, backToInstall, dismissRecovery, homeMenu, installFromStore, installNow, installResult, installRow, login, openInstall, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone, wideFont } from './helpers.js';
 import { PORT } from './halves.js';
@@ -14,12 +15,13 @@ test('login rejects bad credentials without revealing which field is wrong', asy
   await expect(page.getByRole('alert')).toContainText('invalid username or password');
 });
 
-test('home shows the machine in one line and an empty launcher; store lists real packages with icons; platform is honest about tools', async ({ page }) => {
+test('home shows the machine and an empty launcher; store lists real packages with icons; platform is honest about tools', async ({ page }) => {
   await login(page);
   // the launcher greets the administrator by name (time-of-day + username, capitalized)
   await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening|night), Admin/ })).toBeVisible();
-  const facts = page.getByRole('link', { name: /^Processor \d+% · Memory \d+% · .* free$/ });
-  await expect(facts).toHaveAttribute('href', '#/settings/overview');
+  const machine = page.getByRole('list', { name: 'This machine' });
+  await expect(machine.getByRole('link', { name: /^Processor \d+%$/ })).toHaveAttribute('href', '#/settings/overview');
+  await expect(machine.getByRole('link', { name: /^System disk .* free of / })).toHaveAttribute('href', '#/settings/storage');
   await expect(page.getByRole('button', { name: 'Home menu' })).toHaveCount(0); // nothing to arrange yet
   await expect(page.getByText('No apps yet')).toBeVisible();
   await expect(page.getByRole('button', { name: 'About Nextcloud' })).toBeVisible(); // popular picks
@@ -1066,6 +1068,39 @@ test('rotating wallpapers: off until switched on, a picture with credit appears,
   await expect(page.getByRole('button', { name: 'Next picture' })).toHaveCount(0);
   await expect(page.getByRole('radio', { name: 'Plain Harbor' })).toBeChecked();
   expect(await behind()).toBe('sharp'); // no picture, nothing to blur
+});
+
+// decision 366
+test('Home shows the space of every disk; on a phone the arrow folds the panel until the next reload', async ({ page }) => {
+  const G = 1024 ** 3;
+  await page.route('**/v1/host/storage', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as HostStorageDto;
+    const mount = (name: string, used: number) => ({ mountpoint: `/mnt/${name}`, device: `/dev/${name}`, fsType: 'ext4', totalBytes: 100 * G, usedBytes: used * G, writable: true, label: `Drive "${name}"` });
+    await route.fulfill({ response: res, json: { ...body, mounts: [mount('photos', 82), mount('films', 40)], devices: [] } });
+  });
+  await login(page);
+  const photos = page.getByRole('link', { name: 'photos · Filling up 18 GiB free of 100 GiB' });
+  await expect(photos).toHaveAttribute('href', '#/settings/storage');
+  await expect(page.getByRole('link', { name: 'films 60 GiB free of 100 GiB' })).toBeVisible();
+  const fold = page.getByRole('button', { name: 'Processor, memory and disks' });
+  await expect(fold).toHaveCount(0); // a wide screen has room
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await expect(photos).toBeHidden();
+  await expect(page.getByRole('heading', { name: /^Good / })).toBeVisible();
+  // it stays folded on the way back from another page
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  await nav.getByRole('link', { name: 'Store' }).click();
+  await expect(photos).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByRole('heading', { name: /^Good / })).toBeVisible();
+  await expect(photos).toBeHidden();
+  await page.reload();
+  await login(page);
+  await expect(photos).toBeVisible();
 });
 
 test('your own app: upload a package zip, it appears under Your own apps, installs; a higher revision offers an Update that keeps the address', async ({ page }) => {

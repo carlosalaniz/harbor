@@ -10,7 +10,8 @@ import { DrivesNotice } from '../home/DrivesNotice';
 import { FolderTile, FolderWindow } from '../home/Folder';
 import { NeedsDialog, UpdatesDialog } from '../home/HomeLists';
 import type { IconMenuActions } from '../home/IconMenu';
-import { launcherOrder, machineFacts, needLabel, needsYou, updateLabel } from '../home-text';
+import { MachinePanel, useHostStorage } from '../home/MachinePanel';
+import { launcherOrder, needLabel, needsYou, updateLabel } from '../home-text';
 import { RecoveryReminder } from '../RecoveryReminder';
 import { useReorder, type GroupMove } from '../reorder';
 import { useSpaceMove } from '../space-move';
@@ -116,7 +117,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
   const byId = new Map(active.map((i) => [i.id, i]));
   const tilesOf = (group: string) => re.orderOf(group).flatMap((id) => byId.get(id) ?? []);
   const picture = data.appearance?.wallpaper.kind === 'rotating' ? data.appearance.wallpaper.current : null;
-  const facts = machineFacts(data.metrics, data.system?.docker.available ?? null);
+  const { storage, reload } = useHostStorage();
   const stopArranging = () => {
     re.setArranging(false);
     menu.current?.querySelector('button')?.focus();
@@ -134,23 +135,13 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
             />
           </div>
         )}
-        <h1>{hello}</h1>
-        {!loaded ? <p className="muted">Loading your apps…</p> : data.instances.length === 0 && <p className="muted">Your own cloud, on this machine. Add your first app to get started.</p>}
-        {facts.offline ? (
-          <p className="home-facts offline">
-            <a href="#/settings/overview">
-              <span className="dot tone-bad" aria-hidden="true" /> Docker is offline. Apps cannot run until it is back.
-            </a>
-          </p>
-        ) : (
-          <p className="home-facts">
-            {facts.text && (
-              <a href="#/settings/overview" title="See more about this machine">
-                {facts.text}
-              </a>
-            )}
-          </p>
-        )}
+        <MachinePanel
+          hello={hello}
+          line={!loaded ? 'Loading your apps…' : data.instances.length === 0 ? 'Your own cloud, on this machine. Add your first app to get started.' : null}
+          metrics={data.metrics}
+          dockerAvailable={data.system?.docker.available ?? null}
+          storage={storage}
+        />
         {(needs.length > 0 || updates.length > 0) && (
           <div className="home-pills">
             {needs.length > 0 && (
@@ -168,7 +159,7 @@ export function Home({ c, onOpenApp, onGoStore, onPick }: { c: Console; onOpenAp
       </header>
       <div className="home-notices">
         <TokenAsks c={c} />
-        <DrivesNotice />
+        <DrivesNotice devices={storage?.devices ?? []} reload={reload} />
         <RecoveryReminder status={data.system?.recovery} onChanged={() => void c.refresh()} />
       </div>
       <section className={`launcher home-apps ${re.arranging ? 'arranging' : ''} ${re.dragging ? 'dragging' : ''}`} aria-labelledby="apps-h">

@@ -47,6 +47,24 @@ it.each([
   expect(veil).toBeLessThan(1); // the picture still gives the page its colours
 });
 
+// decision 366: on Home the picture is sharp, so words stand on a plate. Under the plate lies the picture with its scrim;
+// a white and a black picture are the worst cases.
+it.each([
+  ['dark', blocks[0]![1]!],
+  ['light (system)', blocks[1]![1]!],
+  ['light (chosen)', blocks[2]![1]!],
+] as const)('text on a plate on Home is readable over any picture, %s', (theme, body) => {
+  const plate = Number(/--plate-solid:\s*([0-9.]+)/.exec(body)?.[1]);
+  const [r, g, b, scrim] = /--scrim-top:\s*rgba\((\d+), (\d+), (\d+), ([0-9.]+)\)/.exec(body)!.slice(1).map(Number) as [number, number, number, number];
+  const t = themes[theme];
+  const bg = [1, 3, 5].map((i) => parseInt(t['bg']!.slice(i, i + 2), 16));
+  for (const picture of [0, 255]) {
+    const under = '#' + [r, g, b].map((c, i) => Math.round(bg[i]! * plate + (c * scrim + picture * (1 - scrim)) * (1 - plate)).toString(16).padStart(2, '0')).join('');
+    for (const name of ['fg', 'muted', 'accent', 'warn', 'bad']) expect(contrast(t[name]!, under), `${name} on ${under}`).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(plate).toBeLessThan(1); // the picture still shows through
+});
+
 it('both light blocks carry the same colours', () => {
   expect(themes['light (system)']).toEqual(themes['light (chosen)']);
 });

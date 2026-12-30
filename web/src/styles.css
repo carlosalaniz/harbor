@@ -35,6 +35,8 @@
   --scrim-top: rgba(6, 10, 16, 0.42);
   --scrim-bottom: rgba(6, 10, 16, 0.72);
   --veil: 0.83; /* the page's colour over a blurred picture: tests/unit/web-contrast.test.ts holds the lowest that is readable */
+  --plate-solid: 0.8; /* the plate behind words on Home's picture: the same test */
+  --plate: color-mix(in srgb, var(--bg) calc(var(--plate-solid) * 100%), transparent);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -66,6 +68,7 @@
     --scrim-top: rgba(240, 244, 248, 0.45);
     --scrim-bottom: rgba(240, 244, 248, 0.75);
     --veil: 0.93;
+    --plate-solid: 0.88;
     color-scheme: light;
   }
 }
@@ -97,6 +100,7 @@
   --scrim-top: rgba(240, 244, 248, 0.45);
   --scrim-bottom: rgba(240, 244, 248, 0.75);
   --veil: 0.93;
+  --plate-solid: 0.88;
   color-scheme: light;
 }
 
@@ -1643,7 +1647,23 @@ progress {
   justify-items: center;
   text-align: center;
   gap: 8px;
-  padding: 28px 52px 0; /* the sides keep the greeting off the menu button */
+  padding: 8px 52px 0; /* the sides keep the panel off the menu button */
+}
+/* decision 366: what is read on Home stands on a plate, never on the bare picture */
+.home-panel {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: 100%;
+  padding: 18px 26px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.home-fold {
+  display: none; /* a phone has it */
 }
 .home-head h1 {
   font-size: 34px;
@@ -1672,21 +1692,84 @@ progress {
   background: color-mix(in srgb, var(--fg) 9%, transparent);
 }
 .home-facts {
-  min-height: 22px; /* the numbers arrive a moment later: nothing moves */
-  font-size: 14px;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px 28px;
+  max-width: 100%;
+  min-height: 48px; /* the numbers arrive a moment later: nothing moves */
+  margin: 0;
+  padding: 0;
+  text-align: left;
   font-variant-numeric: tabular-nums;
 }
-.home-facts a {
-  color: var(--muted);
+.home-facts li {
+  display: grid;
+  min-width: 0;
+}
+.fact {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 124px;
+  color: var(--fg);
   text-decoration: none;
 }
-.home-facts a:hover {
-  color: var(--fg);
+.fact-name {
+  display: flex;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre;
+}
+.fact-name > span {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fact-value {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.fact-value b {
+  font-size: 14px;
+}
+.fact-bar {
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+.fact-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.fact.tone-warn b {
+  color: var(--warn);
+}
+.fact.tone-warn .fact-bar > span {
+  background: var(--warn);
+}
+.fact.tone-bad b {
+  color: var(--bad);
+}
+.fact.tone-bad .fact-bar > span {
+  background: var(--bad);
+}
+.fact:hover .fact-value,
+.fact-more:hover {
   text-decoration: underline;
 }
-.home-facts.offline a {
+.fact-more {
+  align-self: center;
+  font-size: 13px;
+}
+.home-offline a {
   color: var(--bad);
   font-weight: 600;
+  text-decoration: none;
 }
 .home-pills {
   display: flex;
@@ -1951,14 +2034,39 @@ progress {
   justify-content: flex-end;
   gap: 8px;
 }
-:root[data-wallpaper='photo'] .home-facts:not(.offline) a,
-:root[data-wallpaper='photo'] .home-head > .muted,
+/* decision 366: over a picture, each piece of text has its own plate. A plate is drawn as a shadow around the text, so it
+   takes no room: names break where they did before */
+:root[data-wallpaper='photo'] .home-apps .icon-label,
 :root[data-wallpaper='photo'] .home-apps .icon-status,
 :root[data-wallpaper='photo'] .home-apps .icon-copy,
 :root[data-wallpaper='photo'] .home-apps .icon-widget,
-:root[data-wallpaper='photo'] .launcher .retained-list summary {
-  color: var(--fg);
-  text-shadow: 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
+:root[data-wallpaper='photo'] .home-apps .hold-hint,
+:root[data-wallpaper='photo'] .home-apps > p,
+:root[data-wallpaper='photo'] .home-apps .arrange-bar p,
+:root[data-wallpaper='photo'] .home-apps .retained-list summary {
+  width: fit-content;
+  border-radius: 6px;
+  background: var(--plate);
+  box-shadow: 0 0 0 4px var(--plate);
+  text-shadow: none;
+}
+:root[data-wallpaper='photo'] .home-apps .icon-status,
+:root[data-wallpaper='photo'] .home-apps .icon-copy,
+:root[data-wallpaper='photo'] .home-apps .icon-widget {
+  margin-top: 0;
+}
+:root[data-wallpaper='photo'] .home-apps .hold-hint {
+  margin-inline: auto;
+}
+:root[data-wallpaper='photo'] .home-panel {
+  background: var(--plate);
+  backdrop-filter: var(--blur);
+}
+@media (min-width: 761px) {
+  /* on a phone it stands on the panel */
+  :root[data-wallpaper='photo'] .home-menu .more-btn {
+    background: var(--plate);
+  }
 }
 .space-apps {
   border: 0;
@@ -2074,7 +2182,7 @@ progress {
   color: var(--muted);
   padding: 4px 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  background: var(--plate);
   backdrop-filter: var(--blur);
   max-width: min(60vw, 640px);
   overflow: hidden;
@@ -2843,15 +2951,59 @@ button.set-row:disabled {
     font-size: 11px;
   }
   .home-head {
-    padding: 14px 44px 0;
+    justify-items: stretch;
+    padding: 0;
+  }
+  .home-menu {
+    top: 7px;
+    right: 6px;
+    z-index: 1; /* on the panel, at the end of the greeting's line */
+  }
+  .home-panel {
+    justify-items: stretch;
+    padding: 12px 14px 14px;
   }
   .home-head h1 {
+    margin-inline: 40px; /* between the arrow and the menu */
     font-size: 25px;
   }
-  .home-head .home-facts,
-  .home-pills {
-    justify-self: stretch;
-    margin-inline: -44px; /* below the menu button: the whole width is free */
+  .home-fold {
+    display: inline-flex;
+    position: absolute;
+    top: 7px;
+    left: 6px;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    color: var(--fg);
+  }
+  /* an arrow of two lines: it turns on its own middle */
+  .home-fold > span {
+    width: 9px;
+    height: 9px;
+    margin-top: -5px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+  .home-fold[aria-expanded='true'] > span {
+    margin-top: 5px;
+    transform: rotate(-135deg);
+  }
+  .home-panel.folded .home-facts {
+    display: none;
+  }
+  .home-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 12px 16px;
+    min-height: 108px;
+  }
+  .fact {
+    min-width: 0;
   }
   .home-notice {
     flex-wrap: wrap;

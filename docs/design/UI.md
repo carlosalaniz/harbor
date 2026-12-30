@@ -10,7 +10,7 @@ a nicer client of it, not a second engine.
 |---|---|---|
 | umbrelOS | Home is a launcher: app icons in a grid, one tap opens the app; app store cards with icon, name, tagline, category and a gallery; app page with description, developer, website, release notes | **Home** = installed apps as icons, spaces as folders; a state under the name only when it is not "Running" (0.59.0); **App Store** = catalog cards from package `presentation` metadata; app **drawer** with details |
 | umbrelOS | Command-K palette, right-click menus, "every click feels considered" | Search field that filters both installed and store; keyboard focus everywhere; context actions in a `…` menu per tile |
-| HexOS Command Deck | System health cards (processor, memory, network, storage) with drill-down; plain vocabulary ("Apps", "Storage", not "VDEV") | One line under the greeting on Home (processor, memory, free space, or "Docker is offline") that leads to Settings → Machine and updates; states in plain words with the technical code one tap away |
+| HexOS Command Deck | System health cards (processor, memory, network, storage) with drill-down; plain vocabulary ("Apps", "Storage", not "VDEV") | A panel under the greeting on Home (processor, memory, the free space of every disk, and "Docker is offline" when it is) that leads to Settings; states in plain words with the technical code one tap away |
 | HexOS | Guided wizards, mobile-optimized dialogs | Install and Publish are step dialogs (choose → review plan → progress → done) that work at phone width |
 | Both | Dark, calm palette; large touch targets; wallpaper/tinted background | Dark theme by default, light theme via system preference; soft surfaces, one accent |
 
@@ -21,7 +21,7 @@ a cloud relay for remote access (Harbor's remote path is the tailnet), hidden "e
 
 ```
 Sidebar (desktop) / bottom tabs (phone)
-├── Home        greeting · one line about the machine · "3 apps need you" and "2 updates" (windows) · icons: folders, apps, Add app (section 7d)
+├── Home        greeting and numbers of the machine in one panel · "3 apps need you" and "2 updates" (windows) · icons: folders, apps, Add app (section 7d)
 ├── App Store   one search · types with counts, and the filters Show, Login, Download beside the apps (on a phone: a row of types and *Filter*) · tiles that open the app's page (screenshot strip with tap-to-enlarge, description, *Source code on GitHub* / *Website* links from `presentation.source`/`website`, developer, storage/access, Install) · catalog line + refresh under the apps (section 7e)
 │   └── Your own apps   (`#/own-apps`) *Add an app* · *From a repository* (a table, one "⋯" menu per row; cards when it is narrow) · *From a zip file*
 ├── Who can open my apps  three cards (At home, Tailscale, Internet), each leads to its page · search by app or address · one table: app, Home, Tailscale, Internet, Asks for, Change/Fix, problems first (`#/publishing`; replaces the groups of decision 189 and the old Reach section)
@@ -78,7 +78,7 @@ Rules: files are read only from the package directory (contained paths, bounded 
 nosniff` and, for SVG, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. No
 remote images. The UI never renders package text as HTML.
 
-## 4. The numbers of this machine (Home's line, Settings → Machine and updates)
+## 4. The numbers of this machine (Home's panel, Settings → Machine and updates)
 
 `GET /v1/system/metrics`: CPU load (1/5/15 min, cores), memory (total/used), root filesystem
 (total/used), Docker (available, version, containers running/total from Harbor's own records), uptime.
@@ -127,6 +127,9 @@ wallpaper, surfaces are translucent (`backdrop-filter`), one accent colour, 8pt 
   search, tray).
 - **A picture is sharp on Home only** (decision 364): every other page shows it blurred, under a veil of the page's colour
   (`--veil`), because lists stand on the bare page. A text colour changed? `tests/unit/web-contrast.test.ts` checks it over any picture.
+- **What is read on Home stands on a plate** (`--plate`, decision 366): the panel, and a small plate behind each name and state. New text on
+  Home needs one too; the same test holds how solid it is.
+- **On a phone the panel folds** to the greeting, until the next reload. Not saved on purpose: a disk that fills up comes back into sight.
 - **Wallpapers**: presets, your own picture, or rotating pictures fetched by the daemon from Bing,
   Wikimedia Commons or Reddit (with the operator's Reddit app key). Attribution is shown bottom-left on Home.
 - **Settings → Machine and updates**: how busy it is, updates of Harbor and of the apps, name and facts, the tools behind
@@ -179,7 +182,7 @@ With 26 apps and three spaces, the old Home was cards first and icons below the 
 
 | Part | What it is | Where |
 |---|---|---|
-| Header | greeting, one quiet line of facts, small buttons only when there is something | `pages/Home.tsx`, words in `home-text.ts` (pure) |
+| Header | a panel with the greeting, processor, memory and every mounted disk (decision 366; the disks from `GET /v1/host/storage`), small buttons only when there is something | `home/MachinePanel.tsx`, words in `home-text.ts` (pure) |
 | *n apps need you* | broken apps and addresses, each app once, in plain words → *Details* or *Addresses* | `home/HomeLists.tsx` |
 | *n updates* | the old updates card, in a window | `home/HomeLists.tsx` |
 | One line each | a program asks, a drive, the recovery words; more than one of a kind → *Show them* | `HomeNotice.tsx` |
