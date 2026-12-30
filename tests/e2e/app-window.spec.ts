@@ -22,6 +22,17 @@ test.beforeAll(async ({ request }) => {
 const tileOf = (page: Page) => page.locator(`.icon-tile[data-instance="${instanceName}"]`);
 const menuOf = (page: Page) => page.getByRole('menu', { name: `Menu of ${instanceName}`, exact: true });
 
+test('decision 365: a see-through logo stands on a white plate, an icon with its own tile on nothing', async ({ page }) => {
+  await login(page);
+  const kuma = tileOf(page).locator('img.appicon');
+  await expect(kuma).toHaveClass(/on-plate/);
+  await expect(kuma).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await page.goto('/#/store');
+  const pdf = page.locator('.store-app', { hasText: 'BentoPDF' }).locator('img.appicon');
+  await expect(pdf).toHaveClass(/own-tile/);
+  await expect(pdf).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
 test('right click on an icon: its menu, at the pointer; the keyboard walks it; Esc gives the focus back; Stop asks first', async ({ page }) => {
   await login(page);
   const tile = tileOf(page);

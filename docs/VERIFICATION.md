@@ -1372,6 +1372,16 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, the test machine self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `test-machine.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, the test machine self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on the test machine came back running and healthy after both updates. |
 
+## 0.59.2 (decision 365)
+
+Console only. **Not run on a real server, a real phone, Safari or Firefox before the release.**
+
+| Check | Result |
+|---|---|
+| `pnpm gate` on macOS (Apple Silicon, Node 24.12.0), 2026-12-30 | unit 2,020 + 2 skipped, integration 789 + 4 live-Docker skipped, e2e 121 |
+| The rule on the 163 icons of the store, looked at in one picture | 145 bring their own tile, 18 are see-through logos and keep the plate; none in the wrong group |
+| A dark icon with round corners on Home over a busy picture, before and after | the white edge is there before and gone after |
+
 ## 0.59.1 (decision 364)
 
 Console only. **Not run on a real server, a real phone, Safari or Firefox before the release.**
