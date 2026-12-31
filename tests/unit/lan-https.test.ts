@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { forwardHeaders, lanBoundPorts, lanHttpsConsoleUrl, lanHttpsHosts, lanHttpsPort, lanHttpsUrl, sanExt } from '../../src/system/lan-https.js';
+import { caName, forwardHeaders, lanBoundPorts, lanHttpsConsoleUrl, lanHttpsHosts, lanHttpsPort, lanHttpsUrl, sanExt } from '../../src/system/lan-https.js';
 import { endpointUrls } from '../../src/exposure/urls.js';
 
 describe('LAN HTTPS ports', () => {
@@ -20,15 +20,20 @@ describe('LAN HTTPS ports', () => {
 });
 
 describe('LAN HTTPS hosts', () => {
-  it('always covers harbor.local + hostname.local + bare hostname, plus LAN IPv4', () => {
+  it('covers the names of this machine and its LAN IPv4, never a fixed harbor.local (decision 367)', () => {
     const hosts = lanHttpsHosts('MyBox', ['192.168.1.7', '10.0.0.2', '::1', 'fe80::1']);
-    expect(hosts).toContain('harbor.local');
-    expect(hosts).toContain('mybox.local');
+    expect(hosts).not.toContain('harbor.local');
+    expect(hosts[0]).toBe('mybox.local');
     expect(hosts).toContain('mybox');
     expect(hosts).toContain('192.168.1.7');
     expect(hosts).toContain('10.0.0.2');
     expect(hosts).not.toContain('::1');
-    expect(lanHttpsHosts('harbor.local', [])).toContain('harbor.local');
+    expect(lanHttpsHosts('harbor.local', [])).toEqual(['harbor.local', 'harbor']); // a machine named harbor keeps it
+  });
+  it('names the CA after the machine, within the 64 characters X.509 allows', () => {
+    expect(caName('mybox')).toBe('Harbor Local CA (mybox)');
+    expect(caName('x'.repeat(63))).toBe('Harbor Local CA');
+    expect(caName('bad\nname')).toBe('Harbor Local CA');
   });
   it('renders a server-auth SAN extension with IP entries as IP:', () => {
     const ext = sanExt(['harbor.local', '192.168.1.7']);

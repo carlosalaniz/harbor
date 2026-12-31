@@ -33,7 +33,7 @@ export function harborOwnsCaddy(file: string = CADDY_CONFIG): boolean {
 // LAN mode with Caddy installed: Caddy owns port 80 (ACME challenges, redirects), so it also serves the console
 // to LAN names and addresses by proxying to the management port. Public hostnames still get HTTPS on :443.
 export interface CaddyLanConsole {
-  hosts: string[]; // harbor.local, <hostname>.local, *.local, the machine's addresses
+  hosts: string[]; // <hostname>.local, *.local, the machine's addresses
   consolePort: number;
   peers?: string[]; // decision 165: client ranges allowed to use the LAN names (default LAN_PEER_RANGES)
   httpsOnly?: boolean; // decision 167: redirect to https, except the CA download and the https probe
@@ -43,7 +43,7 @@ export interface CaddyLanConsole {
 // proxies to the management port — the same pattern as the :80 LAN console. The daemon's own 443 listener is
 // skipped in this case (it cannot bind 443 anyway). cert/key are the Harbor-minted server cert + key paths.
 export interface CaddyLanHttps {
-  hosts: string[]; // harbor.local, <hostname>.local, the machine's addresses (no *.local — the cert has no wildcard)
+  hosts: string[]; // <hostname>.local, the machine's addresses (no *.local — the cert has no wildcard)
   consolePort: number;
   cert: string; // server.crt path
   key: string; // server.key path

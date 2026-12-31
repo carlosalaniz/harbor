@@ -1,9 +1,9 @@
-// LAN HTTPS: `https://harbor.local` with no warning after the operator trusts
+// LAN HTTPS: `https://<hostname>.local` with no warning after the operator trusts
 // one certificate per device. Nothing phones home.
 //
 // Shape: Harbor mints its own local CA (EC P-256, openssl) on first enable,
 // stores it under <stateDir>/tls (0600 keys), and issues one server cert for
-// harbor.local + <hostname>.local + the machine's LAN addresses. The daemon
+// <hostname>.local + the machine's LAN addresses (its own names only, decision 367). The daemon
 // terminates TLS itself (Node https): 443 for the console, and one reverse
 // proxy per app endpoint on hostPort + OFFSET (deterministic, no DB change,
 // no container rebind — Docker keeps its 0.0.0.0 HTTP binds).
@@ -19,20 +19,20 @@ import { X509Certificate } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import type { Socket } from 'node:net';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import path from 'node:path';
 import { hostname } from 'node:os';
 import { HarborError } from '../errors.js';
 import { HTTP_KEEP_PATHS } from '../exposure/caddy.js';
-import { isLanPeer, isPrivateIPv4, machineAddresses } from './lan.js';
+import { isLanPeer, isPrivateIPv4, lanNames, machineAddresses } from './lan.js';
 import { COOKIE_KEY_FILE, cookieTag, filterCookieHeader, isCrossAppRequest, loadCookieKey, rewriteSetCookies, sharedSetCookies, type CookieMode } from './cookie-firewall.js';
 import type { Ctx } from '../lifecycle/context.js';
 
 // Console HTTPS port + deterministic per-app secure ports (no allocation, no
 // migration: an app on HTTP hostPort P answers HTTPS on P + OFFSET).
 // HARBOR_LAN_HTTPS_PORT / HARBOR_LAN_HTTPS_OFFSET exist for tests only: the
-// product address is always https://harbor.local/ (443), which is what makes
+// product address is always https://<hostname>.local/ (443), which is what makes
 // the "no warning, no port in the URL" promise true.
 export const LAN_HTTPS_PORT = 443;
 export const LAN_HTTPS_PORT_OFFSET = 20000;
@@ -95,18 +95,22 @@ export function lanHttpsConsoleUrl(lanHost: string): string {
   return `https://${lanHost}/`;
 }
 
-// Names the server cert must cover: harbor.local (the printed address),
-// <hostname>.local + bare hostname, and every non-internal address so an IP
-// opener gets no warning either.
+// Names the server cert must cover: <hostname>.local (the printed address), the bare hostname, and every
+// non-internal address so an IP opener gets no warning either. Never a fixed `harbor.local` (decision 367): on a
+// machine with another name that is somebody else, often a second Harbor on the same network.
 export function lanHttpsHosts(host = hostname(), addresses: string[] = machineAddresses()): string[] {
   const h = host.toLowerCase().replace(/\.local$/, '');
-  const out = new Set<string>(['harbor.local', `${h}.local`, h]);
+  const out = new Set<string>([`${h}.local`, h]);
   for (const a of addresses) {
     if (a.includes(':')) continue; // SAN IP entries below are IPv4 only
     if (/^\d+\.\d+\.\d+\.\d+$/.test(a)) out.add(a);
   }
   return [...out];
 }
+
+const isV4 = (h: string) => /^\d+\.\d+\.\d+\.\d+$/.test(h);
+// The subject name is only a label (browsers read the SAN list); X.509 allows it 64 characters.
+const subjectOf = (hosts: string[]) => hosts.find((h) => h.endsWith('.local') && h.length <= 64) ?? 'Harbor';
 
 export function sanExt(hosts: string[]): string {
   const parts = hosts.map((h) => (/^\d+\.\d+\.\d+\.\d+$/.test(h) ? `IP:${h}` : `DNS:${h}`));
@@ -146,6 +150,7 @@ async function openssl(args: string[], input?: string): Promise<string> {
 
 export interface TlsState {
   fingerprint: string; // SHA-256 of the CA cert, AA:BB:… (shown so the operator can compare)
+  leafFingerprint: string; // SHA-256 of the server cert: a new one makes the listeners and Caddy load it
   expiresAt: string; // server cert notAfter
   caExpiresAt: string;
   hosts: string[];
@@ -156,6 +161,11 @@ export interface TlsState {
 // critical name constraints (`local`, the machine's bare name, private IPv4 ranges) and pathlen:0, so even its
 // leaked key could not sign a certificate for a bank or a mail provider that a trusting device would accept.
 const PRIVATE_V4 = ['10.0.0.0/255.0.0.0', '172.16.0.0/255.240.0.0', '192.168.0.0/255.255.0.0', '169.254.0.0/255.255.0.0', '100.64.0.0/255.192.0.0'];
+// Decision 367: the CA carries the machine's name, so a device that trusts two Harbors can tell them apart.
+export function caName(bareHost: string): string {
+  const named = `Harbor Local CA (${bareHost})`;
+  return /^[a-z0-9-]+$/.test(bareHost) && named.length <= 64 ? named : 'Harbor Local CA';
+}
 export function caConfig(bareHost: string): string {
   const dns = ['local', ...(/^[a-z0-9-]{1,63}$/.test(bareHost) && bareHost !== 'local' ? [bareHost] : [])];
   const permitted = [...dns.map((d) => `permitted;DNS:${d}`), ...PRIVATE_V4.map((r) => `permitted;IP:${r}`)].join(',');
@@ -165,7 +175,7 @@ export function caConfig(bareHost: string): string {
     'prompt = no',
     'x509_extensions = v3_ca',
     '[dn]',
-    'CN = Harbor Local CA',
+    `CN = ${caName(bareHost)}`,
     '[v3_ca]',
     'basicConstraints = critical,CA:TRUE,pathlen:0',
     'keyUsage = critical,keyCertSign,cRLSign',
@@ -201,7 +211,7 @@ export function readTlsState(stateDir: string): TlsState | null {
     } catch {
       hosts = [];
     }
-    return { fingerprint: ca.fingerprint256, expiresAt: leaf.validTo, caExpiresAt: ca.validTo, hosts, caLimited: readCaMeta(stateDir)?.limited === true };
+    return { fingerprint: ca.fingerprint256, leafFingerprint: leaf.fingerprint256, expiresAt: leaf.validTo, caExpiresAt: ca.validTo, hosts, caLimited: readCaMeta(stateDir)?.limited === true };
   } catch {
     return null;
   }
@@ -220,25 +230,57 @@ function daysUntil(iso: string, now = Date.now()): number {
   return (new Date(iso).getTime() - now) / 86400000;
 }
 
+// What the server cert was asked to cover (`covered` leaves out what the CA may not sign).
+function requestedHosts(stateDir: string): string[] {
+  try {
+    return (JSON.parse(readFileSync(P(stateDir).meta, 'utf8')) as { hosts?: string[] }).hosts ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// Decision 367: the server cert follows the machine. True when it names another machine (a rename, or the fixed
+// harbor.local of 0.59.3 and older), misses an address the LAN reaches this machine on, or ends within 30 days.
+// Docker's own bridges do not count: they come and go with every app.
+export function certOutdated(stateDir: string, host = hostname(), reachable: string[] = lanNames()): boolean {
+  const cur = readTlsState(stateDir);
+  if (!cur) return false; // nothing minted yet: turning secure addresses on does that
+  if (daysUntil(cur.expiresAt) <= 30) return true;
+  const asked = requestedHosts(stateDir);
+  const want = lanHttpsHosts(host, reachable.filter(isV4));
+  return want.some((h) => !asked.includes(h)) || asked.some((h) => !isV4(h) && !want.includes(h));
+}
+
+// Decision 367: with Caddy on :443, Caddy (in the `harbor` group) reads <stateDir>/tls. Bootstrap makes the state
+// dir group-traversable (0710) only on a run that sets Caddy up, so an older machine kept 0700, Caddy refused the
+// whole config ("permission denied") and https never answered. The daemon owns the dir: it repairs that itself.
+// Traverse only, no listing; everything else in there stays 0700/0600.
+export function letGroupReachTls(stateDir: string): void {
+  const mode = statSync(stateDir).mode & 0o7777;
+  if (!(mode & 0o010)) chmodSync(stateDir, mode | 0o010);
+}
+
 // Mint (or renew when expiring/changed): CA 10y self-signed, leaf 825d signed
 // by it. Idempotent: returns the current state when it is fresh and covers hosts.
 // The tls/ dir is 0750 and the server cert/key 0640 (group-readable): when Caddy
 // (the public proxy) is installed it terminates TLS for the LAN hostnames and must
 // read the server key. The group is `harbor`; bootstrap adds the caddy user to it.
 // The CA key stays 0600 — Caddy never needs it.
-export async function ensureTlsCerts(stateDir: string, hosts: string[], opts: { replaceCa?: boolean } = {}): Promise<TlsState> {
+// One at a time: the observer renews on its own while a person may press the switch.
+let minting: Promise<unknown> = Promise.resolve();
+export function ensureTlsCerts(stateDir: string, hosts: string[], opts: { replaceCa?: boolean } = {}): Promise<TlsState> {
+  const next = minting.then(() => mintTlsCerts(stateDir, hosts, opts));
+  minting = next.catch(() => undefined);
+  return next;
+}
+async function mintTlsCerts(stateDir: string, hosts: string[], opts: { replaceCa?: boolean }): Promise<TlsState> {
   const p = P(stateDir);
   mkdirSync(tlsDir(stateDir), { recursive: true, mode: 0o750 });
   // mkdir's mode is masked by the service's UMask=0077 (the dir came out 0700 and Caddy could not read the
   // cert, which wedged Caddy on a real host): set it explicitly, which also repairs a dir made before.
   chmodSync(tlsDir(stateDir), 0o750);
   const cur = readTlsState(stateDir);
-  let requested: string[] = [];
-  try {
-    requested = (JSON.parse(readFileSync(p.meta, 'utf8')) as { hosts?: string[] }).hosts ?? [];
-  } catch {
-    requested = [];
-  }
+  const requested = requestedHosts(stateDir);
   const sameHosts = cur && hosts.length === requested.length && hosts.every((h) => requested.includes(h));
   if (cur && sameHosts && !opts.replaceCa && daysUntil(cur.expiresAt) > 30 && daysUntil(cur.caExpiresAt) > 30) return cur;
   const needCa = !cur || opts.replaceCa === true || daysUntil(cur.caExpiresAt) <= 30;
@@ -256,21 +298,28 @@ export async function ensureTlsCerts(stateDir: string, hosts: string[], opts: { 
   }
   const ca = readCaMeta(stateDir);
   const covered = ca?.limited ? signableHosts(hosts, ca.bareHost) : hosts;
-  await openssl(['ecparam', '-genkey', '-name', 'prime256v1', '-out', p.key]);
-  chmodSync(p.key, 0o640);
+  // made beside the pair in use, which a failure half way then leaves alone
+  const newKey = `${p.key}.new`;
+  const newCrt = `${p.crt}.new`;
   const csr = path.join(tlsDir(stateDir), 'server.csr');
   const ext = path.join(tlsDir(stateDir), 'server.ext');
   const srl = path.join(tlsDir(stateDir), 'ca.srl');
   try {
-    await openssl(['req', '-new', '-key', p.key, '-out', csr, '-subj', '/CN=harbor.local']);
+    await openssl(['ecparam', '-genkey', '-name', 'prime256v1', '-out', newKey]);
+    await openssl(['req', '-new', '-key', newKey, '-out', csr, '-subj', `/CN=${subjectOf(covered)}`]);
     writeFileSync(ext, sanExt(covered), { mode: 0o600 });
-    await openssl(['x509', '-req', '-in', csr, '-CA', p.caCrt, '-CAkey', p.caKey, '-CAcreateserial', '-out', p.crt, '-days', '825', '-sha256', '-extfile', ext]);
+    await openssl(['x509', '-req', '-in', csr, '-CA', p.caCrt, '-CAkey', p.caKey, '-CAcreateserial', '-out', newCrt, '-days', '825', '-sha256', '-extfile', ext]);
+    chmodSync(newKey, 0o640);
+    chmodSync(newCrt, 0o640);
+    renameSync(newKey, p.key);
+    renameSync(newCrt, p.crt);
   } finally {
+    rmSync(newKey, { force: true });
+    rmSync(newCrt, { force: true });
     rmSync(csr, { force: true });
     rmSync(ext, { force: true });
     rmSync(srl, { force: true });
   }
-  chmodSync(p.crt, 0o640);
   writeFileSync(p.meta, JSON.stringify({ hosts, covered, createdAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
   const st = readTlsState(stateDir);
   if (!st) throw new HarborError('OPERATION_FAILED', 'certificate generation produced no readable cert');
@@ -551,6 +600,13 @@ export class LanHttpsServers implements Relay {
       this.warn(`${ep.label} set a cookie too large to isolate (${r.oversize.join(', ')}); it is passed unchanged, so other apps on this Harbor can receive it`);
     }
   }
+  // Decision 367: a listener stays open for the life of the daemon, so a new certificate is handed to the open ones
+  // (connections already made keep the old one until they close).
+  private cert: Buffer | null = null;
+  useCertificate(key: Buffer, cert: Buffer): void {
+    if (this.cert && !this.cert.equals(cert)) for (const s of this.servers.values()) if ('setSecureContext' in s) s.setSecureContext({ key, cert });
+    this.cert = cert;
+  }
   ports(): number[] {
     return [...this.servers.keys()].sort((a, b) => a - b);
   }
@@ -789,7 +845,7 @@ export function lanHttpsSignature(ctx: Ctx): string {
   const tls = readTlsState(ctx.config.stateDir);
   // decision 167: a new instance or a changed `cookies:` mode changes the relay's policy, not only its ports
   const relay = [...relayEndpoints(ctx).bySecurePort].map(([p, e]) => `${p}:${e.tag}:${e.cookies}`).sort();
-  return JSON.stringify({ on: true, ports: ports.sort((a, b) => a - b), fp: tls?.fingerprint ?? null, relay, key: cookieKeyState(ctx.config.stateDir) });
+  return JSON.stringify({ on: true, ports: ports.sort((a, b) => a - b), fp: tls?.fingerprint ?? null, leaf: tls?.leafFingerprint ?? null, relay, key: cookieKeyState(ctx.config.stateDir) });
 }
 
 // Part of the signature: a reconcile that closed the app relays over an unusable key is retried once the operator
@@ -818,6 +874,7 @@ export async function reconcileLanHttps(ctx: Ctx): Promise<void> {
     ctx.log.warn('LAN HTTPS is on but no certificate exists yet; turn it off and on again to mint one');
     return;
   }
+  servers.useCertificate(pair.key, pair.cert);
   // When Caddy (the public proxy) is installed it owns :443 and terminates TLS for the LAN hostnames
   // itself (see caddyLanHttps in caddy-routes.ts) — the daemon must not try to bind 443 too. App proxies on
   // hostPort + OFFSET are still served by the daemon (Caddy only proxies the console, not app endpoints).

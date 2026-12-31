@@ -17,6 +17,7 @@ function rawGet(base: string, pathname: string, headers: Record<string, string>)
     req.end();
   });
 }
+import { lanAppHost } from '../../src/system/lan.js';
 import { startHarness, testPort, type Harness } from './harness.js';
 
 describe('first-run setup in the browser (no administrator yet)', () => {
@@ -77,8 +78,8 @@ describe('first-run setup in the browser (no administrator yet)', () => {
     expect(await rawGet(h.baseUrl, '/v1/setup', { host: 'harbor.local', origin: 'http://evil.example.com' })).toBe(403);
     // the observer put a LAN console server into Caddy at startup (Caddy owns :80 when the proxy is installed)
     const until = Date.now() + 5000;
-    while (Date.now() < until && !h.caddy.routes().includes('harbor.local')) await new Promise((r) => setTimeout(r, 200));
-    expect(h.caddy.routes()).toEqual(expect.arrayContaining(['harbor.local', '*.local']));
+    while (Date.now() < until && !h.caddy.routes().includes(lanAppHost())) await new Promise((r) => setTimeout(r, 200));
+    expect(h.caddy.routes()).toEqual(expect.arrayContaining([lanAppHost(), '*.local']));
   });
 });
 

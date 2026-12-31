@@ -319,7 +319,7 @@ function TrustDevice({ id, state, onClose }: { id: DeviceId; state: NetworkHttps
         </a>
       </p>
       <ol className="trust-steps">
-        {d.steps.map((s) => (
+        {d.steps(state.url ?? 'its https address').map((s) => (
           <li key={s}>{s}</li>
         ))}
       </ol>

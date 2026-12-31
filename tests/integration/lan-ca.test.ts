@@ -7,7 +7,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ensureTlsCerts, readTlsState } from '../../src/system/lan-https.js';
+import { connect } from 'node:tls';
+import { certOutdated, ensureTlsCerts, LanHttpsServers, readTlsState, tlsKeyPair } from '../../src/system/lan-https.js';
+
+import { testPort } from './harness.js';
 
 const hasOpenssl = (() => {
   try {
@@ -47,6 +50,52 @@ describe.skipIf(!hasOpenssl)('local certificate authority (decision 165)', () =>
       // the bare host name of this machine is permitted too
       expect(text.toLowerCase()).toContain(`dns:${hostname().toLowerCase().replace(/\.local$/, '')}`);
     } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('the server cert is outdated once the machine has another name or address (decision 367)', async () => {
+    const state = mkdtempSync(path.join(tmpdir(), 'harbor-ca-name-'));
+    try {
+      expect(certOutdated(state, 'mybox', [])).toBe(false); // nothing minted yet
+      await ensureTlsCerts(state, ['mybox.local', 'mybox', '192.168.1.20', '172.17.0.1']);
+      expect(certOutdated(state, 'mybox', ['mybox.local', '192.168.1.20'])).toBe(false); // a Docker bridge that went away is no reason
+      expect(certOutdated(state, 'mybox', ['192.168.1.21'])).toBe(true);
+      expect(certOutdated(state, 'newname', ['192.168.1.20'])).toBe(true);
+      await ensureTlsCerts(state, ['harbor.local', 'mybox.local', 'mybox', '192.168.1.20']); // 0.59.3 and older
+      expect(certOutdated(state, 'mybox', ['192.168.1.20'])).toBe(true);
+      expect(certOutdated(state, 'harbor', [])).toBe(true);
+    } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('a listener that is already open serves the renewed cert (decision 367)', async () => {
+    const state = mkdtempSync(path.join(tmpdir(), 'harbor-ca-live-'));
+    const port = testPort(997);
+    const servers = new LanHttpsServers();
+    const served = () =>
+      new Promise<string>((resolve, reject) => {
+        const s = connect({ host: '127.0.0.1', port, rejectUnauthorized: false }, () => {
+          resolve(s.getPeerCertificate().subject.CN as string);
+          s.destroy();
+        });
+        s.on('error', reject);
+      });
+    const use = async () => {
+      const { key, cert } = tlsKeyPair(state);
+      servers.useCertificate(key, cert);
+      await servers.ensureAppProxy(port, 1, key, cert);
+    };
+    try {
+      await ensureTlsCerts(state, ['harbor.local']);
+      await use();
+      expect(await served()).toBe('harbor.local');
+      await ensureTlsCerts(state, ['mybox.local']);
+      await use();
+      expect(await served()).toBe('mybox.local');
+    } finally {
+      await servers.closeAll();
       rmSync(state, { recursive: true, force: true });
     }
   });

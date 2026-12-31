@@ -1372,6 +1372,17 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, the test machine self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `test-machine.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, the test machine self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on the test machine came back running and healthy after both updates. |
 
+## 0.59.4 (decision 367)
+
+| Check | Result |
+|---|---|
+| `pnpm gate` on macOS (Apple Silicon, Node 24.12.0), 2026-12-31 | unit 2,026 + 2 skipped, integration 792 + 4 live-Docker skipped, e2e 122 |
+| `tests/integration/lan-ca.test.ts`, `lan-https.test.ts` | another name or LAN address makes the certificate outdated, a Docker bridge that went away does not; the observer renews it with the same CA and makes a 0700 state dir 0710; an open listener serves the new certificate |
+| Live, the test machine (not named `harbor`, Caddy on :443) before, 0.59.3, 2026-12-31 | https on :443 fails with a TLS internal error; Caddy's log: `open /var/lib/harbor/tls/server.crt: permission denied`; the certificate lists `harbor.local` first |
+| Live, the same machine self-updated 0.59.3 → 0.59.4 (unsigned local archive), nothing done by hand | five seconds after the start the log says *LAN HTTPS certificate renewed*, then *caddy config reconciled* with `lanHttps: true`; the state dir is 0710; the console on :443 and an app on :38080 serve `CN=<machine>.local` without `harbor.local`, verified against the CA; the CA is the one from October; all 15 containers still run |
+
+Not checked live: renaming a machine while Harbor runs, and the new CA name (a CA that exists keeps its name).
+
 ## 0.59.3 (decision 366)
 
 Console only. **Not run on a real server, a real phone, Safari or Firefox before the release.**

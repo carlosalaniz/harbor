@@ -24,7 +24,7 @@ export function registerNetwork(program: Command, { client, out }: CliDeps): voi
     .description('show status (no argument) or turn HTTPS only on (plain-http console redirects to https, apps answer only on their secure address after a restart) or off')
     .action(async (state?: string) => {
       if (state !== undefined && state !== 'on' && state !== 'off') throw new HarborError('INVALID_REQUEST', 'expected "on" or "off"');
-      type Https = { enabled: boolean; httpsOnly: boolean; rebindToApply?: string[] };
+      type Https = { enabled: boolean; httpsOnly: boolean; url: string | null; rebindToApply?: string[] };
       const restart = (s: Https) => (s.rebindToApply?.length ? `\nRestart ${s.rebindToApply.join(', ')} to apply it (harbor restart <app>).` : '');
       if (state === undefined) {
         const s = await client().get<Https>('/v1/network/https');
@@ -34,7 +34,7 @@ export function registerNetwork(program: Command, { client, out }: CliDeps): voi
       const cur = await client().get<Https>('/v1/network/https');
       if (state === 'on' && !cur.enabled) throw new HarborError('INVALID_STATE', 'secure addresses are off', { nextAction: 'Turn them on first: harbor network https on' });
       const s = await client().post<Https>('/v1/network/https', { enabled: cur.enabled, httpsOnly: state === 'on' }, {}, 'PUT');
-      out(s, () => (s.httpsOnly ? 'HTTPS only on: http://harbor.local now redirects to https; every device needs the certificate trusted.' : 'HTTPS only off; plain http addresses answer again.') + restart(s));
+      out(s, () => (s.httpsOnly ? `HTTPS only on: http addresses now redirect to ${s.url ?? 'https'}; every device needs the certificate trusted.` : 'HTTPS only off; plain http addresses answer again.') + restart(s));
     });
   networkCmd
     .command('replace-ca')

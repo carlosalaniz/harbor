@@ -10,7 +10,7 @@ export function networkRoutes(app: FastifyInstance, { service }: ApiDeps, { requ
   // <stateDir>/tls. Enabling mints the certs and starts the 443 console
   // listener + one proxy per app endpoint; disabling closes them.
   app.get('/v1/network/addresses', { preHandler: requireAuth, schema: { description: 'Main-address choices available right now (decision 116): this network (HTTPS LAN, LAN or loopback), the tailnet when Tailscale has HTTPS certificates, and registered domains that point here.' } }, async () => service.addressOptions());
-  app.get('/v1/network/https', { preHandler: requireAuth, schema: { description: 'LAN HTTPS state: whether https://harbor.local/ answers, the CA fingerprint to compare on the device, and the names the server cert covers.' } }, async () => service.networkHttps());
+  app.get('/v1/network/https', { preHandler: requireAuth, schema: { description: 'LAN HTTPS state: whether https://<hostname>.local/ answers, the CA fingerprint to compare on the device, and the names the server cert covers.' } }, async () => service.networkHttps());
   app.put(
     '/v1/network/https',
     {
@@ -36,7 +36,7 @@ export function networkRoutes(app: FastifyInstance, { service }: ApiDeps, { requ
     // Open on purpose: the CA cert is public key material and the trust sheet
     // downloads it from the plain-HTTP console (the HTTPS address warns until
     // it is trusted). Same-origin/Host guards (guards.ts) still apply.
-    { schema: { description: 'The Harbor local CA certificate (PEM). Trust it once per device, then https://harbor.local/ opens with no warning.', security: [] } },
+    { schema: { description: 'The Harbor local CA certificate (PEM). Trust it once per device, then https://<hostname>.local/ opens with no warning.', security: [] } },
     async (_req, reply) => {
       try {
         const pem = service.caPem();

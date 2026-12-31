@@ -7,7 +7,7 @@ import { generateSecretOnce, loadReleaseSnapshot, readSecret, writeLoginChoices 
 import { exposureCheck, exposureUrl } from '../../exposure/urls.js';
 import { retainedExposures, setRetainedExposures } from '../retained-exposures.js';
 import { renderCaddyConfig } from '../../exposure/caddy.js';
-import { httpsOnlyOn, reconcileTailnetRelays, tailnetServeTarget } from '../../system/lan-https.js';
+import { httpsOnlyOn, letGroupReachTls, reconcileTailnetRelays, tailnetServeTarget } from '../../system/lan-https.js';
 import { engineOrThrow, type OpRun } from '../op-run.js';
 import { readSecrets, generateLogin } from './secrets.js';
 import { renderAndValidate } from './render.js';
@@ -29,7 +29,8 @@ export interface AddressRun extends OpRun {
 async function reconcileCaddy(run: OpRun, op: OperationRow, sink: string[]): Promise<void> {
   const routes = caddyRoutesFromState(run.ctx, sink);
   // decision 234: the same config the observer loads, LAN HTTPS included (without it every expose or unexpose
-  // dropped https://harbor.local until the observer's next change)
+  // dropped the console's https address until the observer's next change)
+  if (caddyLanHttps(run.ctx)) letGroupReachTls(run.ctx.config.stateDir);
   await run.ctx.caddy.load(renderCaddyConfig(routes, { lan: caddyLanConsole(run.ctx.config, httpsOnlyOn(run.ctx)), lanHttps: caddyLanHttps(run.ctx) }));
   run.event(op, 'applying', `reconciled ${routes.length} public route(s) in Caddy`);
 }
