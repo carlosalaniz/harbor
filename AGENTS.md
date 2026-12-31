@@ -21,7 +21,7 @@ ships the latest one as an offline seed.
   LAN mode (a first install turns it on by itself on a clear home network, decision 236), tailnet (Tailscale) and
   public HTTPS (Caddy + Let's Encrypt) open more.
 - Product truth: `docs/spec/TDD.md` (original spec) + `docs/DECISIONS.md` (every scope lift since, numbered —
-  next number is **368**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
+  next number is **369**). `docs/spec/plan.md` is the historical build order; `docs/dev/PROGRESS.md` is the changelog.
 - Conventions and gotchas: `docs/AI_CONTEXT.md`.
 
 ## 2. Where things live
@@ -188,9 +188,9 @@ Key separations (do not blur them):
    ```sh
    pnpm gate    # 5 to 9 min: the CI commands in parallel groups, like CI's jobs (decision 231)
    ```
-   It runs, side by side: lint, typecheck, unit (2,026 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
-   `tests/fixtures/catalog`, `openapi -- --check`; integration (792 + 4 live-Docker skipped) in 4 shards, files
-   serial inside each; `build`, then e2e (122 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
+   It runs, side by side: lint, typecheck, unit (2,028 + 2 skipped), `catalog:verify` + `catalog:hash --check` on
+   `tests/fixtures/catalog`, `openapi -- --check`; integration (797 + 4 live-Docker skipped) in 4 shards, files
+   serial inside each; `build`, then e2e (124 Playwright) in 2 halves, each on its own daemons (`tests/e2e/halves.ts`,
    ports 18500 to 18959). Each group
    logs to a temp file; a failed one prints its tail. `--shards 2` on a smaller machine; `--slot 1` or `2` moves every
    port, so gates in other checkouts can run together (decision 235). A single step still
@@ -198,7 +198,7 @@ Key separations (do not blur them):
    run the whole file, because some tests need the ones before them.
    Never `pnpm package | head` (SIGPIPE leaves a stale archive — always `| tail`).
 5. **Docs are part of done.** Update together with the code:
-   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **368**).
+   - **[Maintainer]** Non-obvious choice → new row in `docs/DECISIONS.md` (next number **369**).
    - User-visible behavior → `docs/OPERATOR_GUIDE.md` (and `README.md` catalog/layout/scope if
      it changed).
    - Package format change → a sentence per new field in `scripts/package-schemas.ts`, then `pnpm openapi` (writes

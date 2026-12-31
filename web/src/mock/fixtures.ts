@@ -253,6 +253,7 @@ export function mockInstances(): InstanceSummary[] {
       endpoints: [endpoint(18081)],
       usage: { cpuPercent: 12, memoryBytes: 512 * MiB, sampledAt: t },
       autoUpdate: true,
+      updateAvailable: { revision: '2', version: null, releaseNotes: null }, // decision 368: several updates to pick from
     },
     {
       ...base,
@@ -284,6 +285,8 @@ export function mockInstances(): InstanceSummary[] {
       runtime: 'running',
       readiness: 'healthy',
       endpoints: [endpoint(18087)],
+      version: '3.2.1',
+      updateAvailable: { revision: '2', version: '3.3.1', releaseNotes: 'Faster search' },
     },
     {
       ...base,
@@ -573,7 +576,7 @@ export function mockNotifications(): NotificationsDto {
       {
         id: 'ntf-1',
         createdAt: new Date(t - 5 * 60 * 1000).toISOString(),
-        kind: 'update',
+        kind: 'update-available',
         severity: 'info',
         title: 'Immich 2 is available',
         body: 'Revision 1 → 2 (v1.2.0). Your data and addresses stay.',
@@ -581,6 +584,7 @@ export function mockNotifications(): NotificationsDto {
         read: false, link: null,
         actions: [{ label: 'Update now', do: 'update-app', route: null }],
       },
+      ...(['inst-nextcloud:Cloud', 'inst-immich-2:immich-2'] as const).map((x) => ({ id: `ntf-${x}`, createdAt: new Date(t - 6 * 60 * 1000).toISOString(), kind: 'update-available', severity: 'info' as const, title: `Update for ${x.split(':')[1]}`, body: 'Revision 1 → 2.', instanceId: x.split(':')[0]!, read: true, link: null, actions: [{ label: 'Update now', do: 'update-app' as const, route: null }] })),
       {
         id: 'ntf-2',
         createdAt: new Date(t - 2 * 3600 * 1000).toISOString(),

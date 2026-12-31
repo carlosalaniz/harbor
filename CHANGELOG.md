@@ -3,6 +3,15 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.59.5 (2026-12-31)
+
+- Update several apps in one go: tick them in Notifications or in the list of updates on Home, then *Update selected*. The
+  page says which apps were skipped and why. In the terminal: `harbor updates only <apps…>`.
+- Updates are quicker one after another: while one app is updated, Harbor already downloads the next three.
+- An app keeps running while its new version is downloaded. If the download fails, the app is not touched.
+- Notifications and the list of updates on Home no longer offer *Update* for an app that already updates or waits its turn.
+  They say *Updating…*, *Update waiting*, *Backing up first…* or *Up to date* instead.
+
 ## 0.59.3 (2026-12-30)
 
 - Home shows the free space of every disk, inside the machine or connected to it, with a bar that changes colour when a disk

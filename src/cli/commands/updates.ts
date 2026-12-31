@@ -54,14 +54,17 @@ export function registerUpdates(program: Command, { globals, client, out, waitOp
       if (!newer.length) return out({ updated: [], notUpdated: [], skipped: [] } satisfies Outcome, () => 'Every app is up to date.');
       if (!globals().json) process.stderr.write(newer.map((a) => `  ${a.name}: ${version(a)} -> ${version(a.updateAvailable!)}\n`).join(''));
       if (!opts.yes && !(await confirm(`Update ${newer.length === 1 ? 'this app' : `these ${newer.length} apps`}?`))) throw new HarborError('INVALID_REQUEST', 'nothing was updated', { nextAction: 'Re-run with --yes to update them non-interactively.' });
-      const r = await api.post<Submitted>('/v1/updates/apply-all', {});
-      if (!opts.wait) {
-        if (r.skipped.length) process.exitCode = 3;
-        return out(r, () => [...r.started.map((x) => `${x.name}: in the queue (operation ${x.operationId})`), ...r.backingUp.map((x) => `${x.name}: backed up first, then updated`), ...skippedLines(r)].join('\n'));
-      }
-      const o = await follow(api, r);
-      process.exitCode = o.notUpdated.length ? 1 : o.skipped.length ? 3 : 0;
-      out(o, () => [...o.updated.map((x) => `${x.name}: updated`), ...o.notUpdated.map((x) => `${x.name}: NOT updated: ${x.error.message}\n  Next: ${x.error.nextAction}`), ...skippedLines(o)].join('\n'));
+      await submit(api, {}, opts.wait);
+    });
+  cmd
+    .command('only <apps...>')
+    .description('update the apps you name, one after the other, like `updates all` does for every app')
+    .option('--no-wait', 'return once the updates are in the queue')
+    .action(async (refs: string[], opts: { wait: boolean }) => {
+      const api = client();
+      const ids: string[] = [];
+      for (const ref of refs) ids.push((await resolveInstance(api, ref)).id);
+      await submit(api, { instanceIds: [...new Set(ids)] }, opts.wait);
     });
 
   cmd
@@ -93,6 +96,17 @@ export function registerUpdates(program: Command, { globals, client, out, waitOp
       const p = state === undefined ? await client().get<{ autoDefault: boolean }>('/v1/updates/policy') : await client().post<{ autoDefault: boolean }>('/v1/updates/policy', { autoDefault: onOff(state) }, {}, 'PUT');
       out(p, () => `Newly installed apps ${p.autoDefault ? 'update themselves' : 'are updated only when you say so'}.`);
     });
+
+  async function submit(api: ApiClient, body: { instanceIds?: string[] }, wait: boolean): Promise<void> {
+    const r = await api.post<Submitted>('/v1/updates/apply-all', body);
+    if (!wait) {
+      if (r.skipped.length) process.exitCode = 3;
+      return out(r, () => [...r.started.map((x) => `${x.name}: in the queue (operation ${x.operationId})`), ...r.backingUp.map((x) => `${x.name}: backed up first, then updated`), ...skippedLines(r)].join('\n'));
+    }
+    const o = await follow(api, r);
+    process.exitCode = o.notUpdated.length ? 1 : o.skipped.length ? 3 : 0;
+    out(o, () => [...o.updated.map((x) => `${x.name}: updated`), ...o.notUpdated.map((x) => `${x.name}: NOT updated: ${x.error.message}\n  Next: ${x.error.nextAction}`), ...skippedLines(o)].join('\n'));
+  }
 
   // One app that fails does not stop the others: Harbor updates them all, so all are reported.
   async function follow(api: ApiClient, r: Submitted): Promise<Outcome> {

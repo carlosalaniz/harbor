@@ -345,6 +345,7 @@ harbor queue                      # what runs now, what waits (in order) and wha
 harbor queue cancel <operation>   # take a waiting item out of the queue (nothing is changed)
 harbor updates                    # which apps have an update, and which update themselves
 harbor updates all                # update them all (backs up first where it can); --yes does not ask
+harbor updates only memos immich  # update only these
 harbor updates app <name> on      # let this app update itself; `updates new-apps on` for apps you install from now on
 harbor updates cancel <name>      # do not update after the backup that is being made first (the backup goes on)
 harbor notifications              # what Harbor has to tell you; `notifications read all`, `notifications dismiss <id>`
@@ -1118,7 +1119,7 @@ answering → **Open app**, a channel that failed → **Check channels**.
   it says so here. On a phone, the arrow beside your name folds the numbers away; they are back when you reload the page.
 - **_3 apps need you_** shows only when something is wrong: an app that failed or does not answer, a missing drive, an
   address that does not work. It opens a list that says what is wrong, with a button to the right place. **_2 updates_**
-  opens the list of updates, with *Update* and *Update all*.
+  opens the list of updates, with *Update*, checkboxes to pick several (*Update selected*) and *Update all*.
 - **A question gets one line** above the icons: a program that asks for a change, a drive, your recovery words.
 - **The icons**: your spaces first (a folder with small icons), then your other apps, then *Add app*. An app that runs
   well shows only its name. Any other state is written under it, and a stopped app is grey. A red dot on a folder: an app
@@ -1239,8 +1240,10 @@ behind *Filter*. Click an app to read about it and install it. `harbor catalog` 
   - **Update this app by itself from now on**, in the review, turns on automatic updates for this app. It is saved when you press **Update**.
   - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (*Backups* in its settings). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
-  - *Update all* backs up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
-  - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed), `harbor updates cancel <name>` (*Do not update*).
+  - **Several at once** (0.59.5): tick the apps in Notifications or in the list behind *2 updates* on Home and press **Update selected**, or press **Update all**. They join the queue in one go. An app that asks for something new (a permission, a value) is not updated, and the page says which and why: update that one on its own.
+  - **Downloads run side by side** (0.59.5): while one app is updated, Harbor downloads the new versions of the next three. Apps still change one at a time. An app keeps running until its new version is on this machine; if the download fails, the app is not touched.
+  - *Update selected* and *Update all* back up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
+  - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor updates only <name> <name>…`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed), `harbor updates cancel <name>` (*Do not update*).
 - **Automatic updates** (the app's settings → *Updates* → *Update by itself*; off by default; Settings → Machine and updates sets the default for new installs): Harbor updates the app by itself when a new version arrives. An app you stopped is left alone: it stays stopped and updates after you start it again. If the app backs up somewhere (*Backups* in its settings), Harbor makes a fresh backup first and only then updates, so a new version that changes the app's data can still be undone by restoring that backup. If the backup fails, the update waits (notification *… was not updated automatically*, with the reason) and Harbor tries again a few hours later; *Update now* opens the review, where you choose whether to back up first. A finished automatic update says so in Notifications (*… was updated automatically*); after a failed one Harbor starts the old version again and reports it, and Harbor does not try that version again (even after a restart) until a newer one arrives.
 - **Remove an uploaded package**: from its App Store page once no app installed from it exists (`harbor packages remove <id>`).
 

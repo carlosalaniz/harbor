@@ -1964,6 +1964,84 @@ test('decision 164: a notification brings its own button — Harbor X is availab
   await page.unroute('**/v1/notifications');
 });
 
+test('Notifications and the updates of Home: an app that updates, waits or is up to date says so, without a button to update it again', async ({ page }) => {
+  const names = ['Runs', 'Waits', 'Backs up', 'Is done', 'Is free'];
+  const id = (n: number) => `inst-upd-${n}`;
+  const now = new Date().toISOString();
+  await page.route('**/v1/instances', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const like = ((await res.json()) as { items: Record<string, unknown>[] }).items.find((i) => i['installState'] === 'installed')!;
+    const items = names.map((displayName, n) => ({
+      ...like, id: id(n), name: `upd-${n}`, displayName, links: [], hiddenFromHome: false,
+      installState: n === 0 ? 'installing' : 'installed',
+      updateAvailable: n === 3 ? null : { revision: '99', version: null, releaseNotes: null },
+      updateAfterBackup: n === 2 ? { instanceId: id(n), revision: '99', state: 'backing-up', message: null, operationId: null, since: now } : null,
+    }));
+    await route.fulfill({ response: res, json: { items } });
+  });
+  const op = (n: number, running: boolean) => ({ id: `op-upd-${n}`, instanceId: id(n), instanceName: `upd-${n}`, kind: 'update', actor: 'admin', state: running ? 'applying' : 'queued', phase: running ? 'pulling' : 'queued', createdAt: now, startedAt: running ? now : null, finishedAt: null, queuedAction: false, cancellable: !running, result: null, error: null, events: [] });
+  await page.route(/\/v1\/operations(\?|$)/, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { active: [op(0, true), op(1, false)], recent: [] } }) : route.fallback()));
+  await page.route('**/v1/notifications', (route) =>
+    route.fulfill({ json: { unread: 0, items: names.map((name, n) => ({ id: `n-upd-${n}`, createdAt: now, kind: 'update-available', severity: 'info', title: `Update for ${name}`, body: '', instanceId: id(n), read: true, link: null, actions: [{ label: 'Update now', do: 'update-app', route: null }] })) } }),
+  );
+  await login(page);
+  await page.goto('/#/notifications');
+  const rows = page.getByRole('list', { name: 'Earlier', exact: true }).getByRole('listitem');
+  for (const [n, says] of [[0, 'Updating…'], [1, 'Update waiting'], [2, 'Backing up first…'], [3, 'Up to date']] as const) {
+    await expect(rows.nth(n).getByRole('status')).toHaveText(says);
+    await expect(rows.nth(n).getByRole('button', { name: /^Update now/ })).toHaveCount(0);
+  }
+  await expect(rows.nth(4).getByRole('button', { name: 'Update now: Update for Is free', exact: true })).toBeVisible();
+  // the list behind the button on Home: the waiting one says so too
+  await page.goto('/#/');
+  await page.getByRole('button', { name: /^3 updates/ }).click();
+  const list = page.getByRole('list', { name: 'Updates', exact: true });
+  await expect(list.getByRole('listitem').filter({ hasText: 'Waits' })).toContainText('Update waiting');
+  await expect(list.getByRole('button', { name: /^Update / })).toHaveAccessibleName('Update upd-4');
+});
+
+test('Update selected: tick apps in Notifications or in the updates of Home, and they join the queue in one go (decision 368)', async ({ page }) => {
+  const names = ['One', 'Two', 'Three'];
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const now = new Date().toISOString();
+  await page.route('**/v1/instances', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const like = ((await res.json()) as { items: Record<string, unknown>[] }).items.find((i) => i['installState'] === 'installed')!;
+    const items = names.map((displayName, n) => ({ ...like, id: id(n), name: `pick-${n}`, displayName, links: [], hiddenFromHome: false, installState: 'installed', updateAvailable: { revision: '99', version: null, releaseNotes: null }, updateAfterBackup: null }));
+    await route.fulfill({ response: res, json: { items } });
+  });
+  await page.route('**/v1/notifications', (route) =>
+    route.fulfill({ json: { unread: 0, items: names.map((name, n) => ({ id: `n-pick-${n}`, createdAt: now, kind: 'update-available', severity: 'info', title: `Update for ${name}`, body: '', instanceId: id(n), read: true, link: null, actions: [{ label: 'Update now', do: 'update-app', route: null }] })) } }),
+  );
+  const asked: string[][] = [];
+  let skipped: { instanceId: string; name: string; reason: string }[] = [];
+  await page.route('**/v1/updates/apply-all', async (route) => {
+    asked.push((route.request().postDataJSON() as { instanceIds: string[] }).instanceIds);
+    await route.fulfill({ json: { started: [], backingUp: [], skipped } });
+  });
+  await login(page);
+  await page.goto('/#/notifications');
+  await expect(page.getByRole('button', { name: 'Update all apps', exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Select One', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'Select Three', exact: true }).check();
+  skipped = [{ instanceId: id(2), name: 'pick-2', reason: 'it asks for a new permission' }];
+  await page.getByRole('button', { name: 'Update selected (2)', exact: true }).click();
+  await expect(page.getByText('Not updated: Three (it asks for a new permission).')).toBeVisible(); // said, not dropped
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await page.goto('/#/');
+  await page.getByRole('button', { name: /^3 updates/ }).click();
+  const list = page.getByRole('dialog', { name: '3 updates' });
+  await list.getByRole('checkbox', { name: 'Select Two', exact: true }).check();
+  skipped = [];
+  await list.getByRole('button', { name: 'Update selected (1)', exact: true }).click();
+  await expect(list).toHaveCount(0); // all of them started: the window closes
+  await page.getByRole('button', { name: /^3 updates/ }).click();
+  await page.getByRole('button', { name: 'Update all apps', exact: true }).click();
+  await expect.poll(() => asked).toEqual([[id(0), id(2)], [id(1)], [id(0), id(1), id(2)]]);
+});
+
 test('Notifications: new ones first, then the earlier ones; read, clear one, clear all, and the way to messages on a phone', async ({ page }) => {
   const row = (id: string, title: string, read: boolean, severity = 'info') => ({ id, createdAt: new Date(Date.now() - 3_600_000).toISOString(), kind: 'backup-failed', severity, title, body: '', instanceId: null, read, link: '#/settings/backups', actions: [] });
   let items = [row('n1', 'The backup did not finish', false, 'error'), row('n2', 'A backup is old', true)];

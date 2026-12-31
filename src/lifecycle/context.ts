@@ -24,6 +24,7 @@ import type { EgressService } from '../egress/service.js';
 import type { GuardService } from '../guard/service.js';
 import type { AdvertiseService } from '../advertise/service.js';
 import type { GithubAccounts } from '../github/accounts.js';
+import type { ImagePrefetch } from './image-prefetch.js';
 
 // HTTPS reachability check of a published address with real certificate verification.
 export type UrlVerifier = (url: string, opts?: { expectStatus?: number[]; timeoutMs?: number }) => Promise<{ ok: boolean; status: number | null; error: string | null }>;
@@ -63,6 +64,8 @@ export interface Ctx {
   git: GitFetcher;
   // decision 226: GitHub accounts signed in through the Harbor GitHub App (null = GitHub sign-in turned off in config)
   github?: GithubAccounts | null;
+  // decision 368: the images of waiting updates, downloaded ahead of their turn. Wired in daemon.ts.
+  prefetch?: ImagePrefetch | null;
   // Unsealed per-installation machine key (AFU only; null in BFU). Held in
   // memory from the first login after boot; cleared on shutdown.
   machineKey: MachineKeyHolder;

@@ -269,13 +269,19 @@ export class ApplicationService {
   // One update plan per eligible instance, submitted through the normal queue ("Update all").
   // Failures roll back per instance and never stop the rest (the queue is serial anyway).
   // #53: an app with a backup place is backed up first; its update starts by itself after that (`backingUp`).
-  async applyAllUpdates(actor: string): Promise<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }> {
+  // `only`: the apps a person picked (decision 368); one of them without an update is said, not dropped.
+  async applyAllUpdates(actor: string, only?: readonly string[]): Promise<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }> {
     const current = this.currentRevisionsSafe();
     const started: { instanceId: string; name: string; operationId: string }[] = [];
     const backingUp: { instanceId: string; name: string }[] = [];
     const skipped: { instanceId: string; name: string; reason: string }[] = [];
+    const picked = only ? new Set(only.map((id) => this.instanceRow(id).id)) : null; // an unknown app: nothing starts
     for (const i of this.ctx.repo.listInstances()) {
-      if (!this.updateFor(i, current)) continue;
+      if (picked && !picked.has(i.id)) continue;
+      if (!this.updateFor(i, current)) {
+        if (picked) skipped.push({ instanceId: i.id, name: i.name, reason: 'there is no update for it' });
+        continue;
+      }
       if (i.installState !== 'installed') {
         skipped.push({ instanceId: i.id, name: i.name, reason: `state is ${i.installState}` });
         continue;

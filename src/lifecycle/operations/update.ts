@@ -2,11 +2,13 @@ import path from 'node:path';
 import { readdirSync, rmSync } from 'node:fs';
 import { HarborError } from '../../errors.js';
 import { identityFor } from '../../planner/identity.js';
+import type { LoadedPackage } from '../../contracts/types.js';
 import type { InstanceRow, OperationRow, PlanRow, ResourceRow } from '../../state/repo.js';
+import { DOWNLOADING } from '../cut-advice.js';
 import { generateSecretOnce, loadReleaseSnapshot, writeOperatorSecret, writeReleaseSnapshot, writeLoginChoices } from '../instance-dir.js';
 import { setUnfinished, type Swap } from '../unfinished.js';
 import { forgetBefore, keepBefore, putBack } from '../cut-repair.js';
-import { reasonOf } from '../plain-errors.js';
+import { explain, reasonOf } from '../plain-errors.js';
 import { packageVersionOf } from '../../packages/version.js';
 import { InterruptedError, engineOrThrow, type OpRun } from '../op-run.js';
 import { PROVISIONED_SECRET, storeSettings, readSecrets, readProvisioned, provisionedLabel, shownOnce } from './secrets.js';
@@ -31,6 +33,7 @@ export async function update(run: OpRun, op: OperationRow, plan: PlanRow, inst: 
   run.phase(op, 'applying', 'preparing', `loading revision ${u.toRevision} and verifying the installed app`);
   await engineOrThrow(run);
   const next = planPackage(run, inst.packageId, u.toRevision, plan.proposal.releaseHashes);
+  await download(run, op, inst, next, u.fromRevision); // before the checks below: they must be fresh when the containers go
   const dirs = run.dirs(inst);
   const current = loadReleaseSnapshot(dirs.release, inst.packageId);
   const identity = identityFor(run.ctx.installationId, inst.id);
@@ -145,5 +148,20 @@ export async function update(run: OpRun, op: OperationRow, plan: PlanRow, inst: 
       run.event(op, 'rollback', `rollback failed too: ${re instanceof Error ? re.message : String(re)}`);
       throw new HarborError('OPERATION_FAILED', `the update failed (${reasonOf(e)}) and the rollback did not complete (${reasonOf(re)})`, { nextAction: `Its data volumes and secrets are intact. If the error names a port, withdraw the address on it first (harbor unexpose ${inst.name} --via <via>); then Repair runs revision ${before.revision} again (in the app's settings: Repair, or harbor repair ${inst.name}).` });
     }
+  }
+}
+
+// Decision 368: the new images come down while the app still runs, so it is away only for the switch. A download that
+// fails ends the update here: nothing of the app was touched.
+async function download(run: OpRun, op: OperationRow, inst: InstanceRow, next: LoadedPackage, fromRevision: string): Promise<void> {
+  const count = Object.keys(next.release.images).length;
+  if (!count || !run.ctx.prefetch) return;
+  run.phase(op, 'applying', DOWNLOADING, `downloading ${count} image(s) of revision ${next.revision}; ${inst.name} is not touched until they are here`);
+  try {
+    await run.ctx.prefetch.ready(inst, next);
+  } catch (e) {
+    if (e instanceof InterruptedError) throw e;
+    run.opResult = { fromRevision, toRevision: next.revision, rolledBack: true };
+    throw new HarborError('OPERATION_FAILED', `${inst.name} was not updated: revision ${next.revision} could not be downloaded (${reasonOf(e)}). ${inst.name} was not touched and stays on revision ${fromRevision}`, { nextAction: `${explain(e)?.fix ?? 'The technical steps say what Docker answered.'} Then update again.`, reason: 'rolled-back' });
   }
 }

@@ -348,6 +348,20 @@
 .item > img.appicon {
   background: #ffffff;
 }
+.item-pick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 44px;
+  margin: 0 -8px 0 -8px;
+  cursor: pointer;
+}
+.item-pick input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
 .item-text {
   flex: 1;
   min-width: 0;

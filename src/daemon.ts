@@ -17,6 +17,7 @@ import { onUnexpectedError } from './unexpected-error.js';
 import { jsonLogger, LOG_ORDER, type Ctx, type Logger, type LogLevel } from './lifecycle/context.js';
 import { Observer } from './lifecycle/observer.js';
 import { OperationRunner } from './lifecycle/runner.js';
+import { ImagePrefetch } from './lifecycle/image-prefetch.js';
 import { ApplicationService } from './lifecycle/service.js';
 import { acquireLock, type ProcessLock } from './state/lock.js';
 import { openState } from './state/db.js';
@@ -298,7 +299,12 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     const appearance = new AppearanceService(repo, config.stateDir, fetcher, clock, log);
     // the console's terminal: the harbor service account's shell on a real host; the developer's shell in fake mode
     const terminals = new TerminalService(log, fakeMode ? { shell: process.env['HARBOR_DEV_SHELL'] ? [process.env['HARBOR_DEV_SHELL']] : [process.env['SHELL'] ?? '/bin/bash', '-il'], env: { HOME: process.env['HOME'] ?? config.stateDir, USER: process.env['USER'] ?? 'harbor' }, cwd: config.stateDir } : { shell: ['/bin/bash', '-il'], env: { HOME: config.stateDir, USER: 'harbor', LOGNAME: 'harbor' }, cwd: config.stateDir });
-    service.onSubmit(() => runner.wake());
+    const prefetch = new ImagePrefetch(ctx);
+    ctx.prefetch = prefetch;
+    service.onSubmit(() => {
+      runner.wake(); // first: what starts now fetches its own images
+      prefetch.kick();
+    });
 
     const recovered = runner.recoverOnStartup();
     if (recovered) log.warn(`recovered ${recovered} operation(s) left by the previous run: never-run ones cancelled, interrupted ones needs_action`);
@@ -394,6 +400,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
       await ctx.lanHttps?.closeAll().catch(() => undefined);
       await ctx.tailnetRelays?.closeAll().catch(() => undefined);
       if (lanServer) await new Promise<void>((r) => lanServer!.close(() => r()));
+      prefetch.stop();
       const graceful = runner.shutdown();
       await Promise.race([graceful, new Promise((r) => setTimeout(r, cut ? 5_000 : 20_000))]);
       await (http ?? app.close());

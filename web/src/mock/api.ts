@@ -770,7 +770,7 @@ export const mockApi = {
     instances = instances.map((i) => (i.id === instanceId ? next : i));
     return next;
   },
-  applyAllUpdates: async () => ({ started: [{ instanceId: 'inst-immich', name: 'immich', operationId: 'op-mock-update' }], backingUp: [], skipped: [] }),
+  applyAllUpdates: async (instanceIds: string[]) => ({ started: instances.filter((i) => instanceIds.includes(i.id)).map((i) => ({ instanceId: i.id, name: i.name, operationId: `op-mock-${i.id}` })), backingUp: [], skipped: [] }),
   updateAfterBackup: async (id: string): Promise<UpdateAfterBackupDto> => {
     await beat(200);
     const i = instances.find((x) => x.id === id)!;

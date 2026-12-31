@@ -86,7 +86,20 @@ existing BUSY guard and every background actor's "skip a busy app" keep working 
   unknown app (NOT_FOUND), a kind outside the list (INVALID_REQUEST), an app whose full uninstall waits ahead
   (INVALID_STATE). No plan-time checks run now; they run at its turn.
 - `applyAllUpdates` queues an action for a busy app instead of skipping it, and skips one with an update already
-  queued.
+  queued. With `instanceIds` it takes only those apps (decision 368).
+
+### 2.3a Downloads ahead of the turn (decision 368)
+
+Changes stay serial; downloads do not. `ImagePrefetch` (`src/lifecycle/image-prefetch.ts`) pulls the images of waiting
+updates, and of updates whose backup is being made, for three apps at a time in the order of the queue. It starts when
+something joins the queue and when a download ends. A pull uses a Compose file that names only images, so it touches no
+container, network, volume or secret and needs no turn. A download that fails ahead of its turn is only logged: the
+update tries again at its turn and reports it.
+
+The update itself downloads before it stops anything (phase `pulling`). A failure there ends it `failed` with
+`rolledBack: true` and the app untouched. A restart there ends it `failed` too, and the app keeps its state; from the
+first change on, the `unfinished` record decides as before. A cancelled update leaves its images on the disk. An app
+built from source (`builds`) is still built after it stopped.
 
 ### 2.4 Running (runner loop)
 
