@@ -6,7 +6,9 @@ import { chmodSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
+import { lanAppHost } from '../../src/system/lan.js';
 import type { InstanceSummary, NetworkHttpsDto, SetupStatusDto, SystemDto } from '../../src/contracts/api.js';
+import { ensureTlsCerts, readTlsState } from '../../src/system/lan-https.js';
 import { startHarness, testPort, testRange, type Harness } from './harness.js';
 import { DIGEST_A, MINIMAL_MANIFEST, writePackage } from '../unit/helpers.js';
 
@@ -18,6 +20,8 @@ function hasOpenssl(): boolean {
     return false;
   }
 }
+
+const own = lanAppHost();
 
 describe('LAN HTTPS (local CA + secure addresses)', () => {
   let h: Harness;
@@ -77,9 +81,9 @@ describe('LAN HTTPS (local CA + secure addresses)', () => {
     chmodSync(tlsDir, 0o700);
     const on = await h.api.expect<NetworkHttpsDto>(200, 'PUT', '/v1/network/https', { enabled: true });
     expect(on.enabled).toBe(true);
-    expect(on.url).toBe('https://harbor.local/');
+    expect(on.url).toBe(`https://${own}/`); // this machine's own name (decision 367)
     expect(on.fingerprint).toMatch(/:/); // AA:BB:… SHA-256 of the CA
-    expect(on.hosts).toContain('harbor.local');
+    expect(on.hosts).toContain(own);
     // The server cert/key are group-readable (0640) so Caddy (added to the
     // harbor group) can terminate TLS for the LAN hostnames; the CA key stays 0600.
     expect(statSync(tlsDir).mode & 0o777).toBe(0o750);
@@ -95,7 +99,7 @@ describe('LAN HTTPS (local CA + secure addresses)', () => {
     // Decision 164: the open setup status names the https hosts, and the probe image answers without a token.
     const hint = await h.api.expect<SetupStatusDto>(200, 'GET', '/v1/setup', undefined, { authorization: '' });
     expect(hint.https.enabled).toBe(true);
-    expect(hint.https.hosts).toContain('harbor.local');
+    expect(hint.https.hosts).toContain(own);
     const probe = await h.api.raw('GET', '/v1/network/https/probe', undefined, { authorization: '' });
     expect(probe.status).toBe(200);
     expect(probe.headers.get('content-type')).toBe('image/png');
@@ -110,7 +114,7 @@ describe('LAN HTTPS (local CA + secure addresses)', () => {
     expect((await h.api.raw('HEAD', '/v1/network/https/probe/x', undefined, crossSite)).status).toBe(403);
     // System + app endpoints carry the secure addresses.
     const sys = await h.api.expect<SystemDto>(200, 'GET', '/v1/system');
-    expect(sys.network.https.url).toBe('https://harbor.local/');
+    expect(sys.network.https.url).toBe(`https://${own}/`);
     const inst = (await h.api.instances()).find((i) => i.packageId === 'excalidraw') as InstanceSummary;
     expect(inst.endpoints[0]!.urls.lanSecure).toMatch(/^https:\/\/[a-z0-9-]+\.local:\d+\/$/);
     // Disabling closes the surface again (plain HTTP stays).
@@ -121,6 +125,23 @@ describe('LAN HTTPS (local CA + secure addresses)', () => {
     expect(inst2.endpoints[0]!.urls.lanSecure).toBeUndefined();
     expect(inst2.endpoints[0]!.urls.lan).toMatch(/^http:\/\//);
   }, 60_000);
+
+  it('a certificate for another name is renewed by itself, and Caddy can reach it (decision 367)', async () => {
+    if (!hasOpenssl()) return;
+    await h.api.expect<NetworkHttpsDto>(200, 'PUT', '/v1/network/https', { enabled: true });
+    const before = readTlsState(h.stateDir)!;
+    // what 0.59.3 and older left behind, or a machine renamed since: other names, and a state dir Caddy cannot enter
+    await ensureTlsCerts(h.stateDir, ['harbor.local', 'old-name.local']);
+    chmodSync(h.stateDir, 0o700);
+    for (let t0 = Date.now(); !readTlsState(h.stateDir)?.hosts.includes(own) && Date.now() - t0 < 15_000; ) await new Promise((r) => setTimeout(r, 100));
+    const now = readTlsState(h.stateDir)!;
+    expect(now.hosts).toContain(own);
+    expect(now.hosts).not.toContain('old-name.local');
+    expect(now.fingerprint).toBe(before.fingerprint); // the same CA: no device has to trust anything again
+    for (let t0 = Date.now(); !(statSync(h.stateDir).mode & 0o010) && Date.now() - t0 < 15_000; ) await new Promise((r) => setTimeout(r, 100));
+    expect(statSync(h.stateDir).mode & 0o777).toBe(0o710);
+    await h.api.expect<NetworkHttpsDto>(200, 'PUT', '/v1/network/https', { enabled: false });
+  }, 45_000);
 
   it('a config Caddy rejects is sent once, not re-pushed every tick (repeated rejects wedged a real Caddy)', async () => {
     if (!hasOpenssl()) return;

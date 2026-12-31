@@ -1,49 +1,50 @@
-// So a device shows no warning (decision 109): the steps to trust Harbor's certificate, per kind of device. Pure.
+// So a device shows no warning (decision 109): the steps to trust Harbor's certificate, per kind of device,
+// with the address of this machine in them. Pure.
 export type DeviceId = 'ios' | 'android' | 'mac' | 'windows' | 'linux';
 
-export const DEVICES: { id: DeviceId; label: string; steps: string[] }[] = [
+export const DEVICES: { id: DeviceId; label: string; steps: (url: string) => string[] }[] = [
   {
     id: 'ios',
     label: 'iPhone and iPad',
-    steps: [
+    steps: (url) => [
       'Open this page in Safari on the device and tap Download certificate. Then go to Settings → General → VPN & Device Management, tap the Harbor profile, and tap Install. Your passcode confirms it.',
-      'Go to Settings → General → About → Certificate Trust Settings and turn on full trust for “Harbor Local CA”. Many people miss this step.',
-      'Open https://harbor.local/ in Safari. There is no warning now. Other browsers on the device use the same certificate.',
+      'Go to Settings → General → About → Certificate Trust Settings and turn on full trust for the one that starts with “Harbor Local CA”. Many people miss this step.',
+      `Open ${url} in Safari. There is no warning now. Other browsers on the device use the same certificate.`,
     ],
   },
   {
     id: 'android',
     label: 'Android',
-    steps: [
+    steps: (url) => [
       'Open Settings → Security → More security settings → Install a certificate → CA certificate. The names differ by maker. Samsung: Biometrics and security → Other security settings.',
       'Pick the downloaded harbor-local-ca.crt, confirm the warning (Android shows it for every certificate you add), and name it Harbor.',
-      'Open https://harbor.local/ in Chrome. There is no warning now.',
+      `Open ${url} in Chrome. There is no warning now.`,
     ],
   },
   {
     id: 'mac',
     label: 'Mac',
-    steps: [
+    steps: (url) => [
       'Open the downloaded harbor-local-ca.crt. Keychain Access asks where to add it: choose the login keychain.',
-      'In Keychain Access, find “Harbor Local CA”, open it, open Trust, and set “When using this certificate” to Always Trust. Close the window. Your password confirms it.',
-      'Load https://harbor.local/ again. The padlock is there, with no warning.',
+      'In Keychain Access, find the one that starts with “Harbor Local CA”, open it, open Trust, and set “When using this certificate” to Always Trust. Close the window. Your password confirms it.',
+      `Load ${url} again. The padlock is there, with no warning.`,
     ],
   },
   {
     id: 'windows',
     label: 'Windows',
-    steps: [
+    steps: (url) => [
       'Double-click harbor-local-ca.crt → Install Certificate → Local Machine (an administrator confirms) → “Place all certificates in the following store” → Trusted Root Certification Authorities → Finish.',
-      'Close every browser window, then open https://harbor.local/ again. The padlock is there.',
+      `Close every browser window, then open ${url} again. The padlock is there.`,
     ],
   },
   {
     id: 'linux',
     label: 'Linux',
-    steps: [
+    steps: (url) => [
       'Copy harbor-local-ca.crt to /usr/local/share/ca-certificates/harbor-local-ca.crt with sudo, then run sudo update-ca-certificates.',
       'Close the browser completely and open it again. Chrome and Edge read the list of the system when they start. Firefox needs its own import, below.',
-      'Open https://harbor.local/. The padlock is there.',
+      `Open ${url}. The padlock is there.`,
     ],
   },
 ];

@@ -58,8 +58,15 @@ describe('the device this page is open on', () => {
     ['curl/8', 0, null],
   ] as const)('%s', (ua, touch, id) => expect(deviceOf(ua, touch)).toBe(id));
   it('every device has steps, and iPhone names the step that people miss', () => {
-    for (const d of DEVICES) expect(d.steps.length, d.id).toBeGreaterThan(1);
-    expect(DEVICES[0]!.steps.join()).toContain('Certificate Trust Settings');
+    for (const d of DEVICES) expect(d.steps('https://box.local/').length, d.id).toBeGreaterThan(1);
+    expect(DEVICES[0]!.steps('https://box.local/').join()).toContain('Certificate Trust Settings');
+  });
+  it('the steps end at the address of this machine, never at a fixed name', () => {
+    for (const d of DEVICES) {
+      const text = d.steps('https://box.local/').join(' ');
+      expect(text, d.id).toContain('https://box.local/');
+      expect(text, d.id).not.toContain('harbor.local/');
+    }
   });
 });
 

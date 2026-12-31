@@ -16,7 +16,7 @@ import type { PlannedSecret } from '../state/repo.js';
 import type { AddSourceResult, CatalogItemDto, CatalogStatusDto, GpuDto, DiagnosticsDto, DomainDto, DomainsDto, FoundAppDto, PermissionDto, InstallCandidateDto, InstanceDetail, InstanceLogsDto, InstanceResourcesDto, InstanceSummary, LogsDto, AddressOptionsDto, NetworkHttpsDto, NotificationActionDto, NotificationChannelDto, NotificationsDto, OperationDto, OperationQueueDto, PackageImportResultDto, PackageSourceDto, PlanDto, PlanRequest, SelfUpdateStatusDto, DeveloperModeDto, AppLoginDto, StorageUsageDto, SystemDto, SystemMetricsDto, UpdateAfterBackupDto, WidgetDto } from '../contracts/api.js';
 import { journalTail } from '../system/logs.js';
 import { lanAppHost, lanUrl } from '../system/lan.js';
-import { caPem, ensureTlsCerts, HTTPS_ONLY_SETTING, httpsOnlyOn, lanHttpsHosts, readTlsState, reconcileLanHttps, runtimeLanAccess } from '../system/lan-https.js';
+import { caPem, ensureTlsCerts, HTTPS_ONLY_SETTING, httpsOnlyOn, lanHttpsConsoleUrl, lanHttpsHosts, readTlsState, reconcileLanHttps, runtimeLanAccess } from '../system/lan-https.js';
 import { hostname } from 'node:os';
 import { hostCapacity } from '../system/capacity.js';
 import { defaultCredentialsOf } from '../packages/catalog.js';
@@ -637,7 +637,7 @@ export class ApplicationService {
   }
   // https://<hostname>.local for app addresses when LAN HTTPS is on (same swap as lanHost)
   private lanSecureHost(): string | null {
-    return this.httpsEnabled() ? (this.lanHost() ?? 'harbor.local') : null;
+    return this.httpsEnabled() ? this.lanHost() : null;
   }
   // ---- LAN HTTPS (decision 109): local CA + secure addresses. Off by
   // default; stored as a setting (no migration). Enabling mints the CA +
@@ -655,7 +655,7 @@ export class ApplicationService {
   networkHttps(): NetworkHttpsDto {
     const enabled = this.httpsEnabled();
     const tls = readTlsState(this.ctx.config.stateDir);
-    return { enabled, httpsOnly: httpsOnlyOn(this.ctx), url: enabled ? 'https://harbor.local/' : null, fingerprint: tls?.fingerprint ?? null, expiresAt: tls?.expiresAt ?? null, hosts: tls?.hosts ?? [], ...(tls ? { caLimited: tls.caLimited } : {}), ...this.addressDependents(), rebindToApply: this.rebindDependents() };
+    return { enabled, httpsOnly: httpsOnlyOn(this.ctx), url: enabled ? lanHttpsConsoleUrl(lanAppHost()) : null, fingerprint: tls?.fingerprint ?? null, expiresAt: tls?.expiresAt ?? null, hosts: tls?.hosts ?? [], ...(tls ? { caLimited: tls.caLimited } : {}), ...this.addressDependents(), rebindToApply: this.rebindDependents() };
   }
 
   // Decision 167: running apps whose ports are not bound the way the current setting wants until they restart:

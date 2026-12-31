@@ -25,7 +25,7 @@ function onHost(raw: string, host: string): string {
 // A name this machine answers on its own network: an mDNS name (.local), a bare host name or an IP literal. Only
 // then may an app address borrow the console's host. A tailnet (*.ts.net) or public name is served by Tailscale
 // or Caddy with that name's certificate on 443 only: the same name on an app's port reaches Harbor's LAN relay,
-// whose certificate is for harbor.local (found live: ERR_CERT_COMMON_NAME_INVALID from the tailnet console).
+// whose certificate is for its .local name (found live: ERR_CERT_COMMON_NAME_INVALID from the tailnet console).
 export function isLanHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
   return h.endsWith('.local') || !h.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':');

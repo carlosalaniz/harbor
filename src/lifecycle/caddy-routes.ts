@@ -48,7 +48,7 @@ export function caddyLanConsole(config: Ctx['config'], httpsOnly = false): Caddy
 }
 
 // LAN HTTPS served through Caddy (decision 109 + Caddy-owns-443 fix): when LAN HTTPS is on and the Harbor
-// cert exists, Caddy terminates TLS for the LAN hostnames (harbor.local, <hostname>.local, the machine's
+// cert exists, Caddy terminates TLS for the LAN hostnames (<hostname>.local, the machine's
 // addresses) using the Harbor-minted cert and proxies to the management port. The daemon's own 443 listener
 // is skipped in this case (Caddy owns 443). Returns null when LAN HTTPS is off or no cert exists yet.
 export function caddyLanHttps(ctx: Ctx): CaddyLanHttps | null {

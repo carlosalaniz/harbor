@@ -11,7 +11,7 @@ import { exposureCheck, exposureUrl } from '../exposure/urls.js';
 import type { Manifest } from '../contracts/types.js';
 import { renderCaddyConfig } from '../exposure/caddy.js';
 import { caddyLanConsole, caddyLanHttps, caddyRoutesFromState, caddySignature } from './caddy-routes.js';
-import { httpsOnlyOn, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
+import { certOutdated, ensureTlsCerts, httpsOnlyOn, lanHttpsHosts, letGroupReachTls, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { HarborError } from '../errors.js';
 import { compareRevisions } from '../packages/store.js';
 import { listDevices, type DeviceInfo } from '../system/host-storage.js';
@@ -70,6 +70,7 @@ export class Observer {
   private caddyApplied: string | null = null;
   private caddyRejected: { sig: string; at: number } | null = null; // config Caddy refused: re-sent only after a pause
   private lanHttpsApplied: string | null = null;
+  private certRetryAt = 0; // a renewal that failed is tried again after a pause
   private tailnetRelaysApplied: string | null = null;
   private lastSourceCheck = 0;
   private lastTailnetKeyCheck = 0;
@@ -716,6 +717,7 @@ export class Observer {
       if (!(await this.ctx.caddy.available())) return;
       const sink: string[] = [];
       const routes = caddyRoutesFromState(this.ctx, sink);
+      if (caddyLanHttps(this.ctx)) letGroupReachTls(this.ctx.config.stateDir);
       await this.ctx.caddy.load(renderCaddyConfig(routes, { lan: caddyLanConsole(this.ctx.config, httpsOnlyOn(this.ctx)), lanHttps: caddyLanHttps(this.ctx) }));
       this.caddyApplied = want;
       this.caddyRejected = null;
@@ -804,11 +806,26 @@ export class Observer {
     }
   }
 
+  // Decision 367: the certificate follows the machine's name and addresses, and its end date. Same CA, so no device
+  // has to trust anything again.
+  private async renewLanCertificate(): Promise<void> {
+    const now = this.ctx.clock.now().getTime();
+    if (!this.service.httpsEnabled() || now < this.certRetryAt || !certOutdated(this.ctx.config.stateDir)) return;
+    try {
+      const st = await ensureTlsCerts(this.ctx.config.stateDir, lanHttpsHosts());
+      this.ctx.log.info('LAN HTTPS certificate renewed', { hosts: st.hosts.join(',') });
+    } catch (e) {
+      this.certRetryAt = now + 10 * 60_000;
+      this.ctx.log.warn(`LAN HTTPS certificate renewal failed: ${(e as Error).message} (retrying in 10 minutes)`);
+    }
+  }
+
   // LAN HTTPS listeners follow state: console 443 + one proxy per app
   // endpoint while the setting is on, closed when it is off. Signature-gated
   // so the steady state is a cheap string compare per tick.
   private async reconcileLanHttps(): Promise<void> {
     const { lanHttpsSignature, reconcileLanHttps } = await import('../system/lan-https.js');
+    await this.renewLanCertificate();
     const want = lanHttpsSignature(this.ctx);
     if (want === this.lanHttpsApplied) return;
     try {

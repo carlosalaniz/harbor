@@ -495,7 +495,7 @@ export interface NetworkHttpsDto {
   // Decision 167: HTTPS only — the plain-http console redirects to https (except the CA download and the probe)
   // and apps are rendered on loopback, reachable from the network only through the secure relay.
   httpsOnly: boolean;
-  url: string | null; // https://harbor.local/ when on (console)
+  url: string | null; // https://<hostname>.local/ when on (console)
   fingerprint: string | null; // SHA-256 of the CA cert, for the "compare on the device" step
   expiresAt: string | null; // server cert notAfter
   hosts: string[]; // names the server cert covers
@@ -890,7 +890,7 @@ export interface SystemDto {
   hostname: string;
   lan: { enabled: boolean; url: string | null }; // http://<hostname>.local[:port] when LAN mode is on
   // LAN HTTPS (decision 109): off by default; when on, the console answers at
-  // https://harbor.local/ (plus <hostname>.local) with a Harbor-minted local
+  // https://<hostname>.local/ with a Harbor-minted local
   // CA the operator trusts once per device. Apps get one secure address each.
   network: {
     https: NetworkHttpsDto;

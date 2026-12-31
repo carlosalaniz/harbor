@@ -94,7 +94,7 @@ export function privateInterfaces(): { name: string; address: string }[] {
 
 export function lanHostnames(): string[] {
   const h = hostname().toLowerCase().replace(/\.local$/, '');
-  return [h, `${h}.local`, 'harbor.local'];
+  return [h, `${h}.local`]; // its own names only (decision 367): harbor.local may be another machine
 }
 
 // Accept `Host:` values that name this machine on the LAN: <hostname>[.local], any *.local (avahi may suffix -2),

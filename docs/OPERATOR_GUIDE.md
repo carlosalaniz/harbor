@@ -183,6 +183,11 @@ and Linux; Firefox keeps its own store everywhere. Until a device trusts it, the
 banner pointing at these steps; the browser's own warning page for the HTTPS address cannot be
 styled by Harbor.
 
+The certificate carries this machine's own name, `https://<machine name>.local/` (`https://harbor.local/` when the machine
+is named `harbor`), so two Harbors on one network do not mix. When the machine gets another name or address, Harbor
+renews the certificate by itself, and devices that trust it need nothing new. Every Harbor has its own certificate:
+a device that opens two of them trusts each one once.
+
 **Apps keep their logins to themselves (0.32.0, decision 167).** On your network every app lives at
 `harbor.local:<port>`, and browsers share cookies between ports of one name. Over the secure addresses,
 Harbor's relay renames and signs each app's login cookies (`HttpOnly` ones), so another app on this
