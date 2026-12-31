@@ -96,6 +96,13 @@ export function alreadyQueued(active: OperationDto[], instanceId: string, kind: 
   return !isRunning(last) ? last : null;
 }
 
+// What an app's update is doing, said in place of its Update button; null = it can be updated.
+export function updateState(inst: Pick<InstanceSummary, 'id' | 'updateAfterBackup'>, active: OperationDto[]): string | null {
+  const op = alreadyQueued(active, inst.id, 'update');
+  if (op) return appQueueLine([op]);
+  return inst.updateAfterBackup?.state === 'backing-up' ? 'Backing up first…' : null;
+}
+
 // A review the operator gave values in (typed secrets, accepted permissions, changed settings). Approving it while
 // the app became busy waits and reviews again (decision 173) instead of queueing an action that would drop them.
 export function reviewHasValues(v: { secrets?: Record<string, string>; acceptPermissions: boolean; settings?: Record<string, unknown> }): boolean {

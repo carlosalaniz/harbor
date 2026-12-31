@@ -7,6 +7,7 @@ import { updateLine } from '../format';
 import { addressLine, needLabel, problemLine, updateLabel, type Need } from '../home-text';
 import { ItemList, ItemRow } from '../item-list';
 import { NoteBox } from '../nav-icons';
+import { updateState } from '../queue';
 import { shortUrl } from '../reach-text';
 import { RecoveryButtons } from '../Recovery';
 import type { Console } from '../store';
@@ -79,7 +80,9 @@ export function UpdatesDialog({ c, updates, onClose }: { c: Console; updates: In
             }
             below={<UpdateWait inst={i} onChanged={() => void c.refresh()} />}
           >
-            {!updateWaits(i) && (
+            {updateWaits(i) ? null : updateState(i, c.queue.active) ? (
+              <span className="small muted">{updateState(i, c.queue.active)}</span>
+            ) : (
               <button className="btn small" onClick={() => c.start({ kind: 'update', instance: i })} aria-label={`Update ${i.name}`}>
                 Update
               </button>

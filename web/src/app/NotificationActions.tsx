@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { NotificationActionDto, NotificationDto } from '../../../src/contracts/api';
 import { api, ApiError } from '../api';
 import { requestHarborUpdate } from './harbor-update';
+import { updateState } from './queue';
 import type { Console } from './store';
 
 // Decision 164: every notification brings its own buttons (the daemon derives them from its kind); the
@@ -10,10 +11,12 @@ export function NotificationActions({ c, item, onOpenApp, onDone }: { c: Console
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; error: boolean } | null>(null);
   if (!item.actions?.length) return null;
+  const inst = item.instanceId ? c.data.instances.find((i) => i.id === item.instanceId) : undefined;
+  // The row outlives the press: until the next check it stays, while its app waits, updates, or is already updated.
+  const doing = inst ? (updateState(inst, c.queue.active) ?? (item.kind === 'update-available' && inst.installState === 'installed' && !inst.updateAvailable ? 'Up to date' : null)) : null;
   const run = async (a: NotificationActionDto) => {
     setMsg(null);
     if (!item.read) void api.markNotificationRead(item.id).then((res) => c.patchData((d) => ({ ...d, notifications: res }))).catch(() => {});
-    const inst = item.instanceId ? c.data.instances.find((i) => i.id === item.instanceId) : undefined;
     switch (a.do) {
       case 'route':
         if (a.route) location.hash = a.route;
@@ -44,11 +47,17 @@ export function NotificationActions({ c, item, onOpenApp, onDone }: { c: Console
   };
   return (
     <div className="notif-actions">
-      {item.actions.map((a) => (
-        <button key={`${a.do}-${a.label}`} className={`btn small`} disabled={busy} onClick={() => void run(a)} aria-label={`${a.label}: ${item.title}`}>
-          {a.label}
-        </button>
-      ))}
+      {item.actions.map((a) =>
+        a.do === 'update-app' && doing ? (
+          <span key={a.do} role="status" className="small muted">
+            {doing}
+          </span>
+        ) : (
+          <button key={`${a.do}-${a.label}`} className={`btn small`} disabled={busy} onClick={() => void run(a)} aria-label={`${a.label}: ${item.title}`}>
+            {a.label}
+          </button>
+        ),
+      )}
       {msg && (
         <span role="status" className={`small ${msg.error ? 'error' : 'muted'}`}>
           {msg.text}

@@ -3,7 +3,7 @@
 // tray keeps once an operation finishes, how often the console polls, and the tray's quiet "why" lines.
 import { describe, expect, it } from 'vitest';
 import type { InstanceSummary, OperationDto } from '../../src/contracts/api.js';
-import { REFRESH_MS, alreadyQueued, appActionGates, clearFinished, finishedSummary, keepFinished, notCancellableReason, notDeleted, opTitle, queuePollMs, reviewHasValues } from '../../web/src/app/queue.js';
+import { REFRESH_MS, alreadyQueued, appActionGates, clearFinished, finishedSummary, keepFinished, notCancellableReason, notDeleted, opTitle, queuePollMs, reviewHasValues, updateState } from '../../web/src/app/queue.js';
 
 const inst = (installState: InstanceSummary['installState'], extra: Partial<InstanceSummary> = {}): InstanceSummary =>
   ({ id: 'i1', name: 'immich', packageId: 'immich', packageName: 'Immich', installState, runtime: 'running', desired: 'running', displayName: null, ...extra }) as unknown as InstanceSummary;
@@ -150,5 +150,23 @@ describe('the line on what finished', () => {
     expect(finishedSummary([op({ state: 'succeeded' }), op({ state: 'cancelled' })])).toBe('Finished · 2');
     expect(finishedSummary([op({ state: 'failed' })])).toBe('1 needs you');
     expect(finishedSummary([op({ state: 'needs_action' }), op({ state: 'failed' }), op({ state: 'succeeded' })])).toBe('2 need you · 1 done');
+  });
+});
+
+describe('an update that is under way is said in words, in place of its button', () => {
+  const app = (extra: Partial<InstanceSummary> = {}) => inst('installed', { updateAvailable: { revision: '5', version: null, releaseNotes: null }, ...extra });
+  const update = (extra: Partial<OperationDto> = {}) => op({ kind: 'update', ...extra });
+  it('running, waiting its turn, or backed up first', () => {
+    expect(updateState(app(), [update({ state: 'applying', startedAt: 't' })])).toBe('Updating…');
+    expect(updateState(app({ installState: 'installing' }), [update({ state: 'verifying', startedAt: 't' })])).toBe('Updating…');
+    expect(updateState(app(), [update()])).toBe('Update waiting');
+    expect(updateState(app({ updateAfterBackup: { instanceId: 'i1', revision: '5', state: 'backing-up', message: null, operationId: null, since: 't' } }), [])).toBe('Backing up first…');
+  });
+  it('nothing when it can be updated: free, busy with something else, another app updates, or it failed or was held', () => {
+    expect(updateState(app(), [])).toBeNull();
+    expect(updateState(app(), [op({ kind: 'restart' })])).toBeNull();
+    expect(updateState(app(), [update({ instanceId: 'i2' })])).toBeNull();
+    expect(updateState(app(), [update({ state: 'failed', startedAt: 't' })])).toBeNull();
+    expect(updateState(app({ updateAfterBackup: { instanceId: 'i1', revision: '5', state: 'held', message: 'x', operationId: null, since: 't' } }), [])).toBeNull();
   });
 });
