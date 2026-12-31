@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { HostStorageDto } from '../../../../src/contracts/api';
 import { api } from '../../api';
 import { Dialog } from '../components';
@@ -6,23 +6,11 @@ import { HomeNotice } from '../HomeNotice';
 
 // Decision 122: drives that need the operator — mounted by the desktop where Harbor cannot write, or
 // plugged in but not mounted. One quick fix per drive, a dismiss (until the condition changes) and a
-// link to Settings → Disks. Self-polling: the console store does not carry host storage.
-export function DrivesNotice() {
-  const [devices, setDevices] = useState<HostStorageDto['devices']>([]);
+// link to Settings → Disks.
+export function DrivesNotice({ devices, reload: load }: { devices: HostStorageDto['devices']; reload: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const load = useCallback(() => {
-    api.hostStorage().then(
-      (s) => setDevices(s.devices),
-      () => {},
-    );
-  }, []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 10_000);
-    return () => clearInterval(t);
-  }, [load]);
   const shown = devices.filter((d) => d.attention && !d.dismissed);
   if (!shown.length) return null;
   const fix = (d: HostStorageDto['devices'][number]) => {

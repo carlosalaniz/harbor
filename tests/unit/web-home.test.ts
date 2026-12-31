@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { InstanceSummary, SystemMetricsDto } from '../../src/contracts/api.js';
-import { addressLine, appProblem, folderSays, launcherOrder, machineFacts, needLabel, needsYou, problemLine, tileWord, updateLabel } from '../../web/src/app/home-text.js';
+import type { HostStorageDto, InstanceSummary, SystemMetricsDto } from '../../src/contracts/api.js';
+import { addressLine, appProblem, folderSays, launcherOrder, machineFacts, type MachineFacts, needLabel, needsYou, problemLine, tileWord, updateLabel } from '../../web/src/app/home-text.js';
 
 const app = (id: string, over: Partial<InstanceSummary> = {}): InstanceSummary =>
   ({ id, name: id, packageName: id, installState: 'installed', desired: 'running', runtime: 'running', readiness: 'healthy', links: [], needsDrive: null, home: null, ...over }) as unknown as InstanceSummary;
@@ -20,17 +20,33 @@ const metrics = (over: Partial<SystemMetricsDto> = {}): SystemMetricsDto =>
     ...over,
   }) as SystemMetricsDto;
 
-describe('the line under the greeting', () => {
-  it('says processor, memory and free space', () => {
-    expect(machineFacts(metrics(), true)).toEqual({ offline: false, text: 'Processor 20% · Memory 38% · 60 GiB free' });
+describe('the panel under the greeting', () => {
+  const mount = (mountpoint: string, label: string, used: number, total: number | null = 100) => ({ mountpoint, label, device: `/dev/${label}`, fsType: 'ext4', totalBytes: total && total * GIB, usedBytes: used * GIB, writable: true });
+  const storage = (mounts: object[], devices: object[] = []) => ({ mounts: [mount('/', 'System disk', 1), ...mounts], devices }) as unknown as HostStorageDto;
+  const says = (f: MachineFacts) => f.facts.map((x) => [x.name, x.note, x.value, x.of].filter(Boolean).join(' '));
+
+  it('says processor, memory and the free space of every disk, inside or outside the machine', () => {
+    const devices = [{ name: 'sdc1', label: 'STICK', mounted: true, mountpoint: '/mnt/stick' }, { name: 'sdd1', label: 'OTHER', mounted: false, mountpoint: null }];
+    const f = machineFacts(metrics(), true, storage([mount('/srv/big', 'big', 100, 1000), mount('/mnt/photos', 'Drive "photos"', 82), mount('/mnt/stick', 'Drive "stick"', 95)], devices));
+    expect(says(f)).toEqual(['Processor 20%', 'Memory 38%', 'System disk 60 GiB free of 100 GiB', 'big 900 GiB free of 1000 GiB', 'photos Filling up 18 GiB free of 100 GiB', 'STICK Almost full 5.0 GiB free of 100 GiB']);
+    expect(f.facts.map((x) => x.tone)).toEqual(['ok', 'ok', 'ok', 'ok', 'warn', 'bad']);
+    expect(f.facts.map((x) => x.href)).toEqual([...Array(2).fill('#/settings/overview'), ...Array(4).fill('#/settings/storage')]);
+    expect(f.more).toBe(0);
+  });
+  it('shows the fullest three of many disks and counts the others', () => {
+    const f = machineFacts(metrics(), true, storage([mount('/mnt/a', 'a', 10), mount('/mnt/b', 'b', 90), mount('/mnt/c', 'c', 50), mount('/mnt/d', 'd', 20), mount('/mnt/e', 'e', 60)]));
+    expect(f.facts.slice(3).map((x) => x.name)).toEqual(['b', 'c', 'e']);
+    expect(f.more).toBe(2);
   });
   it('stays at 100% under a heavy load, and leaves out a disk it cannot measure', () => {
-    expect(machineFacts(metrics({ cpu: { cores: 2, load1: 9, load5: 0, load15: 0 }, disk: null }), true)).toEqual({ offline: false, text: 'Processor 100% · Memory 38%' });
+    expect(says(machineFacts(metrics({ cpu: { cores: 2, load1: 9, load5: 0, load15: 0 }, disk: null }), true, storage([mount('/mnt/x', 'x', 0, null)])))).toEqual(['Processor 100%', 'Memory 38%']);
+    expect(says(machineFacts(metrics(), true, null))).toEqual(['Processor 20%', 'Memory 38%', 'System disk 60 GiB free of 100 GiB']);
   });
-  it('says nothing before the first measure, and says at once that Docker is offline', () => {
-    expect(machineFacts(null, null)).toEqual({ offline: false, text: null });
-    expect(machineFacts(null, false)).toEqual({ offline: true });
-    expect(machineFacts(metrics({ docker: { available: false, version: null, containersRunning: 0, containersTotal: 0 } }), true)).toEqual({ offline: true });
+  it('says nothing before the first measure, and says at once that Docker is offline, with the numbers', () => {
+    expect(machineFacts(null, null, null)).toEqual({ offline: false, facts: [], more: 0 });
+    expect(machineFacts(null, false, null)).toEqual({ offline: true, facts: [], more: 0 });
+    const f = machineFacts(metrics({ docker: { available: false, version: null, containersRunning: 0, containersTotal: 0 } }), true, null);
+    expect([f.offline, f.facts.length]).toEqual([true, 3]);
   });
 });
 

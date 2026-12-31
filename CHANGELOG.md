@@ -3,6 +3,13 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.59.3 (2026-12-30)
+
+- Home shows the free space of every disk, inside the machine or connected to it, with a bar that changes colour when a disk
+  fills up. With many disks, Home shows the fullest and a link to the others.
+- With a picture as background, everything you read on Home stands on a plate: the greeting, the numbers, the names of the apps.
+- On a phone, the arrow beside the greeting folds the numbers away until the next reload.
+
 ## 0.59.2 (2026-12-30)
 
 - Fixed: dark icons had a white glow around their edge.
