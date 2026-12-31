@@ -101,6 +101,7 @@ export async function updatePlan(ctx: Ctx, service: PlanHost, req: Extract<PlanR
     changes: [
       `Update ${pkgName} "${inst.name}" from revision ${inst.revision}${fromVersion ? ` (${fromVersion})` : ''} to revision ${next.revision}${toVersion ? ` (${toVersion})` : ''}`,
       'Keep the name, addresses, ports, data volumes, your folders and secrets',
+      ...(images.length ? ['Download the new images by digest while the app still runs'] : []),
       'Stop and delete the current containers (the previous release is kept for an automatic rollback)',
       ...images.map((i) => `Image ${i.service}: ${i.from} -> ${i.to}`),
       ...newStorage.map((s) => (s.hostPath ? `Use your folder ${s.hostPath} for ${s.purpose}` : s.homePath ? `Create a folder for ${s.purpose} in the app's encrypted home (${s.homePath})` : `Create retained volume ${s.volumeName} (${s.purpose})`)),
@@ -114,7 +115,7 @@ export async function updatePlan(ctx: Ctx, service: PlanHost, req: Extract<PlanR
       ...fixedPortChanges(fixedPorts.filter((p) => !heldPorts.has(p.hostPort)), addedPermissions),
       ...(gpu ? gpuChanges(next.manifest, gpu) : []),
       ...droppedVolumes.map((v) => `Volume ${v} is no longer used by this release; it is kept, not deleted`),
-      'Pull the new images by digest, start the new containers, check readiness',
+      'Start the new containers, check readiness',
       'If the new release does not become healthy, put the previous release back and start it again. Its data is not put back: what the new release changed stays changed',
     ],
     warnings: [

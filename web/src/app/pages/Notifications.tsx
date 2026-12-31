@@ -8,6 +8,7 @@ import { noteGroups, noteIcon, severityWord } from '../notes-text';
 import { NotificationActions } from '../NotificationActions';
 import { whenText } from '../settings-values';
 import type { Console } from '../store';
+import { PickBox, PickButton, PickSaid, useUpdatePick } from '../update-pick';
 
 // Every notification (decision 114), what is new first. Its name marks it read and opens what it is about, its buttons
 // do what helps (decision 164), × deletes it; a problem that still exists comes back on the next check.
@@ -39,12 +40,15 @@ export function Notifications({ c, onOpenApp }: { c: Console; onOpenApp: (instan
     if (item.instanceId) onOpenApp(item.instanceId);
     else if (item.link) location.hash = item.link; // decision 122: where it is fixed
   };
+  const updates = new Set(items.filter((i) => i.kind === 'update-available').map((i) => i.instanceId));
+  const pick = useUpdatePick(c, c.data.instances.filter((i) => updates.has(i.id)));
   const row = (item: NotificationDto) => {
     const inst = c.data.instances.find((i) => i.id === item.instanceId);
     const word = severityWord(item.severity);
     return (
       <ItemRow
         key={item.id}
+        before={inst && item.kind === 'update-available' && <PickBox c={c} pick={pick} inst={inst} />}
         icon={inst ? <InstanceIcon inst={inst} /> : <NoteBox icon={noteIcon(item.kind)} />}
         title={
           item.instanceId || item.link || !item.read ? (
@@ -75,6 +79,7 @@ export function Notifications({ c, onOpenApp }: { c: Console; onOpenApp: (instan
       <header className="notes-head">
         <h1 id="notif-h">Notifications</h1>
         <div className="row wrap">
+          <PickButton pick={pick} small />
           {items.length > 0 && (
             <button className="btn small" onClick={() => void clearAll()}>
               Clear all
@@ -86,6 +91,7 @@ export function Notifications({ c, onOpenApp }: { c: Console; onOpenApp: (instan
         </div>
       </header>
       {items.length === 0 && <Empty title="Nothing yet" hint="Updates, warnings and failures appear here." />}
+      <PickSaid pick={pick} />
       {fresh.length > 0 && (
         <section aria-labelledby="notes-new">
           <div className="notes-group">

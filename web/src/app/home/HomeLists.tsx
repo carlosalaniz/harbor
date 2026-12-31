@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import type { InstanceSummary } from '../../../../src/contracts/api';
-import { api } from '../../api';
 import type { AppPage } from '../app-rows';
 import { Dialog, InstanceIcon, appLabel } from '../components';
 import { updateLine } from '../format';
@@ -12,6 +11,7 @@ import { shortUrl } from '../reach-text';
 import { RecoveryButtons } from '../Recovery';
 import type { Console } from '../store';
 import { UpdateWait, updateWaits } from '../update-backup';
+import { PickBox, PickButton, PickSaid, useUpdatePick } from '../update-pick';
 
 // What the two buttons under the greeting open. Both stay open under the window they lead to, so the next app in the
 // list is one click away; Home closes them when something starts.
@@ -64,12 +64,14 @@ export function NeedsDialog({ c, needs, onOpenApp, onClose }: { c: Console; need
 }
 
 export function UpdatesDialog({ c, updates, onClose }: { c: Console; updates: InstanceSummary[]; onClose: () => void }) {
+  const pick = useUpdatePick(c, updates);
   return (
     <ListWindow title={updateLabel(updates.length)} lead="Your addresses stay. If a new version does not start, Harbor goes back to the old one. Only a backup can undo what it changed in the data of an app." onClose={onClose}>
       <ItemList label="Updates">
         {updates.map((i) => (
           <ItemRow
             key={i.id}
+            before={<PickBox c={c} pick={pick} inst={i} />}
             icon={<InstanceIcon inst={i} />}
             title={appLabel(i, c.data.instances)}
             sub={
@@ -90,20 +92,10 @@ export function UpdatesDialog({ c, updates, onClose }: { c: Console; updates: In
           </ItemRow>
         ))}
       </ItemList>
-      {updates.length > 1 && (
-        <div className="row end">
-          <button
-            className="btn primary"
-            onClick={() => {
-              onClose();
-              void api.applyAllUpdates().then(() => c.refresh());
-            }}
-            aria-label="Update all apps"
-          >
-            Update all
-          </button>
-        </div>
-      )}
+      <PickSaid pick={pick} />
+      <div className="row end">
+        <PickButton pick={pick} onStarted={onClose} />
+      </div>
     </ListWindow>
   );
 }

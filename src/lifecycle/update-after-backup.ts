@@ -56,6 +56,10 @@ export class UpdatesAfterBackup {
   get(instanceId: string): UpdateAfterBackupDto | null {
     return this.all()[instanceId] ?? null;
   }
+  /** The updates whose backup is being made: their images can come down meanwhile (decision 368). */
+  backingUp(): UpdateAfterBackupDto[] {
+    return Object.values(this.all()).filter((u) => u.state === 'backing-up');
+  }
   waiting(instanceId: string): boolean {
     return this.get(instanceId)?.state === 'backing-up';
   }
@@ -71,6 +75,7 @@ export class UpdatesAfterBackup {
     this.set(plan.instanceId, dto);
     this.approved.set(plan.instanceId, { plan, actor, opts, over });
     this.service.tokenPlans.approved(plan);
+    this.ctx.prefetch?.kick();
     return dto;
   }
 

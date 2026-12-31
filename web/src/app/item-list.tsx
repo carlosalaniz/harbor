@@ -9,10 +9,11 @@ export function ItemList({ label, ordered = false, children }: { label: string; 
     </List>
   );
 }
-export function ItemRow({ icon, title, sub, below, children }: { icon: ReactNode; title: ReactNode; sub?: ReactNode; below?: ReactNode; children?: ReactNode }) {
+export function ItemRow({ before, icon, title, sub, below, children }: { before?: ReactNode; icon: ReactNode; title: ReactNode; sub?: ReactNode; below?: ReactNode; children?: ReactNode }) {
   return (
     <li>
       <div className="item">
+        {before}
         {icon}
         <div className="item-text">
           <h3 className="item-title">{title}</h3>

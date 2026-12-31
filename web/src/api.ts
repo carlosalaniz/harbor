@@ -290,7 +290,7 @@ const realApi = {
     call<UpdateAfterBackupDto>('POST', `/v1/instances/${id}/update-after-backup`, { planId, ...(secrets && Object.keys(secrets).length ? { secrets } : {}), ...(settings && Object.keys(settings).length ? { settings } : {}), ...(acceptPermissions ? { acceptPermissions: true } : {}) }),
   waitingUpdate: (id: string) => call<UpdateAfterBackupDto>('GET', `/v1/instances/${id}/update-after-backup`),
   cancelUpdateAfterBackup: (id: string) => call<undefined>('DELETE', `/v1/instances/${id}/update-after-backup`),
-  applyAllUpdates: () => call<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', {}),
+  applyAllUpdates: (instanceIds: string[]) => call<{ started: { instanceId: string; name: string; operationId: string }[]; backingUp: { instanceId: string; name: string }[]; skipped: { instanceId: string; name: string; reason: string }[] }>('POST', '/v1/updates/apply-all', { instanceIds }),
   packageSources: () => call<{ items: PackageSourceDto[] }>('GET', '/v1/package-sources').then((r) => r.items),
   addPackageSource: (req: { url: string; ref?: string; subpath?: string; autoRedeploy?: boolean; token?: string; accountId?: string }) => call<AddSourceResult>('POST', '/v1/package-sources', req),
   setSourceAccount: (id: string, accountId: string | null) => call<PackageSourceDto>('PUT', `/v1/package-sources/${id}/account`, { accountId }),

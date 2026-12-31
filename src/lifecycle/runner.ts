@@ -11,7 +11,7 @@ import { ensureInstanceDirs } from './instance-dir.js';
 import { storedSecrets } from './operations/secrets.js';
 import type { SettingValue } from '../contracts/types.js';
 import { healFalseHomes } from './unfinished.js';
-import { cutAdvice } from './cut-advice.js';
+import { cutAdvice, cutWhileDownloading, downloadCutAdvice } from './cut-advice.js';
 import { noteCut, settledNote } from './cut-notice.js';
 import { explain } from './plain-errors.js';
 import { TAILNET_POLICY_ACTOR } from './tailnet-all.js';
@@ -100,17 +100,18 @@ export class OperationRunner implements AddressRun {
         continue;
       }
       const inst = repo.instance(op.instanceId);
-      const cut = inst ? cutAdvice(repo, inst, op.kind) : null;
+      const untouched = cutWhileDownloading(repo, op);
+      const cut = inst ? (untouched ? downloadCutAdvice(inst.displayName ?? inst.name) : cutAdvice(repo, inst, op.kind)) : null;
       repo.transaction(() => {
         // a cut backup is over (Harbor starts the app again by itself, REL-6); anything else waits for a person
-        repo.finishOperation(op.id, op.kind === 'backup' ? 'failed' : 'needs_action', {
+        repo.finishOperation(op.id, op.kind === 'backup' || untouched ? 'failed' : 'needs_action', {
           errorCode: 'STATE_CHANGED',
           errorMessage: cut?.message ?? `operation was ${op.state} (${op.phase}) when the daemon stopped; its effects were not replayed`,
           nextAction: cut?.nextAction ?? 'The app is gone; there is nothing to do.',
         });
         repo.addEvent({ operationId: op.id, instanceId: op.instanceId, phase: 'needs_action', message: `daemon restarted while the operation was in flight (${op.state}, ${op.phase}); its effects were not replayed` });
         if (inst) {
-          repo.updateInstance(inst.id, { lastOperationId: op.id, installState: keepsStateWhenCut(op.kind) ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
+          repo.updateInstance(inst.id, { lastOperationId: op.id, installState: untouched || keepsStateWhenCut(op.kind) ? inst.installState : 'needs_action', runtime: 'unknown', readiness: 'unknown' });
           repo.bumpGeneration(inst.id);
         }
       });
@@ -421,7 +422,7 @@ export class OperationRunner implements AddressRun {
       this.ctx.notifier.notify({
         kind: 'operation-failed',
         severity: 'error',
-        title: rolledBack ? (op.kind === 'seal' ? `Encrypting ${inst.name} failed; it runs unencrypted as before` : op.kind === 'move' ? `Moving ${inst.name} failed; it runs where it was` : op.kind === 'restore' ? `Restoring ${inst.name} failed; it runs as it was before` : `Update of ${inst.name} failed; the previous version is back`) : `${inst.everInstalled ? op.kind : op.kind.replace(/^reinstall$/, 'install')} of ${inst.name} ${state === 'needs_action' ? 'needs attention' : 'failed'}`,
+        title: rolledBack ? (op.kind === 'seal' ? `Encrypting ${inst.name} failed; it runs unencrypted as before` : op.kind === 'move' ? `Moving ${inst.name} failed; it runs where it was` : op.kind === 'restore' ? `Restoring ${inst.name} failed; it runs as it was before` : `Update of ${inst.name} failed; it stays on the previous version`) : `${inst.everInstalled ? op.kind : op.kind.replace(/^reinstall$/, 'install')} of ${inst.name} ${state === 'needs_action' ? 'needs attention' : 'failed'}`,
         body: `${message} Next: ${nextAction}`,
         instanceId: inst.id,
         dedupeKey: `operation-failed:${op.id}`,

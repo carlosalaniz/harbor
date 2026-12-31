@@ -72,3 +72,11 @@ export function cutAdvice(repo: Repo, inst: { id: string; name: string; revision
   }
   return { message: `${WHY} before the ${cutNoun(kind)} of ${name} finished`, nextAction: press('Repair', '.') };
 }
+
+// Decision 368: an update downloads first, in this phase, and touches nothing of the app until that is done; from the
+// first change on, `unfinished` says so.
+export const DOWNLOADING = 'pulling';
+export const cutWhileDownloading = (repo: Repo, op: { kind: string; phase: string; instanceId: string }): boolean => op.kind === 'update' && op.phase === DOWNLOADING && unfinishedOf(repo, op.instanceId) === null;
+export function downloadCutAdvice(name: string): { message: string; nextAction: string } {
+  return { message: `${name} was not updated: ${WHY} while the new version was being downloaded. The app was not changed`, nextAction: `Open ${name} and choose Update again.` };
+}

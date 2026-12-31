@@ -331,6 +331,7 @@ describe('a power cut while an app is updated (REL-5, REL-28)', () => {
 
   it('cut after every change: Repair starts the new release or goes back to the old one, and says which', { timeout: 300_000 }, async () => {
     const ends = { old: 0, new: 0 };
+    let downloads = 0;
     for (let n = 1, rev = 2; ; n++, rev++) {
       const from = (await byId(id)).revision;
       await upload(rev);
@@ -346,6 +347,18 @@ describe('a power cut while an app is updated (REL-5, REL-28)', () => {
       const row = h.daemon.ctx.repo.instance(id)!;
       expect(recorded().some((v) => v.endsWith(`extra${rev}`)), where).toBe(row.revision === String(rev));
       await h.restart();
+      // decision 368: still downloading, nothing of the app was touched: it runs as before, and the bell says so
+      const cutOp = h.daemon.ctx.repo.operation(cut.operationId!)!;
+      if (cutOp.state === 'failed') {
+        downloads++;
+        expect(unfinishedOf(h.daemon.ctx.repo, id), where).toBeNull();
+        const now = await byId(id);
+        expect(now, where).toMatchObject({ installState: 'installed', revision: from });
+        expect(now.recovery ?? null, where).toBeNull();
+        expect(runningImage(), where).toBe(image(Number(from)));
+        expect((await notes('operation-interrupted', id)).map((x) => x.body).join(), where).toMatch(/was not updated.*downloaded.*choose Update again/);
+        continue;
+      }
       const stopped = await expectOneWayOut(id, where);
       const begun = unfinishedOf(h.daemon.ctx.repo, id) !== null; // else cut before the first change, or after the last
       const op = await settle(stopped, where);
@@ -363,6 +376,7 @@ describe('a power cut while an app is updated (REL-5, REL-28)', () => {
         if (begun) expect(outcome, where).toMatch(new RegExp(`runs revision ${rev}`));
       }
     }
+    expect(downloads).toBeGreaterThan(0);
     expect(ends.old).toBeGreaterThan(3);
     expect(ends.new).toBeGreaterThan(3);
   });
@@ -374,7 +388,8 @@ describe('a power cut while an app is updated (REL-5, REL-28)', () => {
     // cut right after the release was switched, before its images came down
     const plan = await h.api.plan({ kind: 'update', instanceId: id });
     const pull = h.fake.pull.bind(h.fake);
-    h.fake.pull = async () => {
+    h.fake.pull = async (inv) => {
+      if (inv.projectName === 'harbor-images') return { stdout: '', stderr: '' }; // the download before the switch
       (h.daemon.runner as unknown as { abandoned: Set<string> }).abandoned.add(h.daemon.ctx.repo.operationByPlan(plan.id)!.id);
       return { stdout: '', stderr: '' };
     };
