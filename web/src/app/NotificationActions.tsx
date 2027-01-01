@@ -3,6 +3,7 @@ import type { NotificationActionDto, NotificationDto } from '../../../src/contra
 import { api, ApiError } from '../api';
 import { requestHarborUpdate } from './harbor-update';
 import { updateState } from './queue';
+import { installState } from './self-update-text';
 import type { Console } from './store';
 
 // Decision 164: every notification brings its own buttons (the daemon derives them from its kind); the
@@ -14,6 +15,7 @@ export function NotificationActions({ c, item, onOpenApp, onDone }: { c: Console
   const inst = item.instanceId ? c.data.instances.find((i) => i.id === item.instanceId) : undefined;
   // The row outlives the press: until the next check it stays, while its app waits, updates, or is already updated.
   const doing = inst ? (updateState(inst, c.queue.active) ?? (item.kind === 'update-available' && inst.installState === 'installed' && !inst.updateAvailable ? 'Up to date' : null)) : null;
+  const installing = item.kind === 'harbor-update' ? installState(c.data.system?.update) : null;
   const run = async (a: NotificationActionDto) => {
     setMsg(null);
     if (!item.read) void api.markNotificationRead(item.id).then((res) => c.patchData((d) => ({ ...d, notifications: res }))).catch(() => {});
@@ -47,17 +49,18 @@ export function NotificationActions({ c, item, onOpenApp, onDone }: { c: Console
   };
   return (
     <div className="notif-actions">
-      {item.actions.map((a) =>
-        a.do === 'update-app' && doing ? (
+      {item.actions.map((a) => {
+        const said = a.do === 'update-app' ? doing : a.do === 'update-harbor' ? installing : null;
+        return said ? (
           <span key={a.do} role="status" className="small muted">
-            {doing}
+            {said}
           </span>
         ) : (
           <button key={`${a.do}-${a.label}`} className={`btn small`} disabled={busy} onClick={() => void run(a)} aria-label={`${a.label}: ${item.title}`}>
             {a.label}
           </button>
-        ),
-      )}
+        );
+      })}
       {msg && (
         <span role="status" className={`small ${msg.error ? 'error' : 'muted'}`}>
           {msg.text}

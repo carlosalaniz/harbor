@@ -14,6 +14,7 @@ import { caddyLanConsole, caddyLanHttps, caddyRoutesFromState, caddySignature } 
 import { certOutdated, ensureTlsCerts, httpsOnlyOn, lanHttpsHosts, letGroupReachTls, reconcileTailnetRelays, tailnetServeTarget } from '../system/lan-https.js';
 import { HarborError } from '../errors.js';
 import { compareRevisions } from '../packages/store.js';
+import { compareVersions } from '../packages/versions.js';
 import { listDevices, type DeviceInfo } from '../system/host-storage.js';
 import { driveAttentionText } from '../system/drive-attention.js';
 import { setUnfinished, unfinishedOf } from './unfinished.js';
@@ -308,7 +309,13 @@ export class Observer {
     }
     // Harbor's own update (manual by design, decision 70): notify only.
     const su = this.ctx.selfUpdate.status();
-    if (su.available && su.latest && su.latest.version !== su.current) {
+    const offered = su.available && su.latest && su.latest.version !== su.current ? su.latest.version : null;
+    // the row of a version that runs now, or that a newer one replaced, has nothing left to install
+    for (const n of this.ctx.repo.notifications({ limit: 500 })) {
+      const version = n.kind === 'harbor-update' ? n.dedupeKey.slice('harbor-update:'.length) : null;
+      if (version && version !== offered && (offered || compareVersions(version, su.current) <= 0)) this.ctx.notifier.resolve(n.dedupeKey);
+    }
+    if (offered && su.latest) {
       this.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${su.latest.version} is available`, body: 'Update from Settings → Machine and updates. Apps keep running; the console is briefly unavailable.', dedupeKey: `harbor-update:${su.latest.version}` });
     }
   }

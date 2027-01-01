@@ -1,6 +1,7 @@
 // After an update that was taken back, the page said "Updating to …" for ever (found on a real machine, 2026-12-28).
 import { describe, expect, it } from 'vitest';
-import { updateLine } from '../../web/src/app/self-update-text.js';
+import type { SelfUpdateStatusDto } from '../../src/contracts/api.js';
+import { installState, updateLine } from '../../web/src/app/self-update-text.js';
 
 const a = (state: Parameters<typeof updateLine>[0]['state'], message = 'm') => ({ version: '0.59.0', state, message, at: '2026-12-28T19:06:30Z' });
 
@@ -17,5 +18,19 @@ describe('how the update of Harbor went', () => {
     expect(l.tone).toBe('error');
     expect(l.text).toBe('Harbor 0.59.0 could not start on this machine, so Harbor 0.58.0 is back. Nothing is lost, and your apps kept running.');
     expect(l.details).toContain('bootstrap exit 1');
+  });
+});
+
+describe('the Install now button of "Harbor x is available"', () => {
+  const st = (over: Partial<SelfUpdateStatusDto>): SelfUpdateStatusDto => ({ current: '0.58.0', latest: { version: '0.59.0', publishedAt: null, notes: null, url: null }, available: true, pending: null, checkedAt: null, error: null, applying: null, ...over });
+  it('gives way to words while the update runs and once it is done, and comes back after a failure', () => {
+    expect(installState(undefined)).toBeNull();
+    expect(installState(st({}))).toBeNull();
+    for (const s of ['requested', 'downloading', 'installing'] as const) expect(installState(st({ applying: a(s) }))).toBe('Installing…');
+    for (const s of ['failed', 'rolled-back'] as const) expect(installState(st({ applying: a(s) }))).toBeNull();
+    // right after the restart Harbor has not asked GitHub yet
+    expect(installState(st({ current: '0.59.0', latest: null, available: false, applying: a('succeeded') }))).toBe('Installed');
+    // a newer release after that one can be installed
+    expect(installState(st({ current: '0.59.0', latest: { version: '0.60.0', publishedAt: null, notes: null, url: null }, applying: a('succeeded') }))).toBeNull();
   });
 });

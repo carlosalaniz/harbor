@@ -207,7 +207,8 @@ With 26 apps and three spaces, the old Home was cards first and icons below the 
   follow the search and the other filters, so a type that would show nothing says so before the click.
 - **Three more questions:** Show (every app, not installed, installed, with an update, and *Your own apps* when there are any), Login, Download size. Each has one answer.
 - **A tile has no button.** The whole tile opens the app's page, where installing starts. On the right it says only what
-  matters: installed, an update, a problem.
+  matters: installed, an update (or that it updates or waits now), a problem.
+- **Update all** stands above the list of *With an update* only, and updates the apps on that list: a search or a type narrows it.
 - **Recommended** shows four apps, and only while nothing is searched or filtered.
 - **A search that finds nothing** says why (a filter is on, or no such app) and offers the way out.
 - **Your own apps** is a page of its own: people who only want an app from the store never meet Git or zip files.

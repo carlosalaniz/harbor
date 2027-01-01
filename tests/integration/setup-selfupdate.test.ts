@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { InstanceSummary, SelfUpdateStatusDto, SetupStatusDto, SystemDto } from '../../src/contracts/api.js';
 import { writeSetupCode } from '../../src/auth/setup.js';
 import { request as httpRequest } from 'node:http';
@@ -89,6 +89,24 @@ describe('Harbor self-update', () => {
     h = await startHarness();
   });
   afterAll(async () => h.close());
+
+  it('"Harbor x is available" leaves Notifications once that version runs, or a newer one is out', async () => {
+    const rows = () => h.daemon.ctx.repo.notifications().filter((n) => n.kind === 'harbor-update').map((n) => n.dedupeKey).sort();
+    const { current } = await h.api.expect<SelfUpdateStatusDto>(200, 'GET', '/v1/system/update');
+    const offer = async (version: string) => {
+      h.releaseFeed.info = { version, tag: `v${version}`, publishedAt: null, notes: null, url: null, archiveUrl: 'x', sumsUrl: 'y', sigUrl: 'z' };
+      await h.api.expect(200, 'POST', '/v1/system/update/check', {});
+    };
+    const row = (version: string) => h.daemon.ctx.notifier.notify({ kind: 'harbor-update', severity: 'info', title: `Harbor ${version} is available`, body: '', dedupeKey: `harbor-update:${version}` });
+    row(current); // written by the version before this one
+    await vi.waitFor(() => expect(rows()).toEqual([]), { timeout: 5000 });
+    await offer('98.0.0');
+    await vi.waitFor(() => expect(rows()).toEqual(['harbor-update:98.0.0']), { timeout: 5000 });
+    await offer('98.0.1');
+    await vi.waitFor(() => expect(rows()).toEqual(['harbor-update:98.0.1']), { timeout: 5000 });
+    h.releaseFeed.info = null;
+    await h.api.expect(200, 'POST', '/v1/system/update/check', {});
+  });
 
   it('reports the newest release, refuses to apply when up to date, starts the root oneshot for a newer one and shows the progress file', async () => {
     const st0 = await h.api.expect<SelfUpdateStatusDto>(200, 'GET', '/v1/system/update');

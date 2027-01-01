@@ -1105,7 +1105,7 @@ disk that holds an app, a folder you gave an app or a backup place, with the nam
 Settings → Disks and what is on it.
 
 Each notification brings its own button: *Harbor x.y.z is available* → **Install now** (opens Machine
-and updates with the update's confirm), an app update → **Update now** (the usual review), a failed backup →
+and updates with the update's confirm; it says *Installing…* while that update runs), an app update → **Update now** (the usual review), a failed backup →
 **Back up now** and **Open Backups**, a drive or full disk → **Open Disks**, an app that stopped
 answering → **Open app**, a channel that failed → **Check channels**.
 
@@ -1241,7 +1241,7 @@ behind *Filter*. Click an app to read about it and install it. `harbor catalog` 
   - **Update this app by itself from now on**, in the review, turns on automatic updates for this app. It is saved when you press **Update**.
   - The review shows **Last backup** and offers **Back up first**. It is on by itself when the app can be backed up and has a backup place (*Backups* in its settings). Harbor then makes a backup and starts the update when that backup succeeded; Home and the app's page show it meanwhile, with *Do not update* to stop it.
   - If the backup fails, is skipped or is not complete, nothing is updated: Notifications says *… was not updated* and why. Press **Update** again to retry, or untick *Back up first* to go on without one. A restart of Harbor during that backup stops the update too.
-  - **Several at once** (0.59.5): tick the apps in Notifications or in the list behind *2 updates* on Home and press **Update selected**, or press **Update all**. They join the queue in one go. An app that asks for something new (a permission, a value) is not updated, and the page says which and why: update that one on its own.
+  - **Several at once** (0.59.5): tick the apps in Notifications or in the list behind *2 updates* on Home and press **Update selected**, or press **Update all**. The App Store has **Update all** too (0.60.1), under **Show** → *With an update*: it updates the apps on that list. They join the queue in one go. An app that asks for something new (a permission, a value) is not updated, and the page says which and why: update that one on its own.
   - **Downloads run side by side** (0.59.5): while one app is updated, Harbor downloads the new versions of the next three. Apps still change one at a time. An app keeps running until its new version is on this machine; if the download fails, the app is not touched.
   - *Update selected* and *Update all* back up first every app that has a backup place. An update that waits in the queue behind other work of the same app is not backed up first; the dialog says so.
   - CLI: `harbor updates` (or the UPDATE column of `harbor list`), `harbor updates all`, `harbor updates only <name> <name>…`, `harbor update <name>` (backs up first when it can; `--no-backup` skips it; it ends with an error when the backup did not succeed), `harbor updates cancel <name>` (*Do not update*).
