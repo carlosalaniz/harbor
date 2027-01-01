@@ -6,6 +6,7 @@ import { StoreEmpty } from '../StoreEmpty';
 import { StoreTile } from '../StoreTile';
 import { copiesOf } from '../copies';
 import type { Console } from '../store';
+import { PickButton, PickSaid, useUpdatePick } from '../update-pick';
 import { LOGIN, MINE, NO_FILTER, SHOW, SIZE, appsText, browsing, filtersOn, storeView, typeLabel, type StoreFilter } from '../store-filter';
 
 // How many tiles a click on "Show more" adds.
@@ -22,6 +23,9 @@ export function Store({ c, onOpen, onAddOwn }: { c: Console; onOpen: (item: Cata
     setF((cur) => ({ ...cur, ...change }));
     setPages(1);
   };
+  // Update all: the apps on this list, so a search or a type narrows it
+  const pick = useUpdatePick(c, instances.filter((i) => view.found.some((a) => a.id === i.packageId)));
+  const updates = f.show === 'update';
   const front = browsing(f);
   const on = filtersOn(f);
   const shown = view.found.slice(0, pages * PAGE);
@@ -31,7 +35,7 @@ export function Store({ c, onOpen, onAddOwn }: { c: Console; onOpen: (item: Cata
         const copies = copiesOf(i.id, instances);
         return (
           <li key={i.id} className="store-wrap">
-            <StoreTile item={i} copies={copies.active} removed={copies.removed} onOpen={() => onOpen(i)} />
+            <StoreTile item={i} copies={copies.active} removed={copies.removed} active={c.queue.active} onOpen={() => onOpen(i)} />
           </li>
         );
       })}
@@ -84,11 +88,15 @@ export function Store({ c, onOpen, onAddOwn }: { c: Console; onOpen: (item: Cata
                   {heading} <span className="muted">{appsText(view.found.length)}</span>
                 </h2>
                 {!front && (
-                  <button className="btn ghost" onClick={() => set(NO_FILTER)}>
-                    Clear
-                  </button>
+                  <div className="row">
+                    {updates && <PickButton pick={pick} small />}
+                    <button className="btn ghost" onClick={() => set(NO_FILTER)}>
+                      Clear
+                    </button>
+                  </div>
                 )}
               </div>
+              {updates && <PickSaid pick={pick} />}
               <p className="visually-hidden" role="status">
                 {!front && view.found.length > 0 ? `${appsText(view.found.length)} found` : ''}
               </p>

@@ -3,6 +3,13 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.60.1 (2027-01-01)
+
+- The App Store has *Update all* too: choose *With an update* under **Show**. It updates the apps on that list, so a search or
+  a type narrows it. An app that already updates or waits its turn says so on its tile.
+- *Harbor x is available* in Notifications says *Installing…* while that update runs, instead of a second *Install now*. The
+  notification leaves once that version runs, or when a newer one is out. Before, it stayed until you removed it.
+
 ## 0.60.0 (2027-01-01)
 
 - Harbor can install a file server: an app may now open a fixed TCP port, such as the one of network folders (SMB). The

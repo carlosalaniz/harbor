@@ -74,6 +74,7 @@ function HarborUpdate({ c }: { c: Console }) {
       setSt(await api.selfUpdateApply(anyway));
       expectRestart('update');
       setWatching(true);
+      void c.refresh(); // the other pages know at once that it runs
     } catch (e) {
       setCuts(cutsAnApp(e));
       setMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
@@ -150,7 +151,7 @@ function HarborUpdate({ c }: { c: Console }) {
           )}
         </li>
       )}
-      {confirm && st.latest && (
+      {confirm && !running && st.latest && (
         <Dialog title={`Update Harbor to ${st.latest.version}?`} onClose={() => setConfirm(false)}>
           <p>Harbor downloads the release from GitHub, verifies its checksum, installs it and restarts. Your apps keep running; the console is unavailable for about a minute. The database is migrated automatically.</p>
           <div className="row end">

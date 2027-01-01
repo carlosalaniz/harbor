@@ -27,3 +27,10 @@ export function updateLine(a: Applying, current: string): UpdateLine {
       return assertNever(a.state, 'update state');
   }
 }
+
+/** Said in place of "Install now"; null = the update can be started (again, after one that failed). */
+export function installState(u: SelfUpdateStatusDto | undefined): string | null {
+  if (!u) return null;
+  if (u.applying && updateLine(u.applying, u.current).running) return 'Installing…';
+  return !u.available && u.applying?.state === 'succeeded' && u.applying.version === u.current ? 'Installed' : null;
+}

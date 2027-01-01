@@ -1955,12 +1955,28 @@ test('decision 164: a notification brings its own button — Harbor X is availab
       ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ unread: 1, items: [{ id: 'n-e2e', createdAt: new Date().toISOString(), kind: 'harbor-update', severity: 'info', title: 'Harbor 9.9.9 is available', body: 'Apps keep running.', instanceId: null, read: false, link: '#/settings', actions: [{ label: 'Install now', do: 'update-harbor', route: null }] }] }) })
       : route.continue(),
   );
+  // an earlier test started an update that the fake machine never finishes: this one says itself whether one runs
+  let applying: object | null = null;
+  await page.route('**/v1/system', async (route) => {
+    const res = await route.fetch();
+    const sys = (await res.json()) as { update: Record<string, unknown> };
+    await route.fulfill({ response: res, json: { ...sys, update: { ...sys.update, available: true, applying } } });
+  });
   await login(page);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Notifications.*1 unread$/ }).click();
   await page.getByRole('button', { name: 'Install now: Harbor 9.9.9 is available' }).click();
   await expect(page).toHaveURL(/#\/settings\/overview$/);
   await expect(page.getByRole('dialog')).toContainText('verifies its checksum', { timeout: 15_000 });
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+  // while that update runs, the row says so and has nothing to press
+  applying = { version: '9.9.9', state: 'downloading', message: 'downloading', at: new Date().toISOString() };
+  await page.reload(); // asks Harbor again at once
+  await login(page);
+  await page.goto('/#/notifications');
+  const note = page.getByRole('listitem').filter({ hasText: 'Harbor 9.9.9 is available' });
+  await expect(note.getByText('Installing…', { exact: true })).toBeVisible();
+  await expect(note.getByRole('button', { name: /^Install now/ })).toHaveCount(0);
+  await page.unroute('**/v1/system');
   await page.unroute('**/v1/notifications');
 });
 
@@ -2040,6 +2056,49 @@ test('Update selected: tick apps in Notifications or in the updates of Home, and
   await page.getByRole('button', { name: /^3 updates/ }).click();
   await page.getByRole('button', { name: 'Update all apps', exact: true }).click();
   await expect.poll(() => asked).toEqual([[id(0), id(2)], [id(1)], [id(0), id(1), id(2)]]);
+});
+
+test('App Store → With an update: Update all updates the apps on the list; each tile says when its app updates or waits', async ({ page }) => {
+  const apps = ['memos', 'freshrss', 'n8n', 'jellyfin'];
+  const id = (n: number) => `00000000-0000-4000-8000-00000000001${n}`;
+  const now = new Date().toISOString();
+  await page.route('**/v1/instances', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const like = ((await res.json()) as { items: Record<string, unknown>[] }).items.find((i) => i['installState'] === 'installed')!;
+    // jellyfin is up to date
+    const items = apps.map((packageId, n) => ({ ...like, id: id(n), packageId, packageName: packageId, name: packageId, displayName: null, links: [], hiddenFromHome: false, installState: 'installed', updateAvailable: n === 3 ? null : { revision: '99', version: null, releaseNotes: null }, updateAfterBackup: null }));
+    await route.fulfill({ response: res, json: { items } });
+  });
+  let active: object[] = [];
+  await page.route(/\/v1\/operations(\?|$)/, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { active, recent: [] } }) : route.fallback()));
+  const asked: string[][] = [];
+  await page.route('**/v1/updates/apply-all', async (route) => {
+    const ids = (route.request().postDataJSON() as { instanceIds: string[] }).instanceIds;
+    asked.push(ids);
+    active = ids.slice(0, 2).map((i, n) => ({ id: `op-store-${n}`, instanceId: i, instanceName: i, kind: 'update', actor: 'admin', state: n ? 'queued' : 'applying', phase: n ? 'queued' : 'pulling', createdAt: now, startedAt: n ? null : now, finishedAt: null, queuedAction: false, cancellable: n > 0, result: null, error: null, events: [] }));
+    await route.fulfill({ json: { started: [], backingUp: [], skipped: [{ instanceId: id(2), name: 'n8n', reason: 'it asks for a new permission' }] } });
+  });
+  await login(page);
+  await page.goto('/#/store');
+  const all = page.getByRole('button', { name: 'Update all apps', exact: true });
+  await expect(page.getByRole('heading', { name: /^All apps/ })).toBeVisible();
+  await expect(all).toHaveCount(0); // only on the list of apps with an update
+  await page.getByRole('group', { name: 'Show' }).getByRole('radio', { name: 'With an update' }).check();
+  const tiles = page.getByRole('list', { name: 'Apps', exact: true }).getByRole('listitem');
+  await expect(tiles).toHaveCount(3);
+  await all.click();
+  await expect(page.getByText('Not updated: n8n (it asks for a new permission).')).toBeVisible();
+  await expect(tiles.filter({ hasText: 'Memos' }).locator('.store-state')).toHaveText('Updating…');
+  await expect(tiles.filter({ hasText: 'FreshRSS' }).locator('.store-state')).toHaveText('Update waiting');
+  await expect(tiles.filter({ hasText: 'n8n' }).locator('.store-state')).toHaveText('Update');
+  await expect(all).toHaveCount(0); // one left: its own page updates it
+  expect(asked).toEqual([[id(0), id(1), id(2)]]);
+  // a search narrows what Update all does
+  active = [];
+  await page.getByRole('searchbox', { name: 'Find an app' }).fill('memos');
+  await expect(tiles).toHaveCount(1);
+  await expect(all).toHaveCount(0);
 });
 
 test('Notifications: new ones first, then the earlier ones; read, clear one, clear all, and the way to messages on a phone', async ({ page }) => {
