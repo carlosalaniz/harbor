@@ -1,4 +1,5 @@
 import type { GpuDto, PlanDto, PlanSettingDto } from '../contracts/api.js';
+import { portReach } from '../contracts/port-text.js';
 import { gpuCardName, gpuProblemText } from '../planner/gpu.js';
 import { formatSettingValue } from '../planner/settings.js';
 
@@ -32,7 +33,7 @@ export function planSummary(p: PlanDto): string {
   for (const c of p.changes) lines.push(`  - ${c}`);
   if (p.kind === 'install') lines.push(encryptionLine(p.location));
   if (p.endpoints.length) lines.push('  Endpoints: ' + p.endpoints.map((e) => `${e.id}=${e.browserUrl}`).join(', '));
-  for (const x of p.ports ?? []) lines.push(`  Port:      ${x.protocol.toUpperCase()} ${x.hostPort} on every network (${x.purpose}); forward it on your router to reach it from outside`);
+  for (const x of p.ports ?? []) lines.push(`  Port:      ${x.protocol.toUpperCase()} ${x.hostPort} on every network (${x.purpose}). ${portReach(x)}`);
   for (const x of p.permissions ?? []) lines.push(`  Permission: ${x.service}: ${x.label}`);
   if (p.gpu) lines.push(`  GPU:       ${gpuFact(p.gpu)}`);
   if (p.storage.length) lines.push('  Storage:   ' + p.storage.map((s) => `${s.volumeName} (${s.state})`).join(', '));

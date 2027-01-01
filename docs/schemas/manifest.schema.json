@@ -359,7 +359,7 @@
       }
     },
     "ports": {
-      "description": "Fixed ports on every network of the machine, for a VPN server. Needs multiInstance: false. minHarbor 0.29.0.",
+      "description": "Fixed ports on every network of the machine, for a VPN server or a file server. Needs multiInstance: false. minHarbor 0.29.0.",
       "type": "object",
       "minProperties": 1,
       "maxProperties": 8,
@@ -396,9 +396,10 @@
             "maximum": 65535
           },
           "protocol": {
-            "description": "Always udp.",
+            "description": "udp; or tcp, for a server that is not a web page (minHarbor 0.60.0).",
             "enum": [
-              "udp"
+              "udp",
+              "tcp"
             ]
           },
           "purpose": {

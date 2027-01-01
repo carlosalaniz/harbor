@@ -1,6 +1,7 @@
 // Decision 163: fixed UDP ports and the permissions a VPN server needs. The operator accepts the permissions
 // when approving; nothing that submits on its own (update-all, auto-update) can accept them.
 import { createSocket, type Socket } from 'node:dgram';
+import { createServer } from 'node:net';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import type { InstanceSummary, PackageImportResultDto, PlanDto } from '../../src
 import { writeZip } from '../../src/packages/zip.js';
 import { BROWSER_SANDBOX_PROFILE } from '../../src/planner/seccomp.js';
 import { FakeKernelProvider } from '../../src/system/kernel.js';
+import { lanBoundPorts } from '../../src/system/lan-https.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -116,6 +118,28 @@ describe('fixed UDP ports and permissions (decision 163)', () => {
     } finally {
       await new Promise<void>((r) => sock.close(() => r()));
     }
+  });
+
+  it('decision 369: a fixed TCP port — the plan says to keep it off the router, and it is neither a web page nor "open at home"', async () => {
+    const tcp = (id: string, p: number) =>
+      h.api.expect<PackageImportResultDto>(201, 'POST', '/v1/packages', { fileName: `${id}.zip`, dataUrl: `data:application/zip;base64,${writeZip({ 'manifest.yaml': manifest(id, '1', p, ['net-admin']).replace('protocol: udp', 'protocol: tcp').replace('VPN tunnels', 'Folders (SMB)').replace(/permissions:\n.*\n/, ''), 'compose.yaml': COMPOSE }, { folder: id }).toString('base64')}` });
+    const held = await freeUdpPort();
+    const srv = createServer();
+    await new Promise<void>((r) => srv.listen(held, '0.0.0.0', () => r()));
+    await tcp('files', held);
+    const e = await h.api.expectError(409, 'PORT_CONFLICT', 'POST', '/v1/plans', { kind: 'install', packageId: 'files' });
+    expect(e.error.message).toContain(`TCP port ${held}`);
+    await new Promise<void>((r) => srv.close(() => r()));
+    const plan = await h.api.plan({ kind: 'install', packageId: 'files' });
+    expect(plan.ports).toMatchObject([{ protocol: 'tcp', hostPort: held }]);
+    expect(plan.changes.join('\n')).toContain(`Do not forward TCP ${held} on your router`);
+    const ok = await submit(plan.id);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(202);
+    expect((await h.api.waitOperation(ok.body.operationId)).state).toBe('succeeded');
+    const inst = await byName(plan.name);
+    const runtime = parseYaml(readFileSync(path.join(h.stateDir, 'instances', inst.id, 'runtime', 'compose.yaml'), 'utf8'));
+    expect(runtime.services.web.ports).toContainEqual({ target: 51820, published: String(held), host_ip: '0.0.0.0', protocol: 'tcp', mode: 'host' });
+    expect([...lanBoundPorts(h.stateDir, inst.id)]).not.toContain(held);
   });
 
   it('an update that adds a permission asks only for the new one and never applies by itself', async () => {

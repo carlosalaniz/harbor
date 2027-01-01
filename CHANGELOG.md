@@ -3,6 +3,12 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.60.0 (2027-01-01)
+
+- Harbor can install a file server: an app may now open a fixed TCP port, such as the one of network folders (SMB). The
+  review names the port and says to keep it off your router. First app that uses it: **Network Drive**, with folders,
+  people, passwords and size limits, for Finder, File Explorer and the Files app of a phone.
+
 ## 0.59.6 (2027-01-01)
 
 - Space settings has a new row, *Addresses*, when the apps of a space talk to each other: every app with the address the

@@ -1,3 +1,4 @@
+import { portReach } from '../../../../src/contracts/port-text';
 import { useState } from 'react';
 import type { ExposureDto, InstanceSummary, TailnetAllDto } from '../../../../src/contracts/api';
 import { homeUrlOf, onTailscale } from '../app-rows';
@@ -142,7 +143,7 @@ export function OpenPage({ inst, name, exposures, tailnet, busy, onBack, onClose
       {inst.ports.length > 0 && (
         <RowGroup title="Open ports">
           {inst.ports.map((x) => (
-            <InfoRow key={x.id} label={`${x.protocol.toUpperCase()} ${x.hostPort}`} sub={`${x.purpose} · open on every network of this machine; to reach it from outside, forward ${x.protocol.toUpperCase()} ${x.hostPort} on your router to this machine`} />
+            <InfoRow key={x.id} label={`${x.protocol.toUpperCase()} ${x.hostPort}`} sub={`${x.purpose} · open on every network of this machine. ${portReach(x)}.`} />
           ))}
         </RowGroup>
       )}

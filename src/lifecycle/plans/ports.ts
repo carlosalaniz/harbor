@@ -1,4 +1,5 @@
 import type { FixedPortDto } from '../../contracts/api.js';
+import { portReach } from '../../contracts/port-text.js';
 import type { Manifest, ManifestPermission, LoadedPackage } from '../../contracts/types.js';
 import { fixedPortsOf, PERMISSION_LABEL } from '../../planner/permissions.js';
 import { HarborError } from '../../errors.js';
@@ -89,8 +90,9 @@ export async function checkFixedPorts(ctx: Ctx, manifest: Manifest, selfId: stri
       const holder = repo.instance(claim.instanceId);
       throw new HarborError('PORT_CONFLICT', `${where}, which ${holder ? `${holder.name}${holder.installState === 'retained' ? ' (removed, data kept)' : ''}` : 'another app'} holds`, { nextAction: holder?.installState === 'retained' ? `Purge ${holder.name} to free the port, or reinstall it instead.` : 'Remove the app that holds it first.' });
     }
-    if (published.includes(p.hostPort) || (ports.udpFree && !(await ports.udpFree(p.hostPort)))) {
-      throw new HarborError('PORT_CONFLICT', `${where}, which something else on this machine already uses`, { nextAction: `Stop whatever listens on ${p.protocol.toUpperCase()} ${p.hostPort} (another VPN server?), then plan again.` });
+    const probe = p.protocol === 'udp' ? ports.udpFree : ports.tcpFree;
+    if (published.includes(p.hostPort) || (probe && !(await probe(p.hostPort)))) {
+      throw new HarborError('PORT_CONFLICT', `${where}, which something else on this machine already uses`, { nextAction: `Stop whatever listens on ${p.protocol.toUpperCase()} ${p.hostPort} (${p.protocol === 'udp' ? 'another VPN server?' : p.hostPort === 445 ? 'a file server such as Samba?' : 'another server?'}), then plan again.` });
     }
   }
   return wanted;
@@ -99,7 +101,7 @@ export async function checkFixedPorts(ctx: Ctx, manifest: Manifest, selfId: stri
 // plan lines for fixed ports and permissions (decision 163)
 export function fixedPortChanges(ports: FixedPortDto[], perms: { service: string; permission: ManifestPermission }[]): string[] {
   return [
-    ...ports.map((p) => `Open ${p.protocol.toUpperCase()} port ${p.hostPort} on every network of this machine for ${p.purpose} (-> ${p.service}:${p.containerPort}); to reach it from the internet, forward ${p.protocol.toUpperCase()} ${p.hostPort} on your router to this machine`),
+    ...ports.map((p) => `Open ${p.protocol.toUpperCase()} port ${p.hostPort} on every network of this machine for ${p.purpose} (-> ${p.service}:${p.containerPort}). ${portReach(p)}`),
     ...perms.map((p) => `Allow ${p.service}: ${PERMISSION_LABEL[p.permission]}`),
   ];
 }

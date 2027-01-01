@@ -41,11 +41,11 @@ export interface EndpointDto {
   primary: PrimaryExposure;
 }
 
-// Decision 163: a fixed host port published on every interface (a VPN tunnel port); no URL, no proxy
+// Decision 163: a fixed host port published on every interface (a VPN tunnel, a file server); no URL, no proxy
 export interface FixedPortDto {
   id: string;
   service: string;
-  protocol: 'udp';
+  protocol: 'udp' | 'tcp'; // tcp: decision 369
   hostPort: number;
   containerPort: number;
   purpose: string;

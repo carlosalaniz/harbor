@@ -22,6 +22,8 @@ interface FakeContainer extends ContainerInfo {
   // what Compose's config hash covers: a change recreates the container on the next `up` (decision 171)
   configHash?: string;
   resources?: ContainerResources;
+  // fixed TCP ports of the app (decision 369): no web page answers there
+  fixedPorts?: number[];
 }
 
 export interface FakeDockerState {
@@ -345,6 +347,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
     if (this.behaviour.failUp) throw new ComposeError(`docker compose up failed: ${this.behaviour.failUp}`, { command: ['up'], exitCode: 1, stderrTail: this.behaviour.failUp, timedOut: false });
     const text = readFileSync(inv.file, 'utf8').replace(/\$\$/g, '$');
     const doc = parseYaml(text) as {
+      'x-harbor'?: { fixedPorts?: number[] };
       services: Record<string, { image: string; labels?: Record<string, string>; ports?: { target: number; published: string; host_ip: string; protocol?: string }[]; volumes?: { source: string }[]; environment?: Record<string, string>; networks?: string[] | Record<string, { aliases?: string[] } | null>; cpu_shares?: number; cpus?: number; mem_limit?: string }>;
       volumes?: Record<string, { name?: string; external?: boolean }>;
       networks?: Record<string, { name?: string; labels?: Record<string, string>; external?: boolean; ipam?: { config?: { subnet?: string }[] } }>;
@@ -404,6 +407,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
         this.containers.set(c.id, c);
         net.containerIds.push(c.id);
       }
+      c.fixedPorts = doc['x-harbor']?.fixedPorts ?? [];
       // Compose recreates a container whose configuration changed; the fake keeps its id and syncs in place
       // (image and published ports included: a running one gives its old ports back first, like a recreate does).
       if (recreate) {
@@ -488,7 +492,7 @@ export class FakeDocker implements DockerAdapter, ComposeRunner {
   // --- fake app listeners
   private async listen(c: FakeContainer): Promise<void> {
     for (const p of c.ports) {
-      if (p.protocol === 'udp') continue; // a fixed UDP port (decision 163) has no HTTP listener to fake
+      if (p.protocol === 'udp' || c.fixedPorts?.includes(p.hostPort)) continue; // a fixed port (decisions 163, 369) has no HTTP listener to fake
       // the fake always binds loopback (LAN mode renders 0.0.0.0 but tests must not open the machine)
       const server = createServer((req, res) => {
         const verdict = this.behaviour.respond?.(c.service, req.url ?? '/') ?? 200;

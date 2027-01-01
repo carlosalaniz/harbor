@@ -4,6 +4,7 @@ import { resolveInstance } from '../args.js';
 import type { CliDeps } from '../context.js';
 import { encryptedCell, internetText, limitsText, table } from '../text.js';
 import type { InstanceDetail, InstanceSummary, LinkDto } from '../../contracts/api.js';
+import { portReach } from '../../contracts/port-text.js';
 import { gpuStatusLine } from '../../planner/gpu.js';
 
 export function registerApps(program: Command, { client, out }: CliDeps): void {
@@ -33,7 +34,7 @@ export function registerApps(program: Command, { client, out }: CliDeps): void {
           d.home ? `  encrypted: yes — sealed at ${d.home.path} (${d.home.state}${d.home.defaultKey ? ', Harbor\'s own key' : ', own passphrase'})` : '  encrypted: no — plain Docker volumes (readable on disk, starts on its own after a reboot); encrypt it with: harbor seal ' + d.name,
           ...(d.home?.notEncrypted ? [`  NOT encrypted: ${d.home.notEncrypted.join(', ')} (in a plain Docker volume, in no backup); move it in with: harbor seal ${d.name}`] : []),
           ...d.endpoints.map((e) => `  endpoint ${e.id} (container port ${e.containerPort}, primary ${e.primary}): loopback ${e.urls.loopback}${e.urls.tailnet ? `, tailnet ${e.urls.tailnet}` : ''}${e.urls.public ? `, public ${e.urls.public}` : ''}`),
-          ...(d.ports ?? []).map((x) => `  port ${x.id}: ${x.protocol.toUpperCase()} ${x.hostPort} on every network -> ${x.service}:${x.containerPort} (${x.purpose}); forward it on your router to reach it from outside`),
+          ...(d.ports ?? []).map((x) => `  port ${x.id}: ${x.protocol.toUpperCase()} ${x.hostPort} on every network -> ${x.service}:${x.containerPort} (${x.purpose}). ${portReach(x)}`),
           ...(d.gpu ? [`  graphics card: ${gpuStatusLine(d.gpu)}`] : []),
           `  internet: ${internetText(d.internet)}`,
           ...(d.limits ? [`  limits: ${limitsText(d.limits)}`] : []),

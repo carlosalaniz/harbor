@@ -1,3 +1,4 @@
+import { portReach } from '../../../src/contracts/port-text';
 import type { ReactNode } from 'react';
 import type { PlanDto } from '../../../src/contracts/api';
 import { endpointUrlHere } from './components';
@@ -18,7 +19,7 @@ export function Facts({ plan, children }: { plan: PlanDto; children?: ReactNode 
     reach && first && <InfoRow key="reach" label="Who can open it" sub={<span className="url">{endpointUrlHere(first)}</span>} value={reach} />,
     plan.location && <InfoRow key="place" label="Where it lives" sub="Encrypted" value={plan.location.onDrive ? 'Your drive' : 'This machine'} />,
     !plan.location && plan.kind === 'install' && <InfoRow key="plain" label="Not encrypted" warn sub="Its data is in plain Docker volumes" />,
-    ...plan.ports.map((x) => <InfoRow key={`port-${x.id}`} label={`Port ${x.hostPort}, on every network`} sub={`${x.protocol.toUpperCase()} · ${x.purpose}. To reach it from outside, forward this port on your router to this machine.`} />),
+    ...plan.ports.map((x) => <InfoRow key={`port-${x.id}`} label={`Port ${x.hostPort}, on every network`} sub={`${x.protocol.toUpperCase()} · ${x.purpose}. ${portReach(x)}.`} />),
     // only where the data is what the change is about; an update names what it adds in a row below
     ...(ABOUT_DATA.has(plan.kind) ? plan.storage : []).map((s) => (
       <InfoRow

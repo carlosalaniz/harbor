@@ -695,11 +695,12 @@ function runtimeBinding(stateDir: string, instanceId: string): { ports: Set<numb
   const ports = new Set<number>();
   let access: RuntimeLanAccess = 'loopback';
   try {
-    const doc = parseYaml(readFileSync(file, 'utf8')) as { 'x-harbor'?: { lanAccess?: string }; services?: Record<string, { ports?: { published?: string | number; host_ip?: string; protocol?: string }[] }> };
+    const doc = parseYaml(readFileSync(file, 'utf8')) as { 'x-harbor'?: { lanAccess?: string; fixedPorts?: number[] }; services?: Record<string, { ports?: { published?: string | number; host_ip?: string; protocol?: string }[] }> };
     const relay = doc['x-harbor']?.lanAccess === 'relay';
+    const fixed = new Set(doc['x-harbor']?.fixedPorts ?? []);
     for (const svc of Object.values(doc.services ?? {}))
       for (const p of svc.ports ?? []) {
-        if ((p.protocol ?? 'tcp') !== 'tcp') continue;
+        if ((p.protocol ?? 'tcp') !== 'tcp' || fixed.has(Number(p.published))) continue;
         if (p.host_ip === '0.0.0.0') {
           ports.add(Number(p.published));
           access = 'lan';

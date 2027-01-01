@@ -34,7 +34,7 @@ describe('GitHub workflows', () => {
 
   it('only the publish job may write releases, and only the image jobs may push packages', () => {
     const writes = files.flatMap((f) => Object.entries(load(f).jobs).flatMap(([job, j]) => Object.entries(j.permissions ?? {}).filter(([, v]) => v === 'write').map(([k]) => `${f} ${job} ${k}`)));
-    expect(writes.sort()).toEqual(['hidemytraffic-image.yml image packages', 'idrive-image.yml image packages', 'ip-lookup-image.yml image packages', 'release.yml publish contents']);
+    expect(writes.sort()).toEqual(['hidemytraffic-image.yml image packages', 'idrive-image.yml image packages', 'ip-lookup-image.yml image packages', 'network-drive-image.yml image packages', 'release.yml publish contents']);
   });
 
   it('the signing key is in one step of the sign job, which installs and builds nothing', () => {

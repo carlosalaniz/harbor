@@ -247,6 +247,10 @@ describe('ports and permissions (decision 163)', () => {
     expect(manifest.ports?.['vpn']).toEqual({ service: 'web', containerPort: 51820, hostPort: 51820, protocol: 'udp', purpose: 'WireGuard tunnels' });
     expect(manifest.permissions?.['web']).toEqual(['net-admin', 'tun', 'ip-forwarding']);
   });
+  it('accepts a fixed TCP port (decision 369)', () => {
+    const { manifest } = full(single + PORTS.replace('protocol: udp', 'protocol: tcp').replaceAll('51820', '445'), MINIMAL_COMPOSE);
+    expect(manifest.ports?.['vpn']).toMatchObject({ hostPort: 445, containerPort: 445, protocol: 'tcp' });
+  });
   it('refuses a fixed port on a multi-instance app (two copies cannot share it)', () => {
     expectCode(() => full(MINIMAL_MANIFEST + PORTS, MINIMAL_COMPOSE), 'INVALID_PACKAGE', /multiInstance/);
   });

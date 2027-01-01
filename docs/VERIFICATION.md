@@ -1372,6 +1372,19 @@ GitHub CI on `d32c980` (run 42522472755, Ubuntu runner, fake Docker): lint, type
 | Live, the test machine self-updated 0.41.1 → 0.44.0, 2026-11-11 | a test package (`_harbor-probe._tcp`, Excalidraw image, installed `--unencrypted --no-tailnet`): after install the Mac's `dns-sd -L` resolves it at `test-machine.local:18086` with TXT `path=/ app=announce-test harbor=1 scheme=http`, the child runs as `harbor`; stop removes it (no avahi-publish left); start shows *Add* and remove shows *Rmv* on the Mac's `dns-sd -B` within a second. **Found:** avahi-publish writes "Established under name …" to stderr, so 0.44.0's app page stayed on *Announcing…*; fixed in 0.44.1 (the unit test now writes to stderr and fails on 0.44.0's code). |
 | Live, the test machine self-updated 0.44.0 → 0.44.1, 2026-11-11 | the same package: `harbor list --json` shows `announce: [{state: announced, name: Announce test}]`, the daemon logs `announced _harbor-probe._tcp …`, the Mac resolves it with the same TXT records; purge leaves no avahi-publish child. Every other app on the test machine came back running and healthy after both updates. |
 
+## 0.60.0 (decision 369)
+
+| Check | Result |
+|---|---|
+| `tests/unit/fixed-ports.test.ts` | who listens on a TCP port is read from the kernel's list (IPv4 and IPv6, listeners only); a port something holds and a free one; the wording of a UDP and of a TCP port |
+| `tests/integration/permissions.test.ts` | an app with a fixed TCP port: a port in use is refused, the plan names the port and says not to forward it, the installed app publishes it on every interface, and it is not counted as a web page open at home |
+| `images/network-drive/test.mjs` | names, people, access, limits and the Samba configuration, without Samba |
+| `images/network-drive/test-live.sh`, Docker Desktop on macOS, and an x86-64 Linux server; on macOS also with the `no-new-privileges` Harbor sets | a real Samba 4.23.15 in the image as shipped, 45 checks: a person writes, one who may only open does not, a wrong password and no name are refused; the limit is the size of the disk; past it no new data, while read, rename and delete work; room again after deleting; rename and delete of a folder; a person switched off, on and removed; a folder that was on the disk keeps its files and its owner; a new folder with the name of a full one that was deleted takes files; the same after a restart |
+| By hand, macOS 26, Finder and `mount_smbfs` | the app's pages made the person and a folder of 200 MB. Finder copied 60 and 120 MB; a third file of 120 MB was refused in one run (error -43, which does not name the reason) and went in when copied right behind the others in the next. Past the margin the Mac ejected the drive; connected again, writing was refused and deleting worked, and 12 s after making room files went in |
+| Local gate, macOS, Node 24.12.0 | lint, typecheck, unit 2,034 + 2 skipped, integration 798 + 4 live-Docker skipped, build + e2e 124, catalog verify/hash and `openapi --check` all pass |
+| Live, a physical x86-64 test server, 2027-01-01 | updated to this build from a local archive; the daemon answers and the 17 running containers are the same as before |
+| Not run | installing Network Drive through Harbor on a real server; Windows, phones, Time Machine |
+
 ## 0.59.5 (decision 368)
 
 | Check | Result |
