@@ -1,10 +1,11 @@
 import { Fragment, useState } from 'react';
 import type { CatalogItemDto, InstanceDetail, InstanceSummary, OperationDto } from '../../../../src/contracts/api';
 import { api } from '../../api';
-import { EventList, Dialog, InstanceIcon, Copy, appLabel } from '../components';
+import { EventList, Dialog, InstanceIcon, appLabel } from '../components';
 import { CheckPassphrasePanel, MovePanel, PassphrasePanel, RevealSecretsDialog, linkCandidates } from '../dialogs';
 import { fmtBytes, fmtTime, updateLine } from '../format';
 import { InfoRow, RowGroup, SwitchRow } from '../rows';
+import { AppAddresses } from '../space-addresses';
 import { useSpaceMove, spaceOf } from '../space-move';
 import { NewSpaceDialog } from '../Spaces';
 import { SpaceWindow } from '../SpaceWindow';
@@ -236,9 +237,6 @@ export function SpacePage({ c, inst, name, onBack }: PageProps & { c: Console; n
   const space = spaceOf(spaces, inst.id);
   const me = space?.apps.find((a) => a.instanceId === inst.id);
   const others = (space?.apps ?? []).flatMap((a) => (a.instanceId === inst.id ? [] : (c.data.instances.find((i) => i.id === a.instanceId) ?? [])));
-  // one address up front (the app's own name, else its first one); the rest (often the same container) folded away
-  const main = me?.addresses.find((a) => a.main) ?? me?.addresses[0] ?? null;
-  const more = (me?.addresses ?? []).filter((a) => a !== main);
   const choice = (id: string | null, label: string, sub: string) => (
     <li key={id ?? 'none'}>
       <label className="set-row switch-row">
@@ -289,25 +287,10 @@ export function SpacePage({ c, inst, name, onBack }: PageProps & { c: Console; n
               ))}
             </ul>
           )}
-          {main && (
+          {me && me.addresses.length > 0 && (
             <>
               <p className="muted small">They reach {name} at</p>
-              <div className="space-address">
-                <code>{main.address}</code>
-                <Copy text={main.address} />
-              </div>
-              {more.length > 0 && (
-                <details className="space-more">
-                  <summary className="muted small">Other names ({more.length})</summary>
-                  {more.map((a) => (
-                    <div className="space-address quiet" key={a.alias}>
-                      <code>{a.address}</code>
-                      <span className="muted small">service {a.service}</span>
-                      <Copy text={a.address} />
-                    </div>
-                  ))}
-                </details>
-              )}
+              <AppAddresses app={me} />
             </>
           )}
           {space.conflicts.length > 0 && <p className="muted small">Left out: {space.conflicts.join('; ')}</p>}

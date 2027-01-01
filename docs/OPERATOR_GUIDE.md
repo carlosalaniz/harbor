@@ -1177,8 +1177,9 @@ above the rows, with the button that settles it. Amber words ask for your attent
 - A space is **grouping only** unless you turn on **Talk to each other** in its settings (for a new space: *Share a network*, under *Advanced*). Then every service of every app in the space
   joins one private network (no internet route, nothing published) and the apps reach each other by name:
   `<app>` for the app's main page and `<app>-<service>` for each of its services, e.g. `http://erpnext:8080`,
-  `erpnext-db`. The app's settings (*Space*) show its main name with its port (other names fold under *Other names*), ready to paste into the other
-  app (Open WebUI → its MCP server URL). Ports are the app's own ports inside its container, not the ones on
+  `erpnext-db`. **Space settings → Addresses** lists every app of the space with its address and a copy button (other
+  names fold under *Other names*), ready to paste into the other app (Open WebUI → its MCP server URL). The app's own
+  settings (*Space*) show the same address. Ports are the app's own ports inside its container, not the ones on
   this machine.
 - **Sharing is not isolated, on purpose.** Every service, databases included, can reach every other one, and
   Harbor's app login does not apply between them (each app's own login still does). Harbor shows this

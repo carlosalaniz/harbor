@@ -3,6 +3,11 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.59.6 (2027-01-01)
+
+- Space settings has a new row, *Addresses*, when the apps of a space talk to each other: every app with the address the
+  others use to reach it, and a copy button. Before, each address was only in the settings of its own app.
+
 ## 0.59.5 (2026-12-31)
 
 - Update several apps in one go: tick them in Notifications or in the list of updates on Home, then *Update selected*. The

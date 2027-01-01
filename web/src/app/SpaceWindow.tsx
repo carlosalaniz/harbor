@@ -4,6 +4,7 @@ import { ApiError, api, type SpaceChange } from '../api';
 import { appLabel, Dialog, InstanceIcon } from './components';
 import { INTERNET_CHOICES, internetLabel } from './internet-text';
 import { ChoiceRows, GoRow, RowGroup, SwitchRow } from './rows';
+import { AddressesPage } from './space-addresses';
 import { asksFirst, confirmsOf, joinsNetwork, nowSays } from './space-effect';
 import { nameTaken } from './space-pick';
 import { EffectText, SharedWarning, SpaceAppPicker } from './Spaces';
@@ -14,7 +15,7 @@ import { PageWindow } from './window';
 // Nothing here has a plan: a space is saved at once. So every page asks the server first what the change does
 // (POST /v1/spaces/preview), says it, and its button is the yes.
 
-export type SpacePage = 'name' | 'apps' | 'talk' | 'internet' | 'tailnet' | 'out' | 'delete';
+export type SpacePage = 'name' | 'apps' | 'talk' | 'addresses' | 'internet' | 'tailnet' | 'out' | 'delete';
 type Change = SpaceChange | { remove: true };
 
 const said = (e: unknown) => (e instanceof ApiError && e.nextAction ? `${e.message}. ${e.nextAction}` : e instanceof Error ? e.message : String(e)).replace(/\.\./g, '.');
@@ -237,10 +238,12 @@ export function SpaceWindow({ c, space, from, start = null, onBack, onClose }: {
       case 'talk':
         return (
           <Dialog title="Talk to each other" onClose={back}>
-            <p className="window-lead muted">The apps reach each other by name; the settings of each app show its addresses.</p>
+            <p className="window-lead muted">The apps reach each other by name; once this is on, Space settings lists the address of each app under Addresses.</p>
             <Decide c={c} space={space} change={{ shared: true }} action="Let these apps talk to each other" onDone={back} onCancel={back} />
           </Dialog>
         );
+      case 'addresses':
+        return <AddressesPage space={space} apps={apps} label={label} onBack={back} />;
       case 'out':
         return (
           out && (
@@ -308,6 +311,7 @@ export function SpaceWindow({ c, space, from, start = null, onBack, onClose }: {
           </section>
           <RowGroup title="Connection for all apps in this space">
             <SwitchRow label="Talk to each other" name="Talk to each other" sub={space.shared ? 'On: the apps share one network, databases included' : 'Off: each app stays on its own network'} checked={space.shared} disabled={busy} onChange={(on) => (on ? setPage('talk') : void atOnce({ shared: false }, () => undefined))} />
+            {space.shared && <GoRow label="Addresses" sub="What these apps use to reach each other" id="addresses" onGo={() => setPage('addresses')} />}
             <GoRow label="Way out to the internet" value={space.internet ? internetLabel(space.internet) : 'Each app chooses'} id="internet" onGo={() => setPage('internet')} />
             <GoRow label="Open with Tailscale" value={space.tailnet === null ? 'Each app chooses' : space.tailnet === 'on' ? 'On' : 'Off'} id="tailnet" onGo={() => setPage('tailnet')} />
           </RowGroup>
