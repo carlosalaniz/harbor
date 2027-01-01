@@ -69,7 +69,7 @@ export interface ManifestPort {
   service: string;
   containerPort: number;
   hostPort: number;
-  protocol: 'udp';
+  protocol: 'udp' | 'tcp'; // tcp: Harbor 0.60.0, decision 369
   purpose: string;
 }
 // Decision 179: gpu = this machine's graphics card (Harbor renders the device access from host facts)

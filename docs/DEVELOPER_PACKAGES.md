@@ -237,7 +237,7 @@ ports:                           # optional (Harbor 0.29.0, decision 163; set re
     service: app                 # e.g. a VPN server's tunnel port. Needs multiInstance: false. The plan refuses
     containerPort: 51820         # a port another app holds, something on the machine uses, or one inside
     hostPort: 51820              # Harbor's own range. The console says which port to forward on the router.
-    protocol: udp                # udp only for now
+    protocol: udp                # udp, or tcp (Harbor 0.60.0, decision 369; set release.minHarbor: "0.60.0")
     purpose: WireGuard VPN tunnels   # A release that ADDS a port is accepted like a new permission (0.31.0).
 permissions:                     # optional (0.29.0, decision 163): per service, from this fixed list only.
   app: [net-admin, ip-forwarding]  # net-admin = NET_ADMIN (tunnels, routes, firewall rules); tun = the

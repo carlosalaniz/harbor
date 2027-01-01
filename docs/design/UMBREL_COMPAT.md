@@ -302,7 +302,8 @@ The first slice of §2.2 (raw ports) and §3 (permissions), cut to what VPN serv
 
 - **`ports:`** in the manifest: a fixed UDP host port published on every interface. Its own block (not an
   endpoint scheme), so nothing that assumes HTTP sees it. Single-instance apps only; the plan refuses a port in
-  Harbor's range, held by another app, published by Docker or bound on the host.
+  Harbor's range, held by another app, published by Docker or bound on the host. Since 0.60.0 (decision 369) the port
+  may also be TCP (`protocol: tcp`), for programs that do not speak HTTP, such as the file server of Network Drive.
 - **`permissions:`** per service, from `net-admin`, `tun`, `ip-forwarding` only. Harbor renders `cap_add`,
   `devices` and namespaced `net.*` sysctls itself; compose keeps refusing those keys. The review lists them in
   plain words and Install waits for a checkbox (`--accept-permissions` in the CLI). An update that adds one is

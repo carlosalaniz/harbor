@@ -178,9 +178,8 @@ A contributor asked whether Bitcoin and Ethereum nodes belong in the App Store. 
 time, starting with a pruned Bitcoin Core that opens no inbound port**, which fits today's package format (settings,
 storage on a chosen location, an RPC health path) and needs no engine change. Not built, and not promised:
 
-- **Inbound peer ports** (8333/tcp, 30303 tcp+udp, 9000): manifest `ports:` is UDP-only (decision 163). A `tcp` value
-  would be an optional format addition under the same rules (single instance, accepted in the plan, a plain note that
-  it only matters with a router port-forward). Only once a package needs it.
+- **Inbound peer ports** (8333/tcp, 30303 tcp+udp, 9000): manifest `ports:` takes `tcp` since 0.60.0 (decision 369), one port
+  number per app, tcp or udp: a node that needs 30303 on both would need that lifted.
 - **Hard-fork deadlines**: an Ethereum client that misses a fork release stops following the chain. Ideas: a catalog
   field like `release.updateBy` that raises a notification as the date nears, or auto-update suggested for such
   packages. Needed before an Ethereum execution + consensus pair (a `links:` pair sharing a JWT), not for Bitcoin.

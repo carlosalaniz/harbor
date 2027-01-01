@@ -148,7 +148,7 @@ export const MANIFEST_SCHEMA = {
       },
     },
     // Decision 163: raw ports Harbor publishes on every interface at a fixed host port (no proxy, no URL): a VPN
-    // server's tunnel port. Single-instance apps only; the plan refuses a port already in use.
+    // server's tunnel port, or since 0.60.0 (decision 369) a TCP port such as a file server's. Single-instance apps only; the plan refuses a port already in use.
     ports: {
       type: 'object',
       minProperties: 1,
@@ -162,7 +162,7 @@ export const MANIFEST_SCHEMA = {
           service: idString,
           containerPort: { type: 'integer', minimum: 1, maximum: 65535 },
           hostPort: { type: 'integer', minimum: 1, maximum: 65535 },
-          protocol: { enum: ['udp'] },
+          protocol: { enum: ['udp', 'tcp'] },
           purpose: plainText(120),
         },
       },

@@ -268,7 +268,10 @@ export function renderCompose(input: RenderInput): RenderedCompose {
     networks: { default: { name: defaultNetworkName(identity), driver: 'bridge', labels: { ...labels, [LABELS.kind]: 'network' }, ...(input.subnet ? { ipam: { config: [{ subnet: input.subnet }] } } : {}) } },
   };
   if (Object.keys(volumes).length) model['volumes'] = volumes;
-  if (input.lanRelay) model['x-harbor'] = { lanAccess: 'relay' };
+  // decision 369: a fixed TCP port is open on every interface whatever the LAN setting, so it must not be read back as
+  // "this app is open at home" (src/system/lan-https.ts), nor as a web page to relay
+  const fixedTcp = Object.values(manifest.ports ?? {}).filter((p) => p.protocol === 'tcp').map((p) => p.hostPort).sort((a, b) => a - b);
+  if (input.lanRelay || fixedTcp.length) model['x-harbor'] = { ...(input.lanRelay ? { lanAccess: 'relay' } : {}), ...(fixedTcp.length ? { fixedPorts: fixedTcp } : {}) };
 
   const yaml = yamlStringify(model, { lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE', defaultKeyType: 'PLAIN' });
   return { model, yaml, generatedEnv };

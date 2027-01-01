@@ -1,0 +1,91 @@
+# Builds and pushes ghcr.io/carlosalaniz/harbor-network-drive (the Network Drive app's image, decision 369) for
+# linux/amd64: Harbor runs on x86-64.
+#
+# Push to main: tag = images/network-drive/package.json `version`, pushed once (a published version is never pushed
+# again; the app package pins digests). Run by hand on any other branch: tag = `<version>-<short sha>`, a test build.
+# The job summary prints the digest to pin. Never put ${{ }} of file contents inside a run: script; pass values
+# through env and quote them.
+name: network-drive-image
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'images/network-drive/**'
+      - '.github/workflows/network-drive-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/carlosalaniz/harbor-network-drive
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Test
+        run: node --test images/network-drive/test.mjs
+      - name: Test with a real Samba
+        run: sh images/network-drive/test-live.sh
+      - name: Read package.json
+        id: meta
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          version="$(jq -r .version images/network-drive/package.json)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::images/network-drive/package.json version must be x.y.z"; exit 1; }
+          tag="$version"
+          [[ "$REF" == refs/heads/main ]] || tag="$version-${SHA:0:7}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Is this tag published already?
+        id: exists
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TAG is published already; not pushed again (raise images/network-drive/package.json version)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: steps.exists.outputs.already == 'false'
+      - name: Build and push
+        id: build
+        if: steps.exists.outputs.already == 'false'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: images/network-drive
+          platforms: linux/amd64
+          labels: |
+            org.opencontainers.image.version=${{ steps.meta.outputs.tag }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          push: true
+          provenance: mode=max
+          sbom: true
+      - name: Digest to pin
+        if: steps.exists.outputs.already == 'false'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "pushed \`$IMAGE@$DIGEST\` (tag $TAG)" >> "$GITHUB_STEP_SUMMARY"
