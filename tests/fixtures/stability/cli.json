@@ -183,6 +183,7 @@
   "updates app": {"takes":"<app> <on|off>","options":[]},
   "updates cancel": {"takes":"<app>","options":[]},
   "updates new-apps": {"takes":"[on|off]","options":[]},
+  "updates only": {"takes":"<apps>","options":["--no-wait"]},
   "vpn": {"takes":"","options":[]},
   "vpn every-app": {"takes":"[on|off]","options":[]},
   "vpn remove": {"takes":"","options":["--yes"]},
