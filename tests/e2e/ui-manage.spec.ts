@@ -951,6 +951,25 @@ test('decision 202: spaces — group two apps, share a network only after the wa
   await page.keyboard.press('Escape'); // closes the app's window; the folder under it stays
   await expect(app).toHaveCount(0);
   await expect(group).toBeVisible();
+  // the same addresses for every app at once, right under the switch that shares the network
+  await group.getByRole('button', { name: 'Space settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Space settings', exact: true });
+  await settings.locator('[data-row="addresses"]').click();
+  const cards = settings.getByRole('list', { name: 'Addresses in Productivity', exact: true }).locator('.space-card');
+  await expect(cards).toHaveCount(2);
+  for (const n of [0, 1]) {
+    const address = cards.nth(n).locator('code').first();
+    await expect(address).toHaveText(/^http:\/\/[a-z][a-z0-9-]*:\d+$/);
+    await expect(cards.nth(n).getByRole('button', { name: `Copy ${await address.textContent()}`, exact: true })).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(settings.locator('[data-row="addresses"]')).toBeFocused();
+  // not shared: no addresses to show
+  await settings.getByRole('checkbox', { name: 'Talk to each other', exact: true }).click();
+  await expect(settings.getByRole('checkbox', { name: 'Talk to each other', exact: true })).not.toBeChecked();
+  await expect(settings.locator('[data-row="addresses"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
   // delete: the apps stay installed and go back to the main grid
   await deleteSpace(page, group, 'Productivity');
   await expect(page.getByRole('dialog')).toHaveCount(0);

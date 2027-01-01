@@ -246,7 +246,7 @@ export function NewSpaceDialog({ c, startWith = [], onClose }: { c: Console; sta
             <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
             <span>
               Share a network
-              <span className="muted small block">The apps reach each other by name; each app's settings show its addresses. Off: each app stays on its own network.</span>
+              <span className="muted small block">The apps reach each other by name; Space settings lists their addresses. Off: each app stays on its own network.</span>
             </span>
           </label>
           {shared && (
