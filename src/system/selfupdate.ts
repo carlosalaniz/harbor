@@ -115,6 +115,8 @@ type StatusFile = ApplyStatus & { pid?: number };
 const RUNNING: readonly ApplyStatus['state'][] = ['requested', 'downloading', 'installing'];
 // `systemctl start --no-block` returns while the job may still wait in systemd's queue (is-active: inactive)
 const QUEUE_GRACE_MS = 60_000;
+// how often an update that waits its turn looks whether it may start
+const TURN_MS = 2_000;
 
 export class SelfUpdateService {
   private latestInfo: ReleaseInfo | null = null;
@@ -124,6 +126,11 @@ export class SelfUpdateService {
   // the entry of status.json (version, phase, time) that says "running" while nothing runs
   private cutOff: string | null = null;
   private probing: Promise<void> | null = null;
+  // decision 370: an update asked for while something else runs. In memory, like the queue's own waiting items.
+  private waiting: { actor: string; since: string } | null = null;
+  private turnTimer: NodeJS.Timeout | null = null;
+  /** What has to finish first, in plain words; null = nothing. Set in daemon.ts. */
+  ahead: () => string | null = () => null;
   constructor(
     private readonly current: string,
     private readonly feed: ReleaseFeed | null,
@@ -214,6 +221,7 @@ export class SelfUpdateService {
     const pending = target ? releaseNotReady(target) : null;
     return {
       current: this.current,
+      waiting: this.waiting && target ? { version: target.version, since: this.waiting.since, behind: this.ahead() ?? 'the last change is finishing' } : null,
       latest: latest ? { version: latest.version, publishedAt: latest.publishedAt, notes: latest.notes, url: latest.url } : null,
       // complete (archive, SHA256SUMS, SHA256SUMS.sig): only then is an update offered
       available: Boolean(target && !pending),
@@ -245,12 +253,52 @@ export class SelfUpdateService {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.forget();
   }
-  async apply(actor: string): Promise<SelfUpdateStatusDto> {
+  private forget(): void {
+    if (this.turnTimer) clearInterval(this.turnTimer);
+    this.turnTimer = null;
+    this.waiting = null;
+  }
+  /** Start the update, or let it wait until nothing else runs or waits (`anyway` = now, whatever it cuts short). */
+  async request(actor: string, anyway: boolean): Promise<SelfUpdateStatusDto> {
+    await this.refresh();
+    if (anyway || this.ahead() === null) {
+      this.forget();
+      return this.apply(actor);
+    }
+    const { version } = this.startable();
+    if (!this.waiting) {
+      this.waiting = { actor, since: rfc3339(this.clock.now()) };
+      this.log.info(`self-update to ${version} requested by ${actor}; it waits: ${this.ahead()}`);
+      this.turnTimer = setInterval(() => void this.turn(), TURN_MS);
+      this.turnTimer.unref?.();
+    }
+    return this.status();
+  }
+  cancelWaiting(): SelfUpdateStatusDto {
+    this.forget();
+    return this.status();
+  }
+  private async turn(): Promise<void> {
+    const w = this.waiting;
+    if (!w || this.ahead() !== null) return;
+    const version = this.target()?.version ?? this.current;
+    this.forget();
+    try {
+      await this.apply(w.actor);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.log.warn(`the self-update that waited its turn did not start: ${message}`);
+      // a unit that could not start has written its own line
+      if (!(e instanceof HarborError && (e.code === 'OPERATION_FAILED' || e.code === 'BUSY'))) this.writeApplying({ version, state: 'failed', message: `it waited its turn, then could not start: ${message}`, at: rfc3339(this.clock.now()) });
+    }
+  }
+  // The release an update would install now, or why there is none.
+  private startable(): ReleaseInfo {
     // Decision 168: the console path never downgrades (an older or equal release is "no newer release"), and
     // starts only a complete release: the root step verifies SHA256SUMS.sig with the pinned keys, so one without
     // it is not started at all (the root step would refuse it, after a download).
-    await this.refresh();
     const target = this.target();
     if (!target) throw new HarborError('INVALID_STATE', 'no newer Harbor release is known', { nextAction: 'Check for updates first.' });
     const st = this.status();
@@ -259,7 +307,11 @@ export class SelfUpdateService {
     }
     const pending = releaseNotReady(target);
     if (pending) throw new HarborError('INVALID_STATE', pending, { nextAction: 'Try again in a few minutes.' });
-    const version = target.version;
+    return target;
+  }
+  async apply(actor: string): Promise<SelfUpdateStatusDto> {
+    await this.refresh();
+    const { version } = this.startable();
     this.writeApplying({ version, state: 'requested', message: `requested by ${actor}; downloading ${archiveName(version)}`, at: rfc3339(this.clock.now()) });
     this.log.warn(`self-update to ${version} requested by ${actor}`);
     try {

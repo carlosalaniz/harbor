@@ -3,6 +3,12 @@
 What changed in Harbor, for the people who use it. The newest release is first. To update: Settings → Machine and updates →
 *Update* (before 0.59: Settings → Overview; [how](docs/OPERATOR_GUIDE.md#4e-updating-harbor-itself)). Apps have their own versions and update separately.
 
+## 0.60.2 (2027-01-01)
+
+- An update of Harbor waits its turn: press it while an app is being changed or backed up, and it starts by itself when that
+  is done. It says what it waits for, and *Do not update* forgets it. Before, Harbor refused and you had to come back.
+  In the terminal: `harbor self-update start` waits too, and `harbor self-update cancel` forgets it.
+
 ## 0.60.1 (2027-01-01)
 
 - The App Store has *Update all* too: choose *With an update* under **Show**. It updates the apps on that list, so a search or

@@ -7,6 +7,8 @@ the **tray becomes the queue**, plus `harbor queue` in the CLI. Implemented in 0
 **Supersedes:** the console part of decision 173 for the queueable kinds below (other kinds keep its wait).
 **Keeps:** decision 12 (no replay after interruption), one serial runner, plan → review → approve → operation.
 
+**Beside it:** an update of Harbor itself is no item of this queue; it waits until the queue and the backups are empty (decision 370).
+
 ## 1. What changes for the operator
 
 - No action button is ever disabled because *another* operation runs. Buttons are disabled only for their own

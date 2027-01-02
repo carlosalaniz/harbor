@@ -44,7 +44,8 @@ function HarborUpdate({ c }: { c: Console }) {
         .selfUpdate()
         .then((s) => {
           setSt(s);
-          if (s.applying && !updateLine(s.applying, s.current).running) {
+          if (s.applying && updateLine(s.applying, s.current).running) expectRestart('update');
+          else if (!s.waiting) {
             setWatching(false);
             void c.refresh();
           }
@@ -64,26 +65,37 @@ function HarborUpdate({ c }: { c: Console }) {
       setBusy(false);
     }
   };
-  const [cuts, setCuts] = useState(false); // refused because an app is being changed: offer to go ahead
   const apply = async (anyway = false) => {
     setConfirm(false);
     setBusy(true);
     setMsg(null);
-    setCuts(false);
     try {
-      setSt(await api.selfUpdateApply(anyway));
-      expectRestart('update');
+      const s = await api.selfUpdateApply(anyway);
+      setSt(s);
+      if (!s.waiting) expectRestart('update');
       setWatching(true);
-      void c.refresh(); // the other pages know at once that it runs
+      void c.refresh(); // the other pages know at once that it runs, or waits
     } catch (e) {
-      setCuts(cutsAnApp(e));
       setMsg(e instanceof ApiError ? `${e.message}. ${e.nextAction}` : String(e));
     } finally {
       setBusy(false);
     }
   };
+  const notAfterAll = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setSt(await api.selfUpdateCancel());
+      void c.refresh();
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   if (!st) return null;
-  const line = st.applying ? updateLine(st.applying, st.current) : null;
+  const waiting = st.waiting ?? null;
+  const line = st.applying && !waiting ? updateLine(st.applying, st.current) : null;
   const running = line?.running ?? false;
   const update = st.available && st.latest ? st.latest : null;
   const tone: Dot = running || (!update && !st.error && !st.pending && st.checkedAt) ? 'ok' : update || st.error ? 'warn' : 'off';
@@ -108,13 +120,13 @@ function HarborUpdate({ c }: { c: Console }) {
         <button className="btn small" onClick={() => void check()} disabled={busy || running}>
           Check now
         </button>
-        {update && !running && (
+        {update && !running && !waiting && (
           <button className="btn small primary" onClick={() => setConfirm(true)} disabled={busy}>
             Update Harbor to {update.version}
           </button>
         )}
       </InfoRow>
-      {(update?.notes || line || msg || cuts) && (
+      {(update?.notes || line || msg || waiting) && (
         <li className="row-more">
           {update?.notes && (
             <details>
@@ -144,14 +156,24 @@ function HarborUpdate({ c }: { c: Console }) {
               {msg}
             </p>
           )}
-          {cuts && (
-            <button className="btn danger" disabled={busy} onClick={() => void apply(true)}>
-              Update anyway
-            </button>
+          {waiting && (
+            <>
+              <p className="small" role="status">
+                Harbor {waiting.version} waits: {waiting.behind}. It installs by itself when that is done.
+              </p>
+              <div className="row wrap">
+                <button className="btn small" disabled={busy} onClick={() => void notAfterAll()}>
+                  Do not update
+                </button>
+                <button className="btn small danger" disabled={busy} onClick={() => void apply(true)} title="Cuts short what it waits for">
+                  Update anyway
+                </button>
+              </div>
+            </>
           )}
         </li>
       )}
-      {confirm && !running && st.latest && (
+      {confirm && !running && !waiting && st.latest && (
         <Dialog title={`Update Harbor to ${st.latest.version}?`} onClose={() => setConfirm(false)}>
           <p>Harbor downloads the release from GitHub, verifies its checksum, installs it and restarts. Your apps keep running; the console is unavailable for about a minute. The database is migrated automatically.</p>
           <div className="row end">

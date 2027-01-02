@@ -131,6 +131,12 @@ export class BackupService {
     this.timer = null;
     for (const r of this.runs.values()) zeroKeyFromStage(r.stage);
   }
+  /** What the worker does or has left to do, in plain words; null = nothing (decision 370). */
+  atWork(): string | null {
+    if (!this.working && !this.queue.length) return null;
+    const first = [...this.activity.values()].find((a) => a.phase !== 'queued') ?? [...this.activity.values()][0];
+    return first ? `${first.name} is being backed up` : 'the backups are being checked and cleaned up';
+  }
   // tests: wait until the worker has nothing left
   async drain(): Promise<void> {
     while (this.working || this.queue.length) await this.idle;

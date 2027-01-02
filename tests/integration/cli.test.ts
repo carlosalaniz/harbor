@@ -136,14 +136,18 @@ describe('exit codes and errors', () => {
     expect(h.power.calls).toEqual([]);
   });
 
-  it('while an app is being changed: 3 for a restart, a shutdown and an update of Harbor, unless --anyway', async () => {
+  it('while an app is being changed: 3 for a restart and a shutdown, unless --anyway; an update of Harbor waits', async () => {
     let release = (): void => undefined;
     h.fake.behaviour.pullWait = () => new Promise<void>((r) => (release = r));
     h.releaseFeed.info = { version: '99.0.0', tag: 'v99.0.0', publishedAt: null, notes: null, url: null, archiveUrl: 'https://example.com/a', sumsUrl: 'https://example.com/b', sigUrl: 'https://example.com/c' };
     await cli.ok(['self-update', 'check']);
     const { body } = await cli.json<{ operationId: string }>(['install', 'jellyfin', '--name', 'tv', '--unencrypted', '--no-app-password', '--yes', '--no-wait']);
     try {
-      for (const args of [['power', 'restart'], ['power', 'shutdown'], ['self-update', 'start']]) {
+      // an update of Harbor waits its turn instead (decision 370)
+      expect(await cli.ok(['self-update', 'start', '--yes'])).toMatch(/^Harbor 99\.0\.0 waits: .*It starts by itself when that is done/);
+      expect(await cli.ok(['self-update'])).toContain('Not after all: harbor self-update cancel');
+      expect(await cli.ok(['self-update', 'cancel'])).toContain('No update of Harbor waits.');
+      for (const args of [['power', 'restart'], ['power', 'shutdown']]) {
         expect(await refused([...args, '--yes']), args.join(' ')).toMatchObject({ exit: 3, code: 'BUSY', next: expect.stringContaining('--anyway') });
       }
       expect([h.power.calls, h.unitStarter.started]).toEqual([[], []]);

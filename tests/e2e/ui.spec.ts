@@ -1,3 +1,4 @@
+import type { Route } from '@playwright/test';
 import type { HostStorageDto } from '../../src/contracts/api.js';
 import { expect, openRow, test } from './fixtures.js';
 import { ADMIN, aboutInStore, addOwnApp, approve, backToInstall, dismissRecovery, homeMenu, installFromStore, installNow, installResult, installRow, login, openInstall, passwordAgain, storeTile, appPage, appSettings, appWindow, trayDone, wideFont } from './helpers.js';
@@ -1442,6 +1443,29 @@ test('Harbor update card: the newest release shows with the machine, Update asks
   await card.getByRole('button', { name: /Update Harbor to/ }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('verifies its checksum');
+  // an app is being backed up: the update waits its turn, and can be forgotten (decision 370)
+  let waiting: object | null = null;
+  const withWaiting = async (route: Route) => {
+    const res = await route.fetch({ method: 'GET', url: new URL('/v1/system/update', route.request().url()).href });
+    await route.fulfill({ response: res, json: { ...((await res.json()) as object), waiting } });
+  };
+  await page.route('**/v1/system/update', withWaiting);
+  await page.route('**/v1/system/update/apply', (route) => {
+    waiting = { version: '9.9.9', since: new Date().toISOString(), behind: 'plane is being backed up' };
+    return withWaiting(route);
+  });
+  await page.route('**/v1/system/update/waiting', (route) => {
+    waiting = null;
+    return withWaiting(route);
+  });
+  await dlg.getByRole('button', { name: 'Update now' }).click();
+  await expect(card.getByRole('status')).toHaveText('Harbor 9.9.9 waits: plane is being backed up. It installs by itself when that is done.');
+  await expect(card.getByRole('button', { name: /Update Harbor to/ })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Update anyway', exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Do not update', exact: true }).click();
+  await expect(card.getByRole('status')).toHaveCount(0);
+  for (const url of ['**/v1/system/update', '**/v1/system/update/apply', '**/v1/system/update/waiting']) await page.unroute(url);
+  await card.getByRole('button', { name: /Update Harbor to/ }).click();
   await dlg.getByRole('button', { name: 'Update now' }).click();
   await expect(card.getByRole('status')).toContainText(/Updating to .* Harbor restarts/, { timeout: 10_000 });
   // default credentials on an uploaded package

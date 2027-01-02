@@ -28,6 +28,8 @@ describe('the Install now button of "Harbor x is available"', () => {
     expect(installState(st({}))).toBeNull();
     for (const s of ['requested', 'downloading', 'installing'] as const) expect(installState(st({ applying: a(s) }))).toBe('Installing…');
     for (const s of ['failed', 'rolled-back'] as const) expect(installState(st({ applying: a(s) }))).toBeNull();
+    // it waits its turn (decision 370), also when an earlier try failed
+    for (const applying of [null, a('failed')]) expect(installState(st({ applying, waiting: { version: '0.59.0', since: 't', behind: 'plane is being backed up' } }))).toBe('Waiting…');
     // right after the restart Harbor has not asked GitHub yet
     expect(installState(st({ current: '0.59.0', latest: null, available: false, applying: a('succeeded') }))).toBe('Installed');
     // a newer release after that one can be installed
