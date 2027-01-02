@@ -372,6 +372,7 @@ export const mockApi = {
   setup: async () => ({ token: 'mock-token', expiresAt: new Date(Date.now() + 3600_000).toISOString(), recoveryKey: 'abandon ability able about above absent absorb abstract absurd abuse access accident' }),
   selfUpdate: async () => mockSystem().update,
   selfUpdateCheck: async () => mockSystem().update,
+  selfUpdateCancel: async () => mockSystem().update,
   selfUpdateApply: async () => mockSystem().update,
   logout: async (): Promise<void> => {
     await beat(100);

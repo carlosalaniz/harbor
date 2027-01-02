@@ -1611,9 +1611,11 @@ Settings → Machine and updates shows the installed version and, when GitHub ha
 x.y.z** button (release notes underneath; *Check now* asks GitHub immediately, otherwise every 6 hours).
 Harbor downloads the release, checks that Harbor's release key signed it (`SHA256SUMS.sig`, 0.32.0 and later)
 and its checksum, installs it in place and restarts; your apps keep
-running, the console is away for about a minute and reconnects by itself. While an app is being changed the
-update is refused with the app's name: wait until it is done, or choose **Update anyway** (`--anyway`). The same from the terminal:
-`harbor self-update`, `harbor self-update check`, `harbor self-update start`. Manual path, still supported:
+running, the console is away for about a minute and reconnects by itself. While an app is being changed or
+backed up, the update waits and says for what; it starts by itself when nothing runs or waits any more (0.60.2). **Do not update**
+forgets it, and so does a restart of Harbor. **Update anyway** (`--anyway`) starts it now and cuts that work short: only for
+something that looks stuck. The same from the terminal: `harbor self-update`, `harbor self-update check`,
+`harbor self-update start`, `harbor self-update cancel`. Manual path, still supported:
 download the archive, check it (section 2b), extract, `sudo ./harbor-<version>-linux-x64/bin/harbor bootstrap --yes`.
 
 **Only signed, only forward** (0.32.0, decision 168). An update from the console or `harbor self-update start`

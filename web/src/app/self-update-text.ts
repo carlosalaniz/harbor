@@ -32,5 +32,6 @@ export function updateLine(a: Applying, current: string): UpdateLine {
 export function installState(u: SelfUpdateStatusDto | undefined): string | null {
   if (!u) return null;
   if (u.applying && updateLine(u.applying, u.current).running) return 'Installing…';
+  if (u.waiting) return 'Waiting…';
   return !u.available && u.applying?.state === 'succeeded' && u.applying.version === u.current ? 'Installed' : null;
 }

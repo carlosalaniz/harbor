@@ -10,10 +10,10 @@ export function selfUpdateRoutes(app: FastifyInstance, { service }: ApiDeps, { r
   // --- Harbor's own updates
   app.get('/v1/system/update', { preHandler: requireAuth, schema: { description: 'Installed version, newest release, and the state of an update in progress.' } }, async () => service.selfUpdateStatus());
   app.post('/v1/system/update/check', { preHandler: requireAuth, schema: { description: 'Ask GitHub Releases now whether a newer Harbor exists.' } }, async () => service.selfUpdateCheck());
-  app.post('/v1/system/update/apply', { preHandler: requireAuth, schema: { description: 'Update Harbor to the newest release: downloads, verifies, installs in place and restarts the daemon (the console reconnects). 409 BUSY while an app is being changed, unless `anyway`.', body: { type: ['object', 'null'], additionalProperties: false, properties: { anyway: { type: 'boolean' } } } } }, async (req, reply) => {
-    refuseWhileBusy(service.ctx.repo, 'update', (req.body as { anyway?: boolean } | null)?.anyway === true);
-    return reply.status(202).send(await service.selfUpdateApply(req.actor!));
+  app.post('/v1/system/update/apply', { preHandler: requireAuth, schema: { description: 'Update Harbor to the newest release: downloads, verifies, installs in place and restarts the daemon (the console reconnects). While an app is being changed or backed up it waits (`waiting` in the answer) and starts by itself when that is done; `anyway` starts it now and cuts that short. 409 BUSY while an update of Harbor already runs.', body: { type: ['object', 'null'], additionalProperties: false, properties: { anyway: { type: 'boolean' } } } } }, async (req, reply) => {
+    return reply.status(202).send(await service.selfUpdateApply(req.actor!, (req.body as { anyway?: boolean } | null)?.anyway === true));
   });
+  app.delete('/v1/system/update/waiting', { preHandler: requireAuth, schema: { description: 'Forget an update of Harbor that waits its turn. One that already started is not stopped: see `applying` in the answer.' } }, async () => service.selfUpdateCancelWaiting());
 }
 
 export function systemRoutes(app: FastifyInstance, { service, sessions }: ApiDeps, { requireAuth, limitOf }: ApiGuards): void {

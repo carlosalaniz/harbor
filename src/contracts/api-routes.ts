@@ -117,6 +117,7 @@ export const API_ROUTES = {
   'GET /v1/system/update': route<SelfUpdateStatusDto>('getHarborUpdate', 'System', 'See whether a newer Harbor exists'),
   'POST /v1/system/update/check': route<SelfUpdateStatusDto>('checkHarborUpdate', 'System', 'Look for a newer Harbor now'),
   'POST /v1/system/update/apply': route<SelfUpdateStatusDto>('applyHarborUpdate', 'System', 'Update Harbor to the newest release', { status: 202, errors: [409] }),
+  'DELETE /v1/system/update/waiting': route<SelfUpdateStatusDto>('cancelWaitingHarborUpdate', 'System', 'Do not update Harbor after all'),
   'GET /v1/system/developer-mode': route<DeveloperModeDto>('getDeveloperMode', 'System', 'See whether developer mode is on'),
   'PUT /v1/system/developer-mode': route<DeveloperModeDto>('setDeveloperMode', 'System', 'Turn developer mode on or off', PASSWORD),
   'GET /v1/system/diagnostics': route<DiagnosticsDto>('getDiagnostics', 'System', 'Get a report without secrets for a bug report'),
@@ -312,6 +313,7 @@ export const ROUTE_ACCESS: Readonly<Record<ApiRouteKey, RouteAccess>> = {
   'GET /v1/system/update': ['read'],
   'POST /v1/system/update/check': 'person',
   'POST /v1/system/update/apply': 'person',
+  'DELETE /v1/system/update/waiting': 'person',
   'GET /v1/system/developer-mode': 'person',
   'PUT /v1/system/developer-mode': 'person',
   'GET /v1/system/diagnostics': 'person', // holds log lines

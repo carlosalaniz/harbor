@@ -7,10 +7,13 @@ import type { SelfUpdateStatusDto } from '../../contracts/api.js';
 import { productVersion } from '../../daemon.js';
 import { HarborError } from '../../errors.js';
 
+const waitingText = (w: NonNullable<SelfUpdateStatusDto['waiting']>): string => `Harbor ${w.version} waits: ${w.behind}. It starts by itself when that is done. Not after all: harbor self-update cancel`;
+
 function selfUpdateText(s: SelfUpdateStatusDto): string {
   const lines = [`Installed: Harbor ${s.current}`];
   if (s.latest) lines.push(`Newest release: ${s.latest.version}${s.latest.publishedAt ? ` (${s.latest.publishedAt.slice(0, 10)})` : ''}${s.available ? ' — UPDATE AVAILABLE (harbor self-update start)' : s.pending ? ` — ${s.pending}` : ' — up to date'}`);
   else lines.push(s.error ? `Could not check: ${s.error}` : 'Not checked yet (harbor self-update check)');
+  if (s.waiting) lines.push(waitingText(s.waiting));
   if (s.applying) lines.push(`Update ${s.applying.version}: ${s.applying.state} — ${s.applying.message} (${s.applying.at})`);
   return lines.join('\n');
 }
@@ -32,14 +35,23 @@ export function registerSelfUpdate(program: Command, { client, out }: CliDeps): 
     .command('start')
     .description('ask the daemon to update Harbor to the newest release (it restarts; run `harbor self-update` afterwards)')
     .option('--yes', 'do not ask', false)
-    .option('--anyway', 'also while an app is being changed (it is cut short)', false)
+    .option('--anyway', 'now, also while an app is being changed or backed up (it is cut short); without this, the update waits for it', false)
     .action(async (opts: { yes: boolean; anyway: boolean }) => {
       const api = client();
       const s = await api.get<SelfUpdateStatusDto>('/v1/system/update');
       if (!s.available || !s.latest) throw new HarborError('INVALID_STATE', `Harbor ${s.current} is the newest known release`, { nextAction: 'Run `harbor self-update check` first.' });
       if (!opts.yes && (await promptVisible(`Update Harbor ${s.current} -> ${s.latest.version}? The daemon restarts for a minute. [y/N] `)).trim().toLowerCase() !== 'y') throw notDone();
       const r = await api.post<SelfUpdateStatusDto>('/v1/system/update/apply', opts.anyway ? { anyway: true } : {});
-      out(r, () => `Update to ${s.latest!.version} started. Watch it with: harbor self-update`);
+      out(r, () => (r.waiting ? waitingText(r.waiting) : `Update to ${s.latest!.version} started. Watch it with: harbor self-update`));
+    });
+  selfUpdateCmd
+    .command('cancel')
+    .description('forget an update of Harbor that waits its turn')
+    .action(async () => {
+      const api = client();
+      await api.delete('/v1/system/update/waiting');
+      const s = await api.get<SelfUpdateStatusDto>('/v1/system/update');
+      out(s, () => (s.applying && ['requested', 'downloading', 'installing'].includes(s.applying.state) ? `Too late: the update to ${s.applying.version} already runs.` : 'No update of Harbor waits.'));
     });
   selfUpdateCmd
     .command('apply')

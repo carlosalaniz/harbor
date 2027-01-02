@@ -1235,6 +1235,9 @@ export interface SelfUpdateStatusDto {
   pending?: string | null;
   checkedAt: string | null;
   error: string | null;
+  // asked for while an app was being changed or backed up (decision 370): starts by itself once nothing runs or waits.
+  // `behind` = what it waits for, in plain words. Forgotten when Harbor restarts, like what waits in the queue.
+  waiting?: { version: string; since: string; behind: string } | null;
   // set while (or after) an update runs; written by the root apply step, so it survives the daemon restart.
   // 'rolled-back' means the new release failed and the previous one was restored (the console is back).
   applying: { version: string; state: 'requested' | 'downloading' | 'installing' | 'succeeded' | 'failed' | 'rolled-back'; message: string; at: string } | null;

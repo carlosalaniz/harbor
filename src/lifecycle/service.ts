@@ -623,8 +623,11 @@ export class ApplicationService {
   selfUpdateCheck(): Promise<SelfUpdateStatusDto> {
     return this.ctx.selfUpdate.check();
   }
-  selfUpdateApply(actor: string): Promise<SelfUpdateStatusDto> {
-    return this.ctx.selfUpdate.apply(actor);
+  selfUpdateApply(actor: string, anyway: boolean): Promise<SelfUpdateStatusDto> {
+    return this.ctx.selfUpdate.request(actor, anyway);
+  }
+  selfUpdateCancelWaiting(): SelfUpdateStatusDto {
+    return this.ctx.selfUpdate.cancelWaiting();
   }
   // ---- the official app catalog (decision 158): no Docker, so a direct call, not a plan
   catalogStatus(): CatalogStatusDto {

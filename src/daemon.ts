@@ -15,6 +15,7 @@ import { FakeGpu, HostGpuObserver, type GpuObserver } from './system/gpu.js';
 import { HarborError } from './errors.js';
 import { onUnexpectedError } from './unexpected-error.js';
 import { jsonLogger, LOG_ORDER, type Ctx, type Logger, type LogLevel } from './lifecycle/context.js';
+import { workAhead } from './lifecycle/busy.js';
 import { Observer } from './lifecycle/observer.js';
 import { OperationRunner } from './lifecycle/runner.js';
 import { ImagePrefetch } from './lifecycle/image-prefetch.js';
@@ -377,6 +378,7 @@ export async function startDaemon(config: DaemonConfig, overrides: DaemonOverrid
     observer.start();
     ctx.backups.start(overrides.backupTickMs ?? 30_000);
     appearance.start();
+    selfUpdate.ahead = () => workAhead(ctx);
     selfUpdate.start();
     catalogUpdates.start();
     const url = `http://localhost:${config.listen.port}`;

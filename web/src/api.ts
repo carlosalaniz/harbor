@@ -159,6 +159,7 @@ const realApi = {
   // Harbor's own updates
   selfUpdate: () => call<SelfUpdateStatusDto>('GET', '/v1/system/update'),
   selfUpdateCheck: () => call<SelfUpdateStatusDto>('POST', '/v1/system/update/check', {}),
+  selfUpdateCancel: () => call<SelfUpdateStatusDto>('DELETE', '/v1/system/update/waiting'),
   selfUpdateApply: (anyway = false) => call<SelfUpdateStatusDto>('POST', '/v1/system/update/apply', anyway ? { anyway } : {}),
   async logout(): Promise<void> {
     try {
